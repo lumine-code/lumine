@@ -1,3 +1,4 @@
+const insertText = require("./operations/insert-text");
 const valuesEqual = require("../base/values-equal");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
@@ -6,8 +7,9 @@ const TextBuffer = require("../buffer/text-buffer");
 const { PieceTree } = require("../text/model/text-model");
 const { constants: bufferConstants } = require("node:buffer");
 const documentCostPolicy = require("./document-cost-policy");
-const { Point, Range } = TextBuffer;
-const PendingScrollAnchor = require("./view/pending-scroll-anchor");
+const Point = require("../text/point");
+const Range = require("../text/range");
+const PendingScrollAnchor = require("./pending-scroll-anchor");
 const DecorationManager = require("./decoration-manager");
 const Cursor = require("./cursor");
 const Selection = require("./selection");
@@ -22,17 +24,17 @@ const { selectorMatchesAnyScope } = require("../syntax/scope-selector");
 const { foldOperationsFor } = require("./operations/folding");
 const {
   runCancellableGrammarOperation,
-  startGrammarOperation,
+  expandSyntaxSelectionAsync,
+  whenGrammarSettled,
   resolveSyntaxResult,
 } = require("./operations/syntax-operation");
 const {
   setTimeout: scheduleBackgroundWork,
   clearTimeout: cancelBackgroundWork,
 } = require("node:timers");
-
 const GutterContainer = require("./gutter-container");
 let TextEditorComponent = null;
-let TextEditorElement = null;
+
 const {
   isDoubleWidthCharacter,
   isHalfWidthCharacter,
@@ -41,10 +43,6 @@ const {
 } = require("../text/unicode");
 
 const SERIALIZATION_VERSION = 1;
-
-function isPromise(value) {
-  return value != null && typeof value.then === "function";
-}
 
 function isSyntaxSizeTransition(newMode, oldMode) {
   return (
@@ -121,24 +119,21 @@ module.exports = class TextEditor {
     this.pasteProviderRegistry = pasteProviderRegistry;
   }
 
+  // Installed by the renderer before any editor views are requested. Node
+  // tasks and parser workers can load the model without evaluating the DOM.
+  static setViewComponent(component) {
+    TextEditorComponent = component;
+  }
+
   static setScheduler(scheduler) {
-    if (TextEditorComponent == null) {
-      TextEditorComponent = require("./view/text-editor-component");
-    }
     return TextEditorComponent.setScheduler(scheduler);
   }
 
   static didUpdateStyles() {
-    if (TextEditorComponent == null) {
-      TextEditorComponent = require("./view/text-editor-component");
-    }
     return TextEditorComponent.didUpdateStyles();
   }
 
   static didUpdateScrollbarStyles() {
-    if (TextEditorComponent == null) {
-      TextEditorComponent = require("./view/text-editor-component");
-    }
     return TextEditorComponent.didUpdateScrollbarStyles();
   }
 
@@ -2853,206 +2848,17 @@ module.exports = class TextEditor {
    * @returns {Array<Range>|Boolean|undefined|Promise} The inserted range for each selection, or a promise when automatic indentation requires syntax preparation. Await it before reading the result or issuing dependent edits. Returns false on cancellation, or undefined when a read-only editor refuses the edit.
    */
   insertText(text, options = {}) {
-    this.commitSelectionPreview();
-    if (!this.ensureWritable("insertText", options)) return;
-    options = { ...options };
-    const prepared = require("./operations/prepared-indent");
-    prepared.notifyInput(this);
-    const pendingInput = prepared.isPending(this);
-    const mode = this.buffer.getLanguageMode();
-    const newline = text === "\n" || text === "\r\n";
-    let editedCanChange =
-      !newline && /\S/.test(text) && (options.autoDecreaseIndent ?? this.shouldAutoIndent());
-    if (editedCanChange && !pendingInput && mode.mayIndentEditedText) {
-      editedCanChange = this.getSelections().some((selection) =>
-        mode.mayIndentEditedText(selection.getBufferRange(), text),
-      );
-      if (!editedCanChange) options = { ...options, autoDecreaseIndent: false };
-    }
-    if (
-      typeof mode.scanPreparedIndentation === "function" &&
-      (pendingInput ||
-        (newline && (options.autoIndentNewline ?? this.shouldAutoIndent())) ||
-        (options.autoIndent && text.includes("\n")) ||
-        editedCanChange)
-    ) {
-      return this.transactWithAutoIndentation(
-        (editor) => editor.insertText(text, options),
-        options,
-      );
-    }
-    if (!this.emitWillInsertTextEvent(text)) return false;
-    let groupLastChanges = false;
-    if (options.undo === "skip") {
-      options = Object.assign({}, options);
-      delete options.undo;
-      groupLastChanges = true;
-    }
-
-    const groupingInterval = options.groupUndo ? this.undoGroupingInterval : 0;
-    if (options.autoIndentNewline == null) options.autoIndentNewline = this.shouldAutoIndent();
-    if (options.autoDecreaseIndent == null) options.autoDecreaseIndent = this.shouldAutoIndent();
-    const languageMode = this.buffer.getLanguageMode();
-    const batchNewlineIndent =
-      (text === "\n" || text === "\r\n") &&
-      options.autoIndentNewline &&
-      (this.hasMultipleCursors() || languageMode.asynchronousSyntax) &&
-      languageMode.suggestedIndentForBufferRowsAtRows;
-    const insertionOptions = batchNewlineIndent
-      ? { ...options, autoIndent: false, autoIndentNewline: false }
-      : options;
-    const indentMarkers = [];
-    const indentBaselines = new Map();
-    const inputSnapshot = batchNewlineIndent
-      ? languageMode.captureSyntaxSnapshot?.({ indentationOnly: true })
-      : null;
-    const inputChanges = [];
-    const observeInputChanges = inputSnapshot
-      ? this.buffer.onDidApplyChanges((batch) => inputChanges.push(...batch.changes))
-      : null;
-    let result;
-    try {
-      const insert = (selection) => {
-        const range = selection.insertText(text, insertionOptions);
-        if (batchNewlineIndent) {
-          const marker = this.markBufferPosition(range.end);
-          indentMarkers.push(marker);
-          // Insertion observers may remove whitespace from the previous blank
-          // row. Preserve the same baseline that a single cursor sees before
-          // those callbacks, while still planning against the final syntax.
-          const previousRow = range.end.row - 1;
-          if (this.buffer.isRowBlank(previousRow))
-            indentBaselines.set(marker, this.indentationForBufferRow(previousRow));
-        }
-        const didInsertEvent = { text, range };
-        this.emitWillPublishTextInsertion(didInsertEvent);
-        this.emitter.emit("did-insert-text", didInsertEvent);
-        return range;
-      };
-      result = mutateSelections(this, insert, groupingInterval, {
-        text,
-        options: insertionOptions,
-      });
-    } catch (error) {
-      for (const marker of indentMarkers) marker.destroy();
-      throw error;
-    } finally {
-      observeInputChanges?.dispose();
-    }
-    if (groupLastChanges) this.buffer.groupLastChanges();
-
-    if (batchNewlineIndent) {
-      const adjustment = this.adjustNewlineIndentation(
-        indentMarkers,
-        languageMode,
-        indentBaselines,
-        {
-          ...options,
-          inputSnapshot,
-          inputChanges,
-        },
-      );
-      if (isPromise(adjustment)) return adjustment.then(() => result);
-    } else if (
-      typeof languageMode.scanPreparedIndentation !== "function" &&
-      (options.autoIndent || options.autoIndentNewline || options.autoDecreaseIndent)
-    ) {
-      this.scheduleIndentAdjustment(false, options);
-    }
-    return result;
+    return insertText(this, text, options);
   }
 
   adjustNewlineIndentation(markers, languageMode, baselines = new Map(), inputOptions = {}) {
-    const buffer = this.buffer;
-    const revision = buffer.getTextRevision();
-    const tabLength = this.getTabLength(),
-      softTabs = this.getSoftTabs();
-    const options = {
-      preserveLeadingWhitespace: true,
-      skipBlankLines: false,
-      comparisonRowIndents: new Map(),
-      bypassReadOnly: inputOptions.bypassReadOnly,
-    };
-    const isCurrent = () =>
-      canAdjustIndentation(this, buffer, languageMode, options) &&
-      buffer.getTextRevision() === revision &&
-      this.getTabLength() === tabLength &&
-      this.getSoftTabs() === softTabs &&
-      !inputOptions.signal?.aborted;
-    const cleanup = () => {
-      for (const marker of markers) marker.destroy();
-    };
-    const apply = () => {
-      if (!isCurrent()) return;
-      const rows = [
-        ...new Set(
-          markers
-            .filter((marker) => marker.isValid())
-            .map((marker) => marker.getHeadBufferPosition().row),
-        ),
-      ].sort((a, b) => a - b);
-      if (!rows.length) return;
-      for (const marker of markers) {
-        if (marker.isValid() && baselines.has(marker))
-          options.comparisonRowIndents.set(
-            marker.getHeadBufferPosition().row,
-            baselines.get(marker),
-          );
-      }
-      const contextualInput =
-        rows.length > 1 && typeof languageMode.suggestedIndentForInputRows === "function";
-      // Query one projected pre-edit forest, retaining syntax relationships
-      // while every cursor's proposed split is visible to row predicates.
-      const planned = contextualInput
-        ? languageMode.suggestedIndentForInputRows(rows, tabLength, {
-            ...options,
-            softTabs,
-            inputSnapshot: inputOptions.inputSnapshot,
-            inputChanges: inputOptions.inputChanges,
-            signal: inputOptions.signal,
-            isCurrent,
-            rowOptions: new Map(
-              rows.map((row) => [
-                row,
-                {
-                  preserveLeadingWhitespace: true,
-                  skipBlankLines: false,
-                  comparisonRowIndent: options.comparisonRowIndents.get(row),
-                  comparisonRowIndentCaptured: options.comparisonRowIndents.has(row),
-                },
-              ]),
-            ),
-          })
-        : languageMode.suggestedIndentForBufferRowsAtRows(rows, tabLength, options);
-      return resolveSyntaxResult(planned, (indents) => {
-        if (!indents || !isCurrent()) return;
-        this.applyIndentationLevels(indents, options);
-        if (buffer.getTextRevision() !== revision) buffer.groupLastChanges();
-      });
-    };
-    let adjustment;
-    try {
-      adjustment =
-        !languageMode.publicationPending && !languageMode.asynchronousSyntax
-          ? apply()
-          : Promise.resolve(languageMode.atGrammarSettlement()).then(apply);
-    } catch (error) {
-      cleanup();
-      throw error;
-    }
-    if (!isPromise(adjustment)) {
-      cleanup();
-      return adjustment;
-    }
-    let pending;
-    pending = handleIndentationErrors(adjustment, isCurrent).finally(() => {
-      cleanup();
-      if (this.autoIndentAtTransactionEndPromise === pending)
-        this.autoIndentAtTransactionEndPromise = null;
-    });
-    this.autoIndentAtTransactionEndPromise = pending;
-    pending.catch(() => {});
-    return pending;
+    return require("./operations/auto-indent").adjustNewlineIndentation(
+      this,
+      markers,
+      languageMode,
+      baselines,
+      inputOptions,
+    );
   }
 
   /**
@@ -3129,100 +2935,7 @@ module.exports = class TextEditor {
   // * `options` (optional) `Object`
   //   * `bypassReadOnly` (optional) `Boolean` Must be `true` to modify a read-only editor. (default: false)
   moveLineUp(options = {}) {
-    if (!this.ensureWritable("moveLineUp", options)) return;
-    if (this.shouldAutoIndent() && this.buffer.getLanguageMode().scanPreparedIndentation)
-      return this.trackIndentation(
-        require("./operations/prepared-indent").moveLines(this, "moveLineUp", options),
-      );
-
-    const selections = this.getSelectedBufferRanges().sort((a, b) => a.compare(b));
-
-    if (selections[0].start.row === 0) return;
-    if (
-      selections[selections.length - 1].start.row === this.getLastBufferRow() &&
-      this.buffer.lineLengthForRow(this.buffer.getLastRow()) === 0
-    )
-      return;
-
-    this.transact(() => {
-      const newSelectionRanges = [];
-
-      while (selections.length > 0) {
-        // Find selections spanning a contiguous set of lines
-        const selection = selections.shift();
-        const selectionsToMove = [selection];
-
-        while (
-          selection.end.row === (selections[0] != null ? selections[0].start.row : undefined)
-        ) {
-          selectionsToMove.push(selections[0]);
-          selection.end.row = selections[0].end.row;
-          selections.shift();
-        }
-
-        // Compute the buffer range spanned by all these selections, expanding it
-        // so that it includes any folded region that intersects them.
-        let startRow = selection.start.row;
-        let endRow = selection.end.row;
-        if (selection.end.row > selection.start.row && selection.end.column === 0) {
-          // Don't move the last line of a multi-line selection if the selection ends at column 0
-          endRow--;
-        }
-
-        startRow = this.displayLayer.findBoundaryPrecedingBufferRow(startRow);
-        endRow = this.displayLayer.findBoundaryFollowingBufferRow(endRow + 1);
-        const linesRange = new Range(Point(startRow, 0), Point(endRow, 0));
-
-        // If selected line range is preceded by a fold, one line above on screen
-        // could be multiple lines in the buffer.
-        const precedingRow = this.displayLayer.findBoundaryPrecedingBufferRow(startRow - 1);
-        const insertDelta = linesRange.start.row - precedingRow;
-
-        // Any folds in the text that is moved will need to be re-created.
-        // It includes the folds that were intersecting with the selection.
-        const rangesToRefold = this.displayLayer
-          .destroyFoldsIntersectingBufferRange(linesRange)
-          .map((range) => range.translate([-insertDelta, 0]));
-
-        // Delete lines spanned by selection and insert them on the preceding buffer row
-        let lines = this.buffer.getTextSnapshotInRange(linesRange);
-        if (lines.charCodeAt(lines.length - 1) !== 10) {
-          lines = lines.replace(
-            lines.length,
-            lines.length,
-            this.buffer.lineEndingForRow(linesRange.end.row - 2),
-          );
-        }
-        const source = this.buffer.clipRange(linesRange);
-        this.buffer.transact(
-          {
-            textTransfers: [
-              { start: source.start, end: source.end, target: new Point(precedingRow, 0) },
-            ],
-          },
-          () => {
-            this.buffer.delete(linesRange);
-            this.buffer.insert([precedingRow, 0], lines);
-          },
-        );
-
-        // Restore folds that existed before the lines were moved
-        for (let rangeToRefold of rangesToRefold) {
-          this.displayLayer.foldBufferRange(rangeToRefold);
-        }
-
-        for (const selectionToMove of selectionsToMove) {
-          newSelectionRanges.push(selectionToMove.translate([-insertDelta, 0]));
-        }
-      }
-
-      this.setSelectedBufferRanges(newSelectionRanges, {
-        autoscroll: false,
-        preserveFolds: true,
-      });
-      if (this.shouldAutoIndent()) this.autoIndentSelectedRows();
-      this.scrollToBufferPosition([newSelectionRanges[0].start.row, 0]);
-    });
+    return require("./operations/move-selections").moveLines(this, -1, options);
   }
 
   // Move lines intersecting the most recent selection or multiple selections
@@ -3231,102 +2944,7 @@ module.exports = class TextEditor {
   // * `options` (optional) `Object`
   //   * `bypassReadOnly` (optional) `Boolean` Must be `true` to modify a read-only editor. (default: false)
   moveLineDown(options = {}) {
-    if (!this.ensureWritable("moveLineDown", options)) return;
-    if (this.shouldAutoIndent() && this.buffer.getLanguageMode().scanPreparedIndentation)
-      return this.trackIndentation(
-        require("./operations/prepared-indent").moveLines(this, "moveLineDown", options),
-      );
-
-    const selections = this.getSelectedBufferRanges();
-    selections.sort((a, b) => b.compare(a));
-
-    this.transact(() => {
-      this.consolidateSelections();
-      const newSelectionRanges = [];
-
-      while (selections.length > 0) {
-        // Find selections spanning a contiguous set of lines
-        const selection = selections.shift();
-        const selectionsToMove = [selection];
-
-        // if the current selection start row matches the next selections' end row - make them one selection
-        while (
-          selection.start.row === (selections[0] != null ? selections[0].end.row : undefined)
-        ) {
-          selectionsToMove.push(selections[0]);
-          selection.start.row = selections[0].start.row;
-          selections.shift();
-        }
-
-        // Compute the buffer range spanned by all these selections, expanding it
-        // so that it includes any folded region that intersects them.
-        let startRow = selection.start.row;
-        let endRow = selection.end.row;
-        if (selection.end.row > selection.start.row && selection.end.column === 0) {
-          // Don't move the last line of a multi-line selection if the selection ends at column 0
-          endRow--;
-        }
-
-        startRow = this.displayLayer.findBoundaryPrecedingBufferRow(startRow);
-        endRow = this.displayLayer.findBoundaryFollowingBufferRow(endRow + 1);
-        const linesRange = new Range(Point(startRow, 0), Point(endRow, 0));
-
-        // If selected line range is followed by a fold, one line below on screen
-        // could be multiple lines in the buffer. But at the same time, if the
-        // next buffer row is wrapped, one line in the buffer can represent many
-        // screen rows.
-        const followingRow = Math.min(
-          this.buffer.getLineCount(),
-          this.displayLayer.findBoundaryFollowingBufferRow(endRow + 1),
-        );
-        const insertDelta = followingRow - linesRange.end.row;
-
-        // Any folds in the text that is moved will need to be re-created.
-        // It includes the folds that were intersecting with the selection.
-        const rangesToRefold = this.displayLayer
-          .destroyFoldsIntersectingBufferRange(linesRange)
-          .map((range) => range.translate([insertDelta, 0]));
-
-        // Delete lines spanned by selection and insert them on the following correct buffer row
-        let lines = this.buffer.getTextSnapshotInRange(linesRange);
-        if (followingRow - 1 === this.buffer.getLastRow()) {
-          lines = lines.replace(0, 0, "\n");
-        }
-
-        const source = this.buffer.clipRange(linesRange);
-        this.buffer.transact(
-          {
-            textTransfers: [
-              {
-                start: source.start,
-                end: source.end,
-                target: new Point(startRow + insertDelta, 0),
-              },
-            ],
-          },
-          () => {
-            this.buffer.insert([followingRow, 0], lines);
-            this.buffer.delete(linesRange);
-          },
-        );
-
-        // Restore folds that existed before the lines were moved
-        for (let rangeToRefold of rangesToRefold) {
-          this.displayLayer.foldBufferRange(rangeToRefold);
-        }
-
-        for (const selectionToMove of selectionsToMove) {
-          newSelectionRanges.push(selectionToMove.translate([insertDelta, 0]));
-        }
-      }
-
-      this.setSelectedBufferRanges(newSelectionRanges, {
-        autoscroll: false,
-        preserveFolds: true,
-      });
-      if (this.shouldAutoIndent()) this.autoIndentSelectedRows();
-      this.scrollToBufferPosition([newSelectionRanges[0].start.row - 1, 0]);
-    });
+    return require("./operations/move-selections").moveLines(this, 1, options);
   }
 
   // Move any active selections one column to the left.
@@ -3334,43 +2952,7 @@ module.exports = class TextEditor {
   // * `options` (optional) `Object`
   //   * `bypassReadOnly` (optional) `Boolean` Must be `true` to modify a read-only editor. (default: false)
   moveSelectionLeft(options = {}) {
-    if (!this.ensureWritable("moveSelectionLeft", options)) return;
-    const selections = this.getSelectedBufferRanges();
-    const noSelectionAtStartOfLine = selections.every((selection) => selection.start.column !== 0);
-
-    const translationDelta = [0, -1];
-    const translatedRanges = [];
-
-    if (noSelectionAtStartOfLine) {
-      this.transact(() => {
-        for (let selection of selections) {
-          const charToLeftOfSelection = new Range(
-            selection.start.translate(translationDelta),
-            selection.start,
-          );
-          const charTextToLeftOfSelection = this.buffer.getTextInRange(charToLeftOfSelection);
-
-          this.buffer.transact(
-            {
-              textTransfers: [
-                {
-                  start: charToLeftOfSelection.start,
-                  end: charToLeftOfSelection.end,
-                  target: selection.end.translate(translationDelta),
-                },
-              ],
-            },
-            () => {
-              this.buffer.insert(selection.end, charTextToLeftOfSelection);
-              this.buffer.delete(charToLeftOfSelection);
-            },
-          );
-          translatedRanges.push(selection.translate(translationDelta));
-        }
-
-        this.setSelectedBufferRanges(translatedRanges);
-      });
-    }
+    return require("./operations/move-selections").moveHorizontally(this, -1, options);
   }
 
   // Move any active selections one column to the right.
@@ -3378,45 +2960,7 @@ module.exports = class TextEditor {
   // * `options` (optional) `Object`
   //   * `bypassReadOnly` (optional) `Boolean` Must be `true` to modify a read-only editor. (default: false)
   moveSelectionRight(options = {}) {
-    if (!this.ensureWritable("moveSelectionRight", options)) return;
-    const selections = this.getSelectedBufferRanges();
-    const noSelectionAtEndOfLine = selections.every((selection) => {
-      return selection.end.column !== this.buffer.lineLengthForRow(selection.end.row);
-    });
-
-    const translationDelta = [0, 1];
-    const translatedRanges = [];
-
-    if (noSelectionAtEndOfLine) {
-      this.transact(() => {
-        for (let selection of selections) {
-          const charToRightOfSelection = new Range(
-            selection.end,
-            selection.end.translate(translationDelta),
-          );
-          const charTextToRightOfSelection = this.buffer.getTextInRange(charToRightOfSelection);
-
-          this.buffer.transact(
-            {
-              textTransfers: [
-                {
-                  start: charToRightOfSelection.start,
-                  end: charToRightOfSelection.end,
-                  target: selection.start,
-                },
-              ],
-            },
-            () => {
-              this.buffer.delete(charToRightOfSelection);
-              this.buffer.insert(selection.start, charTextToRightOfSelection);
-            },
-          );
-          translatedRanges.push(selection.translate(translationDelta));
-        }
-
-        this.setSelectedBufferRanges(translatedRanges);
-      });
-    }
+    return require("./operations/move-selections").moveHorizontally(this, 1, options);
   }
 
   // Duplicate all lines containing active selections.
@@ -3424,84 +2968,7 @@ module.exports = class TextEditor {
   // * `options` (optional) `Object`
   //   * `bypassReadOnly` (optional) `Boolean` Must be `true` to modify a read-only editor. (default: false)
   duplicateLines(options = {}) {
-    if (!this.ensureWritable("duplicateLines", options)) return;
-    const prepared = require("./operations/duplicate-lines").duplicateWithNormalization(
-      this,
-      options,
-    );
-    if (prepared) return prepared;
-    this.transact(() => {
-      const selections = this.getSelectionsOrderedByBufferPosition();
-      const previousSelectionRanges = [];
-
-      let i = selections.length - 1;
-      while (i >= 0) {
-        const j = i;
-        previousSelectionRanges[i] = selections[i].getBufferRange();
-        if (selections[i].isEmpty()) {
-          const { start } = selections[i].getScreenRange();
-          selections[i].setScreenRange(
-            [
-              [start.row, 0],
-              [start.row + 1, 0],
-            ],
-            {
-              preserveFolds: true,
-            },
-          );
-        }
-        let [startRow, endRow] = selections[i].getBufferRowRange();
-        endRow++;
-        while (i > 0) {
-          const [previousSelectionStartRow, previousSelectionEndRow] =
-            selections[i - 1].getBufferRowRange();
-          if (previousSelectionEndRow === startRow) {
-            startRow = previousSelectionStartRow;
-            previousSelectionRanges[i - 1] = selections[i - 1].getBufferRange();
-            i--;
-          } else {
-            break;
-          }
-        }
-
-        const intersectingFolds = this.displayLayer.foldsIntersectingBufferRange([
-          [startRow, 0],
-          [endRow, 0],
-        ]);
-        const sourceRange = this.buffer.clipRange([
-          [startRow, 0],
-          [endRow, 0],
-        ]);
-        let textToDuplicate = this.buffer.getTextSnapshotInRange(sourceRange);
-        const appendNewline = endRow > this.getLastBufferRow();
-        if (appendNewline) textToDuplicate = textToDuplicate.replace(0, 0, "\n");
-        const transfer = {
-          start: sourceRange.start,
-          end: sourceRange.end,
-          target: sourceRange.end,
-          copy: true,
-        };
-        this.buffer.transact({ textTransfers: [transfer] }, () => {
-          const insertedRange = this.buffer.insert([endRow, 0], textToDuplicate);
-          transfer.target = appendNewline
-            ? insertedRange.start.traverse([1, 0])
-            : insertedRange.start;
-        });
-
-        const insertedRowCount = endRow - startRow;
-
-        for (let k = i; k <= j; k++) {
-          selections[k].setBufferRange(previousSelectionRanges[k].translate([insertedRowCount, 0]));
-        }
-
-        for (const fold of intersectingFolds) {
-          const foldRange = this.displayLayer.bufferRangeForFold(fold);
-          this.displayLayer.foldBufferRange(foldRange.translate([insertedRowCount, 0]));
-        }
-
-        i--;
-      }
-    });
+    return require("./operations/duplicate-lines").duplicateLines(this, options);
   }
 
   replaceSelectedText(options, fn) {
@@ -6143,87 +5610,7 @@ module.exports = class TextEditor {
   }
 
   expandSyntaxSelectionAsync(languageMode) {
-    const previous = this.pendingSyntaxSelection;
-    if (previous?.isCurrent()) {
-      previous.remaining++;
-      return previous.promise;
-    }
-    previous?.controller.abort();
-    const controller = new AbortController();
-    const epoch = languageMode.getSyntaxRequestEpoch?.();
-    // Selecting syntax is allowed in a read-only editor.
-    let currentSelection = this.captureTextMutationGuard({ bypassReadOnly: true });
-    const intent = {
-      controller,
-      remaining: 1,
-      applying: false,
-      isCurrent: () =>
-        !controller.signal.aborted &&
-        this.pendingSyntaxSelection === intent &&
-        currentSelection() &&
-        this.buffer.getLanguageMode() === languageMode &&
-        languageMode.getSyntaxRequestEpoch?.() === epoch,
-    };
-    this.pendingSyntaxSelection = intent;
-    const subscriptions = new CompositeDisposable(
-      this.buffer.onDidApplyChanges(() => controller.abort()),
-      this.onDidChangeSelectionBufferRange(() => {
-        if (!intent.applying && !intent.isCurrent()) controller.abort();
-      }),
-    );
-    intent.promise = runCancellableGrammarOperation(
-      this,
-      languageMode,
-      controller.signal,
-      undefined,
-      async () => {
-        while (intent.remaining > 0 && intent.isCurrent()) {
-          const selections = this.getSelections().map((selection) => ({
-            selection,
-            range: selection.getBufferRange(),
-          }));
-          const ranges = await languageMode.syntaxSelectionRanges(
-            selections.map(({ range }) => range),
-            { signal: controller.signal },
-          );
-          if (!intent.isCurrent()) return;
-          if (!selections.some(({ range }, i) => ranges[i] && !ranges[i].isEqual(range))) return;
-          intent.remaining--;
-          const planned = new Map(
-            selections.map(({ selection, range }, i) => [selection, { range, next: ranges[i] }]),
-          );
-          intent.applying = true;
-          try {
-            this.expandSelectionsForward((selection) => {
-              const { next } = planned.get(selection);
-              if (!next) return;
-              selection.expandSyntaxRange(next, languageMode);
-            });
-          } finally {
-            intent.applying = false;
-          }
-          // A package can move a selection from its change observer. That
-          // movement supersedes queued growth just like a later key press.
-          if (
-            this.getSelections().some((selection) => {
-              const target = planned.get(selection);
-              return !target || !selection.getBufferRange().isEqual(target.next ?? target.range);
-            })
-          )
-            return;
-          currentSelection = this.captureTextMutationGuard({ bypassReadOnly: true });
-        }
-      },
-    )
-      .catch((error) => {
-        if (error.name !== "AbortError") throw error;
-      })
-      .finally(() => {
-        subscriptions.dispose();
-        controller.abort();
-        if (this.pendingSyntaxSelection === intent) this.pendingSyntaxSelection = null;
-      });
-    return intent.promise;
+    return expandSyntaxSelectionAsync(this, languageMode);
   }
 
   /**
@@ -7351,113 +6738,7 @@ module.exports = class TextEditor {
   // Resolve automatic Tab hints before moving cursors or editing any selected
   // row. Worker hints are promises, and every cursor must use one revision.
   indentSelections(selections, options) {
-    selections = [...selections];
-    options = { ...options };
-    const previous = this.pendingTabIndentIntent;
-    if (
-      previous?.isCurrent() &&
-      previous.options.autoIndent === options.autoIndent &&
-      previous.options.bypassReadOnly === options.bypassReadOnly &&
-      selections.length === previous.selections.length &&
-      selections.every((selection, index) => selection === previous.selections[index])
-    ) {
-      previous.repeats++;
-      return previous.promise;
-    }
-    previous?.controller.abort();
-    const buffer = this.buffer,
-      mode = buffer.getLanguageMode();
-    const revision = buffer.getTextRevision(),
-      epoch = mode.getSyntaxRequestEpoch?.();
-    const tabLength = this.getTabLength(),
-      softTabs = this.getSoftTabs();
-    const count = this.getCursorCount();
-    const ranges = new Map(selections.map((selection) => [selection, selection.getBufferRange()]));
-    let intent, controller;
-    const isCurrent = () =>
-      canAdjustIndentation(this, buffer, mode, options) &&
-      !controller?.signal.aborted &&
-      (!intent || this.pendingTabIndentIntent === intent) &&
-      buffer.getTextRevision() === revision &&
-      mode.getSyntaxRequestEpoch?.() === epoch &&
-      this.getTabLength() === tabLength &&
-      this.getSoftTabs() === softTabs &&
-      this.getCursorCount() === count &&
-      selections.every(
-        (selection) =>
-          !selection.destroyed && selection.getBufferRange().isEqual(ranges.get(selection)),
-      );
-    const rows = [
-      ...new Set(
-        selections
-          .filter((selection) => selection.canAutoIndentAtCursor())
-          .map((selection) => ranges.get(selection).start.row),
-      ),
-    ].sort((a, b) => a - b);
-    const plan = () => {
-      if (mode.suggestedIndentForBufferRowsAtRows)
-        return mode.suggestedIndentForBufferRowsAtRows(rows, tabLength, { isReindenting: false });
-      const hints = new Map();
-      for (const row of rows) {
-        if (!isCurrent()) return null;
-        hints.set(row, mode.suggestedIndentForBufferRow?.(row, tabLength));
-      }
-      return [...hints.values()].some((hint) => hint?.then)
-        ? Promise.all([...hints].map(async ([row, hint]) => [row, await hint])).then(
-            (entries) => new Map(entries),
-          )
-        : hints;
-    };
-    const planned =
-      mode.publicationPending && !mode.asynchronousSyntax
-        ? Promise.resolve(mode.atGrammarSettlement()).then(() => (isCurrent() ? plan() : null))
-        : plan();
-    const apply = (indents) => {
-      if (!isCurrent() || !this.ensureWritable("indent", options)) return;
-      return this.transact(() => {
-        for (let repeat = 0; repeat < (intent?.repeats ?? 1); repeat++) {
-          this.mutateSelectedText((selection) => {
-            const range = ranges.get(selection);
-            if (range)
-              return selection.indent({
-                ...options,
-                suggestedIndent: indents?.get(range.start.row),
-              });
-          });
-        }
-      });
-    };
-    if (!planned?.then) return apply(planned);
-    controller = new AbortController();
-    const subscriptions = new CompositeDisposable(
-      buffer.onDidApplyChanges(() => controller.abort()),
-      this.onDidChangeSelectionBufferRange(() => {
-        if (!isCurrent()) controller.abort();
-      }),
-    );
-    intent = { selections, options, isCurrent, controller, repeats: 1 };
-    this.pendingTabIndentIntent = intent;
-    const adjustment = runCancellableGrammarOperation(
-      this,
-      mode,
-      controller.signal,
-      null,
-      () => planned,
-    )
-      .then((indents) => {
-        subscriptions.dispose();
-        return apply(indents);
-      })
-      .catch((error) => {
-        if (error.name !== "AbortError") throw error;
-      });
-    intent.promise = this.trackIndentation(
-      handleIndentationErrors(adjustment, isCurrent).finally(() => {
-        subscriptions.dispose();
-        if (this.pendingTabIndentIntent === intent) this.pendingTabIndentIntent = null;
-      }),
-    );
-    return intent.promise;
+    return require("./operations/auto-indent").indentSelections(this, selections, options);
   }
 
   // Constructs the string used for indents.
@@ -7573,48 +6854,7 @@ module.exports = class TextEditor {
    * @returns {Promise<Boolean>} Resolves to whether the current grammar settled successfully.
    */
   whenGrammarSettled({ signal } = {}) {
-    if (this.isDestroyed() || signal?.aborted) return Promise.resolve(false);
-
-    const languageMode = this.buffer.getLanguageMode();
-    if (languageMode.syntaxAvailability?.available === false) return Promise.resolve(false);
-    const atGrammarSettlement = languageMode.atGrammarSettlement;
-    const ready = typeof atGrammarSettlement === "function" ? null : languageMode.ready;
-    const atTransactionEnd = languageMode.atTransactionEnd;
-    if (
-      typeof atGrammarSettlement !== "function" &&
-      typeof ready?.then !== "function" &&
-      typeof atTransactionEnd !== "function" &&
-      !this.autoIndentAtTransactionEndPromise &&
-      !this.pendingIndentationPromises?.size
-    ) {
-      return Promise.resolve(true);
-    }
-
-    const controller = new AbortController();
-    const settle = async (complete, fail) => {
-      try {
-        if (typeof ready?.then === "function") await ready;
-        while (!controller.signal.aborted) {
-          const transaction =
-            typeof atGrammarSettlement === "function"
-              ? await atGrammarSettlement.call(languageMode, controller.signal)
-              : typeof atTransactionEnd === "function"
-                ? await atTransactionEnd.call(languageMode)
-                : null;
-          if (controller.signal.aborted || transaction?.parseError) return complete(false);
-          const pending = [...(this.pendingIndentationPromises ?? [])];
-          if (this.autoIndentAtTransactionEndPromise)
-            pending.push(this.autoIndentAtTransactionEndPromise);
-          if (!pending.length) return complete(true);
-          await Promise.all(pending);
-        }
-      } catch (error) {
-        fail(error);
-      }
-    };
-    return startGrammarOperation(this, languageMode, signal, false, settle, () =>
-      controller.abort(),
-    );
+    return whenGrammarSettled(this, signal);
   }
 
   /**
@@ -8085,253 +7325,13 @@ module.exports = class TextEditor {
    * @returns {Promise|Boolean|undefined} A promise when clipboard reading or indentation is asynchronous, false when an observer cancels a synchronous paste, or undefined on synchronous completion or refusal.
    */
   pasteText(options = {}) {
-    this.commitSelectionPreview();
-    if (!this.ensureWritable("parseText", options)) return;
-    const isCurrent = this.captureTextMutationGuard(options);
-    const clipboard = options.clipboard || this.constructor.clipboard;
-    options = Object.assign({}, options);
-    delete options.clipboard;
-    const paste = ({ text: clipboardText, metadata }) => {
-      if (!this.emitWillInsertTextEvent(clipboardText)) return false;
-      let languageMode = this.buffer.getLanguageMode();
-
-      if (!metadata) metadata = {};
-      if (options.autoIndent == null) options.autoIndent = this.shouldAutoIndentOnPaste();
-
-      const preparedPaste = require("./operations/prepared-indent");
-      if (preparedPaste.applies(languageMode, { text: clipboardText, metadata }, options))
-        return this.trackIndentation(
-          preparedPaste.paste(this, { text: clipboardText, metadata }, options),
-        );
-
-      const pendingIndents = [];
-      try {
-        const pasteSelection = (selection, index) => {
-          let fullLine, indentBasis, text, insertedSource;
-          if (metadata.selections && metadata.selections.length === this.getCursorCount()) {
-            ({ text, indentBasis, fullLine } = metadata.selections[index]);
-          } else {
-            ({ indentBasis, fullLine } = metadata);
-            text = clipboardText;
-          }
-
-          if (
-            indentBasis != null &&
-            (text.includes("\n") || !selection.cursor.hasPrecedingCharactersOnLine())
-          ) {
-            options.indentBasis = indentBasis;
-          } else {
-            options.indentBasis = null;
-          }
-
-          const pasteStart = selection.getBufferRange().start;
-          const indentPastedText =
-            (fullLine && selection.isEmpty()) ||
-            require("../text/text-source").rangeIsBlank(
-              this.buffer.getTextSnapshot(),
-              this.buffer.characterIndexForPosition([pasteStart.row, 0]),
-              this.buffer.characterIndexForPosition(pasteStart),
-            );
-          // Blank pasted text has no syntax to reindent. A later correction
-          // would recreate trailing spaces an insertion observer just removed.
-          const autoIndent = options.autoIndent && /\S/.test(text);
-          const insertionOptions = autoIndent ? options : { ...options, autoIndent: false };
-          let range;
-          if (fullLine && selection.isEmpty()) {
-            const oldPosition = selection.getBufferRange().start;
-            selection.setBufferRange([
-              [oldPosition.row, 0],
-              [oldPosition.row, 0],
-            ]);
-            range = selection.insertText(text, insertionOptions);
-            const newPosition = oldPosition.translate([1, 0]);
-            selection.setBufferRange([newPosition, newPosition]);
-          } else {
-            range = selection.insertText(text, insertionOptions);
-          }
-
-          if (
-            languageMode.shouldParseSynchronously?.() &&
-            indentPastedText &&
-            autoIndent &&
-            text.includes("\n")
-          ) {
-            const marker = this.markBufferRange(range);
-            try {
-              const endRow = range.end.row - (range.end.column === 0 ? 1 : 0);
-              this.autoIndentBufferRows(range.start.row, endRow, {
-                ...options,
-                isPastedText: true,
-              });
-              range = marker.getBufferRange();
-              insertedSource = this.buffer.getTextSnapshotInRange(range);
-            } finally {
-              marker.destroy();
-            }
-          } else if (
-            languageMode.atTransactionEnd &&
-            indentPastedText &&
-            autoIndent &&
-            text.includes("\n")
-          ) {
-            // The `autoIndent` option as passed to `Selection#insertText` has no
-            // effect in `TreeSitterLanguageMode` because it asks what the
-            // right indent level would be for the given text _before_ inserting
-            // it, and that question can't be answered because the text isn't part
-            // of the buffer yet and can't be parsed.
-            //
-            // The good news is that we can wait until the transaction's done;
-            // we'll know the extent of the buffer involved in the paste, so we can
-            // auto-indent those rows once they're in the buffer and reflected in
-            // the parse tree. Notify insertion now: cancellation or a failed
-            // indentation query must not hide an edit that already happened.
-            //
-            // We can also use this technique to format text as required by the
-            // `editor:paste-without-reformatting` command. Instead of
-            // getting the suggested indent level for each row of the pasted text,
-            // we get the suggested indent level of the first row, then alter each
-            // succeeding row's level by the same amount.
-            //
-            pendingIndents.push({
-              marker: this.markBufferRange(range),
-              options: { ...options, isPastedText: true },
-            });
-          }
-          const event = insertedSource
-            ? require("./operations/snapshots").insertedSourceEvent(insertedSource, range)
-            : { text, range };
-          this.emitWillPublishTextInsertion(event);
-          this.emitter.emit("did-insert-text", event);
-        };
-        mutateSelections(this, pasteSelection, 0, { text: clipboardText, metadata, options });
-      } catch (error) {
-        for (const { marker } of pendingIndents) marker.destroy();
-        throw error;
-      }
-      if (pendingIndents.length) return this.adjustPastedIndentation(pendingIndents, languageMode);
-    };
-
-    const clipboardData = clipboard.readWithMetadata();
-    if (!isPromise(clipboardData)) return paste(clipboardData);
-    const publish = require("./input-queue").capturePublication(this);
-    return clipboardData.then((data) => {
-      if (isCurrent()) return publish(() => paste(data));
-    });
+    return require("./operations/clipboard").pasteText(this, options);
   }
 
   // Each paste owns its range, not the entire transaction's extent. Deferred
   // work may adjust only the revision it observed, and always releases markers.
   adjustPastedIndentation(pastes, languageMode) {
-    const buffer = this.buffer;
-    const permissions = { bypassReadOnly: pastes.every(({ options }) => options.bypassReadOnly) };
-    const tabLength = this.getTabLength(),
-      softTabs = this.getSoftTabs();
-    const epoch = languageMode.getSyntaxRequestEpoch?.();
-    const controller = new AbortController();
-    let revision = buffer.getTextRevision();
-    let applying = false,
-      appliedBatches = 0;
-    const isCurrent = () =>
-      !controller.signal.aborted &&
-      canAdjustIndentation(this, buffer, languageMode, permissions) &&
-      buffer.getTextRevision() === revision &&
-      languageMode.getSyntaxRequestEpoch?.() === epoch &&
-      this.getTabLength() === tabLength &&
-      this.getSoftTabs() === softTabs;
-    const changes = buffer.onDidApplyChanges(() => {
-      // Accept our whitespace batch, but not a reentrant edit from an observer.
-      if (!applying || ++appliedBatches > 1) controller.abort();
-    });
-    const adjustment = runCancellableGrammarOperation(
-      this,
-      languageMode,
-      controller.signal,
-      undefined,
-      async () => {
-        if (languageMode.suggestedIndentForPastedRanges) {
-          if (!isCurrent()) return;
-          await (languageMode.atGrammarSettlement?.() ?? languageMode.atTransactionEnd());
-          if (
-            !isCurrent() ||
-            pastes.some(({ marker }) => marker.isDestroyed() || !marker.isValid())
-          )
-            return;
-          const ranges = pastes.map(({ marker, options }) => {
-            const range = marker.getBufferRange();
-            return {
-              startRow: range.start.row,
-              endRow: range.end.row - (range.end.column === 0 ? 1 : 0),
-              options,
-            };
-          });
-          const indents = await languageMode.suggestedIndentForPastedRanges(ranges, tabLength, {
-            signal: controller.signal,
-          });
-          if (
-            !isCurrent() ||
-            pastes.some(({ marker }) => marker.isDestroyed() || !marker.isValid())
-          )
-            return;
-          applying = true;
-          appliedBatches = 0;
-          try {
-            this.transact(() => {
-              const combined = new Map();
-              const combine = ranges.every(({ options }) => !options.preserveLeadingWhitespace);
-              for (const { startRow, endRow, options } of ranges) {
-                const owned = new Map();
-                for (let row = startRow; row <= endRow; row++)
-                  if (indents?.has(row)) owned.set(row, indents.get(row));
-                if (combine) {
-                  for (const [row, indent] of owned) combined.set(row, indent);
-                } else this.applyIndentationLevels(owned, options);
-              }
-              if (combined.size) this.applyIndentationLevels(combined);
-            });
-          } finally {
-            applying = false;
-          }
-          if (controller.signal.aborted) return;
-          if (buffer.getTextRevision() !== revision) buffer.groupLastChanges();
-          return;
-        }
-        for (const { marker, options } of pastes) {
-          if (!isCurrent()) return;
-          await (languageMode.atGrammarSettlement?.() ?? languageMode.atTransactionEnd());
-          if (!isCurrent() || marker.isDestroyed() || !marker.isValid()) return;
-          const range = marker.getBufferRange();
-          const endRow = range.end.row - (range.end.column === 0 ? 1 : 0);
-          const indents = await languageMode.suggestedIndentForBufferRows?.(
-            range.start.row,
-            endRow,
-            tabLength,
-            options,
-            { signal: controller.signal },
-          );
-          if (!isCurrent() || marker.isDestroyed() || !marker.isValid()) return;
-          const owned =
-            indents &&
-            new Map([...indents].filter(([row]) => row >= range.start.row && row <= endRow));
-          applying = true;
-          appliedBatches = 0;
-          try {
-            this.applyIndentationLevels(owned, options);
-          } finally {
-            applying = false;
-          }
-          if (controller.signal.aborted) return;
-          if (buffer.getTextRevision() !== revision) buffer.groupLastChanges();
-          revision = buffer.getTextRevision();
-        }
-      },
-    );
-    return this.trackIndentation(
-      handleIndentationErrors(adjustment, isCurrent).finally(() => {
-        changes.dispose();
-        controller.abort();
-        for (const { marker } of pastes) marker.destroy();
-      }),
-    );
+    return require("./operations/clipboard").adjustPastedIndentation(this, pastes, languageMode);
   }
 
   /**
@@ -9082,14 +8082,7 @@ module.exports = class TextEditor {
 
   getElement() {
     if (!this.component) {
-      if (!TextEditorComponent) TextEditorComponent = require("./view/text-editor-component");
-      if (!TextEditorElement) TextEditorElement = require("./view/text-editor-element");
-      this.component = new TextEditorComponent({
-        model: this,
-        updatedSynchronously: TextEditorElement.prototype.updatedSynchronously,
-        initialScrollTopRow: this.initialScrollTopRow,
-        initialScrollLeftColumn: this.initialScrollLeftColumn,
-      });
+      this.component = TextEditorComponent.createForModel(this);
     }
     return this.component.element;
   }
@@ -9340,6 +8333,20 @@ module.exports = class TextEditor {
     );
   }
 
+  createIndentationDraft(draft, tabLength, softTabs) {
+    return new TextEditor({
+      buffer: draft,
+      tabLength,
+      softTabs,
+      softWrapped: false,
+      // This editor plans buffer edits and never paints. The ordinary line
+      // safety-wrap would index every preceding row to position a distant
+      // cursor. Use the exact unwrapped projection, including folds and tabs.
+      unwrappedLineLengthLimit: Infinity,
+      autoIndent: false,
+    });
+  }
+
   trackIndentation(promise, languageMode) {
     const pending = (this.pendingIndentationPromises ??= new Set());
     // A retired provider may still be loading or draining a shared parse. Stop
@@ -9461,42 +8468,7 @@ module.exports = class TextEditor {
   // * bufferRow - The row `Number`.
   // * options - An `Object` of options to pass through to {@link TextEditor#setIndentationForBufferRow}.
   autoIndentBufferRow(bufferRow, options) {
-    const buffer = this.buffer;
-    const requestedRevision = buffer.getTextRevision();
-    const languageMode = buffer.getLanguageMode();
-    const isCurrent = () => canAdjustIndentation(this, buffer, languageMode, options);
-    const indentLevel = this.suggestedIndentForBufferRow(bufferRow, options);
-    if (indentLevel?.then) {
-      // The language mode may go async if it can't answer our question
-      // immediately. If it fulfills with a number, that's our indent level. If
-      // it fulfills with `undefined`, it means it couldn't give us an answer
-      // because of further changes in the same transaction, meaning we should
-      // schedule an auto-indent for the entire range affected by the
-      // transaction.
-      return this.trackIndentation(
-        handleIndentationErrors(
-          Promise.resolve(indentLevel).then((indentLevel) => {
-            if (!isCurrent() || buffer.getTextRevision() !== requestedRevision) return;
-            if (Number.isFinite(indentLevel) && indentLevel >= 0) {
-              const revision = buffer.getTextRevision();
-              const range = this.withAutomaticIndentation(() =>
-                this.setIndentationForBufferRow(bufferRow, indentLevel, options),
-              );
-              if (isCurrent() && buffer.getTextRevision() !== revision) buffer.groupLastChanges();
-              return range;
-            } else if (indentLevel === undefined) {
-              this.scheduleIndentAdjustment(true, options);
-            }
-          }),
-          isCurrent,
-        ),
-        languageMode,
-      );
-    } else if (Number.isFinite(indentLevel) && indentLevel >= 0) {
-      return this.withAutomaticIndentation(() =>
-        this.setIndentationForBufferRow(bufferRow, indentLevel, options),
-      );
-    }
+    return require("./operations/auto-indent").autoIndentBufferRow(this, bufferRow, options);
   }
 
   // Indents all the rows between two buffer row numbers.
@@ -9504,103 +8476,12 @@ module.exports = class TextEditor {
   // * startRow - The row `Number` to start at
   // * endRow - The row `Number` to end at
   autoIndentBufferRows(startRow, endRow, options = {}) {
-    const buffer = this.buffer;
-    const languageMode = buffer.getLanguageMode();
-    const revision = buffer.getTextRevision();
-    startRow = Math.max(0, startRow);
-    endRow = Math.min(buffer.getLastRow(), endRow);
-    if (
-      endRow - startRow + 1 >= RowOperations.BULK_ROWS ||
-      buffer.characterIndexForPosition([endRow, Infinity]) -
-        buffer.characterIndexForPosition([startRow, 0]) >
-        1024 * 1024
-    )
-      return this.trackIndentation(
-        require("./operations/auto-indent").autoIndentRanges(this, [[startRow, endRow]], options),
-        languageMode,
-      );
-    if (
-      languageMode.publicationPending &&
-      !languageMode.shouldParseSynchronously?.() &&
-      languageMode.atGrammarSettlement
-    ) {
-      const isCurrent = () =>
-        canAdjustIndentation(this, buffer, languageMode, options) &&
-        buffer.getTextRevision() === revision;
-      return this.trackIndentation(
-        handleIndentationErrors(
-          Promise.resolve(languageMode.atGrammarSettlement()).then(() => {
-            if (isCurrent()) return this.autoIndentBufferRows(startRow, endRow, options);
-          }),
-          isCurrent,
-        ),
-        languageMode,
-      );
-    }
-    if (languageMode.suggestedIndentForBufferRows) {
-      // In tree-sitter mode, we are fortunate that this command will only ever
-      // be called at the ends of transactions, when the parse tree is clean.
-      // But that's also why we should try to auto-indent this whole range
-      // atomically. Compared to the naive version below, on a hypothetical
-      // ten-line range, this will result in only one tree re-parse (after
-      // we're done) rather than ten.
-      const planned = languageMode.suggestedIndentForBufferRows(
-        startRow,
-        endRow,
-        this.getTabLength(),
-        options,
-      );
-
-      const apply = (indents) => {
-        // The language mode may not be able to indent the whole block
-        // atomically. If not, we'll indent as much as we're able, then fall back
-        // to the costlier approach.
-        if (
-          !canAdjustIndentation(this, buffer, languageMode, options) ||
-          buffer.getTextRevision() !== revision ||
-          indents == null
-        )
-          return;
-        const valid = new Map(
-          [...indents].filter(
-            ([row, indent]) =>
-              row >= startRow &&
-              row <= endRow &&
-              Number.isInteger(row) &&
-              Number.isFinite(indent) &&
-              indent >= 0,
-          ),
-        );
-        this.withAutomaticIndentation(() =>
-          this.transact(() => {
-            this.applyIndentationLevels(valid, options);
-            if (options.isPastedText) return;
-            for (let row = startRow; row <= endRow; row++) {
-              if (!indents.has(row)) this.autoIndentBufferRow(row, options);
-            }
-          }),
-        );
-        return {
-          changed: buffer.getTextRevision() !== revision,
-          revision: buffer.getTextRevision(),
-        };
-      };
-      if (planned?.then) {
-        const isCurrent = () =>
-          canAdjustIndentation(this, buffer, languageMode, options) &&
-          buffer.getTextRevision() === revision;
-        return this.trackIndentation(
-          handleIndentationErrors(Promise.resolve(planned).then(apply), isCurrent),
-          languageMode,
-        );
-      }
-      return apply(planned);
-    }
-    let row = startRow;
-    while (row <= endRow) {
-      this.autoIndentBufferRow(row, options);
-      row++;
-    }
+    return require("./operations/auto-indent").autoIndentBufferRows(
+      this,
+      startRow,
+      endRow,
+      options,
+    );
   }
 
   /**
@@ -9615,222 +8496,28 @@ module.exports = class TextEditor {
    * @returns {Object|undefined|Promise<Object|undefined>} The changed flag and resulting revision, or undefined when obsolete.
    */
   autoIndentBufferRowsAtRows(rows, options = {}) {
-    if (!this.ensureWritable("autoIndentBufferRowsAtRows", options)) return;
-    const buffer = this.buffer;
-    const mode = buffer.getLanguageMode();
-    const revision = buffer.getTextRevision();
-    const tabLength = this.getTabLength(),
-      softTabs = this.getSoftTabs();
-    rows = [...new Set(rows)]
-      .filter((row) => Number.isInteger(row) && row >= 0 && row <= buffer.getLastRow())
-      .sort((a, b) => a - b);
-    if (!rows.length) return;
-    if (
-      rows.length >= RowOperations.BULK_ROWS ||
-      rows.some((row) => buffer.lineLengthForRow(row) > 1024 * 1024)
-    ) {
-      const { mergeRanges, autoIndentRanges } = require("./operations/auto-indent");
-      return this.trackIndentation(
-        autoIndentRanges(this, mergeRanges(rows.map((row) => [row, row])), options),
-        mode,
-      );
-    }
-    if (!mode.suggestedIndentForBufferRowsAtRows) {
-      if (!canAdjustIndentation(this, buffer, mode, options)) return;
-      // Plain text derives each row from its predecessor, including the
-      // indentation applied earlier in this same sparse operation.
-      this.withAutomaticIndentation(() =>
-        this.transact(() => {
-          for (const row of rows) this.autoIndentBufferRow(row, options);
-        }),
-      );
-      const changed = buffer.getTextRevision() !== revision;
-      if (changed && options.groupWithPrevious) buffer.groupLastChanges();
-      return { changed, revision: buffer.getTextRevision() };
-    }
-    const wanted = new Set(rows);
-    const isCurrent = () =>
-      canAdjustIndentation(this, buffer, mode, options) &&
-      buffer.getTextRevision() === revision &&
-      this.getTabLength() === tabLength &&
-      this.getSoftTabs() === softTabs;
-    const apply = (indents) => {
-      if (!indents || !isCurrent()) return;
-      const valid = new Map([...indents].filter(([row]) => wanted.has(row)));
-      this.withAutomaticIndentation(() =>
-        this.transact(() => this.applyIndentationLevels(valid, options)),
-      );
-      const changed = buffer.getTextRevision() !== revision;
-      if (changed && options.groupWithPrevious) buffer.groupLastChanges();
-      return { changed, revision: buffer.getTextRevision() };
-    };
-    const plan = () => mode.suggestedIndentForBufferRowsAtRows(rows, tabLength, options);
-    const planned =
-      mode.publicationPending && !mode.asynchronousSyntax
-        ? Promise.resolve(mode.atGrammarSettlement()).then(() => (isCurrent() ? plan() : null))
-        : plan();
-    return planned?.then
-      ? this.trackIndentation(
-          handleIndentationErrors(Promise.resolve(planned).then(apply), isCurrent),
-          mode,
-        )
-      : apply(planned);
+    return require("./operations/auto-indent").autoIndentBufferRowsAtRows(this, rows, options);
   }
 
   // Apply one revision-bound whitespace plan. In particular, never coerce a
   // missing or deferred hint to zero, and never rebuild display per row.
-  applyIndentationLevels(
-    indents,
-    { preserveLeadingWhitespace = false, insertedIndentLengths } = {},
-  ) {
-    if (!indents) return false;
-    const buffer = this.buffer;
-    const revision = buffer.getTextRevision();
-    const source = buffer.getTextSnapshot();
-    const edits = [];
-    const indentStrings = new Map();
-    for (const [row, indent] of indents) {
-      if (!Number.isInteger(row) || !Number.isFinite(indent) || indent < 0) continue;
-      if (row < 0 || row >= source.lineCount) continue;
-      const { start, end } = rowBounds(source, row);
-      const endColumn = preserveLeadingWhitespace
-        ? (insertedIndentLengths?.get(row) ?? 0)
-        : RowOperations.leadingWhitespaceLength(source, start, end);
-      if (!indentStrings.has(indent)) indentStrings.set(indent, indentSource(this, indent));
-      const text = indentStrings.get(indent);
-      if (
-        endColumn !== text.length ||
-        !source
-          .subtext(start, start + endColumn)
-          .equals(typeof text === "string" ? new PieceTree(text) : text)
-      )
-        edits.push({
-          range: [
-            [row, 0],
-            [row, endColumn],
-          ],
-          text,
-        });
-    }
-    return this.withAutomaticIndentation(() =>
-      buffer.setTextInIndependentRanges(edits, { expectedRevision: revision }),
-    );
+  applyIndentationLevels(indents, options = {}) {
+    return require("./operations/auto-indent").applyIndentationLevels(this, indents, options);
   }
 
   autoDecreaseIndentForBufferRow(bufferRow, options = {}) {
-    const buffer = this.buffer;
-    const requestedRevision = buffer.getTextRevision();
-    const languageMode = buffer.getLanguageMode();
-    const tabLength = this.getTabLength(),
-      softTabs = this.getSoftTabs();
-    const epoch = languageMode.getSyntaxRequestEpoch?.();
-    const isCurrent = () =>
-      canAdjustIndentation(this, buffer, languageMode, options) &&
-      this.getTabLength() === tabLength &&
-      this.getSoftTabs() === softTabs &&
-      languageMode.getSyntaxRequestEpoch?.() === epoch;
-    const changesLevel = (level) =>
-      Number.isFinite(level) && level >= 0 && level !== this.indentationForBufferRow(bufferRow);
-    if (!languageMode.suggestedIndentForEditedBufferRow) {
-      return;
-    }
-    let indentLevel = languageMode.suggestedIndentForEditedBufferRow(
+    return require("./operations/auto-indent").autoDecreaseIndentForBufferRow(
+      this,
       bufferRow,
-      this.getTabLength(),
+      options,
     );
-    if (indentLevel?.then) {
-      return this.trackIndentation(
-        handleIndentationErrors(
-          Promise.resolve(indentLevel).then((indentLevel) => {
-            if (!isCurrent() || buffer.getTextRevision() !== requestedRevision) return;
-            // We have a stricter contract than `autoIndentBufferRow`: if
-            // `suggestedIndentForEditedBufferRow` doesn't return a number, we
-            // should ignore it. Otherwise we run the risk of dedenting something
-            // that the user doesn't want dedented.
-            if (changesLevel(indentLevel)) {
-              const revision = buffer.getTextRevision();
-              const range = this.withAutomaticIndentation(() =>
-                this.setIndentationForBufferRow(bufferRow, indentLevel),
-              );
-              if (isCurrent() && buffer.getTextRevision() !== revision) buffer.groupLastChanges();
-              return range;
-            }
-          }),
-          isCurrent,
-        ),
-        languageMode,
-      );
-    } else {
-      if (changesLevel(indentLevel))
-        this.withAutomaticIndentation(() =>
-          this.setIndentationForBufferRow(bufferRow, indentLevel),
-        );
-    }
   }
 
   // Called at the end of a multi-change transaction when an auto-indent action
   // was supposed to happen during that transaction. May be called multiple
   // times, but will result in a maximum of one post-transaction adjustment.
   scheduleIndentAdjustment(force = false, options = {}) {
-    // Ensure that we schedule only one indent adjustment per
-    // between-transaction interval. It might have already been done, in which
-    // case we don't even need to try to schedule it.
-    if (this.didAdjustIndent) return;
-
-    // If we're forcing this to run, replace the existing promise, because
-    // there's no guarantee that the existing promise won't bail early.
-    if (this.autoIndentAtTransactionEndPromise && !force) return;
-
-    const buffer = this.buffer;
-    const languageMode = buffer.getLanguageMode();
-    if (!languageMode.atTransactionEnd) return;
-    if (!force && languageMode.shouldParseSynchronously?.()) return;
-    if (!force && languageMode.hasPendingIndentRequests && !languageMode.hasPendingIndentRequests())
-      return;
-    if (!languageMode.useAsyncParsing || !languageMode.useAsyncIndent) return;
-
-    let pending;
-    const isCurrent = () =>
-      this.autoIndentAtTransactionEndPromise === pending &&
-      canAdjustIndentation(this, buffer, languageMode, options);
-    const adjustment = handleIndentationErrors(
-      Promise.resolve(languageMode.atTransactionEnd()).then(
-        async ({ range, autoIndentRequests }) => {
-          if (!isCurrent() || !range || this.didAdjustIndent) return;
-          // When `force` is not `true`, will only try to auto-indent this
-          // transaction's range if the language mode reports that one of its
-          // suggested-indent methods was called during the transaction.
-          if (autoIndentRequests === 0 && !force) return;
-
-          const outcome = await this.autoIndentBufferRows(range.start.row, range.end.row, {
-            isReindenting: false,
-            ...(options.bypassReadOnly ? { bypassReadOnly: true } : {}),
-          });
-          if (!isCurrent()) return;
-          if (outcome?.changed && outcome.revision === buffer.getTextRevision())
-            buffer.groupLastChanges();
-          if (isCurrent()) this.didAdjustIndent = true;
-        },
-      ),
-      isCurrent,
-    );
-    pending = runCancellableGrammarOperation(
-      this,
-      languageMode,
-      null,
-      undefined,
-      () => adjustment,
-    ).finally(() => {
-      if (this.autoIndentAtTransactionEndPromise === pending) {
-        this.autoIndentAtTransactionEndPromise = null;
-        this.didAdjustIndent = false;
-      }
-    });
-    this.autoIndentAtTransactionEndPromise = pending;
-    // Insertion callers do not await background indentation. Keep its actual
-    // failure observable above without creating an unhandled rejection here.
-    pending.catch(() => {});
-    return pending;
+    return require("./operations/auto-indent").scheduleIndentAdjustment(this, force, options);
   }
 
   toggleLineCommentForBufferRow(row) {
@@ -9838,125 +8525,12 @@ module.exports = class TextEditor {
   }
 
   toggleLineCommentsForBufferRows(start, end, options = {}) {
-    if (!this.ensureWritable("toggleLineCommentsForBufferRows", options)) return;
-    const languageMode = this.buffer.getLanguageMode();
-    if (languageMode.asynchronousSyntax && !Object.hasOwn(options, "commentStrings")) {
-      const isCurrent = this.captureTextMutationGuard(
-        options,
-        options.selection ? [options.selection] : null,
-      );
-      const epoch = languageMode.getSyntaxRequestEpoch?.();
-      return runCancellableGrammarOperation(this, languageMode, null, null, () =>
-        languageMode.commentStringsForPosition(new Point(start, 0)),
-      )
-        .then((commentStrings) => {
-          if (
-            isCurrent() &&
-            this.buffer.getLanguageMode() === languageMode &&
-            languageMode.getSyntaxRequestEpoch?.() === epoch
-          )
-            return this.transact(() =>
-              this.toggleLineCommentsForBufferRows(start, end, { ...options, commentStrings }),
-            );
-        })
-        .catch((error) => {
-          if (error.name !== "AbortError") throw error;
-        });
-    }
-    let { commentStartString, commentEndString } =
-      (Object.hasOwn(options, "commentStrings")
-        ? options.commentStrings
-        : languageMode.commentStringsForPosition &&
-          languageMode.commentStringsForPosition(new Point(start, 0))) || {};
-    if (!commentStartString) return;
-    commentStartString = commentStartString.trim();
-    const comments = require("./operations/comments");
-    if (end - start + 1 >= 4096 || this.buffer.getLength() > 1048576)
-      return comments.toggleComments(
-        this,
-        start,
-        end,
-        commentStartString,
-        commentEndString?.trim(),
-        options,
-      );
-
-    const source = this.buffer.getTextSnapshot();
-    const inspect = inspectRows(source, this.getTabLength());
-    if (commentEndString) {
-      commentEndString = commentEndString.trim();
-      const first = inspect(start);
-      const startDelimiterColumnRange = comments.startDelimiterColumns(
-        source,
-        first,
-        commentStartString,
-      );
-      if (startDelimiterColumnRange) {
-        const endDelimiterColumnRange = comments.endDelimiterColumns(source, end, commentEndString);
-        if (endDelimiterColumnRange) {
-          this.buffer.transact(() => {
-            this.buffer.delete([
-              [end, endDelimiterColumnRange[0]],
-              [end, endDelimiterColumnRange[1]],
-            ]);
-            this.buffer.delete([
-              [start, startDelimiterColumnRange[0]],
-              [start, startDelimiterColumnRange[1]],
-            ]);
-          });
-        }
-      } else {
-        this.buffer.transact(() => {
-          const indentLength = first.contentStart - first.start;
-          this.buffer.insert([start, indentLength], commentStartString + " ");
-          this.buffer.insert([end, this.buffer.lineLengthForRow(end)], " " + commentEndString);
-
-          // Prevent the cursor from selecting / passing the delimiters
-          // See https://github.com/atom/atom/pull/17519
-          if (options.correctSelection && options.selection) {
-            const endLineLength = this.buffer.lineLengthForRow(end);
-            const oldRange = options.selection.getBufferRange();
-            if (oldRange.isEmpty()) {
-              if (oldRange.start.column === endLineLength) {
-                const endCol = endLineLength - commentEndString.length - 1;
-                options.selection.setBufferRange(
-                  [
-                    [end, endCol],
-                    [end, endCol],
-                  ],
-                  { autoscroll: false },
-                );
-              }
-            } else {
-              const startDelta =
-                oldRange.start.column === indentLength
-                  ? [0, commentStartString.length + 1]
-                  : [0, 0];
-              const endDelta =
-                oldRange.end.column === endLineLength ? [0, -commentEndString.length - 1] : [0, 0];
-              options.selection.setBufferRange(oldRange.translate(startDelta, endDelta), {
-                autoscroll: false,
-              });
-            }
-          }
-        });
-      }
-    } else {
-      const plan = comments.lineCommentPlan(this, source, commentStartString);
-      const rows = [];
-      for (let row = start; row <= end; row++) {
-        const info = inspect(row);
-        plan.include(info);
-        rows.push(info);
-      }
-
-      const edits = [];
-      for (let row = start; row <= end; row++) {
-        const edit = plan.edit(row, rows[row - start]);
-        if (edit) edits.push(edit);
-      }
-      this.buffer.setTextInIndependentRanges(edits);
-    }
+    return require("./operations/comments").toggleLineCommentsForBufferRows(
+      this,
+      start,
+      end,
+      options,
+    );
   }
 
   /**
@@ -10078,27 +8652,6 @@ module.exports = class TextEditor {
 // Capture the implementation once so later prototype spies or subclass
 // overrides do not inherit the geometry-preserving replacement fast path.
 const standardRatioForCharacter = module.exports.prototype.ratioForCharacter;
-
-function canAdjustIndentation(editor, buffer, languageMode, options) {
-  return (
-    !editor.isDestroyed() &&
-    (options?.bypassReadOnly || !editor.isReadOnly()) &&
-    editor.buffer === buffer &&
-    !buffer.isDestroyed() &&
-    buffer.getLanguageMode() === languageMode &&
-    !languageMode.destroyed
-  );
-}
-
-function handleIndentationErrors(promise, isCurrent) {
-  const adjustment = promise.catch((error) => {
-    if (!isCurrent()) return;
-    console.error("Failed to adjust editor indentation", error);
-    throw error;
-  });
-  adjustment.catch(() => {});
-  return adjustment;
-}
 
 // Drops the `doomed` members from `array` in place, keeping the survivors in
 // order. In place is the requirement rather than the optimization: packages

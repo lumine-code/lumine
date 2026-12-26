@@ -1,3 +1,5 @@
+const Point = require("../../text/point");
+const { runCancellableGrammarOperation } = require("./syntax-operation");
 const { rowBounds, inspectRows, indentSource } = require("../../text/indentation");
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -349,7 +351,124 @@ async function toggleSelections(editor, options) {
   });
 }
 
+function toggleLineCommentsForBufferRows(editor, start, end, options = {}) {
+  if (!editor.ensureWritable("toggleLineCommentsForBufferRows", options)) return;
+  const languageMode = editor.buffer.getLanguageMode();
+  if (languageMode.asynchronousSyntax && !Object.hasOwn(options, "commentStrings")) {
+    const isCurrent = editor.captureTextMutationGuard(
+      options,
+      options.selection ? [options.selection] : null,
+    );
+    const epoch = languageMode.getSyntaxRequestEpoch?.();
+    return runCancellableGrammarOperation(editor, languageMode, null, null, () =>
+      languageMode.commentStringsForPosition(new Point(start, 0)),
+    )
+      .then((commentStrings) => {
+        if (
+          isCurrent() &&
+          editor.buffer.getLanguageMode() === languageMode &&
+          languageMode.getSyntaxRequestEpoch?.() === epoch
+        )
+          return editor.transact(() =>
+            editor.toggleLineCommentsForBufferRows(start, end, { ...options, commentStrings }),
+          );
+      })
+      .catch((error) => {
+        if (error.name !== "AbortError") throw error;
+      });
+  }
+  let { commentStartString, commentEndString } =
+    (Object.hasOwn(options, "commentStrings")
+      ? options.commentStrings
+      : languageMode.commentStringsForPosition &&
+        languageMode.commentStringsForPosition(new Point(start, 0))) || {};
+  if (!commentStartString) return;
+  commentStartString = commentStartString.trim();
+
+  if (end - start + 1 >= 4096 || editor.buffer.getLength() > 1048576)
+    return toggleComments(
+      editor,
+      start,
+      end,
+      commentStartString,
+      commentEndString?.trim(),
+      options,
+    );
+
+  const source = editor.buffer.getTextSnapshot();
+  const inspect = inspectRows(source, editor.getTabLength());
+  if (commentEndString) {
+    commentEndString = commentEndString.trim();
+    const first = inspect(start);
+    const startDelimiterColumnRange = startDelimiterColumns(source, first, commentStartString);
+    if (startDelimiterColumnRange) {
+      const endDelimiterColumnRange = endDelimiterColumns(source, end, commentEndString);
+      if (endDelimiterColumnRange) {
+        editor.buffer.transact(() => {
+          editor.buffer.delete([
+            [end, endDelimiterColumnRange[0]],
+            [end, endDelimiterColumnRange[1]],
+          ]);
+          editor.buffer.delete([
+            [start, startDelimiterColumnRange[0]],
+            [start, startDelimiterColumnRange[1]],
+          ]);
+        });
+      }
+    } else {
+      editor.buffer.transact(() => {
+        const indentLength = first.contentStart - first.start;
+        editor.buffer.insert([start, indentLength], commentStartString + " ");
+        editor.buffer.insert([end, editor.buffer.lineLengthForRow(end)], " " + commentEndString);
+
+        // Prevent the cursor from selecting / passing the delimiters
+        // See https://github.com/atom/atom/pull/17519
+        if (options.correctSelection && options.selection) {
+          const endLineLength = editor.buffer.lineLengthForRow(end);
+          const oldRange = options.selection.getBufferRange();
+          if (oldRange.isEmpty()) {
+            if (oldRange.start.column === endLineLength) {
+              const endCol = endLineLength - commentEndString.length - 1;
+              options.selection.setBufferRange(
+                [
+                  [end, endCol],
+                  [end, endCol],
+                ],
+                { autoscroll: false },
+              );
+            }
+          } else {
+            const startDelta =
+              oldRange.start.column === indentLength ? [0, commentStartString.length + 1] : [0, 0];
+            const endDelta =
+              oldRange.end.column === endLineLength ? [0, -commentEndString.length - 1] : [0, 0];
+            options.selection.setBufferRange(oldRange.translate(startDelta, endDelta), {
+              autoscroll: false,
+            });
+          }
+        }
+      });
+    }
+  } else {
+    const plan = lineCommentPlan(editor, source, commentStartString);
+    const rows = [];
+    for (let row = start; row <= end; row++) {
+      const info = inspect(row);
+      plan.include(info);
+      rows.push(info);
+    }
+
+    const edits = [];
+    for (let row = start; row <= end; row++) {
+      const edit = plan.edit(row, rows[row - start]);
+      if (edit) edits.push(edit);
+    }
+    editor.buffer.setTextInIndependentRanges(edits);
+  }
+}
+
 module.exports = {
+  toggleLineCommentsForBufferRows,
   lineCommentPlan,
   startDelimiterColumns,
   endDelimiterColumns,

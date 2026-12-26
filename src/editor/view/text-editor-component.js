@@ -1,17 +1,28 @@
+const {
+  measureHorizontalPositionsOnLine,
+  screenPositionForPixelPosition,
+} = require("./line-measurement");
+const {
+  didMouseDownOnContent,
+  didMouseDownOnLineNumberGutter,
+  handleMouseDragUntilMouseUp,
+  autoscrollOnMouseDrag,
+} = require("./mouse-selection");
+const { updateOverlaysToRender } = require("./overlay-layout");
+const { collectTextDecoration, renderTextDecorations } = require("./text-decorations");
+const { syncLineTiles } = require("./line-tiles");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const debounce = require("../../base/debounce");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const LineTopIndex = require("./line-top-index");
 const TextEditor = require("../text-editor");
-const PendingScrollAnchor = require("./pending-scroll-anchor");
+const PendingScrollAnchor = require("../pending-scroll-anchor");
 const ScrollAnimator = require("../../ui/scroll/scroll-animator");
 const WheelInput = require("../../ui/scroll/wheel-input");
 const KeyboardScroll = require("../../ui/scroll/keyboard-scroll");
-const AnimationFrame = require("../../ui/animation-frame");
 const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
 const { idleDisposals } = require("../../base/idle-disposal-queue");
-const { mayReorderText } = require("../../text/unicode");
 const NodePool = require("./node-pool");
 const EditorScrollbarComponent = require("./scrollbar-component");
 const {
@@ -21,31 +32,20 @@ const {
 } = require("../../ui/scroll/overlay-scrollbar");
 const GutterContainerComponent = require("./gutter-container-component");
 const CursorsAndInputComponent = require("./cursors-and-input-component");
-const LinesTileComponent = require("./lines-tile-component");
-const LineComponent = require("./line-component");
 const HighlightsComponent = require("./highlights-component");
 const OverlayComponent = require("./overlay-component");
 const { isLayoutResizeActive, onDidEndLayoutResize } = require("../../ui/layout-resize");
 const {
   roundToPhysicalPixelBoundary,
   ceilToPhysicalPixelBoundary,
-  floorToPhysicalPixelBoundary,
   UPDATE_MODE_NORMAL,
   UPDATE_MODE_SCROLL_TILES,
 } = require("./component-helpers");
 const {
   boundingClientRectForTextNodes,
-  clientRectForRange,
   clientRectsForTextNodes,
-  closestCaretColumnForTextNodes,
-  columnForTextNodeAndOffset,
-  columnForUnidirectionalTextNodes,
   rectRelativeToOrigin,
 } = require("./dom-measurement");
-
-let TextEditorElement;
-
-const bidirectionalScreenLines = new WeakMap();
 
 const DEFAULT_ROWS_PER_TILE = 6;
 const NORMAL_WIDTH_CHARACTER = "x";
@@ -59,13 +59,8 @@ function isPromise(value) {
 const DOUBLE_WIDTH_CHARACTER = "我";
 const HALF_WIDTH_CHARACTER = "ﾊ";
 const KOREAN_CHARACTER = "세";
-const MOUSE_DRAG_AUTOSCROLL_MARGIN = 40;
 const CURSOR_BLINK_RESUME_DELAY = 300;
 const CURSOR_BLINK_PERIOD = 800;
-
-function scaleMouseDragAutoscrollDelta(delta) {
-  return Math.pow(delta / 3, 3) / 280;
-}
 
 // The document scheduler used to batch DOM reads and writes across editor
 // updates. In a Lumine window this is the view registry (`lumine.views`),
@@ -111,6 +106,17 @@ module.exports = class TextEditorComponent {
     }
   }
 
+  static createForModel(model) {
+    const element = document.createElement("lumine-text-editor");
+    return new TextEditorComponent({
+      model,
+      element,
+      updatedSynchronously: element.updatedSynchronously,
+      initialScrollTopRow: model.initialScrollTopRow,
+      initialScrollLeftColumn: model.initialScrollLeftColumn,
+    });
+  }
+
   constructor(props) {
     this.props = props;
 
@@ -125,12 +131,7 @@ module.exports = class TextEditorComponent {
     }
     this.props.model.component = this;
 
-    if (props.element) {
-      this.element = props.element;
-    } else {
-      if (!TextEditorElement) TextEditorElement = require("./text-editor-element");
-      this.element = TextEditorElement.createTextEditorElement();
-    }
+    this.element = props.element ?? document.createElement("lumine-text-editor");
     this.element.initialize(this);
     this.refs = {};
     this.scrollbarPresentation = scrollbarPresentation(this.element);
@@ -1457,172 +1458,7 @@ module.exports = class TextEditorComponent {
   // measurement lines (keyed by screen line id), the placeholder text, and
   // the cursors layer, in that DOM order.
   syncLineTiles() {
-    const lineTilesElement = this.refs.lineTiles;
-    const orderedElements = [this.highlightsComponent.element];
-    const seenTileIds = new Set();
-    const seenExtraLineKeys = new Set();
-
-    if (this.hasInitialMeasurements) {
-      const { lineComponentsByScreenLineId } = this;
-
-      const startRow = this.getRenderedStartRow();
-      const endRow = this.getRenderedEndRow();
-      const rowsPerTile = this.getRowsPerTile();
-      const tileWidth = this.getPhysicalScrollWidth();
-
-      for (let i = 0; i < this.renderedTileStartRows.length; i++) {
-        const tileStartRow = this.renderedTileStartRows[i];
-        const tileEndRow = Math.min(endRow, tileStartRow + rowsPerTile);
-        const tileHeight =
-          this.pixelPositionBeforeBlocksForRow(tileEndRow) -
-          this.pixelPositionBeforeBlocksForRow(tileStartRow);
-        const tileId = this.idsByTileStartRow.get(tileStartRow);
-        seenTileIds.add(tileId);
-
-        const tileProps = {
-          measuredContent: this.measuredContent,
-          height: tileHeight,
-          width: tileWidth,
-          top: this.pixelPositionBeforeBlocksForRow(tileStartRow) - this.renderOriginTop,
-          lineHeight: this.getLineHeight(),
-          renderOriginLeft: this.renderOriginLeft,
-          baseCharacterWidth: this.getBaseCharacterWidth(),
-          renderedStartRow: startRow,
-          tileStartRow,
-          tileEndRow,
-          screenLines: null,
-          lineDecorations: null,
-          textDecorations: null,
-          blockDecorations: this.decorationsToRender.blocks.get(tileStartRow),
-          displayLayer: this.props.model.displayLayer,
-          nodePool: this.lineNodesPool,
-          lineComponentsByScreenLineId,
-          horizontalPixelPositionsByScreenLineId: this.horizontalPixelPositionsByScreenLineId,
-          shapingUpdates: this.shapingUpdates,
-          geometryUpdates: this.lineGeometryUpdates,
-        };
-
-        let tileComponent = this.lineTileComponentsById.get(tileId);
-        const from = tileStartRow - startRow;
-        const to = tileEndRow - startRow;
-        // Most tiles survive a scroll or the second pass after measurements.
-        // Compare their rows in place before allocating three new arrays.
-        if (
-          tileComponent?.canReuseRows(
-            tileProps,
-            this.renderedScreenLines,
-            this.decorationsToRender,
-            from,
-            to,
-          )
-        ) {
-          orderedElements.push(tileComponent.element);
-          continue;
-        }
-        tileProps.screenLines = this.renderedScreenLines.slice(from, to);
-        tileProps.lineDecorations = this.decorationsToRender.lines.slice(from, to);
-        tileProps.textDecorations = this.decorationsToRender.text.slice(from, to);
-        if (tileComponent) {
-          tileComponent.update(tileProps);
-        } else {
-          tileComponent = new LinesTileComponent(tileProps);
-          this.lineTileComponentsById.set(tileId, tileComponent);
-        }
-        orderedElements.push(tileComponent.element);
-      }
-
-      this.extraRenderedScreenLines.forEach((screenLine, screenRow) => {
-        if (screenRow < startRow || screenRow >= endRow) {
-          const key = "extra-" + screenLine.id;
-          seenExtraLineKeys.add(key);
-          const decorations = this.extraLineDecorations.get(screenRow);
-
-          const lineProps = {
-            offScreen: true,
-            renderOriginLeft: this.renderOriginLeft,
-            baseCharacterWidth: this.getBaseCharacterWidth(),
-            screenLine,
-            screenRow,
-            lineDecoration: decorations?.lineDecoration,
-            textDecorations: decorations?.textDecorations,
-            displayLayer: this.props.model.displayLayer,
-            nodePool: this.lineNodesPool,
-            lineComponentsByScreenLineId,
-            horizontalPixelPositionsByScreenLineId: this.horizontalPixelPositionsByScreenLineId,
-            shapingUpdates: this.shapingUpdates,
-            geometryUpdates: this.lineGeometryUpdates,
-          };
-
-          let lineComponent = this.extraLineComponentsByKey.get(key);
-          if (lineComponent) {
-            lineComponent.update(lineProps);
-          } else {
-            lineComponent = new LineComponent(lineProps);
-            this.extraLineComponentsByKey.set(key, lineComponent);
-          }
-          orderedElements.push(lineComponent.element);
-        }
-      });
-    }
-
-    this.lineTileComponentsById.forEach((tileComponent, tileId) => {
-      if (!seenTileIds.has(tileId)) {
-        tileComponent.destroy();
-        this.lineTileComponentsById.delete(tileId);
-      }
-    });
-
-    this.extraLineComponentsByKey.forEach((lineComponent, key) => {
-      if (!seenExtraLineKeys.has(key)) {
-        lineComponent.destroy();
-        this.extraLineComponentsByKey.delete(key);
-      }
-    });
-
-    const { model } = this.props;
-    let placeholderText = null;
-    if (model.isEmpty()) {
-      placeholderText = model.getPlaceholderText();
-    }
-    if (placeholderText != null) {
-      if (!this.placeholderTextElement) {
-        this.placeholderTextElement = this.document.createElement("div");
-        this.placeholderTextElement.className = "placeholder-text";
-      }
-      if (placeholderText !== this.lastPlaceholderText) {
-        this.placeholderTextElement.textContent = placeholderText;
-        this.lastPlaceholderText = placeholderText;
-      }
-      orderedElements.push(this.placeholderTextElement);
-    } else if (this.placeholderTextElement) {
-      this.placeholderTextElement.remove();
-      this.placeholderTextElement = null;
-      this.lastPlaceholderText = null;
-    }
-
-    orderedElements.push(this.refs.cursorsAndInput.element);
-
-    // Walk backwards so each element can be positioned before its successor
-    // with a single insertBefore when it is new or out of order.
-    let nextElement = null;
-    for (let i = orderedElements.length - 1; i >= 0; i--) {
-      const element = orderedElements[i];
-      if (element.parentNode !== lineTilesElement || element.nextSibling !== nextElement) {
-        // insertBefore detaches a connected element before re-inserting it,
-        // and detaching the subtree that holds the focused hidden input
-        // silently drops focus on `body`. That is not hypothetical: a package
-        // that appends its own overlay into `.lines` (color-inline does) leaves
-        // `cursorsAndInput` with a trailing sibling, so this walk repositions
-        // it on the next render -- while it holds focus. moveBefore
-        // repositions a connected node atomically, keeping focus intact.
-        if (element.isConnected && lineTilesElement.isConnected) {
-          lineTilesElement.moveBefore(element, nextElement);
-        } else {
-          lineTilesElement.insertBefore(element, nextElement);
-        }
-      }
-      nextElement = element;
-    }
+    return syncLineTiles(this);
   }
 
   updateBlockDecorationMeasurementArea() {
@@ -2103,10 +1939,10 @@ module.exports = class TextEditorComponent {
             target,
           );
         }
-        if (text) this.addTextDecorationToRender(decoration, screenRange, marker, target);
+        if (text) collectTextDecoration(target, decoration, screenRange, marker);
       }
     }
-    if (target?.boundaries.length) this.populateTextDecorationsToRender(target);
+    if (target?.boundaries.length) renderTextDecorations(this, target);
     if (target) {
       return { lineDecoration: target.lines[0], textDecorations: target.text[0] };
     }
@@ -2293,7 +2129,7 @@ module.exports = class TextEditorComponent {
       this.decorationsToRender.overlays.sort((a, b) => a.priority - b.priority || a.id - b.id);
     }
 
-    this.populateTextDecorationsToRender();
+    renderTextDecorations(this);
   }
 
   getUnobservedDecorationScreenRanges(decorationsByMarker) {
@@ -2371,7 +2207,7 @@ module.exports = class TextEditorComponent {
           this.addBlockDecorationToRender(decoration, screenRange, reversed);
           break;
         case "text":
-          this.addTextDecorationToRender(decoration, screenRange, marker);
+          collectTextDecoration(this.textDecorationState, decoration, screenRange, marker);
           break;
       }
     }
@@ -2650,172 +2486,6 @@ module.exports = class TextEditorComponent {
     return ranges;
   }
 
-  addTextDecorationToRender(decoration, screenRange, marker, state = this.textDecorationState) {
-    if (screenRange.isEmpty()) return;
-
-    const { cursorAnchor } = decoration;
-    if (cursorAnchor === "start" || cursorAnchor === "end") {
-      const { row, column } = screenRange[cursorAnchor];
-      const anchorsByRow = state.cursorAnchors;
-      let anchors = anchorsByRow.get(row);
-      if (!anchors) anchorsByRow.set(row, (anchors = new Map()));
-      // An anchor inside the preceding span comes before generated content
-      // attached to either side of the boundary.
-      if (cursorAnchor === "end" || !anchors.has(column)) anchors.set(column, cursorAnchor);
-    }
-
-    let decorationsForMarker = state.byMarker.get(marker);
-    if (!decorationsForMarker) {
-      decorationsForMarker = [];
-      state.byMarker.set(marker, decorationsForMarker);
-      state.boundaries.push({
-        position: screenRange.start,
-        starting: [marker],
-      });
-      state.boundaries.push({
-        position: screenRange.end,
-        ending: [marker],
-      });
-    }
-    decorationsForMarker.push(decoration);
-  }
-
-  populateTextDecorationsToRender(target) {
-    const { boundaries, byMarker } = target ?? this.textDecorationState;
-    // Sort all boundaries in ascending order of position
-    boundaries.sort((a, b) => a.position.compare(b.position));
-
-    // Combine adjacent boundaries with the same position
-    for (let i = 0; i < boundaries.length;) {
-      const boundary = boundaries[i];
-      const nextBoundary = boundaries[i + 1];
-      if (nextBoundary && nextBoundary.position.isEqual(boundary.position)) {
-        if (nextBoundary.starting) {
-          if (boundary.starting) {
-            boundary.starting.push(...nextBoundary.starting);
-          } else {
-            boundary.starting = nextBoundary.starting;
-          }
-        }
-
-        if (nextBoundary.ending) {
-          if (boundary.ending) {
-            boundary.ending.push(...nextBoundary.ending);
-          } else {
-            boundary.ending = nextBoundary.ending;
-          }
-        }
-
-        boundaries.splice(i + 1, 1);
-      } else {
-        i++;
-      }
-    }
-
-    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
-    const renderedEndRow = target?.endRow ?? this.getRenderedEndRow();
-    const containingMarkers = [];
-
-    // Iterate over boundaries to build up text decorations.
-    for (let i = 0; i < boundaries.length; i++) {
-      const boundary = boundaries[i];
-
-      // If multiple markers start here, sort them by order of nesting (markers ending later come first)
-      if (boundary.starting && boundary.starting.length > 1) {
-        boundary.starting.sort((a, b) => a.compare(b));
-      }
-
-      // If multiple markers start here, sort them by order of nesting (markers starting earlier come first)
-      if (boundary.ending && boundary.ending.length > 1) {
-        boundary.ending.sort((a, b) => b.compare(a));
-      }
-
-      // Remove markers ending here from containing markers array
-      if (boundary.ending) {
-        for (let j = boundary.ending.length - 1; j >= 0; j--) {
-          containingMarkers.splice(containingMarkers.lastIndexOf(boundary.ending[j]), 1);
-        }
-      }
-      // Add markers starting here to containing markers array
-      if (boundary.starting) containingMarkers.push(...boundary.starting);
-
-      // Determine desired className and style based on containing markers
-      let className, style;
-      for (let j = 0; j < containingMarkers.length; j++) {
-        const marker = containingMarkers[j];
-        const decorations = byMarker.get(marker);
-        for (let k = 0; k < decorations.length; k++) {
-          const decoration = decorations[k];
-          if (decoration.class) {
-            if (className) {
-              className += " " + decoration.class;
-            } else {
-              className = decoration.class;
-            }
-          }
-          if (decoration.style) {
-            if (style) {
-              Object.assign(style, decoration.style);
-            } else {
-              style = Object.assign({}, decoration.style);
-            }
-          }
-        }
-      }
-
-      // Add decoration start with className/style for current position's column,
-      // and also for the start of every row up until the next decoration boundary
-      if (boundary.position.row >= renderedStartRow && boundary.position.row < renderedEndRow) {
-        this.addTextDecorationStart(
-          boundary.position.row,
-          boundary.position.column,
-          className,
-          style,
-          target,
-        );
-      }
-      const nextBoundary = boundaries[i + 1];
-      if (nextBoundary) {
-        let row = Math.max(boundary.position.row + 1, renderedStartRow);
-        const endRow = Math.min(nextBoundary.position.row, renderedEndRow);
-        for (; row < endRow; row++) {
-          this.addTextDecorationStart(row, 0, className, style, target);
-        }
-
-        if (
-          row < renderedEndRow &&
-          row === nextBoundary.position.row &&
-          nextBoundary.position.column !== 0
-        ) {
-          this.addTextDecorationStart(row, 0, className, style, target);
-        }
-      }
-    }
-  }
-
-  addTextDecorationStart(row, column, className, style, target) {
-    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
-    const text = target?.text ?? this.decorationsToRender.text;
-    let decorationStarts = text[row - renderedStartRow];
-    if (!decorationStarts) {
-      decorationStarts = [];
-      text[row - renderedStartRow] = decorationStarts;
-    }
-    const { cursorAnchors } = target ?? this.textDecorationState;
-    let cursorAnchor = cursorAnchors.get(row)?.get(column);
-    const line = this.renderedScreenLineForRow(row);
-    if (line?.startScreenColumn != null) {
-      column -= line.startScreenColumn;
-      if (column > line.lineText.length) return;
-      if (column < 0 || (column === 0 && cursorAnchor === "end")) cursorAnchor = undefined;
-      column = Math.max(0, column);
-      if (decorationStarts.at(-1)?.column === column) decorationStarts.pop();
-    }
-    const start = { column, className, style };
-    if (cursorAnchor) start.cursorAnchor = cursorAnchor;
-    decorationStarts.push(start);
-  }
-
   updateAbsolutePositionedDecorations() {
     this.updateHighlightsToRender();
     this.updateCursorsToRender();
@@ -2963,194 +2633,8 @@ module.exports = class TextEditorComponent {
     );
   }
 
-  // Places one overlay, and returns the box it took — or null when it takes
-  // none, which is what an overlay that opted out of overflow avoidance or has
-  // no size does. `claimedBoxes` holds what the overlays resolved before this
-  // one have already taken; since those were resolved without reference to this
-  // one, the pass settles in a single sweep and cannot oscillate between frames.
-  updateOverlayToRender(
-    decoration,
-    contentClientRect = this.refs.content.getBoundingClientRect(),
-    windowInnerHeight = this.getWindowInnerHeight(),
-    windowInnerWidth = this.getWindowInnerWidth(),
-    claimedBoxes = [],
-  ) {
-    const { element, screenPosition, avoidOverflow } = decoration;
-    const { row, column } = screenPosition;
-    const belowWrapperTop =
-      contentClientRect.top +
-      this.pixelPositionAfterBlocksForRow(row) -
-      this.renderOriginTop +
-      this.getLineHeight();
-    let wrapperTop = belowWrapperTop;
-    let wrapperLeft =
-      contentClientRect.left +
-      this.pixelLeftForRowAndColumn(row, column) -
-      (this.renderOriginLeft || 0);
-    const clientRect = element.getBoundingClientRect();
-
-    const anchorLeft = wrapperLeft;
-    let flipped = false;
-    let displaced = false;
-    let marginLeft = 0;
-    let claim = null;
-
-    if (avoidOverflow !== false) {
-      const computedStyle = this.window.getComputedStyle(element);
-      marginLeft = parseInt(computedStyle.marginLeft) || 0;
-      const marginTop = parseInt(computedStyle.marginTop) || 0;
-      const marginBottom = parseInt(computedStyle.marginBottom) || 0;
-      const height = clientRect.height;
-      // The wrapper is the item's margin box: `lumine-overlay` is both fixed and
-      // layout-contained, so the item's margins cannot collapse through it.
-      const wrapperHeight = marginTop + height + marginBottom;
-
-      // Horizontal first. It is the same on either side of the line, so the
-      // side decision below is made against a box already at its final left.
-      const elementLeft = wrapperLeft + marginLeft;
-      const elementRight = elementLeft + clientRect.width;
-      if (elementLeft < 0) {
-        wrapperLeft -= elementLeft;
-      } else if (elementRight > windowInnerWidth) {
-        wrapperLeft -= elementRight - windowInnerWidth;
-      }
-
-      // Below hangs from the line's bottom edge; above is the same box lifted
-      // clear of the line. Each side is only checked against the edge it can
-      // actually run out of — an overlay too tall to fit below has always been
-      // allowed to overhang the top, and the converse.
-      const topForSide = {
-        below: belowWrapperTop,
-        above: belowWrapperTop - this.getLineHeight() - wrapperHeight,
-      };
-      const fits = (side, top) =>
-        side === "below" ? top + marginTop + height <= windowInnerHeight : top + marginTop >= 0;
-
-      // Vertically the wrapper's margin box, because those margins are the
-      // deliberate standoff from the line; horizontally the item's own box,
-      // because an item may carry a negative left margin to aim itself at a
-      // word, which would make the wrapper narrower than what is drawn. Rounded
-      // outward, since the position itself lands on a whole pixel: a claim a
-      // shade too large costs an eager sidestep, one a shade too small shows.
-      const boxAt = (top) => ({
-        top: Math.floor(top),
-        bottom: Math.ceil(top + wrapperHeight),
-        left: Math.floor(wrapperLeft + marginLeft),
-        right: Math.ceil(wrapperLeft + marginLeft + clientRect.width),
-      });
-      const blockerFor = (box) =>
-        claimedBoxes.find(
-          (other) =>
-            box.top < other.bottom &&
-            other.top < box.bottom &&
-            box.left < other.right &&
-            other.left < box.right,
-        );
-      // Pushed clear of everything already placed, in the direction of its own
-      // side: an overlay that cannot have the space beside the line takes the
-      // space beyond whatever holds it. `top` only ever moves one way, so each
-      // obstacle is met at most once and the loop is bounded by their number.
-      const displaceFrom = (side, top) => {
-        for (let i = 0; i < claimedBoxes.length; i++) {
-          const blocker = blockerFor(boxAt(top));
-          if (!blocker) break;
-          top = side === "below" ? blocker.bottom : blocker.top - wrapperHeight;
-        }
-        return top;
-      };
-
-      const requested = decoration.lockedSide ?? (decoration.side === "above" ? "above" : "below");
-      const sides = decoration.lockedSide
-        ? [decoration.lockedSide]
-        : requested === "above"
-          ? ["above", "below"]
-          : ["below", "above"];
-      let chosen = null;
-      // 1. A side that fits the window with nothing already on it.
-      for (const side of sides) {
-        if (fits(side, topForSide[side]) && !blockerFor(boxAt(topForSide[side]))) {
-          chosen = { side, top: topForSide[side], displaced: false };
-          break;
-        }
-      }
-      // 2. Failing that, pushed clear of what is on it, rather than sat on it.
-      if (!chosen) {
-        for (const side of sides) {
-          const top = displaceFrom(side, topForSide[side]);
-          if (fits(side, top)) {
-            chosen = { side, top, displaced: true };
-            break;
-          }
-        }
-      }
-      // 3. Failing that, overlapping but on screen. Half an overlay can still
-      //    be read; one past the window edge cannot.
-      if (!chosen) {
-        for (const side of sides) {
-          if (fits(side, topForSide[side])) {
-            chosen = { side, top: topForSide[side], displaced: false };
-            break;
-          }
-        }
-      }
-      // 4. Nothing fits at all; stay where the decoration asked to be.
-      if (!chosen) chosen = { side: requested, top: topForSide[requested], displaced: false };
-
-      wrapperTop = chosen.top;
-      flipped = chosen.side === "above";
-      displaced = chosen.displaced;
-      // An overlay with no size blocks nothing, whatever its margins claim.
-      if (clientRect.width > 0 && height > 0) {
-        claim = boxAt(wrapperTop);
-        // Empty content often receives its real dimensions only after mounting.
-        // Keep choosing normally until that first visible box can be measured.
-        if (decoration.lockSide) decoration.lockedSide = chosen.side;
-      }
-    }
-
-    decoration.pixelTop = Math.round(wrapperTop);
-    decoration.pixelLeft = Math.round(wrapperLeft);
-    // Which side of the line the overlay ended up on, and where the position
-    // it annotates now falls inside its own box — a margin of its own moved
-    // it, the window edges may have moved it again, and an overlay drawing a
-    // pointer at that position has no other way to know where it went. The
-    // margin is reported too: the anchor offset is in the item's coordinates,
-    // and a pointer drawn on the wrapper instead — because the item clips its
-    // overflow — needs the distance between the two boxes, which the margin is.
-    // `displaced` says the overlay was pushed off its line to clear another,
-    // and so is no longer touching the position it annotates: a pointer drawn
-    // at that position would aim at the overlay in between, not at the word.
-    decoration.flipped = flipped;
-    decoration.displaced = displaced;
-    decoration.anchorOffset = Math.round(anchorLeft - (wrapperLeft + marginLeft));
-    decoration.marginLeft = Math.round(marginLeft);
-    return claim;
-  }
-
   updateOverlaysToRender() {
-    const overlayCount = this.decorationsToRender.overlays.length;
-    if (overlayCount === 0) return null;
-
-    // These are constant across every overlay this frame; read them once rather
-    // than re-measuring the content rect (a layout read) per overlay.
-    const contentClientRect = this.refs.content.getBoundingClientRect();
-    const windowInnerHeight = this.getWindowInnerHeight();
-    const windowInnerWidth = this.getWindowInnerWidth();
-
-    // Backwards, because the array is sorted by ascending priority for the DOM:
-    // the overlay that should choose its side first is the one at the end.
-    const claimedBoxes = [];
-    for (let i = overlayCount - 1; i >= 0; i--) {
-      const decoration = this.decorationsToRender.overlays[i];
-      const claim = this.updateOverlayToRender(
-        decoration,
-        contentClientRect,
-        windowInnerHeight,
-        windowInnerWidth,
-        claimedBoxes,
-      );
-      if (claim) claimedBoxes.push(claim);
-    }
+    return updateOverlaysToRender(this);
   }
 
   // An overlay whose content settled to a new size may no longer fit the side
@@ -3980,270 +3464,19 @@ module.exports = class TextEditorComponent {
   }
 
   didMouseDownOnContent(event) {
-    this.keyboardScroll.interrupt();
-    const { model } = this.props;
-    const { target, button, detail, ctrlKey, shiftKey, metaKey } = event;
-    const platform = this.getPlatform();
-
-    // Ignore clicks on block decorations.
-    if (target) {
-      let element = target;
-      while (element && element !== this.element) {
-        if (this.blockDecorationsByElement.has(element)) {
-          return;
-        }
-
-        element = element.parentElement;
-      }
-    }
-
-    const screenPosition = this.screenPositionForMouseEvent(event);
-
-    if (button === 1) {
-      model.setCursorScreenPosition(screenPosition, { autoscroll: false });
-
-      // On Linux, pasting happens on middle click. Electron 44 exposes the
-      // primary selection asynchronously, so insert it when the main-process
-      // read finishes.
-      if (
-        platform === "linux" &&
-        this.isInputEnabled() &&
-        lumine.config.get("editor.selectionClipboard")
-      ) {
-        const didRead = model.constructor.clipboard.readSelectionText();
-        const paste = (text) =>
-          model.dispatchTextInput({ kind: "paste" }, () => model.insertText(text));
-        if (isPromise(didRead)) didRead.then(paste).catch(() => {});
-        else paste(didRead);
-      }
-      return;
-    }
-
-    if (button !== 0) return;
-
-    // Ctrl-click brings up the context menu on macOS
-    if (platform === "darwin" && ctrlKey) return;
-
-    if (target && target.matches(".fold-marker")) {
-      const bufferPosition = model.bufferPositionForScreenPosition(screenPosition);
-      model.destroyFoldsContainingBufferPositions([bufferPosition], false);
-      return;
-    }
-
-    const allowMultiCursor = lumine.config.get("editor.multiCursorOnClick");
-    const addOrRemoveSelection =
-      allowMultiCursor && (metaKey || (ctrlKey && platform !== "darwin"));
-
-    switch (detail) {
-      case 1:
-        if (addOrRemoveSelection) {
-          const existingSelection = model.getSelectionAtScreenPosition(screenPosition);
-          if (existingSelection) {
-            if (model.hasMultipleCursors()) existingSelection.destroy();
-          } else {
-            model.addCursorAtScreenPosition(screenPosition, {
-              autoscroll: false,
-            });
-          }
-        } else {
-          if (shiftKey) {
-            model.selectToScreenPosition(screenPosition, { autoscroll: false });
-          } else {
-            model.setCursorScreenPosition(screenPosition, {
-              autoscroll: false,
-            });
-          }
-        }
-        break;
-      case 2:
-        if (addOrRemoveSelection)
-          model.addCursorAtScreenPosition(screenPosition, {
-            autoscroll: false,
-          });
-        model.getLastSelection().selectWord({ autoscroll: false });
-        break;
-      case 3:
-        if (addOrRemoveSelection)
-          model.addCursorAtScreenPosition(screenPosition, {
-            autoscroll: false,
-          });
-        model.getLastSelection().selectLine(null, { autoscroll: false });
-        break;
-    }
-
-    this.handleMouseDragUntilMouseUp({
-      didDrag: (event) => {
-        this.autoscrollOnMouseDrag(event);
-        const screenPosition = this.screenPositionForMouseEvent(event);
-        model.selectToScreenPosition(screenPosition, {
-          suppressSelectionMerge: true,
-          autoscroll: false,
-        });
-        this.updateSync();
-      },
-      didStopDragging: () => {
-        model.finalizeSelections();
-        model.mergeIntersectingSelections();
-        this.updateSync();
-      },
-    });
+    return didMouseDownOnContent(this, event);
   }
 
   didMouseDownOnLineNumberGutter(event) {
-    this.keyboardScroll.interrupt();
-    const { model } = this.props;
-    const { target, button, ctrlKey, shiftKey, metaKey } = event;
-
-    // Only handle mousedown events for left mouse button
-    if (button !== 0) return;
-
-    const clickedScreenRow = this.screenPositionForMouseEvent(event).row;
-    const startBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, 0]).row;
-
-    if (
-      target &&
-      (target.matches(".foldable .icon-right") || target.matches(".folded .icon-right"))
-    ) {
-      model.toggleFoldAtBufferRow(startBufferRow);
-      return;
-    }
-
-    const addOrRemoveSelection = metaKey || (ctrlKey && this.getPlatform() !== "darwin");
-    const endBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, Infinity]).row;
-    const clickedLineBufferRange = Range(Point(startBufferRow, 0), Point(endBufferRow + 1, 0));
-
-    let initialBufferRange;
-    if (shiftKey) {
-      const lastSelection = model.getLastSelection();
-      initialBufferRange = lastSelection.getBufferRange();
-      lastSelection.setBufferRange(initialBufferRange.union(clickedLineBufferRange), {
-        reversed: clickedScreenRow < lastSelection.getScreenRange().start.row,
-        autoscroll: false,
-        preserveFolds: true,
-        suppressSelectionMerge: true,
-      });
-    } else {
-      initialBufferRange = clickedLineBufferRange;
-      if (addOrRemoveSelection) {
-        model.addSelectionForBufferRange(clickedLineBufferRange, {
-          autoscroll: false,
-          preserveFolds: true,
-        });
-      } else {
-        model.setSelectedBufferRange(clickedLineBufferRange, {
-          autoscroll: false,
-          preserveFolds: true,
-        });
-      }
-    }
-
-    const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
-    this.handleMouseDragUntilMouseUp({
-      didDrag: (event) => {
-        this.autoscrollOnMouseDrag(event, true);
-        const dragRow = this.screenPositionForMouseEvent(event).row;
-        const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
-        model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
-          reversed: dragRow < initialScreenRange.start.row,
-          autoscroll: false,
-          preserveFolds: true,
-        });
-        this.updateSync();
-      },
-      didStopDragging: () => {
-        model.mergeIntersectingSelections();
-        this.updateSync();
-      },
-    });
+    return didMouseDownOnLineNumberGutter(this, event);
   }
 
-  handleMouseDragUntilMouseUp({ didDrag, didStopDragging }) {
-    this.stopDragging?.();
-    const dragWindow = this.window;
-    const { model } = this.props;
-    const frame = new AnimationFrame();
-    let lastMousemoveEvent;
-
-    const advance = () => {
-      if (!this.visible || this.window !== dragWindow || model.isDestroyed()) return stop();
-      // IntersectionObserver can lag behind a layout change. Keep the loop
-      // alive but avoid hit-testing text nodes whose rects have disappeared.
-      if (this.isVisible()) didDrag(lastMousemoveEvent);
-      frame.schedule(dragWindow, advance);
-    };
-
-    const didMouseMove = (event) => {
-      lastMousemoveEvent = event;
-      if (!frame.pending) frame.schedule(dragWindow, advance);
-    };
-
-    const stop = () => {
-      if (this.stopDragging !== stop) return;
-      this.stopDragging = null;
-      frame.dispose();
-      dragWindow.removeEventListener("mousemove", didMouseMove);
-      dragWindow.removeEventListener("mouseup", stop, { capture: true });
-      dragWindow.removeEventListener("blur", stop);
-      if (lastMousemoveEvent && !model.isDestroyed()) didStopDragging();
-    };
-
-    this.stopDragging = stop;
-    dragWindow.addEventListener("mousemove", didMouseMove);
-    dragWindow.addEventListener("mouseup", stop, { capture: true });
-    dragWindow.addEventListener("blur", stop);
+  handleMouseDragUntilMouseUp(handlers) {
+    return handleMouseDragUntilMouseUp(this, handlers);
   }
 
-  autoscrollOnMouseDrag({ clientX, clientY }, verticalOnly = false) {
-    let { top, bottom, left, right } = this.refs.scrollContainer.getBoundingClientRect(); // Using var to avoid deopt on += assignments below
-    top += MOUSE_DRAG_AUTOSCROLL_MARGIN;
-    bottom -= MOUSE_DRAG_AUTOSCROLL_MARGIN;
-    left += MOUSE_DRAG_AUTOSCROLL_MARGIN;
-    right -= MOUSE_DRAG_AUTOSCROLL_MARGIN;
-
-    let yDelta, yDirection;
-    if (clientY < top) {
-      yDelta = top - clientY;
-      yDirection = -1;
-    } else if (clientY > bottom) {
-      yDelta = clientY - bottom;
-      yDirection = 1;
-    }
-
-    let xDelta, xDirection;
-    if (clientX < left) {
-      xDelta = left - clientX;
-      xDirection = -1;
-    } else if (clientX > right) {
-      xDelta = clientX - right;
-      xDirection = 1;
-    }
-
-    let scrolled = false;
-    if (yDelta != null) {
-      let scaledDelta = scaleMouseDragAutoscrollDelta(yDelta) * yDirection;
-      // Snap the delta to physical pixels, but do so in the direction of the
-      // scroll. Err on the side of moving more in that direction rather than
-      // less.
-      scaledDelta =
-        yDirection === 1
-          ? ceilToPhysicalPixelBoundary(scaledDelta, this.window.devicePixelRatio)
-          : floorToPhysicalPixelBoundary(scaledDelta, this.window.devicePixelRatio);
-      scrolled = this.setScrollTop(this.getScrollTop() + scaledDelta) || scrolled;
-    }
-
-    if (!verticalOnly && xDelta != null) {
-      let scaledDelta = scaleMouseDragAutoscrollDelta(xDelta) * xDirection;
-      // Snap the delta to physical pixels, but do so in the direction of the
-      // scroll. Err on the side of moving more in that direction rather than
-      // less.
-      scaledDelta =
-        xDirection === 1
-          ? ceilToPhysicalPixelBoundary(scaledDelta, this.window.devicePixelRatio)
-          : floorToPhysicalPixelBoundary(scaledDelta, this.window.devicePixelRatio);
-      scrolled = this.setScrollLeft(this.getScrollLeft() + scaledDelta) || scrolled;
-    }
-
-    return scrolled;
+  autoscrollOnMouseDrag(event, verticalOnly = false) {
+    return autoscrollOnMouseDrag(this, event, verticalOnly);
   }
 
   screenPositionForMouseEvent(event) {
@@ -4939,94 +4172,15 @@ module.exports = class TextEditorComponent {
     screenLine,
     screenRow,
   ) {
-    // A retired/rebuilt line or an external renderer may temporarily have no
-    // text nodes. There is no glyph geometry to cache until its DOM is ready.
-    if (!lineNode || !textNodes?.length) return;
-    let lineNodeClientLeft = -1;
-    const startColumn = screenLine?.startScreenColumn || 0;
-    let textNodeStartColumn = startColumn;
-    let textNodesIndex = 0;
-    let lastTextNodeRight = null;
-
-    columnLoop: for (let columnsIndex = 0; columnsIndex < columnsToMeasure.length; columnsIndex++) {
-      const nextColumnToMeasure = columnsToMeasure[columnsIndex];
-      if (
-        screenLine?.startScreenColumn != null &&
-        (nextColumnToMeasure < startColumn ||
-          nextColumnToMeasure > startColumn + screenLine.lineText.length)
-      ) {
-        positions.set(
-          nextColumnToMeasure,
-          this.props.model.displayLayer.pixelColumnForScreenColumn(screenRow, nextColumnToMeasure) *
-            this.getBaseCharacterWidth(),
-        );
-        continue;
-      }
-      while (textNodesIndex < textNodes.length) {
-        if (positions.has(nextColumnToMeasure)) continue columnLoop;
-        const textNode = textNodes[textNodesIndex];
-        const textNodeEndColumn = textNodeStartColumn + textNode.textContent.length;
-
-        if (nextColumnToMeasure < textNodeEndColumn) {
-          // We grab a zero-width `DOMRect` at this position. This ensures we
-          // won't span any directional shifts in the text (LTR to RTL or vice
-          // versa), meaning we'll get a proper measurement for where this
-          // character starts.
-          //
-          // (If the line starts with RTL text, column 0 may not correspond to
-          // an X-axis pixel position of 0.)
-          let rect = clientRectForRange(
-            textNode,
-            nextColumnToMeasure - textNodeStartColumn,
-            nextColumnToMeasure - textNodeStartColumn,
-          );
-          let clientPixelPosition = rect.left;
-          if (lineNodeClientLeft === -1) {
-            lineNodeClientLeft = lineNode.getBoundingClientRect().left;
-          }
-
-          // Snap to the physical (device) pixel grid rather than whole CSS
-          // pixels. On scaled displays this keeps cursors and selection edges
-          // on the true glyph boundary (up to half a CSS pixel closer on
-          // fractional-advance fonts) while staying aligned to hardware pixels
-          // so carets render crisp. At a device pixel ratio of 1 this is
-          // identical to Math.round, preserving the integer invariants the
-          // width specs rely on.
-          positions.set(
-            nextColumnToMeasure,
-            roundToPhysicalPixelBoundary(
-              clientPixelPosition - lineNodeClientLeft + (this.renderOriginLeft || 0),
-              this.window.devicePixelRatio,
-            ),
-          );
-          continue columnLoop;
-        } else {
-          textNodesIndex++;
-          textNodeStartColumn = textNodeEndColumn;
-        }
-      }
-
-      if (lastTextNodeRight == null) {
-        const lastTextNode = textNodes[textNodes.length - 1];
-        lastTextNodeRight = clientRectForRange(
-          lastTextNode,
-          0,
-          lastTextNode.textContent.length,
-        ).right;
-      }
-
-      if (lineNodeClientLeft === -1) {
-        lineNodeClientLeft = lineNode.getBoundingClientRect().left;
-      }
-
-      positions.set(
-        nextColumnToMeasure,
-        roundToPhysicalPixelBoundary(
-          lastTextNodeRight - lineNodeClientLeft + (this.renderOriginLeft || 0),
-          this.window.devicePixelRatio,
-        ),
-      );
-    }
+    return measureHorizontalPositionsOnLine(
+      this,
+      lineNode,
+      textNodes,
+      columnsToMeasure,
+      positions,
+      screenLine,
+      screenRow,
+    );
   }
 
   rowForPixelPosition(pixelPosition) {
@@ -5077,109 +4231,8 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  screenPositionForPixelPosition({ top, left }, options) {
-    this.flushBlockProjection();
-    const { model } = this.props;
-    const row = Math.min(this.rowForPixelPosition(top), model.getApproximateScreenLineCount() - 1);
-
-    let screenLine = this.renderedScreenLineForRow(row);
-    if (!screenLine) {
-      const preferredColumn = model.displayLayer.requiresScreenLineWindow(row)
-        ? model.displayLayer.screenColumnForPixelColumn(
-            row,
-            left / (this.getBaseCharacterWidth() || 1),
-          )
-        : undefined;
-      this.requestLineToMeasure(row, this.screenLineForRendering(row, preferredColumn));
-      const autoscroll = this.updateSyncBeforeMeasuringContent();
-      this.measureContentDuringUpdateSync(autoscroll);
-      screenLine = this.renderedScreenLineForRow(row);
-    }
-    const rowLength = model.lineLengthForScreenRow(row);
-    if (!rowLength) return Point(row, 0);
-
-    const estimatedPosition = () =>
-      Point(
-        row,
-        model.displayLayer.screenColumnForPixelColumn(
-          row,
-          left / (this.getBaseCharacterWidth() || 1),
-        ),
-      );
-    const lineComponent = screenLine && this.lineComponentsByScreenLineId.get(screenLine.id);
-    const textNodes = lineComponent?.textNodes;
-    // The row may have been retired during a synchronous measurement update.
-    if (!textNodes?.length) {
-      return model.displayLayer.requiresScreenLineWindow(row) ? estimatedPosition() : Point(row, 0);
-    }
-
-    const startColumn = screenLine.startScreenColumn || 0;
-    const endColumn = Math.min(rowLength, startColumn + screenLine.lineText.length);
-    const linesClientRect = this.refs.lineTiles.getBoundingClientRect();
-    const targetClientLeft =
-      linesClientRect.left + Math.max(0, left) - (this.renderOriginLeft || 0);
-    let mayBeBidirectional = bidirectionalScreenLines.get(screenLine);
-    if (mayBeBidirectional === undefined) {
-      mayBeBidirectional = mayReorderText(screenLine.lineText);
-      bidirectionalScreenLines.set(screenLine, mayBeBidirectional);
-    }
-
-    if (!mayBeBidirectional) {
-      // The native hit test is the fast path for visible, unidirectional text.
-      const targetClientTop = linesClientRect.top + Math.max(0, top) - this.renderOriginTop;
-      const range = this.document.caretRangeFromPoint(targetClientLeft, targetClientTop);
-      if (range && textNodes.includes(range.startContainer)) {
-        const { top, bottom } = range.getBoundingClientRect();
-        if (targetClientTop >= top && targetClientTop <= bottom) {
-          const column = columnForTextNodeAndOffset(
-            range.startContainer,
-            range.startOffset,
-            textNodes,
-          );
-          return Point(row, Math.min(endColumn, startColumn + column));
-        }
-      }
-    }
-
-    const bounds = boundingClientRectForTextNodes(textNodes);
-    const beforeText = targetClientLeft < bounds.left;
-    const afterText = targetClientLeft > bounds.right;
-    // A windowed row only contains a slice of the text. Keep the display
-    // layer's estimate for points toward parts of the row absent from the DOM.
-    if ((beforeText && startColumn > 0) || (afterText && endColumn < rowLength)) {
-      return estimatedPosition();
-    }
-
-    if (mayBeBidirectional) {
-      const renderOrigin = this.renderOriginLeft || 0;
-      const lineClientLeft = lineComponent.element.getBoundingClientRect().left;
-      const devicePixelRatio = this.window.devicePixelRatio;
-      const snap = (clientLeft) =>
-        lineClientLeft +
-        roundToPhysicalPixelBoundary(clientLeft - lineClientLeft + renderOrigin, devicePixelRatio) -
-        renderOrigin;
-      // Exclude synthetic tab cells and offsets the display layer clips out
-      // of paired characters. Only test candidates that could win.
-      const canUse = (column) => {
-        column += startColumn;
-        const clipped = model.clipScreenPosition([row, column], options);
-        return clipped.row === row && clipped.column === column;
-      };
-      const column = closestCaretColumnForTextNodes(
-        textNodes,
-        targetClientLeft,
-        endColumn - startColumn,
-        lineComponent.cursorAnchors,
-        snap,
-        canUse,
-      );
-      return Point(row, startColumn + (column ?? 0));
-    }
-
-    if (beforeText) return Point(row, 0);
-    if (afterText) return Point(row, rowLength);
-    const column = columnForUnidirectionalTextNodes(textNodes, targetClientLeft);
-    return Point(row, Math.min(endColumn, startColumn + column));
+  screenPositionForPixelPosition(position, options) {
+    return screenPositionForPixelPosition(this, position, options);
   }
 
   // Called by the model just before the display layer resets its screen-row

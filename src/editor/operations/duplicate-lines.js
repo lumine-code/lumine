@@ -209,4 +209,82 @@ function duplicateWithNormalization(editor, options) {
   })();
 }
 
-module.exports = { duplicateWithNormalization, normalize };
+function duplicateLines(editor, options = {}) {
+  if (!editor.ensureWritable("duplicateLines", options)) return;
+  const prepared = duplicateWithNormalization(editor, options);
+  if (prepared) return prepared;
+  editor.transact(() => {
+    const selections = editor.getSelectionsOrderedByBufferPosition();
+    const previousSelectionRanges = [];
+
+    let i = selections.length - 1;
+    while (i >= 0) {
+      const j = i;
+      previousSelectionRanges[i] = selections[i].getBufferRange();
+      if (selections[i].isEmpty()) {
+        const { start } = selections[i].getScreenRange();
+        selections[i].setScreenRange(
+          [
+            [start.row, 0],
+            [start.row + 1, 0],
+          ],
+          {
+            preserveFolds: true,
+          },
+        );
+      }
+      let [startRow, endRow] = selections[i].getBufferRowRange();
+      endRow++;
+      while (i > 0) {
+        const [previousSelectionStartRow, previousSelectionEndRow] =
+          selections[i - 1].getBufferRowRange();
+        if (previousSelectionEndRow === startRow) {
+          startRow = previousSelectionStartRow;
+          previousSelectionRanges[i - 1] = selections[i - 1].getBufferRange();
+          i--;
+        } else {
+          break;
+        }
+      }
+
+      const intersectingFolds = editor.displayLayer.foldsIntersectingBufferRange([
+        [startRow, 0],
+        [endRow, 0],
+      ]);
+      const sourceRange = editor.buffer.clipRange([
+        [startRow, 0],
+        [endRow, 0],
+      ]);
+      let textToDuplicate = editor.buffer.getTextSnapshotInRange(sourceRange);
+      const appendNewline = endRow > editor.getLastBufferRow();
+      if (appendNewline) textToDuplicate = textToDuplicate.replace(0, 0, "\n");
+      const transfer = {
+        start: sourceRange.start,
+        end: sourceRange.end,
+        target: sourceRange.end,
+        copy: true,
+      };
+      editor.buffer.transact({ textTransfers: [transfer] }, () => {
+        const insertedRange = editor.buffer.insert([endRow, 0], textToDuplicate);
+        transfer.target = appendNewline
+          ? insertedRange.start.traverse([1, 0])
+          : insertedRange.start;
+      });
+
+      const insertedRowCount = endRow - startRow;
+
+      for (let k = i; k <= j; k++) {
+        selections[k].setBufferRange(previousSelectionRanges[k].translate([insertedRowCount, 0]));
+      }
+
+      for (const fold of intersectingFolds) {
+        const foldRange = editor.displayLayer.bufferRangeForFold(fold);
+        editor.displayLayer.foldBufferRange(foldRange.translate([insertedRowCount, 0]));
+      }
+
+      i--;
+    }
+  });
+}
+
+module.exports = { duplicateLines, duplicateWithNormalization, normalize };

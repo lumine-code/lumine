@@ -204,18 +204,7 @@ async function prepare(editor, data, options, queue) {
       preferredLineEnding: buffer.getPreferredLineEnding(),
       maxUndoEntries: Infinity,
     });
-    const TextEditor = require("../text-editor");
-    staged = new TextEditor({
-      buffer: draft,
-      tabLength,
-      softTabs,
-      softWrapped: false,
-      // This editor plans buffer edits and never paints. The ordinary line
-      // safety-wrap would index every preceding row to position a distant
-      // cursor. Use the exact unwrapped projection, including folds and tabs.
-      unwrappedLineLengthLimit: Infinity,
-      autoIndent: false,
-    });
+    staged = editor.createIndentationDraft(draft, tabLength, softTabs);
     staged.emitWillPublishTextInsertion = (event) =>
       editor.emitWillPublishTextInsertion(event, staged);
     if (data.move || data.mutation) {

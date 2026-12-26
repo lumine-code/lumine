@@ -1,0 +1,285 @@
+const Point = require("../../text/point");
+const Range = require("../../text/range");
+const AnimationFrame = require("../../ui/animation-frame");
+const {
+  ceilToPhysicalPixelBoundary,
+  floorToPhysicalPixelBoundary,
+} = require("./component-helpers");
+
+const MOUSE_DRAG_AUTOSCROLL_MARGIN = 40;
+function scaleMouseDragAutoscrollDelta(delta) {
+  return Math.pow(delta / 3, 3) / 280;
+}
+
+function didMouseDownOnContent(view, event) {
+  view.keyboardScroll.interrupt();
+  const { model } = view.props;
+  const { target, button, detail, ctrlKey, shiftKey, metaKey } = event;
+  const platform = view.getPlatform();
+
+  // Ignore clicks on block decorations.
+  if (target) {
+    let element = target;
+    while (element && element !== view.element) {
+      if (view.blockDecorationsByElement.has(element)) {
+        return;
+      }
+
+      element = element.parentElement;
+    }
+  }
+
+  const screenPosition = view.screenPositionForMouseEvent(event);
+
+  if (button === 1) {
+    model.setCursorScreenPosition(screenPosition, { autoscroll: false });
+
+    // On Linux, pasting happens on middle click. Electron 44 exposes the
+    // primary selection asynchronously, so insert it when the main-process
+    // read finishes.
+    if (
+      platform === "linux" &&
+      view.isInputEnabled() &&
+      lumine.config.get("editor.selectionClipboard")
+    ) {
+      const didRead = model.constructor.clipboard.readSelectionText();
+      const paste = (text) =>
+        model.dispatchTextInput({ kind: "paste" }, () => model.insertText(text));
+      if (typeof didRead?.then === "function") didRead.then(paste).catch(() => {});
+      else paste(didRead);
+    }
+    return;
+  }
+
+  if (button !== 0) return;
+
+  // Ctrl-click brings up the context menu on macOS
+  if (platform === "darwin" && ctrlKey) return;
+
+  if (target && target.matches(".fold-marker")) {
+    const bufferPosition = model.bufferPositionForScreenPosition(screenPosition);
+    model.destroyFoldsContainingBufferPositions([bufferPosition], false);
+    return;
+  }
+
+  const allowMultiCursor = lumine.config.get("editor.multiCursorOnClick");
+  const addOrRemoveSelection = allowMultiCursor && (metaKey || (ctrlKey && platform !== "darwin"));
+
+  switch (detail) {
+    case 1:
+      if (addOrRemoveSelection) {
+        const existingSelection = model.getSelectionAtScreenPosition(screenPosition);
+        if (existingSelection) {
+          if (model.hasMultipleCursors()) existingSelection.destroy();
+        } else {
+          model.addCursorAtScreenPosition(screenPosition, {
+            autoscroll: false,
+          });
+        }
+      } else {
+        if (shiftKey) {
+          model.selectToScreenPosition(screenPosition, { autoscroll: false });
+        } else {
+          model.setCursorScreenPosition(screenPosition, {
+            autoscroll: false,
+          });
+        }
+      }
+      break;
+    case 2:
+      if (addOrRemoveSelection)
+        model.addCursorAtScreenPosition(screenPosition, {
+          autoscroll: false,
+        });
+      model.getLastSelection().selectWord({ autoscroll: false });
+      break;
+    case 3:
+      if (addOrRemoveSelection)
+        model.addCursorAtScreenPosition(screenPosition, {
+          autoscroll: false,
+        });
+      model.getLastSelection().selectLine(null, { autoscroll: false });
+      break;
+  }
+
+  view.handleMouseDragUntilMouseUp({
+    didDrag: (event) => {
+      view.autoscrollOnMouseDrag(event);
+      const screenPosition = view.screenPositionForMouseEvent(event);
+      model.selectToScreenPosition(screenPosition, {
+        suppressSelectionMerge: true,
+        autoscroll: false,
+      });
+      view.updateSync();
+    },
+    didStopDragging: () => {
+      model.finalizeSelections();
+      model.mergeIntersectingSelections();
+      view.updateSync();
+    },
+  });
+}
+
+function didMouseDownOnLineNumberGutter(view, event) {
+  view.keyboardScroll.interrupt();
+  const { model } = view.props;
+  const { target, button, ctrlKey, shiftKey, metaKey } = event;
+
+  // Only handle mousedown events for left mouse button
+  if (button !== 0) return;
+
+  const clickedScreenRow = view.screenPositionForMouseEvent(event).row;
+  const startBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, 0]).row;
+
+  if (
+    target &&
+    (target.matches(".foldable .icon-right") || target.matches(".folded .icon-right"))
+  ) {
+    model.toggleFoldAtBufferRow(startBufferRow);
+    return;
+  }
+
+  const addOrRemoveSelection = metaKey || (ctrlKey && view.getPlatform() !== "darwin");
+  const endBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, Infinity]).row;
+  const clickedLineBufferRange = Range(Point(startBufferRow, 0), Point(endBufferRow + 1, 0));
+
+  let initialBufferRange;
+  if (shiftKey) {
+    const lastSelection = model.getLastSelection();
+    initialBufferRange = lastSelection.getBufferRange();
+    lastSelection.setBufferRange(initialBufferRange.union(clickedLineBufferRange), {
+      reversed: clickedScreenRow < lastSelection.getScreenRange().start.row,
+      autoscroll: false,
+      preserveFolds: true,
+      suppressSelectionMerge: true,
+    });
+  } else {
+    initialBufferRange = clickedLineBufferRange;
+    if (addOrRemoveSelection) {
+      model.addSelectionForBufferRange(clickedLineBufferRange, {
+        autoscroll: false,
+        preserveFolds: true,
+      });
+    } else {
+      model.setSelectedBufferRange(clickedLineBufferRange, {
+        autoscroll: false,
+        preserveFolds: true,
+      });
+    }
+  }
+
+  const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
+  view.handleMouseDragUntilMouseUp({
+    didDrag: (event) => {
+      view.autoscrollOnMouseDrag(event, true);
+      const dragRow = view.screenPositionForMouseEvent(event).row;
+      const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
+      model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
+        reversed: dragRow < initialScreenRange.start.row,
+        autoscroll: false,
+        preserveFolds: true,
+      });
+      view.updateSync();
+    },
+    didStopDragging: () => {
+      model.mergeIntersectingSelections();
+      view.updateSync();
+    },
+  });
+}
+
+function handleMouseDragUntilMouseUp(view, { didDrag, didStopDragging }) {
+  view.stopDragging?.();
+  const dragWindow = view.window;
+  const { model } = view.props;
+  const frame = new AnimationFrame();
+  let lastMousemoveEvent;
+
+  const advance = () => {
+    if (!view.visible || view.window !== dragWindow || model.isDestroyed()) return stop();
+    // IntersectionObserver can lag behind a layout change. Keep the loop
+    // alive but avoid hit-testing text nodes whose rects have disappeared.
+    if (view.isVisible()) didDrag(lastMousemoveEvent);
+    frame.schedule(dragWindow, advance);
+  };
+
+  const didMouseMove = (event) => {
+    lastMousemoveEvent = event;
+    if (!frame.pending) frame.schedule(dragWindow, advance);
+  };
+
+  const stop = () => {
+    if (view.stopDragging !== stop) return;
+    view.stopDragging = null;
+    frame.dispose();
+    dragWindow.removeEventListener("mousemove", didMouseMove);
+    dragWindow.removeEventListener("mouseup", stop, { capture: true });
+    dragWindow.removeEventListener("blur", stop);
+    if (lastMousemoveEvent && !model.isDestroyed()) didStopDragging();
+  };
+
+  view.stopDragging = stop;
+  dragWindow.addEventListener("mousemove", didMouseMove);
+  dragWindow.addEventListener("mouseup", stop, { capture: true });
+  dragWindow.addEventListener("blur", stop);
+}
+
+function autoscrollOnMouseDrag(view, { clientX, clientY }, verticalOnly = false) {
+  let { top, bottom, left, right } = view.refs.scrollContainer.getBoundingClientRect(); // Using var to avoid deopt on += assignments below
+  top += MOUSE_DRAG_AUTOSCROLL_MARGIN;
+  bottom -= MOUSE_DRAG_AUTOSCROLL_MARGIN;
+  left += MOUSE_DRAG_AUTOSCROLL_MARGIN;
+  right -= MOUSE_DRAG_AUTOSCROLL_MARGIN;
+
+  let yDelta, yDirection;
+  if (clientY < top) {
+    yDelta = top - clientY;
+    yDirection = -1;
+  } else if (clientY > bottom) {
+    yDelta = clientY - bottom;
+    yDirection = 1;
+  }
+
+  let xDelta, xDirection;
+  if (clientX < left) {
+    xDelta = left - clientX;
+    xDirection = -1;
+  } else if (clientX > right) {
+    xDelta = clientX - right;
+    xDirection = 1;
+  }
+
+  let scrolled = false;
+  if (yDelta != null) {
+    let scaledDelta = scaleMouseDragAutoscrollDelta(yDelta) * yDirection;
+    // Snap the delta to physical pixels, but do so in the direction of the
+    // scroll. Err on the side of moving more in that direction rather than
+    // less.
+    scaledDelta =
+      yDirection === 1
+        ? ceilToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio)
+        : floorToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio);
+    scrolled = view.setScrollTop(view.getScrollTop() + scaledDelta) || scrolled;
+  }
+
+  if (!verticalOnly && xDelta != null) {
+    let scaledDelta = scaleMouseDragAutoscrollDelta(xDelta) * xDirection;
+    // Snap the delta to physical pixels, but do so in the direction of the
+    // scroll. Err on the side of moving more in that direction rather than
+    // less.
+    scaledDelta =
+      xDirection === 1
+        ? ceilToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio)
+        : floorToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio);
+    scrolled = view.setScrollLeft(view.getScrollLeft() + scaledDelta) || scrolled;
+  }
+
+  return scrolled;
+}
+
+module.exports = {
+  didMouseDownOnContent,
+  didMouseDownOnLineNumberGutter,
+  handleMouseDragUntilMouseUp,
+  autoscrollOnMouseDrag,
+};

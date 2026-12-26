@@ -3,11 +3,10 @@ const ApplicationDelegate = require("./application-delegate");
 const Clipboard = require("../../platform/os/clipboard");
 const TextEditor = require("../../editor/text-editor");
 
-require("../../editor/view/text-editor-component");
+TextEditor.setViewComponent(require("../../editor/view/text-editor-component"));
 require("../../platform/loader/file-system-blob-store");
 require("../../platform/loader/compile-cache");
 require("../../platform/loader/module-cache");
-
 const clipboard = new Clipboard();
 TextEditor.setClipboard(clipboard);
 TextEditor.viewForItem = (item) => lumine.views.getView(item);

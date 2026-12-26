@@ -173,6 +173,7 @@ module.exports = async function ({ blobStore }) {
     document.title = "Spec Suite";
 
     const clipboard = new Clipboard();
+    TextEditor.setViewComponent(require("../../editor/view/text-editor-component"));
     TextEditor.setClipboard(clipboard);
     TextEditor.viewForItem = (item) => lumine.views.getView(item);
 

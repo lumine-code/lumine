@@ -1,4 +1,4 @@
-const Point = require("../../text/point");
+const Point = require("../text/point");
 
 // Owns a buffer position while the layout needed to restore an anchor is
 // unavailable. Ownership can move from a model to its view without replacing

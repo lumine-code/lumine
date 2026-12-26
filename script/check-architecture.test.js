@@ -1,5 +1,4 @@
 "use strict";
-
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { checkArchitecture } = require("./check-architecture");
@@ -7,6 +6,11 @@ const { checkArchitecture } = require("./check-architecture");
 function check(files) {
   return checkArchitecture(new Map(Object.entries(files)));
 }
+
+test("the source root contains only the two startup entries", () => {
+  assert.deepEqual(check({ "main.js": "", "start.js": "", "app/cli/options.js": "" }), []);
+  assert.match(check({ "options.js": "" }).join("\n"), /subsystem/);
+});
 
 test("nested consumers must enter the model through the shared constructors", () => {
   const sources = {
@@ -64,12 +68,15 @@ test("reject new dependency cycles, including deferred ones, and ignore comments
   assert.match(check(files).join("\n"), /ui\/a.js -> ui\/b.js -> ui\/a.js/);
 });
 
-test("existing editor back edges must remain lazy", () => {
-  const files = {
-    "editor/text-editor.js": 'function view() { return require("./view/text-editor-component"); }',
-    "editor/view/text-editor-component.js": 'require("../text-editor")',
-  };
-  assert.deepEqual(check(files), []);
-  files["editor/text-editor.js"] = 'require("./view/text-editor-component")';
-  assert.match(check(files).join("\n"), /Dependency cycle/);
+test("editor models and operations cannot reach the renderer through lazy imports", () => {
+  for (const [file, request] of [
+    ["editor/text-editor.js", "./view/text-editor-component"],
+    ["editor/operations/paste.js", "../view/text-editor-component"],
+  ]) {
+    const errors = check({
+      [file]: 'function view() { return require("' + request + '"); }',
+      "editor/view/text-editor-component.js": "",
+    });
+    assert.match(errors.join("\n"), /cannot import editor\/view/);
+  }
 });

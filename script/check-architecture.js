@@ -1,24 +1,12 @@
 "use strict";
-
 const fs = require("node:fs");
 const path = require("node:path");
 const { isBuiltin } = require("node:module");
 const { parse } = require("@babel/parser");
 
-// These three constructors can create each other on demand. A prepared edit
-// can also build a private TextEditor. None may close a cycle during startup.
-const lazyBackEdges = new Map([
-  [
-    "editor/text-editor.js",
-    ["editor/view/text-editor-component.js", "editor/view/text-editor-element.js"],
-  ],
-  ["editor/view/text-editor-component.js", ["editor/view/text-editor-element.js"]],
-  ["editor/operations/prepared-indent.js", ["editor/text-editor.js"]],
-]);
-
 function imports(source) {
   const edges = [];
-  function visit(node, lazy = false) {
+  function visit(node) {
     if (!node || typeof node !== "object") return;
     if (node.type === "CallExpression") {
       const { callee, arguments: args } = node;
@@ -27,20 +15,19 @@ function imports(source) {
         callee.object.name === "require" &&
         callee.property.name === "resolve";
       if ((resolve || callee.name === "require") && args[0]?.type === "StringLiteral")
-        edges.push({ request: args[0].value, resolve, lazy });
+        edges.push({ request: args[0].value, resolve });
     } else if (
       node.type === "ImportDeclaration" ||
       node.type === "ImportExpression" ||
       node.type?.startsWith("Export")
     ) {
-      if (node.source?.type === "StringLiteral") edges.push({ request: node.source.value, lazy });
+      if (node.source?.type === "StringLiteral") edges.push({ request: node.source.value });
     }
-    const deferred = lazy || /Function|Method/.test(node.type);
     for (const [key, child] of Object.entries(node)) {
       if (key === "loc" || key === "extra" || key.endsWith("Comments")) continue;
       if (Array.isArray(child)) {
-        for (const item of child) if (item?.type) visit(item, deferred);
-      } else if (child?.type) visit(child, deferred);
+        for (const item of child) if (item?.type) visit(item);
+      } else if (child?.type) visit(child);
     }
   }
   visit(parse(source, { sourceType: "unambiguous", plugins: ["jsx"] }).program);
@@ -56,6 +43,8 @@ function checkArchitecture(files) {
     graph.set(file, edges);
     const domain = file.split("/")[0];
     const fail = (message) => problems.push(`${file}: ${message}`);
+    if (!file.includes("/") && file !== "main.js" && file !== "start.js")
+      fail("keep implementation modules in the subsystem that owns them");
     if (
       /\bworker(?:-bootstrap)?\.js$/.test(file) ||
       file === "git/host/bootstrap.js" ||
@@ -63,7 +52,7 @@ function checkArchitecture(files) {
     )
       workers.add(file);
 
-    for (const { request, resolve, lazy } of imports(source)) {
+    for (const { request, resolve } of imports(source)) {
       if (!request.startsWith(".")) {
         if (request === "lumine")
           fail("import the owning module directly instead of loading the package API");
@@ -102,10 +91,16 @@ function checkArchitecture(files) {
         fail("access " + target + " through text/model/text-model.js");
       if (["buffer", "syntax"].includes(domain) && ["editor", "workspace", "app"].includes(to))
         fail(domain + " cannot depend on " + target);
+      if (
+        domain === "editor" &&
+        !file.startsWith("editor/view/") &&
+        target.startsWith("editor/view/")
+      )
+        fail("editor models and operations cannot import " + target);
       if (domain === "platform" && !["platform", "base"].includes(to))
         fail("platform cannot depend on " + target);
       // Resolving a worker's filename does not execute its bootstrap in the caller.
-      if (!resolve && !(lazy && lazyBackEdges.get(file)?.includes(target))) edges.add(target);
+      if (!resolve) edges.add(target);
     }
   }
 
