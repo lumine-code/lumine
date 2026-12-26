@@ -23,6 +23,62 @@ describe("RepositoryRegistry routing", () => {
     if (!registry.destroyed) registry.destroy();
   });
 
+  it("keeps an existing scan valid when only project order changes", async (t) => {
+    const directories = ["one", "two", "three"].map((name) => directoryFor(path.resolve(name)));
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const scanned = t.mock.method(registry, "scanProjectRoots", async () => {
+      started.resolve();
+      await finish.promise;
+    });
+    registry.setProjectRoots(directories);
+    await started.promise;
+    const generation = registry.scanGeneration;
+    const updated = directories.toReversed();
+    registry.setProjectRoots(updated, { reorderOnly: true });
+    assert.deepEqual(
+      registry.rootPaths,
+      updated.map((d) => d.getPath()),
+    );
+    assert.equal(registry.scanGeneration, generation);
+    finish.resolve();
+    await Promise.resolve();
+    assert.equal(scanned.mock.callCount(), 1);
+  });
+
+  it("keeps every overlapping worktree across root changes without matching sibling prefixes", (t) => {
+    const parent = temporaryDirectory(t, "repository-root-index");
+    const folder = path.join(parent, "team");
+    const outer = new FakeRepository(parent);
+    const nested = new FakeRepository(path.join(folder, "nested"));
+    const sibling = new FakeRepository(path.join(parent, "team-tools"));
+    for (const repository of [outer, nested, sibling])
+      registry.register(repository, { emit: false });
+    const changes = [];
+    const subscription = registry.onDidChange((event) => changes.push(event));
+    t.after(() => subscription.dispose());
+    const unrelated = Array.from({ length: 80 }, (_, i) => path.join(parent, "other" + i));
+    const roots = [...unrelated, folder];
+    registry.setProjectRoots(roots.map(directoryFor), { scan: false });
+    assert.equal(outer.isDestroyed(), false);
+    assert.equal(nested.isDestroyed(), false);
+    assert.equal(sibling.isDestroyed(), true);
+    assert.deepEqual(changes.at(-1).rootsAdded, roots);
+    const count = changes.length;
+    registry.setProjectRoots(
+      [folder + path.sep + ".", ...unrelated.toReversed()].map(directoryFor),
+      { scan: false },
+    );
+    assert.equal(changes.length, count);
+    assert.equal(nested.isDestroyed(), false);
+    registry.setProjectRoots(unrelated.map(directoryFor), { scan: false });
+    assert.equal(nested.isDestroyed(), true);
+    assert.equal(outer.isDestroyed(), false);
+    assert.deepEqual(changes.at(-1).rootsRemoved, [folder + path.sep + "."]);
+    registry.setProjectRoots([], { scan: false });
+    assert.equal(outer.isDestroyed(), true);
+  });
+
   it("forwards passive repository state and detaches it when an entry is removed", async (t) => {
     const repository = new FakeRepository(temporaryDirectory(t, "passive-repository-state"));
     const status = t.mock.method(repository, "scheduleStatusSnapshotRefresh");

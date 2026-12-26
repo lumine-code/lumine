@@ -542,8 +542,27 @@ module.exports = class Project extends Model {
    * @param {Object} [options] - An optional `Object` that may contain the following keys:
    * @param {Boolean} [options.mustExist] - If `true`, throw an Error if any `projectPaths` do not exist. Any remaining `projectPaths` that do exist will still be added to the project. Default: `false`.
    * @param {Boolean} [options.exact] - If `true`, only add a `projectPath` if it names an existing directory. If `false` and any `projectPath` is a file or does not exist, its parent directory will be added instead. Default: `false`.
+   * @param {Boolean} [options.reorderOnly=false] - Reorder the current folders without disk checks or replacing their watchers. Pass every current path exactly once with its original spelling. Invalid permutations throw before changing the project.
    */
   setPaths(projectPaths, options = {}) {
+    if (options.reorderOnly) {
+      const paths = Array.from(projectPaths);
+      if (
+        paths.length !== this.rootDirectories.length ||
+        new Set(paths).size !== paths.length ||
+        paths.some((root) => !this.watchersByPath.has(root))
+      ) {
+        throw new TypeError("Reordering project folders requires each current path exactly once");
+      }
+      const directories = paths.map((root) => this.watchersByPath.get(root).directory);
+      if (directories.every((directory, i) => directory === this.rootDirectories[i])) return;
+      this.rootDirectories = directories;
+      this.directoryLookup = null;
+      this.repositoryRegistry.setProjectRoots(directories, { reorderOnly: true });
+      this.emitter.emit("did-change-paths", paths);
+      return;
+    }
+
     this.rootDirectories = [];
 
     this.disposeFileWatchers();

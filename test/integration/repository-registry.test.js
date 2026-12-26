@@ -5,6 +5,7 @@ const fs = require("node:fs");
 
 const GitRepository = require("../../src/git/git-repository");
 const GitRepositoryProvider = require("../../src/git/providers/repository-provider");
+const ProjectPathIndex = require("../../src/project/project-path-index");
 const {
   createRegistry,
   FakeRepository,
@@ -462,10 +463,10 @@ describe("RepositoryRegistry editor", () => {
         assert.equal(plan.pending.get(worktree), "both");
         assert.equal(plan.pending.get(repository), "refs");
         assert.equal(
-          registry.watcherCovers(registry.entryByRepository.get(worktree), [
-            normalize(workingDirectory),
-            normalize(worktreePath),
-          ]),
+          registry.watcherCovers(
+            registry.entryByRepository.get(worktree),
+            new ProjectPathIndex([workingDirectory, worktreePath]),
+          ),
           true,
         );
         assert.equal(registry.gitDirectoryOwners.get(normalize(privateAlias)), undefined);

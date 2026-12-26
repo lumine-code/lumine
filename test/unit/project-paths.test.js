@@ -43,6 +43,11 @@ test("indexed roots preserve project order or prefer the longest original spelli
     const first = new ProjectPathIndex(roots, { first: true });
     for (const file of candidates) {
       const expected = roots.filter((root) => contains(root, file));
+      assert.equal(
+        longest.has(file),
+        roots.some((root) => path.relative(root, file) === ""),
+        file,
+      );
       assert.equal(first.rootFor(file), expected[0], file);
       assert.equal(longest.rootFor(file), expected.sort((a, b) => b.length - a.length)[0], file);
       assert.equal(

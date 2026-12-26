@@ -63,6 +63,18 @@ class ProjectPathIndex {
    * @public
    * @status extended
    *
+   * Test exact root membership using the same lexical comparison as {@link #rootFor}.
+   * @param {String} folder - A local directory.
+   * @returns {Boolean} Whether this folder itself is registered.
+   */
+  has(folder) {
+    return this.#positions.has(pathKey(folder));
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Test whether this index can serve another project snapshot.
    *
    * @param {Array<String>} paths - A new snapshot of registered roots.

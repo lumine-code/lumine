@@ -56,6 +56,65 @@ test("late provider subscriptions are released once and cannot publish after a r
   );
 });
 
+test("reordering live roots preserves provider watches and publishes one complete permutation", async (t) => {
+  const callbacks = new Map();
+  const dispose = t.mock.fn();
+  const existsSync = t.mock.fn(() => true);
+  const makeDirectory = t.mock.fn((root) => ({
+    getPath: () => root,
+    existsSync,
+    onDidChangeFiles(callback) {
+      callbacks.set(root, callback);
+      return new Disposable(dispose);
+    },
+  }));
+  const project = makeProject(t, makeDirectory);
+  const roots = Array.from({ length: 80 }, (_, i) => "project://workspace/" + i);
+  project.setPaths(roots);
+  const handles = await Promise.all(roots.map((root) => project.getWatcherPromise(root)));
+  const directories = project.getDirectories().slice();
+  const updateRoots = t.mock.method(project.repositoryRegistry, "setProjectRoots");
+  const changes = [];
+  project.onDidChangePaths((paths) => changes.push(paths));
+  const events = [];
+  project.onDidChangeFiles((files) => events.push(...files));
+  const next = roots.toReversed();
+  project.setPaths(next.values(), { reorderOnly: true });
+  project.setPaths(next, { reorderOnly: true });
+  assert.deepEqual(changes, [next]);
+  assert.deepEqual(project.getPaths(), next);
+  assert.equal(updateRoots.mock.callCount(), 1);
+  assert.deepEqual(updateRoots.mock.calls[0].arguments[1], { reorderOnly: true });
+  for (const [i, root] of roots.entries()) {
+    assert.equal(await project.getWatcherPromise(root), handles[i]);
+    assert.equal(project.getDirectories().at(-1 - i), directories[i]);
+    callbacks.get(root)([root]);
+  }
+  assert.deepEqual(events, roots);
+  assert.equal(existsSync.mock.callCount(), roots.length);
+  assert.equal(makeDirectory.mock.callCount(), roots.length);
+  assert.equal(dispose.mock.callCount(), 0);
+
+  for (const invalid of [
+    [],
+    roots.slice(1),
+    [...roots, roots[0]],
+    roots.with(0, roots[1]),
+    roots.with(0, "project://new"),
+  ]) {
+    assert.throws(() => project.setPaths(invalid, { reorderOnly: true }), TypeError);
+    assert.deepEqual(project.getPaths(), next);
+  }
+  assert.equal(updateRoots.mock.callCount(), 1);
+  assert.equal(dispose.mock.callCount(), 0);
+  assert.deepEqual(changes, [next]);
+  project.removePath(roots[1]);
+  callbacks.get(roots[1])(["obsolete"]);
+  await Promise.resolve();
+  assert.equal(dispose.mock.callCount(), 1);
+  assert.deepEqual(events, roots);
+});
+
 test("old native invalidation and error callbacks cannot target a replacement watch", async (t) => {
   const root = "project://root";
   const directory = { getPath: () => root, existsSync: () => true };

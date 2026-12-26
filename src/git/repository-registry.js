@@ -16,6 +16,7 @@ const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event
 const RepositoryOperations = require("./operations/repository-operations");
 const RepositoryPathObserver = require("./repository-path-observer");
 const ProjectDirectory = require("../project/project-directory");
+const ProjectPathIndex = require("../project/project-path-index");
 const bufferGitStatus = require("./buffer-git-status");
 const { inspectRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 
@@ -308,6 +309,7 @@ function mergeRefreshHints(current, next) {
  */
 module.exports = class RepositoryRegistry {
   #selection;
+  #rootIndex;
   #projectWorktreeUpdates = new Map();
 
   constructor({ project, config, notificationManager, packageManager, confirm }) {
@@ -326,6 +328,7 @@ module.exports = class RepositoryRegistry {
     this.gitDirectoryOwners = new Map();
     this.bufferOwners = new Map();
     this.rootPaths = [];
+    this.#rootIndex = new ProjectPathIndex([]);
     this.scanGeneration = 0;
     this.fileChangeGeneration = 0;
     this.fileChangeValidationTail = Promise.resolve();
@@ -406,13 +409,14 @@ module.exports = class RepositoryRegistry {
     }
     this.bufferOwners.clear();
     this.rootPaths = [];
+    this.#rootIndex = new ProjectPathIndex([]);
 
     // Release the active repository before pruning so its keep-alive pin
     // cannot hold a repository across a project detach.
     this.#selection.clear();
 
     for (const entry of Array.from(this.entriesById.values())) {
-      entry.rootOwners.clear();
+      entry.rootOwned = false;
       entry.pendingRootReconciliation = false;
       this.prune(entry);
     }
@@ -1145,12 +1149,7 @@ module.exports = class RepositoryRegistry {
           }
           for (const candidate of candidates) {
             if (this.destroyed) return;
-            if (
-              !this.rootPaths.some(
-                (root) => pathContains(root, candidate) || pathContains(candidate, root),
-              )
-            )
-              continue;
+            if (!this.#rootIndex.overlaps(candidate)) continue;
             await this.resolveForPath(candidate, { refresh: true });
           }
           this.fileMoves.delete(move);
@@ -1775,7 +1774,7 @@ module.exports = class RepositoryRegistry {
     return true;
   }
 
-  setProjectRoots(directories, { scan = true, reconcile = scan } = {}) {
+  setProjectRoots(directories, { scan = true, reconcile = scan, reorderOnly = false } = {}) {
     if (this.destroyed) return;
 
     // Buffer events may be delivered while project roots are changing or the
@@ -1785,30 +1784,26 @@ module.exports = class RepositoryRegistry {
 
     const oldRoots = this.rootPaths;
     const newRoots = directories.map((directory) => directory.getPath());
-    const rootsAdded = newRoots.filter(
-      (rootPath) => !oldRoots.some((oldRoot) => normalizePath(oldRoot) === normalizePath(rootPath)),
-    );
-    const rootsRemoved = oldRoots.filter(
-      (rootPath) => !newRoots.some((newRoot) => normalizePath(newRoot) === normalizePath(rootPath)),
-    );
+    const nextIndex = new ProjectPathIndex(newRoots);
+    const rootsAdded = newRoots.filter((root) => !this.#rootIndex.has(root));
+    const rootsRemoved = oldRoots.filter((root) => !nextIndex.has(root));
 
+    this.rootPaths = newRoots;
+    this.#rootIndex = nextIndex;
+    // Reordering a live project retains every watch and repository lease.
+    // A scan already in flight still owns exactly the same directories.
+    if (reorderOnly && !rootsAdded.length && !rootsRemoved.length) return;
     this.scanGeneration++;
     if (rootsAdded.length > 0 || rootsRemoved.length > 0) this.fileChangeGeneration++;
-    this.rootPaths = newRoots;
 
     // Recompute root ownership for existing repositories first. This transfers
     // ownership between overlapping/replaced roots without remove/add churn.
     const updated = [];
     for (const entry of this.entriesById.values()) {
-      const hadRootOwner = entry.rootOwners.size > 0 || entry.pendingRootReconciliation;
-      entry.rootOwners.clear();
-      if (!entry.missing) {
-        for (const rootPath of newRoots) {
-          if (this.repositoryRelatesToRoot(entry, rootPath)) entry.rootOwners.add(rootPath);
-        }
-      }
+      const hadRootOwner = entry.rootOwned || entry.pendingRootReconciliation;
+      entry.rootOwned = !entry.missing && this.#overlapsProject(entry);
       entry.pendingRootReconciliation =
-        reconcile && newRoots.length > 0 && hadRootOwner && entry.rootOwners.size === 0;
+        reconcile && newRoots.length > 0 && hadRootOwner && !entry.rootOwned;
     }
 
     const added = [];
@@ -1822,7 +1817,7 @@ module.exports = class RepositoryRegistry {
         entry.missing = false;
         entry.pendingRootReconciliation = false;
         if (wasMissing && !updated.includes(entry.repository)) updated.push(entry.repository);
-        entry.rootOwners.add(directory.getPath());
+        entry.rootOwned = true;
         if (entry.newlyRegistered) added.push(entry.repository);
         entry.newlyRegistered = false;
       }
@@ -1952,6 +1947,7 @@ module.exports = class RepositoryRegistry {
     const skippedCandidates = [];
     let complete = true;
     for (const rootPath of this.rootPaths) {
+      if (this.destroyed || generation !== this.scanGeneration) return discovered;
       const result = await this.scanRoot(rootPath, scanDepth, generation);
       discovered.push(...result.repositories);
       skippedCandidates.push(...(result.skippedCandidates || []));
@@ -1966,10 +1962,10 @@ module.exports = class RepositoryRegistry {
       const discoveredSet = new Set(discovered);
       for (const entry of Array.from(this.entriesById.values())) {
         if (this.destroyed || generation !== this.scanGeneration) return discovered;
-        const wasRootOwned = entry.rootOwners.size > 0 || entry.pendingRootReconciliation;
+        const wasRootOwned = entry.rootOwned || entry.pendingRootReconciliation;
         entry.pendingRootReconciliation = false;
         if (!wasRootOwned || discoveredSet.has(entry.repository)) continue;
-        entry.rootOwners.clear();
+        entry.rootOwned = false;
         if (!this.hasOwners(entry)) this.removeEntry(entry, { destroy: true });
       }
 
@@ -1999,9 +1995,7 @@ module.exports = class RepositoryRegistry {
     const queue = [start];
 
     const isCurrent = () =>
-      !this.destroyed &&
-      generation === this.scanGeneration &&
-      this.rootPaths.some((candidate) => normalizePath(candidate) === normalizePath(rootPath));
+      !this.destroyed && generation === this.scanGeneration && this.#rootIndex.has(rootPath);
 
     while (queue.length > 0) {
       if (!isCurrent()) {
@@ -2082,7 +2076,7 @@ module.exports = class RepositoryRegistry {
             if (entry) {
               entry.missing = false;
               entry.pendingRootReconciliation = false;
-              entry.rootOwners.add(rootPath);
+              entry.rootOwned = true;
               if (!discovered.includes(entry.repository)) discovered.push(entry.repository);
             }
           }
@@ -2531,7 +2525,7 @@ module.exports = class RepositoryRegistry {
         repository.addWorkingDirectoryAlias?.(candidate.path);
         const entry = this.register(repository);
         if (!entry) continue;
-        entry.rootOwners.add(rootPath);
+        entry.rootOwned = true;
         const recordedAt = Date.now();
         for (const relocation of candidate.relocations) {
           this.repositoryMoveDirectoryMappings.set(relocation.deletedPath, {
@@ -2763,13 +2757,10 @@ module.exports = class RepositoryRegistry {
   handleWindowFocus() {
     if (this.destroyed || this.entriesById.size === 0) return;
 
-    const rootAliases = this.rootPaths.flatMap((rootPath) => pathAliases(rootPath));
+    const roots = this.#rootIndex;
     for (const entry of this.entriesById.values()) {
       if (entry.missing || entry.repository.isDestroyed?.()) continue;
-      if (
-        entry.repository !== this.#selection.repository &&
-        this.watcherCovers(entry, rootAliases)
-      ) {
+      if (entry.repository !== this.#selection.repository && this.watcherCovers(entry, roots)) {
         continue;
       }
       entry.repository.scheduleStatusSnapshotRefresh?.();
@@ -2781,12 +2772,8 @@ module.exports = class RepositoryRegistry {
   // repository's snapshots: its working directory, private Git directory and
   // shared metadata all inside project roots. A worktree can keep private
   // metadata within the roots while its common refs/config remain outside.
-  watcherCovers(entry, rootAliases) {
-    const covered = (aliases) =>
-      aliases.length > 0 &&
-      aliases.some((alias) =>
-        rootAliases.some((rootAlias) => pathContainsNormalized(rootAlias, alias)),
-      );
+  watcherCovers(entry, roots) {
+    const covered = (aliases) => aliases.some((alias) => roots.rootFor(alias) != null);
     return covered(entry.routingDirectories) && this.metadataDomainAliases(entry).every(covered);
   }
 
@@ -3357,9 +3344,7 @@ module.exports = class RepositoryRegistry {
           if (
             this.destroyed ||
             generation !== this.scanGeneration ||
-            !this.rootPaths.some(
-              (candidate) => normalizePath(candidate) === normalizePath(rootPath),
-            )
+            !this.#rootIndex.has(rootPath)
           ) {
             this.prune(entry);
             return;
@@ -3367,7 +3352,7 @@ module.exports = class RepositoryRegistry {
           if (entry) {
             const wasMissing = entry.missing;
             entry.missing = false;
-            entry.rootOwners.add(rootPath);
+            entry.rootOwned = true;
             if (wasMissing) {
               this.emitChange({
                 added: [],
@@ -3391,7 +3376,7 @@ module.exports = class RepositoryRegistry {
           );
           if (entry) {
             entry.missing = true;
-            entry.rootOwners.clear();
+            entry.rootOwned = false;
             if (this.hasOwners(entry)) {
               this.emitChange({
                 added: [],
@@ -3603,7 +3588,7 @@ module.exports = class RepositoryRegistry {
       // Deliberately not in routingDirectories: that array decides which paths
       // *belong* to the repository, and a Git directory belongs to no working
       // tree. Adding it there would let a `.git`-only path claim root
-      // ownership in repositoryRelatesToRoot.
+      // ownership in #overlapsProject.
       gitDirectoryAliases: Array.from(
         new Set(
           (repository.getGitDirectoryAliases?.() || [gitDirectory])
@@ -3611,7 +3596,7 @@ module.exports = class RepositoryRegistry {
             .flatMap(pathAliases),
         ),
       ),
-      rootOwners: new Set(),
+      rootOwned: false,
       pendingRootReconciliation: false,
       bufferOwners: new Set(),
       manualOwners: new Set(),
@@ -3630,9 +3615,7 @@ module.exports = class RepositoryRegistry {
 
     entry.operationQueue = this.operationManager.createQueue(entry);
 
-    for (const rootPath of this.rootPaths) {
-      if (this.repositoryRelatesToRoot(entry, rootPath)) entry.rootOwners.add(rootPath);
-    }
+    entry.rootOwned = this.#overlapsProject(entry);
 
     entry.destroySubscription = repository.onDidDestroy(() => {
       if (!entry.removing) this.removeEntry(entry, { destroy: false });
@@ -3716,11 +3699,7 @@ module.exports = class RepositoryRegistry {
         }
       }
     }
-    if (addedRoutingDirectories.length > 0) {
-      for (const rootPath of this.rootPaths) {
-        if (this.repositoryRelatesToRoot(entry, rootPath)) entry.rootOwners.add(rootPath);
-      }
-    }
+    if (addedRoutingDirectories.length > 0) entry.rootOwned ||= this.#overlapsProject(entry);
     return { addedRoutingDirectories, displacedEntries };
   }
 
@@ -3734,10 +3713,7 @@ module.exports = class RepositoryRegistry {
       (candidate) => candidate !== directory,
     );
     owner.repository.removeWorkingDirectoryAlias?.(directory);
-    owner.rootOwners.clear();
-    for (const rootPath of this.rootPaths) {
-      if (this.repositoryRelatesToRoot(owner, rootPath)) owner.rootOwners.add(rootPath);
-    }
+    owner.rootOwned = this.#overlapsProject(owner);
     return owner;
   }
 
@@ -3759,19 +3735,19 @@ module.exports = class RepositoryRegistry {
     return Boolean(entry && this.entriesById.get(entry.id) === entry);
   }
 
-  repositoryRelatesToRoot(entry, rootPath) {
-    return pathAliases(rootPath).some((rootAlias) =>
-      entry.routingDirectories.some(
-        (workingDirectory) =>
-          pathContainsNormalized(workingDirectory, rootAlias) ||
-          pathContainsNormalized(rootAlias, workingDirectory),
-      ),
+  // Root leases are recomputed together on every change of membership.
+  // An entry only needs to know whether any project owns it. This includes
+  // projects nested below the working directory as well as repositories in it.
+  #overlapsProject(entry) {
+    return (
+      this.rootPaths.length > 0 &&
+      entry.routingDirectories.some((directory) => this.#rootIndex.overlaps(directory))
     );
   }
 
   hasOwners(entry) {
     return (
-      entry.rootOwners.size > 0 ||
+      entry.rootOwned ||
       entry.pendingRootReconciliation ||
       entry.bufferOwners.size > 0 ||
       entry.manualOwners.size > 0 ||
@@ -3792,7 +3768,7 @@ module.exports = class RepositoryRegistry {
       this.scheduleRepositoryMoveReconciliation();
     }
     entry.missing = true;
-    entry.rootOwners.clear();
+    entry.rootOwned = false;
     entry.pendingRootReconciliation = false;
     // A lease keeps a usable repository alive across root changes. Remove an
     // unavailable entry and let normal discovery create a fresh one.
