@@ -24,7 +24,11 @@ test("a message filling the budget can split inside a surrogate pair", () => {
   const parser = new BoundedJsonLines(line.length);
   const split = line.indexOf("😀") + 1;
   assert.deepEqual(parser.read(line.slice(0, split)), []);
-  assert.deepEqual(parser.read(line.slice(split)), []);
+  let pending;
+  assert.doesNotThrow(() => {
+    pending = parser.read(line.slice(split));
+  }, "an exact fit must be accepted before the terminating newline");
+  assert.deepEqual(pending, []);
   assert.deepEqual(parser.read("\n"), [value]);
 });
 
