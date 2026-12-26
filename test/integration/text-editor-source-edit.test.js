@@ -378,6 +378,97 @@ describe("Snapshot-backed editor operations", () => {
     assert.deepEqual(editor.getSelectedBufferRanges(), after);
   });
 
+  it("counts overlapping row indents once per hint across separated cursors", async () => {
+    const text = "  word\n".repeat(4200);
+    const buffer = new TextBuffer(text);
+    editor = new TextEditor({ buffer, autoHeight: false, tabLength: 2, softTabs: true });
+    const ranges = [
+      [
+        [0, 0],
+        [0, 0],
+      ],
+      [
+        [0, 3],
+        [0, 4],
+      ],
+      [
+        [2, 0],
+        [2, 0],
+      ],
+      [
+        [2, 3],
+        [2, 4],
+      ],
+      [
+        [2, 5],
+        [2, 6],
+      ],
+      [
+        [3, 0],
+        [3, 0],
+      ],
+      [
+        [4, 0],
+        [4160, 0],
+      ],
+      [
+        [4170, 0],
+        [4170, 0],
+      ],
+    ];
+    editor.setSelectedBufferRanges(ranges.reverse());
+    const mode = buffer.getLanguageMode();
+    mode.suggestedIndentForBufferRowsAtRows = (rows) => {
+      assert.deepEqual(rows, [0, 2, 3, 4170]);
+      return new Map([
+        [0, 5],
+        [2, 5],
+        [3, 5],
+        [4170, undefined],
+      ]);
+    };
+    const before = editor.getSelectedBufferRanges();
+    buffer.clearUndoStack();
+    await editor.indent({ autoIndent: true });
+    for (const row of [0, 2, 3]) assert.equal(buffer.lineForRow(row), "          word");
+    for (const row of [4, 4159, 4170]) assert.equal(buffer.lineForRow(row), "    word");
+    assert.equal(buffer.lineForRow(4160), "  word");
+    const after = editor.getSelectedBufferRanges();
+    editor.undo();
+    assert.equal(buffer.getText(), text);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
+    editor.redo();
+    assert.deepEqual(editor.getSelectedBufferRanges(), after);
+  });
+
+  it("cancels mixed indentation after a deferred hint without publishing partial edits", async () => {
+    const text = "\tword\r\n".repeat(4200);
+    const buffer = new TextBuffer(text);
+    editor = new TextEditor({ buffer, autoHeight: false, tabLength: 4, softTabs: false });
+    editor.setSelectedBufferRanges([
+      [
+        [0, 0],
+        [4100, 0],
+      ],
+      [
+        [4150, 0],
+        [4150, 0],
+      ],
+    ]);
+    const before = editor.getSelectedBufferRanges();
+    const layers = Object.keys(buffer.markerLayers);
+    const controller = new AbortController();
+    const hints = Promise.withResolvers();
+    buffer.getLanguageMode().suggestedIndentForBufferRowsAtRows = () => hints.promise;
+    const operation = editor.indent({ autoIndent: true, signal: controller.signal });
+    controller.abort();
+    hints.resolve(new Map([[4150, 4]]));
+    await assert.rejects(operation, { name: "AbortError" });
+    assert.equal(buffer.getText(), text);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
+    assert.deepEqual(Object.keys(buffer.markerLayers), layers);
+  });
+
   it("collapses newline runs across source chunks without consuming retained blank-line markers", async () => {
     const text = "x".repeat(32766) + "\r\n\r\n\r\n\r\n" + "a\r\n\n\r\r\nb".repeat(5000);
     const buffer = new TextBuffer(text);

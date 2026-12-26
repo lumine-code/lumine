@@ -107,112 +107,137 @@ async function indentSelections(editor, selections, options) {
   const tabText = editor.getTabText();
   const languageMode = buffer.getLanguageMode();
   const segments = [...rowSegments(rowSelections)];
-  const rows = [
-    ...new Set(
-      selections
-        .filter((selection) => selection.isEmpty())
-        .map((selection) => selection.getBufferRange().start.row),
-    ),
-  ];
   let hints;
-  if (options.autoIndent && languageMode.suggestedIndentForBufferRowsAtRows)
-    hints = await languageMode.suggestedIndentForBufferRowsAtRows(rows, tabLength, {
-      isReindenting: false,
-    });
-  else if (options.autoIndent) {
-    hints = new Map();
-    for (const row of rows)
-      hints.set(row, await languageMode.suggestedIndentForBufferRow?.(row, tabLength));
-  }
-  if (!isCurrent()) return;
-  const anchors = buffer.addMarkerLayer();
-  const cursors = [];
-  const inline = [];
-  try {
+  if (options.autoIndent) {
+    const rows = [];
     for (const selection of selections) {
       if (!selection.isEmpty()) continue;
-      const point = selection.getBufferRange().start;
-      const { start, end } = rowBounds(source, point.row);
-      const indent = leadingIndentation(source, start, end, tabLength);
-      const column = Math.max(point.column, indent.length);
-      const hint =
-        options.autoIndent && point.column <= indent.length ? hints?.get(point.row) : undefined;
-      const rowIndents =
-        segments.find((segment) => point.row >= segment.start && point.row <= segment.end)?.count ||
-        0;
-      let delta = Number.isFinite(hint) ? hint - indent.level - rowIndents : 0;
-      if (delta > 0 && !editor.getSoftTabs()) delta = Math.max(delta, 1);
-      const text =
-        delta > 0 ? editor.buildIndentString(delta) : editor.buildIndentString(1, column);
-      const marker = anchors.markPosition([point.row, column], { invalidate: "never" });
-      cursors.push({ selection, marker });
-      inline.push({
-        range: [
-          [point.row, column],
-          [point.row, column],
-        ],
-        text,
+      const { row } = selection.getBufferRange().start;
+      if (rows.at(-1) !== row) rows.push(row);
+    }
+    if (languageMode.suggestedIndentForBufferRowsAtRows) {
+      hints = await languageMode.suggestedIndentForBufferRowsAtRows(rows, tabLength, {
+        isReindenting: false,
       });
-    }
-    inline.sort((a, b) => a.range[0][0] - b.range[0][0] || a.range[0][1] - b.range[0][1]);
-    async function* rawEdits() {
-      let cursor = 0,
-        deadline = performance.now() + 4;
-      for (const segment of segments) {
-        const text = repeatText(tabText, segment.count);
-        for (let row = segment.start; row <= segment.end; row++) {
-          while (cursor < inline.length && inline[cursor].range[0][0] < row) yield inline[cursor++];
-          const bounds = rowBounds(source, row);
-          if (bounds.end > bounds.start)
-            yield {
-              range: [
-                [row, 0],
-                [row, 0],
-              ],
-              text,
-            };
-          while (cursor < inline.length && inline[cursor].range[0][0] === row)
-            yield inline[cursor++];
-          if (row % 64 === 0 && performance.now() >= deadline) {
-            await pause();
-            deadline = performance.now() + 4;
-          }
-        }
+    } else if (languageMode.suggestedIndentForBufferRow) {
+      hints = new Map();
+      for (const row of rows) {
+        options.signal?.throwIfAborted();
+        hints.set(row, await languageMode.suggestedIndentForBufferRow(row, tabLength));
       }
-      while (cursor < inline.length) yield inline[cursor++];
     }
-    // An empty cursor at column zero can share a row with a nonempty
-    // selection. Preserve both insertions as one source-coordinate edit.
-    async function* edits() {
-      let pending;
-      for await (const edit of rawEdits()) {
-        if (
-          pending &&
-          pending.range[0][0] === edit.range[0][0] &&
-          pending.range[0][1] === edit.range[0][1]
-        ) {
-          const source =
-            typeof pending.text === "string" ? new PieceTree(pending.text) : pending.text;
-          pending.text = source.replace(source.length, source.length, edit.text);
-        } else {
-          if (pending) yield pending;
-          pending = edit;
-        }
-      }
-      if (pending) yield pending;
-    }
-    return await buffer.applyTextEdits(edits(), {
-      expectedRevision,
-      isCurrent,
-      signal: options.signal,
-      didCommit() {
-        for (const { selection, marker } of cursors)
-          selection.setBufferRange(marker.getRange(), { autoscroll: false });
-      },
-    });
-  } finally {
-    anchors.destroy();
   }
+  options.signal?.throwIfAborted();
+  if (!isCurrent()) return;
+  const inline = [];
+  // TextEditor supplies selections in buffer order. The selected row
+  // segments are disjoint and sorted, so each needs visiting at most once.
+  let segmentIndex = 0;
+  let deadline = performance.now() + 4;
+  for (const selection of selections) {
+    if (!selection.isEmpty()) continue;
+    if (inline.length % 64 === 0 && performance.now() >= deadline) {
+      await pause();
+      options.signal?.throwIfAborted();
+      if (!isCurrent()) return;
+      deadline = performance.now() + 4;
+    }
+    const point = selection.getBufferRange().start;
+    const { start, end } = rowBounds(source, point.row);
+    const indent = leadingIndentation(source, start, end, tabLength);
+    const column = Math.max(point.column, indent.length);
+    const hint =
+      options.autoIndent && point.column <= indent.length ? hints?.get(point.row) : undefined;
+    let delta = 0;
+    if (Number.isFinite(hint)) {
+      while (segmentIndex < segments.length && segments[segmentIndex].end < point.row)
+        segmentIndex++;
+      const segment = segments[segmentIndex];
+      const rowIndents = segment && segment.start <= point.row ? segment.count : 0;
+      delta = hint - indent.level - rowIndents;
+    }
+    if (delta > 0 && !editor.getSoftTabs()) delta = Math.max(delta, 1);
+    const text = delta > 0 ? editor.buildIndentString(delta) : editor.buildIndentString(1, column);
+    inline.push({
+      selection,
+      range: [
+        [point.row, column],
+        [point.row, column],
+      ],
+      text,
+    });
+  }
+  // Clamping to the leading indentation preserves the column order too.
+  async function* rawEdits() {
+    let cursor = 0,
+      deadline = performance.now() + 4;
+    for (const segment of segments) {
+      const text = repeatText(tabText, segment.count);
+      for (let row = segment.start; row <= segment.end; row++) {
+        while (cursor < inline.length && inline[cursor].range[0][0] < row) yield inline[cursor++];
+        const bounds = rowBounds(source, row);
+        if (bounds.end > bounds.start)
+          yield {
+            range: [
+              [row, 0],
+              [row, 0],
+            ],
+            text,
+          };
+        while (cursor < inline.length && inline[cursor].range[0][0] === row) yield inline[cursor++];
+        if ((row - segment.start) % 64 === 0 && performance.now() >= deadline) {
+          await pause();
+          deadline = performance.now() + 4;
+        }
+      }
+    }
+    while (cursor < inline.length) yield inline[cursor++];
+  }
+  // An empty cursor at column zero can share a row with a nonempty
+  // selection. Preserve both insertions as one source-coordinate edit.
+  async function* edits() {
+    let pending;
+    let batch = [];
+    for await (const edit of rawEdits()) {
+      if (
+        pending &&
+        pending.range[0][0] === edit.range[0][0] &&
+        pending.range[0][1] === edit.range[0][1]
+      ) {
+        const source =
+          typeof pending.text === "string" ? new PieceTree(pending.text) : pending.text;
+        pending.text = source.replace(source.length, source.length, edit.text);
+      } else {
+        if (pending) batch.push(pending);
+        if (batch.length === 64) {
+          yield batch;
+          batch = [];
+        }
+        pending = edit;
+      }
+    }
+    if (pending) batch.push(pending);
+    if (batch.length) yield batch;
+  }
+  let positions;
+  return buffer.applyTextEdits(edits(), {
+    expectedRevision,
+    isCurrent,
+    signal: options.signal,
+    // The completed change map already tracks every insertion. Right
+    // affinity places a cursor after all edits at its clamped column.
+    withCommit(publish, map) {
+      positions = map;
+      publish();
+    },
+    didCommit() {
+      for (const { selection, range } of inline) {
+        const [row, column] = range[0];
+        const point = positions.mapPoint({ row, column }, true);
+        selection.setBufferRange([point, point], { autoscroll: false });
+      }
+    },
+  });
 }
 
 module.exports = {
