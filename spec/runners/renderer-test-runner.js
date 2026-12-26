@@ -81,7 +81,10 @@ module.exports = async function runRenderer({ headless, logFile, testPaths, buil
   window.addEventListener("unhandledrejection", onError);
   try {
     const { counts, success } = await runInElectron([...files], {
-      timeout: 180000,
+      // Long-running benchmarks set explicit per-case deadlines up to an hour.
+      timeout: testPaths.some((file) => /(?:^|[\\/])benchmark(?:[\\/]|$)/.test(file))
+        ? 65 * 60 * 1000
+        : 3 * 60 * 1000,
       setup() {
         if (process.env.CI) beforeEach(() => focusTestWindow());
         beforeEach((t) => prepareEditor((target, method, fn) => t.mock.method(target, method, fn)));
