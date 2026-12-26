@@ -14,15 +14,14 @@ const {
 } = require("../helpers/warnings");
 
 module.exports = async function runRenderer({ headless, logFile, testPaths, buildEnvironment }) {
-  const files = new Set(
-    testPaths.flatMap((entry) =>
-      fs.isDirectorySync(entry)
-        ? fs.listTreeSync(entry).filter((file) => /\.test\.jsx?$/.test(file))
-        : [entry],
-    ),
-  );
-  if ([...files].some((file) => !/\.test\.jsx?$/.test(file)))
-    throw new Error("Run legacy and Node suites separately.");
+  const files = new Set();
+  for (const entry of testPaths) {
+    const matches = (fs.isDirectorySync(entry) ? fs.listTreeSync(entry) : [entry]).filter((file) =>
+      /\.test\.jsx?$/.test(file),
+    );
+    if (!matches.length) throw new Error(`No renderer test files found in ${entry}`);
+    for (const file of matches) files.add(file);
+  }
   if (headless) temp.track();
   for (const file of files) registerTestModule(file);
   const cleanup = require("../helpers/open-test-environment")(buildEnvironment);

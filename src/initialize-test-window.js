@@ -1,12 +1,24 @@
 const { requireModule } = require("./module-utils");
 const focusTestWindow = require("./focus-test-window");
-const { setTimeout: delay } = require("node:timers/promises");
+const { setTimeout: arm, clearTimeout: disarm } = require("node:timers");
 const temp = require("@lumine-code/fs-temp");
 
 const HEADLESS_TEARDOWN_TIMEOUT_MS = 5000;
 
-const waitForHeadlessTeardown = (promise) =>
-  Promise.race([promise, delay(HEADLESS_TEARDOWN_TIMEOUT_MS, undefined, { ref: false })]);
+async function waitForHeadlessTeardown(promise, phase, timeout = HEADLESS_TEARDOWN_TIMEOUT_MS) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = arm(
+      () => reject(new Error(`Timed out after ${timeout} ms waiting for ${phase}`)),
+      timeout,
+    );
+  });
+  try {
+    await Promise.race([promise, deadline]);
+  } finally {
+    disarm(timer);
+  }
+}
 
 function cloneObject(object) {
   const clone = {};
@@ -34,7 +46,10 @@ module.exports = async function ({ blobStore }) {
     // when a test file throws during registration. Electron can bypass the
     // renderer's process exit handlers when the main process shuts down.
     try {
-      await waitForHeadlessTeardown(globalThis.lumine?.fileWatchClient?.close());
+      await waitForHeadlessTeardown(
+        globalThis.lumine?.fileWatchClient?.close(),
+        "file watcher shutdown",
+      );
     } catch (error) {
       console.error("Could not close the test window's file watcher", error);
       status = 1;
@@ -46,8 +61,10 @@ module.exports = async function ({ blobStore }) {
       status = 1;
     }
     try {
-      await waitForHeadlessTeardown(flushOutputStreams());
-    } catch {
+      await waitForHeadlessTeardown(flushOutputStreams(), "test output to flush");
+    } catch (error) {
+      // The stream itself may be blocked. Send this diagnostic directly.
+      writeTestOutput("stderr", String(error) + "\n");
       status = 1;
     }
     ipcRenderer.sendSync("lumine:test-exit", "exit", status);
@@ -210,3 +227,5 @@ module.exports = async function ({ blobStore }) {
     }
   }
 };
+
+module.exports.waitForHeadlessTeardown = waitForHeadlessTeardown;
