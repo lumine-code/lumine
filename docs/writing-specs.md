@@ -11,6 +11,8 @@ Use `node:test` with `node:assert/strict`. Keep tests close to the behavior they
 | `test/main-process/` | Electron main process in core             | `npm run test:main`                    |
 | `test/system/`       | Native windows and restarts in core       | `npm run test:main`                    |
 
+In the editor checkout, group unit and integration tests by the [source subsystem](source-organization.md) they exercise. For example, `test/unit/buffer/display/` covers display geometry and `test/integration/editor/view/` covers rendering. The main-process and system suites keep their own roots. To run one group, pass a directory to the renderer runner or a recursive glob to Node.
+
 Name files `*.test.js`. Include the integration directory and all its fixtures in your package's `files` list. Declare peer packages used by the suite in `specPackages`. The test environment resolves the checkout being tested and provides the editor API.
 
 Run a candidate with `node --test path/to/file.test.js` before moving it into `test/unit`. Check what it actually exercises. A browser timer, editor service, native watcher or window needs its original runtime even when an isolated import happens to work. A standalone suite must also pass in a clean checkout without the editor on its module search path. Include the unit command in `npm test` and the package checks.

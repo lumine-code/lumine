@@ -135,7 +135,10 @@ describe("LumineApplication", function () {
 
     it("uses the Node renderer for integration directories and individual test files", function () {
       const root = path.resolve(__dirname, "../..");
-      for (const file of ["test/integration", "test/integration/spec-window-rendering.test.js"]) {
+      for (const file of [
+        "test/integration",
+        "test/integration/app/testing/spec-window-rendering.test.js",
+      ]) {
         assert.match(app.resolveTestRunnerPath(path.join(root, file)), /renderer-test-runner/);
       }
     });

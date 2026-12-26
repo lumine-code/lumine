@@ -82,28 +82,28 @@ jobs:
             $prefix npm run test:editor 2>&1 | tee file-watch-trace.log
           else
             names=(
-              file-watch-runtime
-              file-watch-performance
-              file-watch-client
-              config-file
-              file-watch-integration
-              file-watch-repository-lifecycle
-              watch-file
-              text-buffer-file-watch
-              text-buffer-io
-              project-repository-discovery
-              repository-registry
-              repository-routing-performance
-              repository-lifecycle
-              repository-file-watch-integration
-              git-repository-provider
-              git-repository-descriptor
-              git-repository-provider-lifecycle
-              git-repository-discovery-renderer
-              git-repository
-              git-repository-host-facade
-              git-host-real-process
-              git-repository-lifecycle-host
+              platform/file-watch-runtime
+              platform/file-watch-performance
+              platform/file-watch-client
+              config/config-file
+              platform/file-watch-integration
+              platform/file-watch-repository-lifecycle
+              platform/watch-file
+              buffer/text-buffer-file-watch
+              buffer/text-buffer-io
+              project/project-repository-discovery
+              git/repository-registry
+              git/repository-routing-performance
+              git/repository-lifecycle
+              git/repository-file-watch-integration
+              git/git-repository-provider
+              git/git-repository-descriptor
+              git/git-repository-provider-lifecycle
+              git/git-repository-discovery-renderer
+              git/git-repository
+              git/git-repository-host-facade
+              git/git-host-real-process
+              git/git-repository-lifecycle-host
             )
             files=()
             for name in "${names[@]}"; do

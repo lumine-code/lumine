@@ -278,7 +278,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         timeout-minutes: 5
-        run: env CI= node script/test-renderer.js test/integration/spec-window-rendering.test.js
+        run: env CI= node script/test-renderer.js test/integration/app/testing/spec-window-rendering.test.js
       - name: Test trusted scrollbar wheel input
         shell: bash
         timeout-minutes: 5
