@@ -69,7 +69,7 @@ function planIndependentEdits(owner, edits, validated, reverseDiff) {
       (text.charCodeAt(text.length - 1) === 13 && source.charCodeAt(oldEndIndex) === 10)
     )
       return null;
-    if (changes.length === 0) firstIndex = endIndex = index;
+    if (changes.length === 0) firstIndex = index;
     storageEdits.push({ start: index, end: oldEndIndex, text });
     endIndex = oldEndIndex;
     const sameRowCoordinates =
