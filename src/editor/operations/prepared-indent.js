@@ -1,9 +1,11 @@
+"use strict";
+
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../../buffer/text-buffer");
-const { PieceTree, TextChangeMap } = require("../../text/model/text-model");
-const { inspectRows, indentSource } = require("../../text/indentation");
-const { autoIndentRanges, mergeRanges } = require("./auto-indent");
-const { canPrepareInputIndentation } = require("../../syntax/worker/protocol");
+const pasteIntoDraft = require("./indentation/paste");
+const { affectedRows, scanDraft } = require("./indentation/scan");
+const { collectPublication, reportInsertions } = require("./indentation/publication");
+
 const pending = new WeakMap();
 const queues = new WeakMap();
 const inputVersions = new WeakMap();
@@ -17,7 +19,6 @@ function notifyInput(editor) {
   for (const notify of inputObservers.get(editor) ?? []) notify();
   return version;
 }
-const pause = () => new Promise((resolve) => setImmediate(resolve));
 const aborted = () =>
   Object.assign(new Error("Prepared indentation edit was cancelled"), { name: "AbortError" });
 
@@ -32,90 +33,6 @@ function applies(mode, data, options) {
     )
   );
 }
-
-async function sourceFor(text, check) {
-  if (typeof text !== "string") throw new TypeError("Clipboard text must be a string");
-  let source = new PieceTree(),
-    nonblank = false,
-    deadline = performance.now() + 4;
-  for (let offset = 0; offset < text.length; offset += 65536) {
-    check();
-    const part = text.slice(offset, offset + 65536);
-    nonblank ||= /\S/.test(part);
-    source = source.replace(source.length, source.length, part);
-    if (performance.now() >= deadline) {
-      await pause();
-      check();
-      deadline = performance.now() + 4;
-    }
-  }
-  return { source, nonblank };
-}
-
-async function adjustBasis(editor, source, delta, check) {
-  if (!delta || source.lineCount < 2) return source;
-  if (!Number.isFinite(delta)) throw new RangeError("Invalid clipboard indentation basis");
-  const buffer = new TextBuffer({ text: source });
-  const inspect = inspectRows(source, editor.getTabLength(), check);
-  try {
-    async function* edits() {
-      let deadline = performance.now() + 4;
-      for (let row = 1; row < source.lineCount; row++) {
-        check();
-        if (performance.now() >= deadline) {
-          await pause();
-          check();
-          deadline = performance.now() + 4;
-        }
-        const start = source.lineStart(row);
-        const end = row + 1 < source.lineCount ? source.lineStart(row + 1) - 1 : source.length;
-        if (start === end) continue;
-        if (delta > 0)
-          yield {
-            range: [
-              [row, 0],
-              [row, 0],
-            ],
-            text: indentSource(editor, delta),
-          };
-        else {
-          const info = await inspect(row);
-          if (info.indentLength)
-            yield {
-              range: [
-                [row, 0],
-                [row, info.indentLength],
-              ],
-              text: indentSource(editor, Math.max(0, info.indentLevel + delta)),
-            };
-        }
-      }
-    }
-    await buffer.applyTextEdits(edits());
-    check();
-    return buffer.getTextSnapshot();
-  } finally {
-    buffer.destroy();
-  }
-}
-
-// Keep independent pastes independent, but never reindent the same row twice.
-function rowRanges(records) {
-  const ranges = [];
-  for (const { marker, indent } of records) if (indent) ranges.push(marker.getBufferRange());
-  ranges.sort((a, b) => a.start.compare(b.start));
-  const result = [];
-  for (const range of ranges) {
-    const start = range.start.row,
-      end = range.end.row - (range.end.column === 0 ? 1 : 0);
-    if (end < start) continue;
-    const last = result.at(-1);
-    if (last && last[1] >= start) last[1] = Math.max(last[1], end);
-    else result.push([start, end]);
-  }
-  return result;
-}
-
 function moveSelectionRange(range, map) {
   if (map.maps) {
     for (const child of map.maps) range = moveSelectionRange(range, child);
@@ -137,7 +54,9 @@ function moveSelectionRange(range, map) {
   return new TextBuffer.Range(start, range.isEmpty() ? start : map.mapPoint(range.end, false));
 }
 
-async function prepare(editor, data, options, queue) {
+// Capture the state that authorizes publication once, before the first wait.
+// The live editor can change independently while the private draft is prepared.
+function beginPreparation(editor, options, queue) {
   pending.get(editor)?.abort(aborted());
   const controller = new AbortController();
   pending.set(editor, controller);
@@ -173,9 +92,7 @@ async function prepare(editor, data, options, queue) {
   const check = () => {
     if (!isCurrent()) throw aborted();
   };
-  let publishing = false,
-    staged,
-    draft;
+  let publishing = false;
   const setPublishing = (value) => {
     publishing = value;
     if (value) publishingEditors.add(editor);
@@ -197,6 +114,116 @@ async function prepare(editor, data, options, queue) {
     editor.onDidChangeSelectionPreview(cancel),
     editor.onDidChangeReadOnly(cancel),
   );
+  return {
+    controller,
+    signal,
+    buffer,
+    mode,
+    source,
+    tabLength,
+    softTabs,
+    selections,
+    isCurrent,
+    check,
+    setPublishing,
+    cancel,
+    subscriptions,
+  };
+}
+
+function beginDraft(editor, staged, draft, data, { selections, subscriptions, cancel }) {
+  staged.emitWillPublishTextInsertion = (event) =>
+    editor.emitWillPublishTextInsertion(event, staged);
+  if (data.move || data.mutation) {
+    subscriptions.add(editor.displayLayer.foldsMarkerLayer.onDidUpdate(cancel));
+    for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers())
+      staged.foldBufferRange(marker.getRange());
+  }
+  staged.suppressSelectionMerging = true;
+  const owners = new Map();
+  const setStagedSelections = (ranges, options) => {
+    staged.setSelectedBufferRanges(ranges, options);
+    owners.clear();
+    staged.getSelections().forEach((selection, i) => {
+      selection.setBufferRange(ranges[i], {
+        ...options,
+        reversed: selections[i].reversed,
+      });
+      owners.set(selection, selections[i].selection);
+    });
+  };
+  const initialRanges = selections.map(({ range }) => range);
+  setStagedSelections(initialRanges, { preserveFolds: true });
+  const checkpoint = draft.createCheckpoint();
+  const records = [],
+    appliedChanges = [];
+  subscriptions.add(draft.onDidApplyChanges((batch) => appliedChanges.push(...batch.changes)));
+  const pasteOperations = data.move || data.mutation ? null : require("./snapshots");
+  return {
+    draft,
+    checkpoint,
+    records,
+    appliedChanges,
+    initialRanges,
+    owners,
+    setStagedSelections,
+    pasteOperations,
+  };
+}
+
+function stageMutation(editor, staged, mutation, request, plan) {
+  const { controller, mode } = request;
+  const { draft, checkpoint, records } = plan;
+  staged.autoIndent = editor.shouldAutoIndent();
+  staged.emitWillInsertTextEvent = (text) => {
+    const accepted = editor.emitWillInsertTextEvent(text);
+    if (!accepted) controller.abort(aborted());
+    return accepted;
+  };
+  plan.mutation = require("./prepared-mutation")(staged, mutation, records, mode);
+  if (plan.mutation.result === false && !draft.getChangesSinceCheckpoint(checkpoint).length)
+    return false;
+  return true;
+}
+
+function stageMovement(
+  staged,
+  command,
+  options,
+  { draft, checkpoint, setStagedSelections, initialRanges },
+) {
+  staged[command](options);
+  const movement = draft.historyProvider.getChangesSinceCheckpoint(checkpoint).coordinateMap;
+  if (movement)
+    setStagedSelections(
+      initialRanges.map((range) => moveSelectionRange(range, movement)),
+      {
+        preserveFolds: true,
+        autoscroll: false,
+      },
+    );
+  return (
+    draft.getChangesSinceCheckpoint(checkpoint).length > 0 ||
+    !staged.hasSelectedBufferRanges(initialRanges)
+  );
+}
+
+async function prepare(editor, data, options, queue) {
+  const request = beginPreparation(editor, options, queue);
+  const {
+    controller,
+    buffer,
+    mode,
+    source,
+    signal,
+    tabLength,
+    softTabs,
+    check,
+    isCurrent,
+    setPublishing,
+    subscriptions,
+  } = request;
+  let staged, draft;
   try {
     check();
     draft = new TextBuffer({
@@ -205,266 +232,45 @@ async function prepare(editor, data, options, queue) {
       maxUndoEntries: Infinity,
     });
     staged = editor.createIndentationDraft(draft, tabLength, softTabs);
-    staged.emitWillPublishTextInsertion = (event) =>
-      editor.emitWillPublishTextInsertion(event, staged);
-    if (data.move || data.mutation) {
-      subscriptions.add(editor.displayLayer.foldsMarkerLayer.onDidUpdate(cancel));
-      for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers())
-        staged.foldBufferRange(marker.getRange());
-    }
-    staged.suppressSelectionMerging = true;
-    const owners = new Map();
-    const setStagedSelections = (ranges, options) => {
-      staged.setSelectedBufferRanges(ranges, options);
-      owners.clear();
-      staged.getSelections().forEach((selection, i) => {
-        selection.setBufferRange(ranges[i], {
-          ...options,
-          reversed: selections[i].reversed,
-        });
-        owners.set(selection, selections[i].selection);
-      });
-    };
-    const initialRanges = selections.map(({ range }) => range);
-    setStagedSelections(initialRanges, { preserveFolds: true });
-    const checkpoint = draft.createCheckpoint();
-    const records = [],
-      appliedChanges = [];
-    subscriptions.add(draft.onDidApplyChanges((batch) => appliedChanges.push(...batch.changes)));
-    const pasteOperations = data.move || data.mutation ? null : require("./snapshots");
-    let mutation;
+    const plan = beginDraft(editor, staged, draft, data, request);
     if (data.mutation) {
-      staged.autoIndent = editor.shouldAutoIndent();
-      staged.emitWillInsertTextEvent = (text) => {
-        const accepted = editor.emitWillInsertTextEvent(text);
-        if (!accepted) controller.abort(aborted());
-        return accepted;
-      };
-      mutation = require("./prepared-mutation")(staged, data.mutation, records, mode);
-      if (mutation.result === false && !draft.getChangesSinceCheckpoint(checkpoint).length)
-        return false;
+      if (!stageMutation(editor, staged, data.mutation, request, plan)) return false;
     } else if (data.move) {
-      staged[data.move](options);
-      const movement = draft.historyProvider.getChangesSinceCheckpoint(checkpoint).coordinateMap;
-      if (movement)
-        setStagedSelections(
-          initialRanges.map((range) => moveSelectionRange(range, movement)),
-          {
-            preserveFolds: true,
-            autoscroll: false,
-          },
-        );
+      if (!stageMovement(staged, data.move, options, plan)) return false;
     } else {
-      const metadata = data.metadata ?? {};
-      const targets = staged.getSelectionsOrderedByBufferPosition();
-      const sources = new Map();
-      for (let i = 0; i < targets.length; i++) {
-        check();
-        const selection = targets[i];
-        const entry =
-          metadata.selections?.length === targets.length ? metadata.selections[i] : metadata;
-        const text = metadata.selections?.length === targets.length ? entry.text : data.text;
-        // Hashing a clipboard-sized string can itself monopolize the renderer.
-        const key =
-          text.length > 65536
-            ? metadata.selections?.length === targets.length
-              ? entry
-              : data
-            : text;
-        let input = sources.get(key);
-        if (!input) {
-          input = await sourceFor(text, check);
-          sources.set(key, input);
-        }
-        let inserted = input.source;
-        const oldPosition = selection.getBufferRange().start;
-        const fullLine = entry.fullLine && selection.isEmpty();
-        const prefix = draft.getTextSnapshotInRange([[oldPosition.row, 0], oldPosition]);
-        const prefixInfo = await inspectRows(prefix, tabLength, check)(0);
-        const multiline = input.source.lineCount > 1;
-        const indent = (fullLine || prefixInfo.blank) && input.nonblank && multiline;
-        const basis =
-          entry.indentBasis != null && (multiline || prefixInfo.blank) ? entry.indentBasis : null;
-        if (basis != null && !options.preserveTrailingLineIndentation) {
-          const level = fullLine ? 0 : prefixInfo.indentLevel;
-          inserted = await adjustBasis(staged, inserted, level - basis, check);
-        } else if (
-          basis == null &&
-          indent &&
-          !fullLine &&
-          !options.preserveTrailingLineIndentation
-        ) {
-          // The first line already inherits the destination's whitespace prefix.
-          // Give following clipboard lines that same origin before asking the
-          // grammar for a relative pasted-block adjustment.
-          inserted = await adjustBasis(staged, inserted, prefixInfo.indentLevel, check);
-        }
-        if (fullLine)
-          selection.setBufferRange([
-            [oldPosition.row, 0],
-            [oldPosition.row, 0],
-          ]);
-        if (options.normalizeLineEndings !== false) {
-          const row = selection.getBufferRange().start.row;
-          const ending =
-            draft.getPreferredLineEnding() ||
-            draft.lineEndingForRow(row) ||
-            draft.lineEndingForRow(row - 1);
-          inserted = (await require("./duplicate-lines").normalize(inserted, ending, [], check))
-            .source;
-        }
-        check();
-        staged.transact(() => {
-          const range = pasteOperations.insertPreparedSource(selection, inserted, {
-            ...options,
-            undo: undefined,
-            normalizeLineEndings: false,
-            autoscroll: false,
-          });
-          records.push({ marker: staged.markBufferRange(range, { invalidate: "never" }), indent });
-          staged.emitWillPublishTextInsertion(pasteOperations.insertedSourceEvent(inserted, range));
-          if (fullLine) {
-            const position = oldPosition.translate([1, 0]);
-            selection.setBufferRange([position, position]);
-          }
-        });
-      }
+      await pasteIntoDraft(staged, data, options, request, plan);
+      check();
     }
-    if (
-      data.move &&
-      !draft.getChangesSinceCheckpoint(checkpoint).length &&
-      staged.hasSelectedBufferRanges(initialRanges)
-    )
-      return false;
-    const ranges = mutation
-      ? mutation.ranges
-      : data.move
-        ? mergeRanges(
-            staged.getSelectionsOrderedByBufferPosition().map((s) => s.getBufferRowRange()),
-          )
-        : rowRanges(records);
+
+    const ranges = affectedRows(staged, data, plan);
     // The prospective text can exceed the limit before a committed edit would
     // suspend the live parser. Keep staged indentation without opening a fork.
     if (ranges.length && mode.allowsSyntaxForSnapshot?.(draft.getTextSnapshot()) !== false) {
-      let delta = 0;
-      const changes = draft.getChangesSinceCheckpoint(checkpoint).map((change) => {
-        const start = source.offsetAt(change.oldRange.start),
-          end = source.offsetAt(change.oldRange.end);
-        const inserted = change.newTextSource ?? change.newText;
-        const result = {
-          oldRange: change.oldRange,
-          startIndex: start + delta,
-          oldEndIndex: end + delta,
-          newTextSource: inserted,
-        };
-        delta += inserted.length - (end - start);
-        return result;
-      });
-      const indentationOptions = {
-        softTabs,
-        isPastedText: !data.move && !mutation,
-        rowOptions: mutation?.rowOptions,
-        preserveLeadingWhitespace: options.preserveLeadingWhitespace,
-        insertedIndentLengths: options.insertedIndentLengths,
-      };
-      const inputIndentation =
-        mutation &&
-        typeof mode.prepareInputIndentation === "function" &&
-        canPrepareInputIndentation(changes, ranges);
-      // Input planning has one complete, bounded answer. Large mutations,
-      // moves and pastes keep their cooperative range stream. Both answers
-      // pass through the same validation and private-buffer application.
-      const scanOptions = { ...indentationOptions, signal, isCurrent };
-      draft.getLanguageMode().scanSuggestedIndentation = inputIndentation
-        ? async function* () {
-            const result = await mode.prepareInputIndentation({
-              changes,
-              ranges,
-              tabLength,
-              options: indentationOptions,
-              signal,
-              isCurrent,
-            });
-            check();
-            if (result?.kind !== "ready" || !Array.isArray(result.levels))
-              throw new TypeError("Invalid prepared input indentation result");
-            yield result.levels;
-          }
-        : () =>
-            typeof mode.scanPreparedIndentation === "function"
-              ? mode.scanPreparedIndentation(changes, ranges, tabLength, scanOptions)
-              : mode.scanDraftIndentation(draft, ranges, tabLength, scanOptions);
-      await autoIndentRanges(
-        staged,
-        ranges,
-        {
-          ...options,
-          signal,
-          isPastedText: !data.move && !mutation,
-          rowOptions: mutation?.rowOptions,
-        },
-        { boundedDraft: inputIndentation },
-      );
+      await scanDraft(staged, ranges, data, options, request, plan);
     }
+
     check();
-    staged.suppressSelectionMerging = false;
-    staged.mergeIntersectingSelections(() => {});
-    const survivingOwners = new Set();
-    const finalSelections = staged.getSelections().map((selection) => {
-      const owner = owners.get(selection);
-      if (!owner) throw new Error("Prepared indentation created an unowned selection");
-      survivingOwners.add(owner);
-      return { owner, range: selection.getBufferRange(), reversed: selection.isReversed() };
-    });
-    const finalSource = draft.getTextSnapshot();
-    const events = records.map(({ marker, text }) => {
-      const range = marker.getBufferRange();
-      if (mutation) return { text, range };
-      return pasteOperations.insertedSourceEvent(
-        finalSource.subtext(finalSource.offsetAt(range.start), finalSource.offsetAt(range.end)),
-        range,
-      );
-    });
-    const changes = draft.historyProvider.getChangesSinceCheckpoint(checkpoint);
-    const coordinateMap = changes.coordinateMap ?? TextChangeMap.fromChanges(changes);
-    const folds =
-      data.move || mutation
-        ? staged.displayLayer.foldsMarkerLayer.getMarkers().map((m) => m.getRange())
-        : null;
+    const { changes, coordinateMap, finalSource, events, restoreSelections } = collectPublication(
+      editor,
+      staged,
+      data,
+      request,
+      plan,
+    );
     let failure, committedRevision;
-    const finalizeSelections = () => {
-      editor.avoidMergingSelections(() => {
-        if (folds) {
-          const desired = new Map(folds.map((range) => [range.toString(), range]));
-          for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers()) {
-            const key = marker.getRange().toString();
-            if (desired.has(key)) desired.delete(key);
-            else marker.destroy();
-          }
-          for (const range of desired.values()) editor.foldBufferRange(range);
-        }
-        for (const { owner, range, reversed } of finalSelections)
-          owner.setBufferRange(range, {
-            reversed,
-            autoscroll: false,
-            preserveFolds: Boolean(data.move || mutation),
-          });
-        for (const { selection } of selections)
-          if (!survivingOwners.has(selection)) selection.destroy();
-      });
-      editor.mergeIntersectingSelections(() => {});
-      committedRevision = buffer.getTextRevision();
-    };
     try {
       check();
       await require("../../buffer/prepared-input-publication")({
         buffer,
         changes,
-        appliedChanges,
+        appliedChanges: plan.appliedChanges,
         coordinateMap,
         finalSource,
         check,
-        finalize: finalizeSelections,
+        finalize() {
+          restoreSelections();
+          committedRevision = buffer.getTextRevision();
+        },
         groupingInterval: options.groupUndo ? editor.getUndoGroupingInterval() : 0,
         withPublication(callback) {
           setPublishing(true);
@@ -481,16 +287,7 @@ async function prepare(editor, data, options, queue) {
       if (!error.committed) throw error;
       failure = error;
     }
-    for (const event of events) {
-      try {
-        editor.emitter.emit("did-insert-text", event);
-      } catch (error) {
-        failure ??= Object.assign(error, { committed: true });
-      }
-    }
-    if (options.autoscroll !== false) editor.getLastSelection()?.autoscroll({ mode: options.mode });
-    if (failure) throw failure;
-    if (mutation) return events.length ? events.map((event) => event.range) : mutation.result;
+    return reportInsertions(editor, options, plan.mutation, events, failure);
   } catch (error) {
     queue.cancelled = true;
     if (error.code === "ERR_SYNTAX_QUERY_BUDGET" && !signal.aborted && isCurrent())
