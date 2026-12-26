@@ -2,6 +2,7 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 const SampleText = require("../../spec/text-buffer-helpers/sample-text");
 
 describe("DisplayMarkerLayer", function () {
@@ -138,8 +139,8 @@ describe("DisplayMarkerLayer", function () {
     buffer.destroy();
   });
 
-  it("allows DisplayMarkers to be created and manipulated in screen coordinates", function () {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi\nj\tk\tl\nmno" });
+  it("allows DisplayMarkers to be created and manipulated in screen coordinates", function (t) {
+    const buffer = createBuffer(t, { text: "abc\ndef\nghi\nj\tk\tl\nmno" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
 
@@ -352,7 +353,7 @@ describe("DisplayMarkerLayer", function () {
   });
 
   it("caches observed positions and invalidates the cache during buffer edits", function (testContext) {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi" });
+    const buffer = createBuffer(testContext, { text: "abc\ndef\nghi" });
     const displayLayer = buffer.addDisplayLayer();
     const markerLayer = displayLayer.addMarkerLayer();
     const marker = markerLayer.markBufferRange([
@@ -414,7 +415,7 @@ describe("DisplayMarkerLayer", function () {
   });
 
   it("only translates endpoints that move in a direct marker change", function (testContext) {
-    const buffer = new TextBuffer({ text: "abcdef" });
+    const buffer = createBuffer(testContext, { text: "abcdef" });
     const displayLayer = buffer.addDisplayLayer();
     const marker = displayLayer.addMarkerLayer().markBufferRange([
       [0, 1],
@@ -501,8 +502,8 @@ describe("DisplayMarkerLayer", function () {
     buffer.destroy();
   });
 
-  it("keeps every display marker current after a reentrant buffer-marker change", function () {
-    const buffer = new TextBuffer({ text: "abcdef" });
+  it("keeps every display marker current after a reentrant buffer-marker change", function (t) {
+    const buffer = createBuffer(t, { text: "abcdef" });
     const bufferMarkerLayer = buffer.addMarkerLayer();
     const bufferMarker = bufferMarkerLayer.markPosition([0, 0]);
     const displayMarker1 = buffer
@@ -537,8 +538,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(displayMarker2.getHeadBufferPosition(), [0, 2]));
   });
 
-  it("invalidates cached screen positions before reset observers run", function () {
-    const buffer = new TextBuffer({ text: "a\tb" });
+  it("invalidates cached screen positions before reset observers run", function (t) {
+    const buffer = createBuffer(t, { text: "a\tb" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferPosition([0, 2]);
     marker.onDidChange(() => {});
@@ -554,8 +555,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 2]));
   });
 
-  it("lazily refreshes screen positions when an edit changes only the display mapping", function () {
-    const buffer = new TextBuffer({ text: "ab" });
+  it("lazily refreshes screen positions when an edit changes only the display mapping", function (t) {
+    const buffer = createBuffer(t, { text: "ab" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferPosition([0, 2]);
     marker.onDidChange(() => {});
@@ -573,8 +574,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 5]));
   });
 
-  it("does not reuse an endpoint cached before a display-only text change", function () {
-    const buffer = new TextBuffer({ text: "abcd" });
+  it("does not reuse an endpoint cached before a display-only text change", function (t) {
+    const buffer = createBuffer(t, { text: "abcd" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferRange([
       [0, 1],
@@ -605,8 +606,8 @@ describe("DisplayMarkerLayer", function () {
     );
   });
 
-  it("invalidates generations again for a reentrant text change", function () {
-    const buffer = new TextBuffer({ text: "xabc" });
+  it("invalidates generations again for a reentrant text change", function (t) {
+    const buffer = createBuffer(t, { text: "xabc" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const marker = displayLayer.addMarkerLayer().markBufferPosition([0, 4]);
     let changedReentrantly = false;
@@ -630,8 +631,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker.getHeadScreenPosition(), [0, 7]));
   });
 
-  it("invalidates cached screen positions before fold-change observers run", function () {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi" });
+  it("invalidates cached screen positions before fold-change observers run", function (t) {
+    const buffer = createBuffer(t, { text: "abc\ndef\nghi" });
     const displayLayer = buffer.addDisplayLayer();
     const marker = displayLayer.addMarkerLayer().markBufferPosition([2, 1]);
     marker.onDidChange(() => {});
@@ -650,8 +651,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker.getHeadScreenPosition(), [1, 1]));
   });
 
-  it("keeps buffer-position caches dirty when a change observer throws", function () {
-    const buffer = new TextBuffer({ text: "abcdef" });
+  it("keeps buffer-position caches dirty when a change observer throws", function (t) {
+    const buffer = createBuffer(t, { text: "abcdef" });
     const displayLayer = buffer.addDisplayLayer();
     const markerLayer = displayLayer.addMarkerLayer();
     const marker1 = markerLayer.markBufferPosition([0, 1]);
@@ -671,8 +672,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker2.getHeadBufferPosition(), [0, 4]));
   });
 
-  it("keeps screen-position caches dirty when a fold observer throws", function () {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi\njkl" });
+  it("keeps screen-position caches dirty when a fold observer throws", function (t) {
+    const buffer = createBuffer(t, { text: "abc\ndef\nghi\njkl" });
     const displayLayer = buffer.addDisplayLayer();
     const markerLayer = displayLayer.addMarkerLayer();
     const marker1 = markerLayer.markBufferPosition([2, 0]);
@@ -701,8 +702,8 @@ describe("DisplayMarkerLayer", function () {
     assert.ok(isEqual(marker2.getHeadScreenPosition(), [2, 1]));
   });
 
-  it("does not create duplicate DisplayMarkers when it has onDidCreateMarker observers (regression)", function () {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi\nj\tk\tl\nmno" });
+  it("does not create duplicate DisplayMarkers when it has onDidCreateMarker observers (regression)", function (t) {
+    const buffer = createBuffer(t, { text: "abc\ndef\nghi\nj\tk\tl\nmno" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
 
@@ -716,8 +717,8 @@ describe("DisplayMarkerLayer", function () {
     assert.equal(createdMarker, emittedMarker);
   });
 
-  it("emits events when markers are created and destroyed", function () {
-    const buffer = new TextBuffer({ text: "hello world" });
+  it("emits events when markers are created and destroyed", function (t) {
+    const buffer = createBuffer(t, { text: "hello world" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
     const createdMarkers = [];
@@ -736,9 +737,10 @@ describe("DisplayMarkerLayer", function () {
     assert.equal(destroyEventCount, 1);
   });
 
-  it("emits update events when markers are created, updated directly, updated indirectly, or destroyed", async function () {
+  it("emits update events when markers are created, updated directly, updated indirectly, or destroyed", async (t) => {
     const { promise, resolve } = Promise.withResolvers();
     const buffer = new TextBuffer({ text: "hello world" });
+    t.after(() => buffer.destroy());
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
     let marker = null;
@@ -768,10 +770,13 @@ describe("DisplayMarkerLayer", function () {
         ])),
     );
     await promise;
+    assert.equal(updateEventCount, 4);
+    assert.equal(marker.isDestroyed(), true);
+    assert.equal(markerLayer.getMarkerCount(), 0);
   });
 
-  it("allows markers to be copied", function () {
-    const buffer = new TextBuffer({ text: "\ta\tbc\tdef\tg\n\th" });
+  it("allows markers to be copied", function (t) {
+    const buffer = createBuffer(t, { text: "\ta\tbc\tdef\tg\n\th" });
     const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
     const markerLayer = displayLayer.addMarkerLayer();
 
@@ -790,8 +795,8 @@ describe("DisplayMarkerLayer", function () {
   });
 
   describe("::destroy()", function () {
-    it("only destroys the underlying buffer MarkerLayer if the DisplayMarkerLayer was created by calling addMarkerLayer on its parent DisplayLayer", function () {
-      const buffer = new TextBuffer({ text: "abc\ndef\nghi\nj\tk\tl\nmno" });
+    it("only destroys the underlying buffer MarkerLayer if the DisplayMarkerLayer was created by calling addMarkerLayer on its parent DisplayLayer", function (t) {
+      const buffer = createBuffer(t, { text: "abc\ndef\nghi\nj\tk\tl\nmno" });
       const displayLayer1 = buffer.addDisplayLayer({ tabLength: 2 });
       const displayLayer2 = buffer.addDisplayLayer({ tabLength: 4 });
       const bufferMarkerLayer = buffer.addMarkerLayer();
@@ -857,7 +862,7 @@ describe("DisplayMarkerLayer", function () {
     });
 
     it("destroys the layer's markers", function (testContext) {
-      const buffer = new TextBuffer();
+      const buffer = createBuffer(testContext);
       const displayLayer = buffer.addDisplayLayer();
       const displayMarkerLayer = displayLayer.addMarkerLayer();
 
@@ -884,8 +889,8 @@ describe("DisplayMarkerLayer", function () {
     });
   });
 
-  it("destroys display markers when their underlying buffer markers are destroyed", function () {
-    const buffer = new TextBuffer({ text: "\tabc" });
+  it("destroys display markers when their underlying buffer markers are destroyed", function (t) {
+    const buffer = createBuffer(t, { text: "\tabc" });
     const displayLayer1 = buffer.addDisplayLayer({ tabLength: 2 });
     const displayLayer2 = buffer.addDisplayLayer({ tabLength: 4 });
     const bufferMarkerLayer = buffer.addMarkerLayer();
@@ -922,23 +927,28 @@ describe("DisplayMarkerLayer", function () {
     assert.equal(displayMarker2DestroyCount, 1);
   });
 
-  it("does not throw exceptions when buffer markers are destroyed that don't have corresponding display markers", function () {
+  it("does not throw exceptions when buffer markers are destroyed that don't have corresponding display markers", (t) => {
     const buffer = new TextBuffer({ text: "\tabc" });
+    t.after(() => buffer.destroy());
     const displayLayer1 = buffer.addDisplayLayer({ tabLength: 2 });
     const displayLayer2 = buffer.addDisplayLayer({ tabLength: 4 });
     const bufferMarkerLayer = buffer.addMarkerLayer();
-    displayLayer1.getMarkerLayer(bufferMarkerLayer.id);
-    displayLayer2.getMarkerLayer(bufferMarkerLayer.id);
+    const first = displayLayer1.getMarkerLayer(bufferMarkerLayer.id);
+    const second = displayLayer2.getMarkerLayer(bufferMarkerLayer.id);
 
     const bufferMarker = bufferMarkerLayer.markRange([
       [0, 1],
       [0, 2],
     ]);
+    assert.equal(first.getMarkerCount(), 1);
+    assert.equal(second.getMarkerCount(), 1);
     bufferMarker.destroy();
+    assert.equal(first.getMarkerCount(), 0);
+    assert.equal(second.getMarkerCount(), 0);
   });
 
-  it("destroys itself when the underlying buffer marker layer is destroyed", function () {
-    const buffer = new TextBuffer({ text: "abc\ndef\nghi\nj\tk\tl\nmno" });
+  it("destroys itself when the underlying buffer marker layer is destroyed", function (t) {
+    const buffer = createBuffer(t, { text: "abc\ndef\nghi\nj\tk\tl\nmno" });
     const displayLayer1 = buffer.addDisplayLayer({ tabLength: 2 });
     const displayLayer2 = buffer.addDisplayLayer({ tabLength: 4 });
 
@@ -960,8 +970,8 @@ describe("DisplayMarkerLayer", function () {
   describe("findMarkers(params)", function () {
     let markerLayer, displayLayer;
 
-    beforeEach(function () {
-      const buffer = new TextBuffer({ text: SampleText });
+    beforeEach(function (t) {
+      const buffer = createBuffer(t, { text: SampleText });
       displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
       markerLayer = displayLayer.addMarkerLayer();
     });

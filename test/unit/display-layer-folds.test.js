@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const createRandom = require("../../spec/helpers/seeded-random");
 const dedent = require("dedent");
 const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 const DisplayLayer = require("../../src/display-layer");
 const { buildRandomLines, getRandomBufferRange } = require("../../spec/text-buffer-helpers/random");
 const SAMPLE_TEXT = require("../../spec/text-buffer-helpers/sample-text");
@@ -39,8 +40,8 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("keeps folds in the undo history", () => {
-      const buffer = new TextBuffer({ text: "a\nb\nc\nd\ne\nf\n" });
+    it("keeps folds in the undo history", (t) => {
+      const buffer = createBuffer(t, { text: "a\nb\nc\nd\ne\nf\n" });
       const displayLayer = buffer.addDisplayLayer();
       assert.equal(displayLayer.foldsMarkerLayer.maintainHistory, true);
 
@@ -71,8 +72,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "a\nX\nY\nZ\nd\ne\nf\n");
     });
 
-    it("re-enables fold history on a layer restored from old serialized state", () => {
-      const buffer = new TextBuffer({ text: "a\nb\nc\n" });
+    it("re-enables fold history on a layer restored from old serialized state", (t) => {
+      const buffer = createBuffer(t, { text: "a\nb\nc\n" });
       // State written before folds rode the undo history serialized the layer
       // with maintainHistory: false, and MarkerLayer.restoreState carries that
       // forward verbatim.
@@ -91,8 +92,8 @@ describe("DisplayLayer", () => {
       assert.equal(restored.foldsMarkerLayer.maintainHistory, true);
     });
 
-    it("allows single folds to be created and destroyed", () => {
-      const buffer = new TextBuffer({
+    it("allows single folds to be created and destroyed", (t) => {
+      const buffer = createBuffer(t, {
         text: SAMPLE_TEXT,
       });
 
@@ -140,8 +141,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), SAMPLE_TEXT);
     });
 
-    it("allows folds that contain other folds to be created and destroyed", () => {
-      const buffer = new TextBuffer({
+    it("allows folds that contain other folds to be created and destroyed", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcd\nefgh\nijkl\nmnop",
       });
 
@@ -163,8 +164,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "abcd\ne⋯h\ni⋯l\nmnop");
     });
 
-    it("allows folds contained within other folds to be created and destroyed", () => {
-      const buffer = new TextBuffer({
+    it("allows folds contained within other folds to be created and destroyed", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcd\nefgh\nijkl\nmnop",
       });
 
@@ -188,8 +189,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "a⋯p");
     });
 
-    it("allows multiple buffer lines to be collapsed to a single screen line by successive folds", () => {
-      const buffer = new TextBuffer({
+    it("allows multiple buffer lines to be collapsed to a single screen line by successive folds", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\nj",
       });
 
@@ -214,8 +215,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "a⋯e⋯h⋯j");
     });
 
-    it("unions folded ranges when folds overlap", () => {
-      const buffer = new TextBuffer({
+    it("unions folded ranges when folds overlap", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno",
       });
 
@@ -245,8 +246,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "a⋯f\nghi\njkl\nmno");
     });
 
-    it("allows folds intersecting a buffer range to be destroyed", () => {
-      const buffer = new TextBuffer({
+    it("allows folds intersecting a buffer range to be destroyed", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\nj",
       });
 
@@ -279,8 +280,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "abc\ndef\ngh⋯j");
     });
 
-    it("can destroy folds that contain an array of positions", () => {
-      const buffer = new TextBuffer({
+    it("can destroy folds that contain an array of positions", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\nj",
       });
 
@@ -333,8 +334,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "abc\ndef\nghi\nj");
     });
 
-    it("allows all folds to be destroyed", () => {
-      const buffer = new TextBuffer({
+    it("allows all folds to be destroyed", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno",
       });
 
@@ -368,8 +369,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "abc\ndef\nghi\njkl\nmno");
     });
 
-    it("automatically destroy folds when they become invalid after a buffer change", () => {
-      const buffer = new TextBuffer({
+    it("automatically destroy folds when they become invalid after a buffer change", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc def\nghi jkl\nmno pqr\nstu vwx",
       });
 
@@ -406,8 +407,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("accounts for pre-populated folds that end/start on the same row when populating an empty index", () => {
-      const buffer = new TextBuffer({
+    it("accounts for pre-populated folds that end/start on the same row when populating an empty index", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno\npqr",
       });
       const foldsMarkerLayer = buffer.addMarkerLayer();
@@ -437,8 +438,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "ab⋯e⋯h⋯k⋯n⋯qr");
     });
 
-    it("accounts for pre-populated folds with intersecting ranges when populating an empty index", () => {
-      const buffer = new TextBuffer({
+    it("accounts for pre-populated folds with intersecting ranges when populating an empty index", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno\npqr",
       });
       const foldsMarkerLayer = buffer.addMarkerLayer();
@@ -469,16 +470,13 @@ describe("DisplayLayer", () => {
     });
 
     it("accounts for random pre-populated folds when populating an empty index", () => {
-      const now = Date.now();
+      const initialSeed = createRandom.seed() >>> 0;
 
       for (let i = 0; i < 100; i++) {
-        let seed = now + i;
-
+        const seed = initialSeed + i;
+        const random = createRandom(seed);
+        const buffer = new TextBuffer({ text: buildRandomLines(random, 40) });
         try {
-          const random = createRandom(seed);
-          const buffer = new TextBuffer({
-            text: buildRandomLines(random, 40),
-          });
           const foldsMarkerLayer = buffer.addMarkerLayer({
             maintainHistory: false,
             persistent: true,
@@ -507,14 +505,16 @@ describe("DisplayLayer", () => {
 
           assert.equal(displayLayer.getText(), displayLayerCopy.getText());
         } catch (error) {
-          console.log(`Failing Seed: ${seed}`);
+          console.log(`Reproduce with LUMINE_TEST_SEED=${seed}`);
           throw error;
+        } finally {
+          buffer.destroy();
         }
       }
     });
 
-    it("correctly updates the index for edits fully contained within multi-line folds that appear on soft-wrapped line segments", () => {
-      const buffer = new TextBuffer({
+    it("correctly updates the index for edits fully contained within multi-line folds that appear on soft-wrapped line segments", (t) => {
+      const buffer = createBuffer(t, {
         text: "premillennial alcoholism\nelse\t\nastraphobia stereotomy\nbananas\n",
       });
       const displayLayer = buffer.addDisplayLayer({

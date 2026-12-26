@@ -241,7 +241,6 @@ class TextBuffer {
     this.nativeFileWatcher = null;
     this.fileWatchClosedForMove = null;
     this.oldFileSubscriptions = null;
-    this.stoppedChangingTimeout = null;
     this.emitter = new Emitter();
     this.changesSinceLastStoppedChangingEvent = [];
     this.changesSinceLastDidChangeTextEvent = [];
@@ -4950,6 +4949,7 @@ class TextBuffer {
     if (this.atomicEditContext || this.finalizingTransactionMarkers) this.assertCanEdit();
     if (this.destroyed) return;
     this.destroyed = true;
+    this.debouncedEmitDidStopChangingEvent.cancel();
     this.changesSinceLastStoppedChangingEvent.length = 0;
     this.transactionsSinceLastStoppedChangingEvent.length = 0;
     this.syntaxSnapshotToken = null;
@@ -5279,12 +5279,6 @@ class TextBuffer {
       this.oldFileSubscriptions = this.fileSubscriptions;
     }
     this.fileSubscriptions = new CompositeDisposable();
-    this.fileSubscriptions.add(
-      new Disposable(() => {
-        disposed = true;
-      }),
-    );
-
     // Reset each time we resubscribe; the default-data-source branch below
     // replaces this with the new watcher's arm promise.
     this.fileWatchStartPromise = Promise.resolve();
@@ -5369,9 +5363,18 @@ class TextBuffer {
       });
       if (!handled) console.error(error);
     };
-    const onDidChange = debounce(() => {
+    const requestReconcile = debounce(() => {
       void reconcileChange().catch(reportWatchError);
     }, this.fileChangeDelay);
+    const onDidChange = () => {
+      if (!disposed && !this.destroyed && this.file === file) requestReconcile();
+    };
+    this.fileSubscriptions.add(
+      new Disposable(() => {
+        disposed = true;
+        requestReconcile.cancel();
+      }),
+    );
 
     const onDidDelete = () => {
       if (disposed || this.destroyed || this.file !== file) return;
@@ -5667,7 +5670,7 @@ class TextBuffer {
     } catch (error) {
       failure ??= error;
     } finally {
-      if (changed) attempt(() => this.debouncedEmitDidStopChangingEvent());
+      if (changed && !this.destroyed) attempt(() => this.debouncedEmitDidStopChangingEvent());
       for (const displayLayer of Object.values(this.displayLayers))
         attempt(() => displayLayer.emitDeferredChangeEvents());
       attempt(() => this.updateFileStateFromBuffer());

@@ -17,10 +17,15 @@ exports.debounce = function debounce(fn, wait) {
     }
   }
 
-  return function () {
+  function debounced() {
     timestamp = Date.now();
-    if (!timeout) timeout = setTimeout(later, wait);
+    if (timeout == null) timeout = setTimeout(later, wait);
+  }
+  debounced.cancel = () => {
+    if (timeout != null) clearTimeout(timeout);
+    timeout = null;
   };
+  return debounced;
 };
 
 exports.spliceArray = function spliceArray(array, start, removedCount, insertedItems = []) {

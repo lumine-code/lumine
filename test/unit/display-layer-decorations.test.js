@@ -2,6 +2,7 @@ const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 const Point = require("../../src/point");
 const Range = require("../../src/range");
 const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-mode");
@@ -10,8 +11,8 @@ const { expectTokenBoundaries } = require("../helpers/display-layer");
 
 describe("DisplayLayer", () => {
   describe("text decorations", () => {
-    it("exposes open and close tags from the language mode in the token iterator", () => {
-      const buffer = new TextBuffer({
+    it("exposes open and close tags from the language mode in the token iterator", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcde\nfghij\nklmno",
       });
 
@@ -74,8 +75,8 @@ describe("DisplayLayer", () => {
       ]);
     });
 
-    it("includes EOL characters within containing decoration tags", function () {
-      const buffer = new TextBuffer({
+    it("includes EOL characters within containing decoration tags", function (t) {
+      const buffer = createBuffer(t, {
         text: [
           "", // empty line
           "1",
@@ -119,8 +120,8 @@ describe("DisplayLayer", () => {
       ]);
     });
 
-    it("truncates decoration tags at fold boundaries", () => {
-      const buffer = new TextBuffer({
+    it("truncates decoration tags at fold boundaries", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcde\nfghij\nklmno",
       });
 
@@ -235,8 +236,8 @@ describe("DisplayLayer", () => {
       ]);
     });
 
-    it("skips close tags with no matching open tag", () => {
-      const buffer = new TextBuffer({
+    it("skips close tags with no matching open tag", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcde",
       });
 
@@ -292,8 +293,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("emits update events from the display layer when the language mode's highlighting changes", () => {
-      const buffer = new TextBuffer({
+    it("emits update events from the display layer when the language mode's highlighting changes", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno",
       });
 
@@ -359,8 +360,8 @@ describe("DisplayLayer", () => {
       });
     }
 
-    it("gracefully handles the text decoration iterator reporting decoration boundaries beyond the end of a line", () => {
-      const buffer = new TextBuffer({
+    it("gracefully handles the text decoration iterator reporting decoration boundaries beyond the end of a line", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef",
       });
 
@@ -415,8 +416,8 @@ describe("DisplayLayer", () => {
     });
 
     describe("when the language mode emits `onDidChangeHighlighting` events inside `buildHighlightIterator`", () => {
-      it("maintains a stable set of screen line ids unless the buffer changes (regression)", () => {
-        const buffer = new TextBuffer({
+      it("maintains a stable set of screen line ids unless the buffer changes (regression)", (t) => {
+        const buffer = createBuffer(t, {
           text: "abc\ndefg",
         });
         const seekCalls = [];

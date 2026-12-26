@@ -1,7 +1,7 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 const Point = require("../../src/point");
 const {
   verifyLineLengths,
@@ -11,8 +11,8 @@ const {
 
 describe("DisplayLayer", () => {
   describe("soft wraps", () => {
-    it("soft wraps the line at the first word start at or preceding the softWrapColumn", () => {
-      let buffer = new TextBuffer({
+    it("soft wraps the line at the first word start at or preceding the softWrapColumn", (t) => {
+      let buffer = createBuffer(t, {
         text: "abc def ghi jkl mno",
       });
 
@@ -25,7 +25,7 @@ describe("DisplayLayer", () => {
         JSON.stringify("abc def \nghi jkl \nmno"),
       );
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "abc defg hij klmno",
       });
 
@@ -38,7 +38,7 @@ describe("DisplayLayer", () => {
         JSON.stringify("abc \ndefg \nhij \nklmno"),
       );
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "abcdefg hijklmno",
       });
 
@@ -49,8 +49,8 @@ describe("DisplayLayer", () => {
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("abcdefg \nhijklmno"));
     });
 
-    it("soft wraps the line at the softWrapColumn if no word start boundary precedes it", () => {
-      let buffer = new TextBuffer({
+    it("soft wraps the line at the softWrapColumn if no word start boundary precedes it", (t) => {
+      let buffer = createBuffer(t, {
         text: "abcdefghijklmnopq",
       });
 
@@ -60,7 +60,7 @@ describe("DisplayLayer", () => {
 
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("abcdefgh\nijklmnop\nq"));
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "abcd        efghijklmno",
       });
 
@@ -74,8 +74,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("does not soft wrap at the first word start boundary after leading whitespace", () => {
-      let buffer = new TextBuffer({
+    it("does not soft wrap at the first word start boundary after leading whitespace", (t) => {
+      let buffer = createBuffer(t, {
         text: "    abcdefgh",
       });
 
@@ -85,7 +85,7 @@ describe("DisplayLayer", () => {
 
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("    abcd\n    efgh"));
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "            abcdefgh",
       });
 
@@ -99,8 +99,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("soft wraps the line according to the isWrapBoundary function", () => {
-      const buffer = new TextBuffer({
+    it("soft wraps the line according to the isWrapBoundary function", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcdefghijk\nlmno",
       });
 
@@ -115,7 +115,7 @@ describe("DisplayLayer", () => {
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("abc\ndefghijk\nlmno"));
     });
 
-    it("takes into account character ratios when determining the wrap boundary", () => {
+    it("takes into account character ratios when determining the wrap boundary", (t) => {
       const ratiosByCharacter = {
         ㅅ: 1.3,
         ㅘ: 1.3,
@@ -128,7 +128,7 @@ describe("DisplayLayer", () => {
         " ": 4,
       };
 
-      const buffer = new TextBuffer({
+      const buffer = createBuffer(t, {
         text: "ㅅㅘｶﾕあ繁體字abc def\n 字ｶﾕghi",
       });
 
@@ -143,8 +143,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("preserves the indent on wrapped segments of the line", () => {
-      const buffer = new TextBuffer({
+    it("preserves the indent on wrapped segments of the line", (t) => {
+      const buffer = createBuffer(t, {
         text: "     abc de fgh ijk\n  lmnopqrst",
       });
 
@@ -190,8 +190,8 @@ describe("DisplayLayer", () => {
       ]);
     });
 
-    it("ignores indents that are greater than or equal to the softWrapColumn", () => {
-      const buffer = new TextBuffer({
+    it("ignores indents that are greater than or equal to the softWrapColumn", (t) => {
+      const buffer = createBuffer(t, {
         text: "        abcde fghijk",
       });
 
@@ -205,8 +205,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("honors the softWrapHangingIndent setting", () => {
-      let buffer = new TextBuffer({
+    it("honors the softWrapHangingIndent setting", (t) => {
+      let buffer = createBuffer(t, {
         text: "abcdef ghi",
       });
 
@@ -217,7 +217,7 @@ describe("DisplayLayer", () => {
 
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("abcdef \n  ghi"));
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "   abc de fgh ijk",
       });
 
@@ -231,7 +231,7 @@ describe("DisplayLayer", () => {
         JSON.stringify("   abc \n     de \n     fgh\n      \n     ijk"),
       );
 
-      buffer = new TextBuffer({
+      buffer = createBuffer(t, {
         text: "        abcde fghijk",
       });
 
@@ -246,8 +246,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("correctly soft wraps lines with trailing hard tabs", () => {
-      const buffer = new TextBuffer({
+    it("correctly soft wraps lines with trailing hard tabs", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc def\t\t",
       });
 
@@ -259,8 +259,8 @@ describe("DisplayLayer", () => {
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("abc \ndef     "));
     });
 
-    it("re-expands tabs on soft-wrapped lines", () => {
-      const buffer = new TextBuffer({
+    it("re-expands tabs on soft-wrapped lines", (t) => {
+      const buffer = createBuffer(t, {
         text: "fah\t\t\tcodexelectric valence\t ble",
       });
 
@@ -274,8 +274,8 @@ describe("DisplayLayer", () => {
       verifyLineLengths(displayLayer);
     });
 
-    it("correctly soft wraps lines when hard tabs are wider than the softWrapColumn", () => {
-      const buffer = new TextBuffer({
+    it("correctly soft wraps lines when hard tabs are wider than the softWrapColumn", (t) => {
+      const buffer = createBuffer(t, {
         text: "\they",
       });
 
@@ -287,9 +287,9 @@ describe("DisplayLayer", () => {
       assert.equal(JSON.stringify(displayLayer.getText()), JSON.stringify("          \nhey"));
     });
 
-    it("translates points correctly on soft-wrapped lines", () => {
+    it("translates points correctly on soft-wrapped lines", (t) => {
       {
-        const buffer = new TextBuffer({ text: "   abc defgh" });
+        const buffer = createBuffer(t, { text: "   abc defgh" });
         const displayLayer = buffer.addDisplayLayer({
           softWrapColumn: 8,
           softWrapHangingIndent: 2,
@@ -329,7 +329,7 @@ describe("DisplayLayer", () => {
 
       {
         // Translating in the middle of an atomic soft tab that has been soft-wrapped.
-        const buffer = new TextBuffer({ text: "    " });
+        const buffer = createBuffer(t, { text: "    " });
         const displayLayer = buffer.addDisplayLayer({ tabLength: 2, softWrapColumn: 3 });
 
         assert.equal(displayLayer.getText(), "   \n ");
@@ -374,8 +374,8 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("prefers the skipSoftWrapIndentation option over clipDirection when translating points", () => {
-      const buffer = new TextBuffer({
+    it("prefers the skipSoftWrapIndentation option over clipDirection when translating points", (t) => {
+      const buffer = createBuffer(t, {
         text: "   abc defgh",
       });
 
@@ -410,8 +410,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("renders trailing whitespaces correctly, even when they are wrapped", () => {
-      const buffer = new TextBuffer({
+    it("renders trailing whitespaces correctly, even when they are wrapped", (t) => {
+      const buffer = createBuffer(t, {
         text: "  abc                     ",
       });
 
@@ -478,8 +478,8 @@ describe("DisplayLayer", () => {
       ]);
     });
 
-    it("gracefully handles non-positive softWrapColumns", () => {
-      const buffer = new TextBuffer({
+    it("gracefully handles non-positive softWrapColumns", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc",
       });
 
@@ -496,8 +496,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "a\nb\nc");
     });
 
-    it("allows soft wraps immediately following folds", () => {
-      const buffer = new TextBuffer({
+    it("allows soft wraps immediately following folds", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcdef\nghijkl",
       });
 
@@ -511,8 +511,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.getText(), "abc⋯\njkl");
     });
 
-    it("handles edits following a soft wrap in between adjacent folds ending/starting at column 1", () => {
-      const buffer = new TextBuffer({
+    it("handles edits following a soft wrap in between adjacent folds ending/starting at column 1", (t) => {
+      const buffer = createBuffer(t, {
         text: "  abcdef\nghijk\nlmnop",
       });
 

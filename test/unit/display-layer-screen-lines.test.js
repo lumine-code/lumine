@@ -1,7 +1,7 @@
 const { isEqual } = require("@lumine-code/underscore-plus");
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const TextBuffer = require("../../src/text-buffer");
+const { createBuffer } = require("../helpers/text-buffer");
 const Point = require("../../src/point");
 const Range = require("../../src/range");
 const SAMPLE_TEXT = require("../../spec/text-buffer-helpers/sample-text");
@@ -9,8 +9,8 @@ const TestLanguageMode = require("../../spec/text-buffer-helpers/test-language-m
 
 describe("DisplayLayer", () => {
   describe(".onDidChange", () => {
-    it("calls the given callback when the display layer's content changes", () => {
-      const buffer = new TextBuffer({
+    it("calls the given callback when the display layer's content changes", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno",
       });
 
@@ -71,8 +71,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("calls the callback only one time per text buffer transaction", () => {
-      const buffer = new TextBuffer({
+    it("calls the callback only one time per text buffer transaction", (t) => {
+      const buffer = createBuffer(t, {
         text: "abc\ndef\nghi\njkl\nmno",
       });
 
@@ -197,8 +197,8 @@ describe("DisplayLayer", () => {
   });
 
   describe(".getApproximateScreenLineCount()", () => {
-    it("estimates the screen line count based on the currently-indexed portion of the buffer", () => {
-      const buffer = new TextBuffer({
+    it("estimates the screen line count based on the currently-indexed portion of the buffer", (t) => {
+      const buffer = createBuffer(t, {
         text: "111 111\n222 222\n3\n4\n5\n6\n7\n8",
       });
 
@@ -228,8 +228,8 @@ describe("DisplayLayer", () => {
   });
 
   describe(".getApproximateRightmostScreenPosition()", () => {
-    it("returns the rightmost screen position that has been indexed so far", () => {
-      const buffer = new TextBuffer({
+    it("returns the rightmost screen position that has been indexed so far", (t) => {
+      const buffer = createBuffer(t, {
         text: "111\n222 222\n333 333 333\n444 444",
       });
 
@@ -256,8 +256,8 @@ describe("DisplayLayer", () => {
       };
     };
 
-    it("computes additional screen lines, returning true or false", () => {
-      const buffer = new TextBuffer({
+    it("computes additional screen lines, returning true or false", (t) => {
+      const buffer = createBuffer(t, {
         text: "yo\n".repeat(100),
       });
 
@@ -271,8 +271,8 @@ describe("DisplayLayer", () => {
   });
 
   describe(".populateSpatialIndexIfNeeded(endBufferRow, endScreenRow, deadline)", () => {
-    it("updates the spatial index correctly when the endBufferRow exceets the buffer row count", () => {
-      const buffer = new TextBuffer({
+    it("updates the spatial index correctly when the endBufferRow exceets the buffer row count", (t) => {
+      const buffer = createBuffer(t, {
         text: SAMPLE_TEXT,
       });
 
@@ -290,8 +290,8 @@ describe("DisplayLayer", () => {
   });
 
   describe(".bufferRowsForScreenRows(startRow, endRow)", () => {
-    it("returns an array containing the buffer rows for the given screen row range", () => {
-      const buffer = new TextBuffer({ text: "abcde\nfghij\nklmno\npqrst\nuvwxyz" });
+    it("returns an array containing the buffer rows for the given screen row range", (t) => {
+      const buffer = createBuffer(t, { text: "abcde\nfghij\nklmno\npqrst\nuvwxyz" });
       const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 4 });
       displayLayer.foldBufferRange([
         [0, 1],
@@ -350,8 +350,8 @@ describe("DisplayLayer", () => {
       );
     }
 
-    it("reports a range per row, and the clip column for the empty ones", () => {
-      const buffer = new TextBuffer({ text: "0123456789\n01\n\n0123456789\n" });
+    it("reports a range per row, and the clip column for the empty ones", (t) => {
+      const buffer = createBuffer(t, { text: "0123456789\n01\n\n0123456789\n" });
       const displayLayer = buffer.addDisplayLayer({});
 
       assert.ok(
@@ -365,14 +365,14 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("translates the columns in the order given", () => {
-      const buffer = new TextBuffer({ text: "0123456789\n01\n0123456789\n" });
+    it("translates the columns in the order given", (t) => {
+      const buffer = createBuffer(t, { text: "0123456789\n01\n0123456789\n" });
       const displayLayer = buffer.addDisplayLayer({});
       expectBlockMatchesReference(displayLayer, 0, 3, 6, 2);
     });
 
-    it("matches the per-position path on rows with hard tabs", () => {
-      const buffer = new TextBuffer({ text: "0123456789\n\tab\tcd\n01\n\t\t\n0123456789" });
+    it("matches the per-position path on rows with hard tabs", (t) => {
+      const buffer = createBuffer(t, { text: "0123456789\n\tab\tcd\n01\n\t\t\n0123456789" });
       const displayLayer = buffer.addDisplayLayer({ tabLength: 4 });
       for (const [c1, c2] of [
         [2, 6],
@@ -384,8 +384,8 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("matches the per-position path across folds", () => {
-      const buffer = new TextBuffer({ text: "abcde\nfghij\nklmno\npqrst\nuvwxyz" });
+    it("matches the per-position path across folds", (t) => {
+      const buffer = createBuffer(t, { text: "abcde\nfghij\nklmno\npqrst\nuvwxyz" });
       const displayLayer = buffer.addDisplayLayer({});
       displayLayer.foldBufferRange(Range(Point(0, 1), Point(1, 1)));
       displayLayer.foldBufferRange(Range(Point(2, 2), Point(3, 2)));
@@ -399,8 +399,8 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("matches the per-position path across soft wraps", () => {
-      const buffer = new TextBuffer({
+    it("matches the per-position path across soft wraps", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcdefghijklmnop\n  qrstuvwxyzabcdef\nghij\nklmnopqrstuvwxyz",
       });
       const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 8 });
@@ -414,19 +414,19 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("stays exact when the block starts on a zero-indent wrap continuation", () => {
+    it("stays exact when the block starts on a zero-indent wrap continuation", (t) => {
       // The wrap hunk ends exactly at [1, 0], which the span query excludes:
       // the one row whose columns it still offsets is the block's first, and
       // that row deliberately takes the per-position path.
-      const buffer = new TextBuffer({ text: "abcdefghijklmnop\nqrstu" });
+      const buffer = createBuffer(t, { text: "abcdefghijklmnop\nqrstu" });
       const displayLayer = buffer.addDisplayLayer({ softWrapColumn: 8 });
       assert.ok(displayLayer.getScreenLineCount() > 2);
 
       expectBlockMatchesReference(displayLayer, 1, 2, 2, 6);
     });
 
-    it("matches the per-position path on paired characters and atomic soft tabs", () => {
-      const buffer = new TextBuffer({ text: "ab\uD83D\uDE00cd\n        x\n012345" });
+    it("matches the per-position path on paired characters and atomic soft tabs", (t) => {
+      const buffer = createBuffer(t, { text: "ab\uD83D\uDE00cd\n        x\n012345" });
       for (const atomicSoftTabs of [true, false]) {
         const displayLayer = buffer.addDisplayLayer({ tabLength: 4, atomicSoftTabs });
         for (const [c1, c2] of [
@@ -440,16 +440,16 @@ describe("DisplayLayer", () => {
       }
     });
 
-    it("clips rows past the end of the buffer", () => {
-      const buffer = new TextBuffer({ text: "0123456789\n01" });
+    it("clips rows past the end of the buffer", (t) => {
+      const buffer = createBuffer(t, { text: "0123456789\n01" });
       const displayLayer = buffer.addDisplayLayer({});
       expectBlockMatchesReference(displayLayer, 0, 5, 2, 6);
     });
   });
 
   describe(".getScreenLines(startRow, endRow)", () => {
-    it("returns an empty array when the given start row is greater than the screen line count", () => {
-      const buffer = new TextBuffer({
+    it("returns an empty array when the given start row is greater than the screen line count", (t) => {
+      const buffer = createBuffer(t, {
         text: "hello",
       });
 
@@ -457,8 +457,8 @@ describe("DisplayLayer", () => {
       assert.ok(isEqual(displayLayer.getScreenLines(1, 2), []));
     });
 
-    it("queries only the uncached tile when scrolling down or up", () => {
-      const buffer = new TextBuffer({
+    it("queries only the uncached tile when scrolling down or up", (t) => {
+      const buffer = createBuffer(t, {
         text: buildNumberedLines(30),
       });
       const { languageMode, seekCalls } = buildCountingLanguageMode();
@@ -478,8 +478,8 @@ describe("DisplayLayer", () => {
       assert.ok(isEqual(seekCalls, [{ start: Point(0, 0), endRow: 5 }]));
     });
 
-    it("performs one bounded query for each maximal uncached range", () => {
-      const buffer = new TextBuffer({
+    it("performs one bounded query for each maximal uncached range", (t) => {
+      const buffer = createBuffer(t, {
         text: buildNumberedLines(18),
       });
       const { languageMode, seekCalls } = buildCountingLanguageMode();
@@ -508,8 +508,8 @@ describe("DisplayLayer", () => {
       assert.ok(isEqual(seekCalls, []));
     });
 
-    it("bounds a query to uncached soft-wrapped screen lines", () => {
-      const buffer = new TextBuffer({
+    it("bounds a query to uncached soft-wrapped screen lines", (t) => {
+      const buffer = createBuffer(t, {
         text: "abcdefghijkl\nmnopqrstuvwx",
       });
       const { languageMode, seekCalls } = buildCountingLanguageMode();
@@ -526,8 +526,8 @@ describe("DisplayLayer", () => {
       assert.equal(displayLayer.cachedScreenLines.get(2).id, cachedSuffixId);
     });
 
-    it("uses the uncached range's buffer end for queries that cross a fold", () => {
-      const buffer = new TextBuffer({
+    it("uses the uncached range's buffer end for queries that cross a fold", (t) => {
+      const buffer = createBuffer(t, {
         text: "zero\none two\nthree\nfour five\nsix",
       });
       const { languageMode, seekCalls } = buildCountingLanguageMode([
@@ -560,8 +560,8 @@ describe("DisplayLayer", () => {
       );
     });
 
-    it("re-seeks when an external iterator remains behind the rendered position", () => {
-      const buffer = new TextBuffer({ text: buildNumberedLines(3) });
+    it("re-seeks when an external iterator remains behind the rendered position", (t) => {
+      const buffer = createBuffer(t, { text: buildNumberedLines(3) });
       const seekCalls = [];
       let position = Point.INFINITY;
       buffer.setLanguageMode({
