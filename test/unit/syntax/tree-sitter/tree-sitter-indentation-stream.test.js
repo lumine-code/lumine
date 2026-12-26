@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../../src/buffer/text-buffer");
 const IndentResolver = require("../../../../src/syntax/tree-sitter/indent-resolver");
-const { IndentationLevels } = require("../../../../src/syntax/tree-sitter/indentation-stream");
+const { IndentationLevels } = require("../../../../src/syntax/tree-sitter/indentation/stream");
 
 function fixture(count = 5000) {
   const buffer = new TextBuffer({

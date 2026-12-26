@@ -1,7 +1,7 @@
 "use strict";
 
 const { createInputSnapshot } = require("../../tree-sitter/input/snapshot");
-const { IndentationLevels } = require("../../tree-sitter/indentation-stream");
+const { IndentationLevels } = require("../../tree-sitter/indentation/stream");
 const {
   INLINE_INDENT_ROWS,
   canInlineIndentation,

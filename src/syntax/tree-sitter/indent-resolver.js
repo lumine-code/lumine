@@ -1,9 +1,9 @@
 const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../../text/point");
 const captureQuery = require("./query/query-cache");
-const { comparePoints, resolveNodePosition } = require("./node-helpers");
+const { resolveNodePosition } = require("./node-helpers");
 const { leadingIndentation, trimmedRange } = require("../../text/text-source");
-const { scanSuggestedIndentation } = require("./indentation-stream");
+const { scanSuggestedIndentation } = require("./indentation/stream");
 const {
   runQuery,
   withPredicateTextBudget,
@@ -11,16 +11,13 @@ const {
   checkPredicateTextLength,
   QueryBudgetExceeded,
 } = require("./query/query-budget");
-
-function clamp(value, min, max) {
-  if (value < min) {
-    return min;
-  }
-  if (value > max) {
-    return max;
-  }
-  return value;
-}
+const {
+  comparisonLayer,
+  currentLayer,
+  comparisonTree,
+  currentTree,
+} = require("./indentation/layers");
+const { comparisonIndent, currentIndent, editedIndent } = require("./indentation/captures");
 
 /**
  * A class that manages indentation hinting for a single editor.
@@ -148,15 +145,11 @@ class IndentResolver {
 
   computeSuggestedIndentForBufferRow(row, tabLength, rawOptions = {}) {
     if (!this.hasRow(row)) return undefined;
-    if (row === 0) {
-      return 0;
-    }
-    let root = this.languageMode.rootLanguageLayer;
-    if (!root || !root.tree || !root.ready) {
-      return null;
-    }
-    let { languageMode } = this;
-    let options = {
+    if (row === 0) return 0;
+    const { languageMode } = this;
+    const root = languageMode.rootLanguageLayer;
+    if (!root?.tree || !root.ready) return null;
+    const options = {
       // Whether to skip emitting the `did-suggest-indent` event.
       skipEvent: false,
       // Whether to skip blank lines when finding a comparison row.
@@ -175,602 +168,73 @@ class IndentResolver {
       ...rawOptions,
     };
 
-    // We can also pass a `tree` option to tell this method to re-use a
-    // specific tree. In those cases, we also include a `controllingLayer`
-    // option as a sanity check; the tree can only be reused if the controlling
-    // layer is still the one we expect.
-    let originalControllingLayer = options.controllingLayer;
-
-    // Indentation hinting is a two-phase process.
-    //
-    // In phase 1, we determine `row`’s starting indent considering only the
-    // content of the previous row.
-    //
-    // In phase 2, we consider `row`’s own content to see if any of it suggests
-    // an alteration from the phase 1 value.
-    //
-    // To start, we check the previous row (typically the nearest row with text
-    // on it) to know what our indentation “baseline” ought to be.
-    let comparisonRow = options.comparisonRow ?? this.getComparisonRow(row, options);
-
-    let existingIndent = 0;
-    if (options.preserveLeadingWhitespace) {
-      // When this option is true, the indent level we return will be _added
-      // to_ however much indentation is already present on the line. Whatever
-      // the purpose of this option, we can't just pretend it isn't there,
-      // because it will produce silly outcomes. Instead, let's account for
-      // that level of indentation and try to subtract it from whatever level
-      // we return later on.
-      //
-      // Sadly, if the row is _more_ indented than we need it to be, we won't
-      // be able to dedent it into the correct position when
-      // `preserveLeadingWhitespace` is `true`. This option probably needs to
-      // be revisited.
-      existingIndent = this.indentLevelForBufferRow(
-        row,
-        tabLength,
-        options.insertedIndentLengths?.get(row) ?? 0,
-      );
-    }
-
+    const comparisonRow = options.comparisonRow ?? this.getComparisonRow(row, options);
+    const existingIndent = options.preserveLeadingWhitespace
+      ? this.indentLevelForBufferRow(row, tabLength, options.insertedIndentLengths?.get(row) ?? 0)
+      : 0;
     const comparisonRowIndent = this.comparisonIndentForRow(row, comparisonRow, tabLength, options);
-
-    // What's the right place to measure from? Often we're here because the
-    // user just hit Enter, which means we'd run before injection layers have
-    // been re-parsed. Hence the injection's language layer might not know
-    // whether it controls the point at the cursor. So instead we look for the
-    // layer that controls the point at the end of the comparison row. This may
-    // not always be correct, but we'll find out.
-    let comparisonRowEnd = new Point(comparisonRow, this.buffer.lineLengthForRow(comparisonRow));
-
-    // Phase 1
-    // -------
-    //
-    // Find the controlling layer and perform an indentation query that starts
-    // at the beginning of the comparison row and ends at the beginning of the
-    // current row.
-
-    // Find the deepest layer that actually has an indents query. (Layers that
-    // don't define one, such as specialized injection grammars, are telling us
-    // they don't care about indentation. If a grammar wants to _prevent_ a
-    // shallower layer from controlling indentation, it should define an empty
-    // `indents.scm`, perhaps with an explanatory comment.)
-    let controllingLayer = languageMode.controllingLayerAtPoint(comparisonRowEnd, (layer) => {
-      if (!layer.queries.indentsQuery) return false;
-      // We want to exclude layers with a content range that _begins at_ the
-      // cursor position. Why? Because the content that starts at the cursor
-      // is about to shift down to the next line. It'd be odd if that layer
-      // was in charge of the indentation hint if it didn't have any content
-      // on the preceding line.
-      //
-      // So first we test for containment exclusive of endpoints…
-      if (layer.containsPoint(comparisonRowEnd, true)) {
-        return true;
-      }
-
-      // …but we'll still accept layers that have a content range which
-      // _ends_ at the cursor position.
-      return layer.getCurrentRanges()?.some((r) => {
-        return r.end.compare(comparisonRowEnd) === 0;
-      });
-    });
-
+    const controllingLayer = comparisonLayer(languageMode, this.buffer, comparisonRow);
     if (!controllingLayer) {
-      // There's no layer with an indents query to help us out. The default
-      // behavior in this situation with any grammar — even plain text — is to
-      // match the previous line's indentation.
-      let finalIndent = Math.max(0, comparisonRowIndent - existingIndent);
-      if (!options.skipEvent) {
+      const finalIndent = Math.max(0, comparisonRowIndent - existingIndent);
+      if (!options.skipEvent)
         this.emitIndentSuggestion("did-suggest-indent", {
           currentRow: row,
           comparisonRow,
           finalIndent,
         });
-      }
       return finalIndent;
     }
 
-    let {
-      queries: { indentsQuery },
-      scopeResolver,
-    } = controllingLayer;
-
-    // TODO: We use `ScopeResolver` here so that we can use its tests. Maybe we
-    // need a way to share those tests across different kinds of capture
-    // resolvers.
-    scopeResolver.reset();
-
-    let indentTree = null;
-    if (options.tree && originalControllingLayer === controllingLayer) {
-      // Make sure this tree belongs to the layer we expect it to.
-      indentTree = options.tree;
-    }
-    if (!indentTree && options.treeForLayer) {
-      indentTree = options.treeForLayer(controllingLayer);
-      if (!indentTree) return null;
-    }
-
-    // In practice, we want to use synchronous hinting whenever we can. Here we
-    // opt into synchronous hinting when
-    //
-    // * we don't have to re-parse the tree;
-    // * we are explicitly told to re-parse the tree;
-    // * we think we can afford to spend the time to re-parse the tree.
-    //
-    // Indentation hinting can be expensive because it runs with every
-    // individual change, even within transactions! And since each individual
-    // change changes the tree, triggering hinting in the middle of a
-    // transaction forces a re-parse that otherwise wouldn't have happened
-    // until the transaction was finished. It's cheaper to wait until the end
-    // of a transaction and invoke auto-indentation over the entire transaction
-    // extent, but this can easily produce a different (and less accurate)
-    // outcome than synchronous hinting.
-    //
-    // We still need asynchronous hinting for edge cases. A re-parse costs
-    // time, and any package can programmaticaly create a buffer transaction
-    // that triggers indentation hinting an arbitrary number of times, so we
-    // must guard against those scenarios no matter how rare they are. The
-    // `shouldUseAsyncIndent` method on the language mode manages that; it
-    // tells us whether we can spare the time we'll spend to do a tree
-    // re-parse.
-    if (!indentTree) {
-      if (
-        !controllingLayer.treeIsDirty ||
-        options.forceTreeParse ||
-        !languageMode.shouldUseAsyncIndent()
-      ) {
-        // If we're in this code path, it either means the tree is clean (the
-        // `get` path) or that we're willing to spend the time to do a
-        // synchronous reparse (the `parse` path). Either way, we'll be able to
-        // deliver a synchronous answer to the question.
-        indentTree = withoutPredicateTextBudget(() =>
-          controllingLayer.getOrParseTree({
-            bounded:
-              !options.forceTreeParse &&
-              languageMode.useAsyncParsing &&
-              languageMode.useAsyncIndent,
-          }),
-        );
-      }
-      if (!indentTree) {
-        // We can't answer this yet because we don't yet have a new syntax
-        // tree, and are unwilling to spend time doing a synchronous re-parse.
-        // Return a promise that will fulfill once the transaction is over.
-        //
-        // TODO: For async, we might need an approach where we suggest a
-        // preliminary indent level and then follow up later with a more
-        // accurate one. It's a bit disorienting that the editor falls back to
-        // an indent level of `0` when a newline is inserted.
-        return this.deferIndentSuggestion(row, tabLength, rawOptions, {
-          comparisonRow,
-          comparisonRowIndent,
-          controllingLayer,
-        });
-      }
-    }
-
-    // Keep track of the range of each capture so we can filter out duplicates.
-    let positionSet = new Set();
-
-    // Perform the Phase 1 capture.
-    let indentCaptures = this.captureQuery(controllingLayer, indentsQuery, indentTree, {
-      startPosition: { row: comparisonRow, column: 0 },
-      endPosition: { row: row, column: 0 },
-    });
-
-    // Keep track of the first `@indent` capture on the line. When balancing
-    // `@indent`s and `@dedent`s, any `@dedent`s that occur before the first
-    // `@indent` should be ignored.
-    let indentCapturePosition = null;
-    // Three different capture styles can influence the Phase 1 output:
-    // the `@indent`/`@dedent` balancing…
-    let indentDelta = 0;
-    // …the `@dedent.next` capture…
-    let dedentNextDelta = 0;
-    // …and the `@match.next` capture, which acts as a special sort of override
-    // much like Phase 2’s `@match` capture.
-    let matchNextResult = null;
-
-    for (let capture of indentCaptures) {
-      checkPredicateTextLength(0);
-      let { node, name } = capture;
-      // Captures that have no content are ignored by default because they
-      // typically are “phantom” nodes inserted by Tree-sitter as part of error
-      // recovery, but we'll allow them if the query file explicitly tells us
-      // to.
-      let allowEmpty = this.getProperty(capture, "allowEmpty", "boolean", false);
-      if (node.startIndex === node.endIndex && !allowEmpty) {
-        continue;
-      }
-
-      // Ignore anything that isn't actually on the row.
-      if (node.endPosition.row < comparisonRow) {
-        continue;
-      }
-      if (node.startPosition.row > comparisonRow) {
-        continue;
-      }
-
-      // Ignore anything that fails a scope test. This applies all the tests of
-      // the form `(#is? test.foo)`.
-      if (!this.storeScope(scopeResolver, capture)) {
-        continue;
-      }
-      // Apply indentation-specific scope tests and skip this capture if any
-      // tests fail. This applies all tests of the form `(#is? indent.foo)`.
-      let passed = this.applyTests(capture, {
-        currentRow: row,
-        comparisonRow,
-        tabLength,
-        isReindenting: options.isReindenting,
-      });
-      if (!passed) {
-        continue;
-      }
-
-      // Only consider a given combination of capture name and buffer range
-      // once, even if it's captured more than once in `indents.scm`.
-      let key = `${name}/${node.startIndex}/${node.endIndex}`;
-      if (positionSet.has(key)) {
-        continue;
-      }
-      positionSet.add(key);
-
-      if (name === "indent") {
-        // This capture hints at an increase in indentation level.
-        if (indentCapturePosition === null) {
-          indentCapturePosition = node.endPosition;
-        }
-        indentDelta++;
-      } else if (name === "dedent.next") {
-        // This isn't often needed, but it's a way for the current line to
-        // signal that the _next_ line should be dedented no matter what its
-        // content is.
-        dedentNextDelta++;
-      } else if (name === "match.next") {
-        // `@match.next` tells us that the current row’s baseline should match
-        // that of a given position descriptor.
-        matchNextResult =
-          this.resolveMatch(capture, {
-            currentRow: row,
-            comparisonRow,
-            tabLength,
-            indentationLevels: options.indentationLevels,
-          }) ?? null;
-        if (matchNextResult !== null) {
-          // If we succeed in resolving this value, it’ll supersede any other
-          // kinds of captures, so we can skip the rest of the capture
-          // processing.
-          break;
-        }
-      } else if (name === "dedent") {
-        // `dedent` tokens don't count for anything unless they happen
-        // after the first `indent` token. They only tell us whether an indent
-        // that _seems_ like it should happen is cancelled out.
-        //
-        // Consider:
-        //
-        // } else if (foo) {
-        //
-        // We should still indent the succeeding line because the initial `}`
-        // does not cancel out the `{` at the end of the line. On the other
-        // hand:
-        //
-        // } else if (foo) {}
-        //
-        // The second `}` _does_ cancel out the first occurrence of `{` because
-        // it comes later.
-        if (
-          !indentCapturePosition ||
-          comparePoints(node.startPosition, indentCapturePosition) < 0
-        ) {
-          // This capture either happened before the first indent capture on
-          // the row or is _the same node_ as the indent capture, in which case
-          // we should construe the dedent as happening _before_ the indent.
-          //
-          // For example: the "elsif" node in Ruby triggers a dedent on its own
-          // line, but also signals an indent on the next line. The dedent
-          // shouldn't cancel out the indent.
-          continue;
-        }
-        // Now that we've filtered out all the `@dedent`s we should ignore, we
-        // can decrement `indentDelta`.
-        indentDelta--;
-        if (indentDelta < 0) {
-          // In the _indent_ phase, the delta won't ever go lower than `0`.
-          // This is because we assume that the previous line is correctly
-          // indented! The only function that `dedent` serves for us in this
-          // phase is canceling out an earlier `indent` and preventing false
-          // positives.
-          //
-          // So no matter how many `dedent` tokens we see on a particular line…
-          // if the _last_ token we see is an `indent` token, then it hints
-          // that the next line should be indented by one level.
-          //
-          // The only ways for Phase 1 to produce a baseline indent that’s
-          // _less_ than the comparison row’s indent are via `@dedent.next` and
-          // `@match.next`.
-          indentDelta = 0;
-        }
-      }
-    }
-
-    // `@indent` and `@dedent` can increase the next line's indent level by one
-    // at most, and can't decrease the next line's indent level at all on their
-    // own.
-    //
-    // Why? There are few coding patterns in the wild that would cause us to
-    // indent more than one level based on tokens found on the _previous_ line.
-    // And there are also few scenarios in which we'd want to dedent a certain
-    // line before we even know the content of that line.
-    //
-    // Hence we distill the results above into a net indentation level change
-    // of either 1 or 0, depending on whether we saw more `@indent`s than
-    // `@dedent`s.
-    //
-    // If there's a genuine need to dedent the current row based solely on the
-    // content of the comparison row, then `@dedent.next` or `@match.next` can
-    // be used.
-    //
-    indentDelta = clamp(indentDelta, 0, 1);
-
-    // Process `@dedent.next` captures after the `@indent`/`@dedent` balancing;
-    // they act as a strong hint about the next line's indentation.
-    indentDelta -= clamp(dedentNextDelta, 0, 1);
-
-    // On the other hand, if we got a result from a `@match.next` capture, that
-    // supersedes any other results. Set `indentDelta` to `0`; we'll instead
-    // use `matchNextResult` as the baseline to which we'll add any further
-    // deltas.
-    if (matchNextResult !== null) {
-      indentDelta = 0;
-    }
-
-    // Phase 2
-    // -------
-    //
-    // Find the controlling layer and perform an indentation query that starts
-    // at the beginning of the current row and ends at the beginning of the
-    // next row.
-
-    let dedentDelta = 0;
-    const lineContent = this.lineContent(row);
-    const rowStartingColumn =
-      lineContent.start === lineContent.end ? 0 : lineContent.start - lineContent.lineStart;
-
-    if (!options.skipDedentCheck) {
-      scopeResolver.reset();
-
-      // The controlling layer on the previous line got to decide what our
-      // starting indent was on the current line. But it might not extend to
-      // the current line, so we should determine which layer is in charge of
-      // the second phase.
-      //
-      // The comparison point we use is that of the first non-whitespace
-      // character on the line. If we start earlier than that, we might not
-      // pick up on the presence of an injection layer.
-      let rowStart = new Point(row, rowStartingColumn);
-      let dedentControllingLayer = languageMode.controllingLayerAtPoint(rowStart, (layer) => {
-        if (!layer.queries.indentsQuery) return false;
-        // We're inverting the logic from above: now we want to allow layers
-        // that _begin_ at the cursor and exclude layers that _end_ at the
-        // cursor. Because we'll be analyzing content that comes _after_ the
-        // cursor to understand whether to dedent!
-        //
-        // So first we test for containment exclusive of endpoints…
-        if (layer.containsPoint(rowStart, true)) {
-          return true;
-        }
-
-        // …but we'll still accept layers that have a content range which
-        // _starts_ at the cursor position.
-        return layer.getCurrentRanges()?.some((r) => {
-          return r.start.compare(rowStart) === 0;
-        });
-      });
-
-      if (dedentControllingLayer && dedentControllingLayer !== controllingLayer) {
-        // If this layer is different from the one we used above, then we
-        // should run this layer's indents query against its own tree. (If _no_
-        // layers qualify at this position, we won't hit this code path, so
-        // we'll reluctantly still use the original layer and tree.)
-        //
-        indentsQuery = dedentControllingLayer.queries.indentsQuery;
-        scopeResolver = dedentControllingLayer.scopeResolver;
-        scopeResolver.reset();
-        indentTree = options.treeForLayer
-          ? options.treeForLayer(dedentControllingLayer)
-          : withoutPredicateTextBudget(() =>
-              dedentControllingLayer.getOrParseTree({
-                bounded:
-                  !options.forceTreeParse &&
-                  languageMode.useAsyncParsing &&
-                  languageMode.useAsyncIndent,
-              }),
-            );
-        if (!indentTree && options.treeForLayer) return null;
-        if (!indentTree)
-          return this.deferIndentSuggestion(row, tabLength, rawOptions, {
+    // A snapshot that lacks a required layer is incomplete. Only a live
+    // request may wait for a fresh parse and resume with the original options.
+    const unavailable = () =>
+      options.treeForLayer
+        ? null
+        : this.deferIndentSuggestion(row, tabLength, rawOptions, {
             comparisonRow,
             comparisonRowIndent,
             controllingLayer,
           });
+    const context = {
+      currentRow: row,
+      comparisonRow,
+      tabLength,
+      isReindenting: options.isReindenting,
+      indentationLevels: options.indentationLevels,
+    };
+    controllingLayer.scopeResolver.reset();
+    const tree = comparisonTree(languageMode, controllingLayer, options);
+    if (!tree) return unavailable();
+    const { indentDelta, matchNextResult } = comparisonIndent(
+      this,
+      controllingLayer,
+      tree,
+      context,
+    );
+
+    // Check the row's text budget even if the caller only wants a baseline.
+    const content = this.lineContent(row);
+    controllingLayer.scopeResolver.reset();
+    let dedentDelta = 0;
+    if (!options.skipDedentCheck) {
+      const layer = currentLayer(languageMode, row, content) ?? controllingLayer;
+      let ownTree = tree;
+      if (layer !== controllingLayer) {
+        layer.scopeResolver.reset();
+        ownTree = currentTree(languageMode, layer, options);
+        if (!ownTree) return unavailable();
       }
-
-      // Perform the Phase 2 capture.
-      let dedentCaptures = this.captureQuery(
-        dedentControllingLayer ?? controllingLayer,
-        indentsQuery,
-        indentTree,
-        {
-          startPosition: { row: row - 1, column: Infinity },
-          endPosition: { row: row + 1, column: 0 },
-        },
-      );
-
-      // We can reuse the position set we created for Phase 1.
-      positionSet.clear();
-
-      for (let capture of dedentCaptures) {
-        checkPredicateTextLength(0);
-        let { name, node } = capture;
-
-        // As in Phase 1, we allow captures to opt into being recognized even
-        // when they're empty.
-        let allowEmpty = this.getProperty(capture, "allowEmpty", "boolean", false);
-        if (node.startIndex === node.endIndex && !allowEmpty) {
-          continue;
-        }
-
-        // `(#set! indent.force)` acts more aggressively, signaling dedent even
-        // when the capture isn't the first content on the row. This should be
-        // used with care.
-        let force = this.getProperty(capture, "force", "boolean", false);
-
-        // Ignore anything that isn't actually on the row.
-        if (node.endPosition.row < row) {
-          continue;
-        }
-        if (node.startPosition.row > row) {
-          continue;
-        }
-
-        // Ignore anything that fails a scope test.
-        if (!this.storeScope(scopeResolver, capture)) {
-          continue;
-        }
-        // Apply indentation-specific scope tests and skip this capture if any
-        // tests fail.
-        let passed = this.applyTests(capture, {
-          currentRow: row,
-          comparisonRow,
-          tabLength,
-          isReindenting: options.isReindenting,
-        });
-        if (!passed) {
-          continue;
-        }
-
-        // Imagine you've got:
-        //
-        // { ^foo, bar } = something
-        //
-        // and the caret represents the cursor. Pressing Enter will move
-        // everything after the cursor to a new line and _should_ indent the
-        // line, even though there's a closing brace on the new line that would
-        // otherwise mark a dedent.
-        //
-        // Thus we don't want to honor a `@dedent` or `@match` capture unless
-        // it's the first non-whitespace content in the line. We'll use similar
-        // logic for `suggestedIndentForEditedBufferRow`.
-        //
-        // If a capture is confident it knows what it's doing, it can opt out
-        // of this behavior with `(#set! indent.force true)`.
-        if (!force && !this.nodeMatchesLineContent(node, lineContent, true)) {
-          continue;
-        }
-
-        // The `@match` capture short-circuits nearly all indentation logic by
-        // pointing us to a different node and asking us to match the
-        // indentation of whatever row that node starts on.
-        if (name === "preserve") {
-          scopeResolver.reset();
-          options.preservedRows?.add(row);
-          if (!options.skipEvent)
-            this.emitIndentSuggestion("did-suggest-indent", {
-              currentRow: row,
-              comparisonRow,
-              captureMode: "preserve",
-              finalIndent: this.indentLevelForBufferRow(row, tabLength),
-            });
-          return null;
-        } else if (name === "match") {
-          let matchIndentLevel = this.resolveMatch(capture, {
-            currentRow: row,
-            comparisonRow,
-            tabLength,
-            indentationLevels: options.indentationLevels,
-          });
-          if (typeof matchIndentLevel === "number") {
-            // We were able to resolve the `@match` capture, so we’ll be
-            // returning early.
-            scopeResolver.reset();
-            let finalIndent = Math.max(matchIndentLevel - Math.floor(existingIndent), 0);
-            if (!options.skipEvent) {
-              this.emitIndentSuggestion("did-suggest-indent", {
-                currentRow: row,
-                comparisonRow,
-                matchIndentLevel,
-                finalIndent,
-                captureMode: "match",
-              });
-            }
-            return finalIndent;
-          }
-        } else if (name === "none") {
-          // Reset to the left margin, for example for a parsed module-level
-          // Python statement during explicit reindent.
-          scopeResolver.reset();
-          if (!options.skipEvent) {
-            this.emitIndentSuggestion("did-suggest-indent", {
-              currentRow: row,
-              comparisonRow,
-              finalIndent: 0,
-              captureMode: "none",
-            });
-          }
-          return 0;
-        }
-
-        // Only the captures handled above and `@dedent` can change this line's
-        // indentation. So now we’ll filter out all non-`@dedent`s.
-        if (name !== "dedent") {
-          continue;
-        }
-
-        // Only consider a given range once, even if it's marked with multiple
-        // captures.
-        let key = `${node.startIndex}/${node.endIndex}`;
-        if (positionSet.has(key)) {
-          continue;
-        }
-        positionSet.add(key);
-        dedentDelta--;
-      }
-
-      // `@indent`/`@dedent` captures, no matter how many there are, can
-      // dedent the current line by one level at most. To indent more than
-      // that, one must use a `@match` capture.
-      dedentDelta = clamp(dedentDelta, -1, 0);
+      const result = currentIndent(this, layer, ownTree, context, content);
+      layer.scopeResolver.reset();
+      if (result.captureMode)
+        return this.applyRowOverride(result, context, options, existingIndent);
+      dedentDelta = result.dedentDelta;
     }
 
-    scopeResolver.reset();
-
-    // Both phases are complete, so let's put the pieces together.
-
-    // Where are we starting from? Most of the time it's the indentation level
-    // of the comparison row, but a `@match.next` capture can override this.
-    let baseline = matchNextResult !== null ? matchNextResult : comparisonRowIndent;
-
-    // Now we add the deltas from the two phases. This will nearly always
-    // produce a difference of either `-1`, `0`, or `1` from `baseline`.
-    //
-    // When `@match.next` produces a baseline, `indentDelta` will always be `0`
-    // to signify that other Phase 1 logic was ignored altogether.
-    let finalIndent = baseline + indentDelta + dedentDelta;
-
-    // Finally, we might have to adjust for the existing leading whitespace if
-    // `options.preserveLeadingWhitespace` is `true`.
-    //
-    // We call `Math.floor` because we should only subtract whole units of
-    // indentation here. “Leading whitespace” seems not to consider (for
-    // example) a single leading space character if `editor.tabLength` is `2`.
-    let adjustedIndent = Math.max(finalIndent - Math.floor(existingIndent), 0);
-
-    // Emit an event with all this information. This makes it possible for
-    // tooling to help a grammar author understand the indentation logic
-    // without necessarily having to step through it in a debugger.
-    if (!options.skipEvent) {
+    const finalIndent = (matchNextResult ?? comparisonRowIndent) + indentDelta + dedentDelta;
+    // Keep partial indentation already present when preserving whitespace.
+    const adjustedIndent = Math.max(finalIndent - Math.floor(existingIndent), 0);
+    if (!options.skipEvent)
       this.emitIndentSuggestion("did-suggest-indent", {
         currentRow: row,
         comparisonRow,
@@ -781,9 +245,38 @@ class IndentResolver {
         adjustedIndent,
         captureMode: "normal",
       });
+    return adjustedIndent;
+  }
+
+  applyRowOverride(
+    { captureMode, matchIndentLevel },
+    { currentRow, comparisonRow, tabLength },
+    options,
+    existingIndent,
+  ) {
+    if (captureMode === "preserve") {
+      options.preservedRows?.add(currentRow);
+      if (!options.skipEvent)
+        this.emitIndentSuggestion("did-suggest-indent", {
+          currentRow,
+          comparisonRow,
+          captureMode,
+          finalIndent: this.indentLevelForBufferRow(currentRow, tabLength),
+        });
+      return null;
     }
 
-    return adjustedIndent;
+    const finalIndent =
+      captureMode === "none" ? 0 : Math.max(matchIndentLevel - Math.floor(existingIndent), 0);
+    if (!options.skipEvent)
+      this.emitIndentSuggestion("did-suggest-indent", {
+        currentRow,
+        comparisonRow,
+        ...(captureMode === "match" ? { matchIndentLevel } : {}),
+        finalIndent,
+        captureMode,
+      });
+    return finalIndent;
   }
 
   deferIndentSuggestion(
@@ -1208,27 +701,7 @@ class IndentResolver {
     //
     // Use the position of the first text on the line as the reference point.
     const lineContent = this.lineContent(row);
-    const rowStartingColumn =
-      lineContent.start === lineContent.end ? 0 : lineContent.start - lineContent.lineStart;
-    let rowStartingPoint = new Point(row, rowStartingColumn);
-    let controllingLayer = languageMode.controllingLayerAtPoint(rowStartingPoint, (layer) => {
-      if (!layer.queries.indentsQuery) return false;
-      // We're using the same logic here that we used in the dedent phase of
-      // `suggestedIndentForBufferRow`: allow layers that _begin_ at the
-      // cursor, but exclude layers that _end_ at the cursor.
-      //
-      // So first we test for containment exclusive of endpoints…
-      if (layer.containsPoint(rowStartingPoint, true)) {
-        return true;
-      }
-
-      // …but we'll still accept layers that have a content range which
-      // _starts_ at the cursor position.
-      return layer.getCurrentRanges()?.some((r) => {
-        return r.start.compare(rowStartingPoint) === 0;
-      });
-    });
-
+    const controllingLayer = currentLayer(languageMode, row, lineContent);
     if (!controllingLayer) {
       return undefined;
     }
@@ -1324,96 +797,23 @@ class IndentResolver {
       tree: indentTree,
     });
 
-    let seenDedent = false;
-    for (let indent of indents) {
-      checkPredicateTextLength(0);
-      let { node } = indent;
-      // Ignore captures that aren't on this row.
-      if (node.startPosition.row !== row) {
-        continue;
-      }
-      // Ignore captures that fail their scope tests.
-      if (!this.storeScope(scopeResolver, indent)) {
-        continue;
-      }
-      // Apply indentation-specific scope tests and skip this capture if any
-      // tests fail.
-      let passed = this.applyTests(indent, {
-        currentRow: row,
-        comparisonRow,
-        tabLength,
-      });
-      if (!passed) continue;
-
-      let force = this.getProperty(indent, "force", "boolean", false);
-
-      // For all captures — even `@match` captures — we get one bite at the
-      // apple, and it's when the text of the capture is the only
-      // non-whitespace text on the line.
-      //
-      // Otherwise, this capture will assert itself after every keystroke, and
-      // the user has no way to opt out of the correction.
-      //
-      // If the capture is confident it knows what it's doing, and is using
-      // some other mechanism to ensure the adjustment will happen exactly
-      // once, it can bypass this behavior with `(#set! indent.force true)`.
-      //
-      if (!force && !this.nodeMatchesLineContent(node, lineContent)) {
-        continue;
-      }
-
-      // `@match` is authoritative; honor the first one we see and ignore other
-      // captures.
-      if (indent.name === "match") {
-        let matchIndentLevel = this.resolveMatch(indent, {
-          currentRow: row,
-          comparisonRow,
-          tabLength,
-          indentationLevels: options.indentationLevels,
-        });
-        if (typeof matchIndentLevel === "number") {
-          scopeResolver.reset();
-          this.emitIndentSuggestion("did-suggest-indent", {
-            currentRow: row,
-            comparisonRow,
-            matchIndentLevel,
-            finalIndent: matchIndentLevel,
-            captureMode: "match",
-          });
-          return matchIndentLevel;
-        }
-      } else if (indent.name === "none") {
-        scopeResolver.reset();
-        this.emitIndentSuggestion("did-suggest-indent", {
-          currentRow: row,
-          comparisonRow,
-          finalIndent: 0,
-          captureMode: "none",
-        });
-        return 0;
-      }
-
-      if (indent.name !== "dedent") {
-        continue;
-      }
-
-      // Even after we've seen a `@dedent`, we allow the loop to continue,
-      // because we'd prefer a `@match` capture over this `@dedent` capture
-      // even if it happened to come later in the loop.
-      seenDedent = true;
-    }
-
+    const context = {
+      currentRow: row,
+      comparisonRow,
+      tabLength,
+      indentationLevels: options.indentationLevels,
+    };
+    const result = editedIndent(this, controllingLayer, indents, context, lineContent);
     scopeResolver.reset();
+    if (result.captureMode) return this.applyRowOverride(result, context, {}, 0);
 
-    let finalIndent = seenDedent ? Math.max(0, originalRowIndent - 1) : currentRowIndent;
-
+    const finalIndent = result.dedent ? Math.max(0, originalRowIndent - 1) : currentRowIndent;
     this.emitIndentSuggestion("did-suggest-indent", {
       currentRow: row,
       comparisonRow,
       finalIndent,
       captureMode: "normal",
     });
-
     return finalIndent;
   }
 
