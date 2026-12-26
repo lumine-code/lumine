@@ -1340,6 +1340,7 @@ describe("Dock", () => {
         assert.equal(dock.isVisible(), true);
         assert.equal(dock.getElement()[dimension], preferred);
         assert.ok(!dock.state.restoring);
+        assertLoadingBounds(dock);
 
         preferredSize += 100;
         dock.getActivePane().addItem(item);
@@ -1397,7 +1398,90 @@ describe("Dock", () => {
     });
   });
 
+  function assertLoadingBounds(dock) {
+    const element = dock.getElement();
+    const divider = element.querySelector(".lumine-dock-resize-handle");
+    const loading = element.querySelector(".dock-loading-layout");
+    const panes = element.querySelector("lumine-pane-container");
+    assert.equal(getComputedStyle(divider).visibility, "visible");
+    assert.equal(getComputedStyle(loading).borderBottomWidth, "1px");
+    assert.deepEqual(
+      loading.getBoundingClientRect().toJSON(),
+      panes.getBoundingClientRect().toJSON(),
+    );
+  }
+
   describe("a deserialized dock", () => {
+    it("reserves each saved split and shows only its active item while restoring", () => {
+      const workspace = lumine.workspace.getElement();
+      workspace.style.cssText = "width: 1200px; height: 600px;";
+      attachToDOM(workspace);
+      const dock = lumine.workspace.getLeftDock();
+      function item(title) {
+        return {
+          element: document.createElement("div"),
+          getTitle: () => title,
+          getAllowedLocations: () => ["left"],
+          serialize: () => ({ deserializer: "DockTestItem", title }),
+        };
+      }
+      const project = dock.getActivePane();
+      project.addItem(item("Inactive"));
+      project.activateItem(item("Project"));
+      const git = project.splitRight({ items: [item("Git")] });
+      const navigation = git.splitRight({ items: [item("Navigation")] });
+      navigation.splitDown({ items: [item("Outline")] });
+      project.setFlexScale(2);
+      navigation.setFlexScale(3);
+      dock.setState({ size: 500, visible: true });
+
+      const saved = dock.serialize();
+      dock.beginInitialRestore(saved);
+      assertLoadingBounds(dock);
+      const element = dock.getElement();
+      const statuses = [...element.querySelectorAll(".dock-loading-layout > .dock-loading")];
+      assert.deepEqual(
+        statuses.map((status) => status.textContent),
+        ["Loading Project…", "Loading Git…", "Loading Navigation…", "Loading Outline…"],
+      );
+      const [first, second, top, bottom] = statuses.map((status) => status.getBoundingClientRect());
+      assert.ok(Math.abs(first.width - 2 * second.width) < 1);
+      assert.ok(Math.abs(top.height - 3 * bottom.height) < 1);
+      assert.equal(second.left - first.right, 1);
+      assert.equal(top.left - second.right, 1);
+      assert.equal(bottom.top - top.bottom, 1);
+      assert.equal(getComputedStyle(project.getElement()).visibility, "hidden");
+      dock.endInitialRestore();
+      assert.equal(element.querySelector(".dock-loading-layout"), null);
+      assert.equal(getComputedStyle(project.getElement()).visibility, "visible");
+    });
+
+    it("places an older session's single loading status in its active split", () => {
+      const workspace = lumine.workspace.getElement();
+      workspace.style.height = "500px";
+      attachToDOM(workspace);
+      const dock = lumine.workspace.getRightDock();
+      dock.beginInitialRestore({
+        visible: true,
+        loading: { message: "Loading Project…" },
+        paneContainer: {
+          activePaneId: 2,
+          root: {
+            deserializer: "PaneAxis",
+            orientation: "vertical",
+            children: [{ id: 1 }, { id: 2 }],
+          },
+        },
+      });
+      assertLoadingBounds(dock);
+      const statuses = dock.getElement().querySelectorAll(".dock-loading");
+      assert.deepEqual(
+        [...statuses].map((status) => status.textContent),
+        ["Restoring dock…", "Loading Project…"],
+      );
+      dock.endInitialRestore();
+    });
+
     it("reserves its saved geometry without painting provisional contents", (testContext) => {
       attachToDOM(lumine.workspace.getElement());
       const dock = lumine.workspace.getLeftDock();

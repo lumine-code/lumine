@@ -300,10 +300,6 @@ module.exports = class Dock {
     if (this.state.restoring) wrapperClassList.push("lumine-dock-restoring");
     const loading =
       this.state.visible && (this.state.restoreLoading || this.state.defaultItemLoading);
-    if (loading && this.loadingOptions !== loading) {
-      this.loadingView = this.viewRegistry.createDockLoadingView(loading);
-      this.loadingOptions = loading;
-    }
 
     return $(
       "lumine-dock",
@@ -325,12 +321,12 @@ module.exports = class Dock {
               location: this.location,
               onResizeStart: this.handleResizeHandleDragStart,
               onResizeToFit: this.handleResizeToFit,
-              dockIsVisible: this.state.visible,
+              dockIsVisible: this.state.visible && !this.state.restoring,
             }),
             $(ElementComponent, { element: this.paneContainer.getElement() }),
             $.div({ className: cursorOverlayElementClassList.join(" ") }),
           ),
-          loading ? $(ElementComponent, { element: this.loadingView }) : null,
+          loading ? $(ElementComponent, { element: loading }) : null,
         ),
         $(DockToggleButton, {
           ref: "toggleButton",
@@ -661,7 +657,9 @@ module.exports = class Dock {
   reserveSpaceForItem(item) {
     this.setState({
       visible: true,
-      defaultItemLoading: loadingStatusForItem(item),
+      defaultItemLoading: createLoadingLayout(this.viewRegistry, {
+        loading: loadingStatusForItem(item),
+      }),
       size: Math.max(
         MINIMUM_SIZE,
         this.state.size || getPreferredSize(item, this.location) || DEFAULT_INITIAL_SIZE,
@@ -679,13 +677,19 @@ module.exports = class Dock {
   }
 
   serialize() {
-    const item = this.getActivePaneItem();
+    const loadingByPane = {};
+    if (this.state.visible) {
+      for (const pane of this.getPanes()) {
+        const item = pane.getActiveItem();
+        if (item) loadingByPane[pane.id] = loadingStatusForItem(item);
+      }
+    }
     return {
       deserializer: "Dock",
       size: this.state.size,
       paneContainer: this.paneContainer.serialize(),
       visible: this.state.visible,
-      ...(item && this.state.visible ? { loading: loadingStatusForItem(item) } : {}),
+      ...(this.state.visible ? { loadingByPane } : {}),
     };
   }
 
@@ -695,7 +699,9 @@ module.exports = class Dock {
       restoring: true,
       size: serialized.size || null,
       visible: Boolean(serialized.visible),
-      restoreLoading: serialized.loading || { message: "Restoring dock…" },
+      restoreLoading: serialized.visible
+        ? createLoadingLayout(this.viewRegistry, serialized)
+        : null,
     });
   }
 
@@ -1214,6 +1220,26 @@ class ElementComponent {
 function loadingStatusForItem(item) {
   const title = item.getTitle?.();
   return { icon: item.getIconName?.(), message: title ? `Loading ${title}…` : "Loading dock…" };
+}
+
+// Mirror the saved splits before deserialization replaces their children with live models.
+function createLoadingLayout(views, { paneContainer, loadingByPane, loading }) {
+  function visit(node) {
+    const section = document.createElement("div");
+    section.className = "dock-loading-layout";
+    section.style.flexGrow = node?.flexScale ?? 1;
+    if (node?.deserializer === "PaneAxis" && Array.isArray(node.children) && node.children.length) {
+      section.classList.add(node.orientation === "vertical" ? "vertical" : "horizontal");
+      for (const child of node.children) section.append(visit(child));
+    } else {
+      // Older sessions recorded a single status for the active pane.
+      const active = node === paneContainer?.root || node?.id === paneContainer?.activePaneId;
+      const status = loadingByPane?.[node?.id] ?? (active ? loading : null);
+      section.append(views.createDockLoadingView(status ?? { message: "Restoring dock…" }));
+    }
+    return section;
+  }
+  return visit(paneContainer?.root);
 }
 
 function getWidthOrHeight(location) {

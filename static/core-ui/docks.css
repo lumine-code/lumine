@@ -134,7 +134,7 @@ lumine-dock {
   }
 }
 
-.lumine-dock-content-wrapper.lumine-dock-restoring {
+.lumine-dock-content-wrapper.lumine-dock-restoring > lumine-pane-container {
   visibility: hidden;
 }
 
@@ -213,11 +213,42 @@ lumine-dock {
   }
 }
 
-.lumine-dock-mask > .dock-loading {
+/* Keep the real divider exposed, even during the indicator's initial delay. */
+.lumine-dock-mask > .dock-loading-layout {
   position: absolute;
   inset: 0;
+  border-bottom: 1px solid var(--pane-item-border-color);
   background-color: var(--tool-panel-background-color);
   pointer-events: none;
+
+  .lumine-dock-inner.left & {
+    right: var(--lumine-dock-divider-size);
+  }
+  .lumine-dock-inner.right & {
+    left: var(--lumine-dock-divider-size);
+  }
+  .lumine-dock-inner.bottom & {
+    top: var(--lumine-dock-divider-size);
+  }
+}
+
+.dock-loading-layout {
+  display: flex;
+  flex-basis: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+
+  &.horizontal > :not(:last-child) {
+    border-right: 1px solid var(--pane-item-border-color);
+  }
+  &.vertical {
+    flex-direction: column;
+
+    > :not(:last-child) {
+      border-bottom: 1px solid var(--pane-item-border-color);
+    }
+  }
 }
 
 /* Toggle button -------------- */
