@@ -9,6 +9,26 @@ const {
   pushKeyPath,
 } = require("../../src/config/key-path");
 
+it("keeps list entries readable after a path shadows an array method or constructor", (t) => {
+  const config = createConfig(t);
+  for (const scopeSelector of [undefined, ".source.js"]) {
+    const options = { scopeSelector };
+    const read = scopeSelector ? { scope: [scopeSelector] } : {};
+    for (const field of ["map", "constructor"]) {
+      const entries = [{ name: "one" }];
+      entries[2] = { name: "three" };
+      config.set("list", entries, options);
+      config.set("list." + field, 1, options);
+      const copy = config.get("list", read);
+      assert.deepEqual(copy, entries);
+      assert.notEqual(copy[0], entries[0]);
+      assert.equal(Object.hasOwn(copy, 1), false);
+      config.unset("list." + field, options);
+      assert.deepEqual(config.get("list", read), entries);
+    }
+  }
+});
+
 it("traverses only owned keys and never writes through an inherited accessor", () => {
   const inherited = { enabled: true };
   const settings = Object.create({

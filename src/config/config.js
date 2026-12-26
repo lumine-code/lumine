@@ -491,6 +491,8 @@ class Config {
     this.transactDepth = 0;
     this.pendingOperations = [];
     this.pendingChangeRecords = [];
+    this.refreshAllObservers = false;
+    this.notifyingObservers = false;
     this.requestSave = debounce(() => this.save(), 1);
   }
 
@@ -997,7 +999,7 @@ class Config {
     } else if (keyPath == null) {
       this.localSettings = this.deepClone(value);
     } else {
-      setValueAtKeyPath(this.localSettings, keyPath, this.deepClone(value));
+      setObservedValue(this, this.localSettings, keyPath, this.deepClone(value));
     }
     this.emitChangeEvent({
       keyPath,
@@ -1037,6 +1039,8 @@ class Config {
       if (keyPath == null && Object.keys(this.localSettings).length === 0) return;
       if (keyPath == null) this.localSettings = {};
       else {
+        // Pruning can also remove empty siblings.
+        this.refreshAllObservers = true;
         deleteValueAtKeyPath(this.localSettings, keyPath);
         this.localSettings = withoutEmptyObjects(this.localSettings) ?? {};
       }
@@ -1631,7 +1635,7 @@ class Config {
       }
     } else {
       if (keyPath != null) {
-        setValueAtKeyPath(this[settingsToChange], keyPath, value);
+        setObservedValue(this, this[settingsToChange], keyPath, value);
       } else {
         this[settingsToChange] = value;
       }
@@ -1650,7 +1654,8 @@ class Config {
 
   onDidChangeKeyPath(keyPath, options, callback) {
     let oldValue = this.get(keyPath, options);
-    return this.emitter.on("did-change", () => {
+    return this.emitter.on("did-change", (mayAffect) => {
+      if (keyPath && mayAffect && !mayAffect(keyPath, options.scope != null)) return;
       const newValue = this.get(keyPath, options);
       if (!valuesEqual(oldValue, newValue)) {
         const event = { oldValue, newValue };
@@ -1661,7 +1666,7 @@ class Config {
   }
 
   setRawDefault(keyPath, value) {
-    setValueAtKeyPath(this.defaultSettings, keyPath, this.deepClone(value));
+    setObservedValue(this, this.defaultSettings, keyPath, this.deepClone(value));
     return this.emitChangeEvent({
       keyPath,
       scopeSelector: null,
@@ -1782,6 +1787,8 @@ class Config {
   // When the schema is changed / added, there may be values set in the config
   // that do not conform to the schema. This will reset make them conform.
   resetSettingsForSchemaChange(source) {
+    // Coercion can change values outside the recorded default paths.
+    if (this.emitter.listenerCountForEventName("did-change")) this.refreshAllObservers = true;
     if (source == null) {
       source = this.mainSource;
     }
@@ -1839,16 +1846,59 @@ class Config {
     const changes = this.pendingChangeRecords;
     this.pendingChangeRecords = [];
 
+    const event = Config.changeEventForRecords(changes);
+    const nested = this.notifyingObservers;
+    let mayAffect;
+    if (
+      !nested &&
+      !this.refreshAllObservers &&
+      this.emitter.listenerCountForEventName("did-change")
+    ) {
+      // Re-registering a selector can change its precedence for sibling
+      // properties too. Keep resolving scoped reads against the live store.
+      const scoped = changes.some((change) => change.scopeSelector != null);
+      const exact = changes.length === 1 ? changes[0].keyPath : null;
+      // The emitter walks a snapshot. If an earlier listener writes, the
+      // queue fills or is replaced and this batch alone is no longer enough.
+      const pending = this.pendingChangeRecords;
+      mayAffect = (keyPath, hasScope) =>
+        keyPath === exact ||
+        pending !== this.pendingChangeRecords ||
+        pending.length > 0 ||
+        this.refreshAllObservers ||
+        (scoped && hasScope) ||
+        event.affectsConfiguration(keyPath);
+    }
+
+    // A nested write must see the outer changes even for listeners whose
+    // turn hasn't come yet. An interrupted dispatch needs the same catch-up.
+    this.refreshAllObservers = false;
+    this.notifyingObservers = true;
     try {
-      return this.emitter.emit("did-change");
+      return this.emitter.emit("did-change", mayAffect);
+    } catch (error) {
+      this.refreshAllObservers = true;
+      throw error;
     } finally {
-      this.emitter.emit("did-change-configuration", Config.changeEventForRecords(changes));
+      this.notifyingObservers = nested;
+      this.emitter.emit("did-change-configuration", event);
     }
   }
 
   static changeEventForRecords(changes) {
-    const changePathParts = [];
     const storesBySelector = new Map();
+    let paths;
+    function matchesScope(selector, scopeChain) {
+      if (scopeChain == null || typeof selector !== "string") return true;
+      let store = storesBySelector.get(selector);
+      if (!store) {
+        store = new SelectorStore();
+        store.addProperties("change", { [selector]: { changed: true } });
+        storesBySelector.set(selector, store);
+      }
+      return !store.propertySets.length || !!store.getPropertyValue(scopeChain, "changed");
+    }
+
     return Object.freeze({
       changes: Object.freeze(changes.map((record) => Object.freeze(Object.assign({}, record)))),
       affectsConfiguration: (keyPath, options = {}) => {
@@ -1858,32 +1908,16 @@ class Config {
         const scope = options.scope == null ? null : ScopeDescriptor.fromObject(options.scope);
         const scopeChain = options.matchScope && scope ? scope.getScopeChain() : null;
 
-        // Both base and scoped changes can affect the requested scope.
-        // Consumers with a single, exact read scope can exclude selectors
-        // that cannot match it. Other consumers get a conservative key match.
-        let queryParts;
-        for (let index = 0; index < changes.length; index++) {
-          const { keyPath: changePath, scopeSelector } = changes[index];
-          if (keyPath != null && typeof changePath === "string") {
-            queryParts ??= splitKeyPath(keyPath);
-            const parts = (changePathParts[index] ??= splitKeyPath(changePath));
-            // Either path can be an ancestor of the other.
-            const length = Math.min(queryParts.length, parts.length);
-            let common = 0;
-            while (common < length && queryParts[common] === parts[common]) common++;
-            if (common !== length) continue;
-          }
-          if (scopeChain == null || typeof scopeSelector !== "string") return true;
-          let store = storesBySelector.get(scopeSelector);
-          if (!store) {
-            store = new SelectorStore();
-            store.addProperties("change", { [scopeSelector]: { changed: true } });
-            storesBySelector.set(scopeSelector, store);
-          }
-          if (!store.propertySets.length || store.getPropertyValue(scopeChain, "changed"))
-            return true;
+        if (changes.length === 1) {
+          const change = changes[0];
+          return (
+            pathsOverlap(keyPath, change.keyPath) && matchesScope(change.scopeSelector, scopeChain)
+          );
         }
-        return false;
+        if (keyPath == null)
+          return changes.some((change) => matchesScope(change.scopeSelector, scopeChain));
+        paths ??= indexChangePaths(changes);
+        return paths(keyPath, scopeChain ? (selector) => matchesScope(selector, scopeChain) : null);
       },
     });
   }
@@ -1936,8 +1970,8 @@ class Config {
       settings = value;
     }
 
-    this.scopedSettingsStore.removePropertiesForSourceAndSelector(source, selector);
     const properties = withoutEmptyObjects(settings);
+    this.scopedSettingsStore.removePropertiesForSourceAndSelector(source, selector);
     if (properties != null) {
       this.scopedSettingsStore.addProperties(
         source,
@@ -1970,24 +2004,78 @@ class Config {
   }
 
   onDidChangeScopedKeyPath(scope, keyPath, options, callback) {
-    const scopedOptions = Object.assign({}, options, { scope });
-    let oldValue = this.get(keyPath, scopedOptions);
-    return this.emitter.on("did-change", () => {
-      const newValue = this.get(keyPath, scopedOptions);
-      if (!valuesEqual(oldValue, newValue)) {
-        const event = { oldValue, newValue };
-        oldValue = newValue;
-        callback(event);
-      }
-    });
+    return this.onDidChangeKeyPath(keyPath, { ...options, scope }, callback);
   }
+}
+
+// A write through an array index can grow length, and assigning length can
+// truncate other indices. Replacing a primitive also drops its own fields.
+function setObservedValue(config, settings, keyPath, value) {
+  if (!config.refreshAllObservers && config.emitter.listenerCountForEventName("did-change")) {
+    const keys = splitKeyPath(keyPath);
+    let parent = settings;
+    for (let i = 0; i < keys.length - 1; i++) {
+      parent = getOwn(parent, keys[i]);
+      if (parent === undefined) break;
+      if (!isPlainObject(parent)) {
+        config.refreshAllObservers = true;
+        break;
+      }
+    }
+  }
+  setValueAtKeyPath(settings, keyPath, value);
+}
+
+// A single write is the common case. A path is a prefix only at a real
+// separator, never at the escaped dot in a literal setting name.
+function pathsOverlap(left, right) {
+  if (left == null || typeof right !== "string" || left === right) return true;
+  const parent = left.length < right.length ? left : right;
+  const child = left.length < right.length ? right : left;
+  return (
+    child[parent.length] === "." && parent[parent.length - 1] !== "\\" && child.startsWith(parent)
+  );
+}
+
+// Index a batch once. Check exact writes at each ancestor, then all
+// declarations under the requested branch, including the branch itself.
+function indexChangePaths(changes) {
+  const root = { exact: [], branch: [] };
+  for (const { keyPath, scopeSelector } of changes) {
+    let node = root;
+    if (typeof keyPath === "string") {
+      for (const part of splitKeyPath(keyPath)) {
+        const children = (node.children ??= new Map());
+        let child = children.get(part);
+        if (!child) children.set(part, (child = { exact: [], branch: [] }));
+        node = child;
+        node.branch.push(scopeSelector);
+      }
+    }
+    node.exact.push(scopeSelector);
+  }
+  return (keyPath, matches) => {
+    let node = root;
+    for (const part of splitKeyPath(keyPath)) {
+      if (matches ? node.exact.some(matches) : node.exact.length) return true;
+      node = node.children?.get(part);
+      if (!node) return false;
+    }
+    return matches ? node.branch.some(matches) : node.branch.length > 0;
+  };
 }
 
 function cloneValue(object) {
   if (object instanceof Color) {
     return object.clone();
   } else if (Array.isArray(object)) {
-    return object.map(cloneValue);
+    // Key paths can shadow map or constructor. Copy indexed settings directly
+    // so reads never call a stored value and sparse lists retain their holes.
+    const copy = new Array(object.length);
+    for (let i = 0; i < object.length; i++) {
+      if (Object.hasOwn(object, i)) copy[i] = cloneValue(object[i]);
+    }
+    return copy;
   } else if (isPlainObject(object)) {
     const copy = { ...object };
     for (const key of Object.keys(copy)) copy[key] = cloneValue(copy[key]);
