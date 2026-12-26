@@ -1,20 +1,24 @@
-const { copyableElement } = require("./helpers/pane-item-fixtures");
+const { describe, beforeEach, afterEach, it, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const { isEqual } = require("@lumine-code/underscore-plus");
+const { copyableElement } = require("../../spec/helpers/pane-item-fixtures");
 const path = require("path");
 const temp = require("@lumine-code/fs-temp").track();
 const dedent = require("dedent");
-const TextBuffer = require("../src/text-buffer");
-const TextEditor = require("../src/text-editor");
-const Workspace = require("../src/workspace");
-const Task = require("../src/task");
-const Project = require("../src/project");
-const RepositoryRegistry = require("../src/repository-registry");
-const GitRepositoryOperationProvider = require("../src/git-repository-operation-provider");
-const PaneItemTransferService = require("../src/pane-item-transfer-service");
-const platform = require("./helpers/platform");
+const TextBuffer = require("../../src/text-buffer");
+const TextEditor = require("../../src/text-editor");
+const Workspace = require("../../src/workspace");
+const Task = require("../../src/task");
+const Project = require("../../src/project");
+const RepositoryRegistry = require("../../src/repository-registry");
+const GitRepositoryOperationProvider = require("../../src/git-repository-operation-provider");
+const PaneItemTransferService = require("../../src/pane-item-transfer-service");
+const platform = require("../../spec/helpers/platform");
 const _ = require("@lumine-code/underscore-plus");
 const fs = require("@lumine-code/fs-plus");
-const Environment = require("../src/environment");
-const { conditionPromise, timeoutPromise } = require("./helpers/async-spec-helpers");
+const Environment = require("../../src/environment");
+const { conditionPromise, timeoutPromise } = require("../../spec/helpers/async-spec-helpers");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 
 describe("Workspace", () => {
@@ -24,14 +28,17 @@ describe("Workspace", () => {
   let fsGetSizeSyncSpy;
   let fsOpenSyncSpy;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    fsGetSizeSyncSpy = spyOn(fs, "getSizeSync").and.callThrough();
-    fsOpenSyncSpy = spyOn(fs, "openSync").and.callThrough();
+  beforeEach(async (t) => {
+    fsGetSizeSyncSpy = t.mock.method(fs, "getSizeSync");
+    fsOpenSyncSpy = t.mock.method(fs, "openSync");
 
     workspace = lumine.workspace;
-    spyOn(lumine.applicationDelegate, "confirm");
-    setDocumentEdited = spyOn(lumine.applicationDelegate, "setWindowDocumentEdited");
+    t.mock.method(lumine.applicationDelegate, "confirm", () => {});
+    setDocumentEdited = t.mock.method(
+      lumine.applicationDelegate,
+      "setWindowDocumentEdited",
+      () => {},
+    );
     lumine.project.setPaths([lumine.project.getDirectories()[0].resolve("dir")]);
 
     await lumine.workspace.itemLocationStore.clear();
@@ -127,52 +134,52 @@ describe("Workspace", () => {
     });
 
     it("creates a new document without opening it or changing the active center pane", () => {
-      expect(providers.length).toBe(1);
+      assert.equal(providers.length, 1);
       const provider = providers[0];
-      expect(provider.id).toBe("text-editor");
-      expect(provider.label).toBe("Text Editor");
+      assert.equal(provider.id, "text-editor");
+      assert.equal(provider.label, "Text Editor");
       const current = environment.workspace;
       const pane = current.getCenter().getActivePane();
       const before = current.getPaneItems();
       const editor = provider.create({ pane, window: current.getMainWindow() });
       try {
-        expect(editor instanceof TextEditor).toBe(true);
-        expect(editor.getPath()).toBeUndefined();
-        expect(editor.getText()).toBe("");
-        expect(current.paneForItem(editor)).toBeUndefined();
-        expect(current.getPaneItems()).toEqual(before);
-        expect(current.getCenter().getActivePane()).toBe(pane);
+        assert.equal(editor instanceof TextEditor, true);
+        assert.equal(editor.getPath(), undefined);
+        assert.equal(editor.getText(), "");
+        assert.equal(current.paneForItem(editor), undefined);
+        assert.deepEqual(current.getPaneItems(), before);
+        assert.equal(current.getCenter().getActivePane(), pane);
       } finally {
         editor.destroy();
       }
     });
 
-    it("rejects cancellation before building a text editor", () => {
+    it("rejects cancellation before building a text editor", (t) => {
       const controller = new AbortController();
       controller.abort();
-      const build = spyOn(environment.workspace, "buildTextEditor").and.callThrough();
-      expect(() => providers[0].create({ signal: controller.signal })).toThrow();
-      expect(build).not.toHaveBeenCalled();
+      const build = t.mock.method(environment.workspace, "buildTextEditor");
+      assert.throws(() => providers[0].create({ signal: controller.signal }));
+      assert.equal(build.mock.callCount(), 0);
     });
 
     it("replaces and invalidates the previous provider when the workspace resets", () => {
       const previous = providers[0];
       environment.workspace.reset(environment.packages);
-      expect(providers.length).toBe(2);
-      expect(revoked).toEqual([previous]);
-      expect(() => previous.create()).toThrowError(/no longer active/);
+      assert.equal(providers.length, 2);
+      assert.ok(isEqual(revoked, [previous]));
+      assert.throws(() => previous.create(), { message: /no longer active/ });
       const editor = providers[1].create();
-      expect(editor.isDestroyed()).toBe(false);
+      assert.equal(editor.isDestroyed(), false);
       editor.destroy();
     });
 
     it("unregisters and invalidates its provider when the workspace is destroyed", () => {
       const provider = providers[0];
       environment.workspace.destroy();
-      expect(revoked).toEqual([provider]);
-      expect(() => provider.create()).toThrowError(/no longer active/);
+      assert.ok(isEqual(revoked, [provider]));
+      assert.throws(() => provider.create(), { message: /no longer active/ });
       environment.workspace.destroy();
-      expect(revoked).toEqual([provider]);
+      assert.ok(isEqual(revoked, [provider]));
     });
   });
 
@@ -181,10 +188,10 @@ describe("Workspace", () => {
       const state = {
         paneContainers: { center: { main: { root: { deserializer: "Pane", items: [null] } } } },
       };
-      expect(workspace.hasPaneItemsToRestore(state)).toBe(false);
+      assert.equal(workspace.hasPaneItemsToRestore(state), false);
 
       state.paneContainers.center.main.root.items.push({ deserializer: "TextEditor" });
-      expect(workspace.hasPaneItemsToRestore(state)).toBe(true);
+      assert.equal(workspace.hasPaneItemsToRestore(state), true);
     });
 
     describe("when the workspace contains text editors", () => {
@@ -197,7 +204,7 @@ describe("Workspace", () => {
 
         await simulateReload();
 
-        expect(additions).toEqual(workspace.getTextEditors());
+        assert.deepEqual(additions, workspace.getTextEditors());
         subscription.dispose();
       });
 
@@ -230,31 +237,31 @@ describe("Workspace", () => {
 
         await simulateReload();
 
-        expect(lumine.workspace.getTextEditors().length).toBe(5);
+        assert.equal(lumine.workspace.getTextEditors().length, 5);
         const [editor1, editor2, untitledEditor, editor3, editor4] =
           lumine.workspace.getTextEditors();
         const firstDirectory = lumine.project.getDirectories()[0];
-        expect(firstDirectory).toBeDefined();
-        expect(editor1.getPath()).toBe(firstDirectory.resolve("b"));
-        expect(editor2.getPath()).toBe(firstDirectory.resolve("../sample.txt"));
-        expect(editor2.getCursorScreenPosition()).toEqual([0, 2]);
-        expect(editor3.getPath()).toBe(firstDirectory.resolve("b"));
-        expect(editor4.getPath()).toBe(firstDirectory.resolve("../sample.js"));
-        expect(editor4.getCursorScreenPosition()).toEqual([2, 4]);
-        expect(untitledEditor.getPath()).toBeUndefined();
-        expect(untitledEditor.getText()).toBe("An untitled editor.");
+        assert.notEqual(firstDirectory, undefined);
+        assert.equal(editor1.getPath(), firstDirectory.resolve("b"));
+        assert.equal(editor2.getPath(), firstDirectory.resolve("../sample.txt"));
+        assert.ok(isEqual(editor2.getCursorScreenPosition(), [0, 2]));
+        assert.equal(editor3.getPath(), firstDirectory.resolve("b"));
+        assert.equal(editor4.getPath(), firstDirectory.resolve("../sample.js"));
+        assert.ok(isEqual(editor4.getCursorScreenPosition(), [2, 4]));
+        assert.equal(untitledEditor.getPath(), undefined);
+        assert.equal(untitledEditor.getText(), "An untitled editor.");
 
-        expect(lumine.workspace.getActiveTextEditor().getPath()).toBe(editor3.getPath());
+        assert.equal(lumine.workspace.getActiveTextEditor().getPath(), editor3.getPath());
       });
     });
 
     describe("where there are no open panes or editors", () => {
       it("constructs the view with no open editors", async () => {
         lumine.workspace.getActivePane().destroy();
-        expect(lumine.workspace.getTextEditors().length).toBe(0);
+        assert.equal(lumine.workspace.getTextEditors().length, 0);
         await simulateReload();
 
-        expect(lumine.workspace.getTextEditors().length).toBe(0);
+        assert.equal(lumine.workspace.getTextEditors().length, 0);
       });
     });
   });
@@ -262,8 +269,8 @@ describe("Workspace", () => {
   describe("::open(itemOrURI, options)", () => {
     it("opens an untitled editor for an empty URI", async () => {
       const editor = await workspace.open("");
-      expect(editor).toBe(workspace.getActiveTextEditor());
-      expect(editor.getPath()).toBeUndefined();
+      assert.equal(editor, workspace.getActiveTextEditor());
+      assert.equal(editor.getPath(), undefined);
     });
 
     it("allows a URI opener to build a text editor without file options", async () => {
@@ -273,9 +280,9 @@ describe("Workspace", () => {
       });
       try {
         const editor = await workspace.open("lumine://workspace-file-options-spec");
-        expect(editor).toBe(workspace.getActiveTextEditor());
-        expect(editor.getPath()).toBe(filePath);
-        expect(editor.getText()).toBe(fs.readFileSync(filePath, "utf8"));
+        assert.equal(editor, workspace.getActiveTextEditor());
+        assert.equal(editor.getPath(), filePath);
+        assert.equal(editor.getText(), fs.readFileSync(filePath, "utf8"));
       } finally {
         opener.dispose();
       }
@@ -283,10 +290,10 @@ describe("Workspace", () => {
 
     let openEvents = null;
 
-    beforeEach(() => {
+    beforeEach((t) => {
       openEvents = [];
       workspace.onDidOpen((event) => openEvents.push(event));
-      spyOn(workspace.getActivePane(), "activate").and.callThrough();
+      t.mock.method(workspace.getActivePane(), "activate");
     });
 
     describe("when the 'searchAllPanes' option is false (default)", () => {
@@ -297,34 +304,38 @@ describe("Workspace", () => {
 
           editor1 = await workspace.open();
 
-          expect(editor1.getPath()).toBeUndefined();
-          expect(workspace.getActivePane().items).toEqual([editor1]);
-          expect(workspace.getActivePaneItem()).toBe(editor1);
-          expect(workspace.getActivePane().activate).toHaveBeenCalled();
-          expect(openEvents).toEqual([
-            {
-              uri: undefined,
-              pane: workspace.getActivePane(),
-              item: editor1,
-              index: 0,
-            },
-          ]);
+          assert.equal(editor1.getPath(), undefined);
+          assert.ok(isEqual(workspace.getActivePane().items, [editor1]));
+          assert.equal(workspace.getActivePaneItem(), editor1);
+          assert.notEqual(workspace.getActivePane().activate.mock.callCount(), 0);
+          assert.ok(
+            isEqual(openEvents, [
+              {
+                uri: undefined,
+                pane: workspace.getActivePane(),
+                item: editor1,
+                index: 0,
+              },
+            ]),
+          );
 
           openEvents = [];
           editor2 = await workspace.open();
 
-          expect(editor2.getPath()).toBeUndefined();
-          expect(workspace.getActivePane().items).toEqual([editor1, editor2]);
-          expect(workspace.getActivePaneItem()).toBe(editor2);
-          expect(workspace.getActivePane().activate).toHaveBeenCalled();
-          expect(openEvents).toEqual([
-            {
-              uri: undefined,
-              pane: workspace.getActivePane(),
-              item: editor2,
-              index: 1,
-            },
-          ]);
+          assert.equal(editor2.getPath(), undefined);
+          assert.ok(isEqual(workspace.getActivePane().items, [editor1, editor2]));
+          assert.equal(workspace.getActivePaneItem(), editor2);
+          assert.notEqual(workspace.getActivePane().activate.mock.callCount(), 0);
+          assert.ok(
+            isEqual(openEvents, [
+              {
+                uri: undefined,
+                pane: workspace.getActivePane(),
+                item: editor2,
+                index: 1,
+              },
+            ]),
+          );
         });
       });
 
@@ -339,31 +350,33 @@ describe("Workspace", () => {
             editor2 = await workspace.open("b");
             editor = await workspace.open("a");
 
-            expect(editor).toBe(editor1);
-            expect(workspace.getActivePaneItem()).toBe(editor);
-            expect(workspace.getActivePane().activate).toHaveBeenCalled();
+            assert.equal(editor, editor1);
+            assert.equal(workspace.getActivePaneItem(), editor);
+            assert.notEqual(workspace.getActivePane().activate.mock.callCount(), 0);
             const firstDirectory = lumine.project.getDirectories()[0];
-            expect(firstDirectory).toBeDefined();
-            expect(openEvents).toEqual([
-              {
-                uri: firstDirectory.resolve("a"),
-                item: editor1,
-                pane: lumine.workspace.getActivePane(),
-                index: 0,
-              },
-              {
-                uri: firstDirectory.resolve("b"),
-                item: editor2,
-                pane: lumine.workspace.getActivePane(),
-                index: 1,
-              },
-              {
-                uri: firstDirectory.resolve("a"),
-                item: editor1,
-                pane: lumine.workspace.getActivePane(),
-                index: 0,
-              },
-            ]);
+            assert.notEqual(firstDirectory, undefined);
+            assert.ok(
+              isEqual(openEvents, [
+                {
+                  uri: firstDirectory.resolve("a"),
+                  item: editor1,
+                  pane: lumine.workspace.getActivePane(),
+                  index: 0,
+                },
+                {
+                  uri: firstDirectory.resolve("b"),
+                  item: editor2,
+                  pane: lumine.workspace.getActivePane(),
+                  index: 1,
+                },
+                {
+                  uri: firstDirectory.resolve("a"),
+                  item: editor1,
+                  pane: lumine.workspace.getActivePane(),
+                  index: 0,
+                },
+              ]),
+            );
           });
 
           it("finds items in docks", async () => {
@@ -377,16 +390,16 @@ describe("Workspace", () => {
               getElement: () => document.createElement("div"),
             };
             dock.getActivePane().addItem(item);
-            expect(dock.getPaneItems()).toHaveLength(1);
+            assert.equal(dock.getPaneItems().length, 1);
 
             await lumine.workspace.open(ITEM_URI, { searchAllPanes: true });
 
-            expect(lumine.workspace.getPaneItems()).toHaveLength(1);
-            expect(dock.getPaneItems()).toHaveLength(1);
-            expect(dock.getPaneItems()[0]).toBe(item);
+            assert.equal(lumine.workspace.getPaneItems().length, 1);
+            assert.equal(dock.getPaneItems().length, 1);
+            assert.equal(dock.getPaneItems()[0], item);
           });
 
-          it("rejects a saved location outside an item's implicit default", async () => {
+          it("rejects a saved location outside an item's implicit default", async (t) => {
             const ITEM_URI = "lumine://implicit-location-test";
             const item = {
               canCopy: () => false,
@@ -395,15 +408,17 @@ describe("Workspace", () => {
               getElement: () => document.createElement("div"),
             };
             const opener = (uri) => (uri === ITEM_URI ? item : null);
-            spyOn(lumine.workspace.itemLocationStore, "load").and.returnValue(
-              Promise.resolve("right"),
+            t.mock.method(
+              lumine.workspace.itemLocationStore,
+              "load",
+              _.constant(Promise.resolve("right")),
             );
-            spyOn(lumine.workspace, "getOpeners").and.returnValue([opener]);
+            t.mock.method(lumine.workspace, "getOpeners", _.constant([opener]));
 
             await lumine.workspace.open(ITEM_URI);
 
-            expect(lumine.workspace.getLeftDock().getPaneItems()).toContain(item);
-            expect(lumine.workspace.getRightDock().getPaneItems()).not.toContain(item);
+            assert.ok(lumine.workspace.getLeftDock().getPaneItems().includes(item));
+            assert.ok(!lumine.workspace.getRightDock().getPaneItems().includes(item));
           });
 
           it("keeps an item without location hooks in the center", async () => {
@@ -411,8 +426,8 @@ describe("Workspace", () => {
 
             await lumine.workspace.open(item, { location: "bottom" });
 
-            expect(lumine.workspace.getCenter().getPaneItems()).toContain(item);
-            expect(lumine.workspace.getBottomDock().getPaneItems()).not.toContain(item);
+            assert.ok(lumine.workspace.getCenter().getPaneItems().includes(item));
+            assert.ok(!lumine.workspace.getBottomDock().getPaneItems().includes(item));
           });
         });
 
@@ -423,8 +438,8 @@ describe("Workspace", () => {
             await workspace.open("a");
             editor = await workspace.open("b", { activateItem: false });
 
-            expect(workspace.getPaneItems()).toContain(editor);
-            expect(workspace.getActivePaneItem()).not.toBe(editor);
+            assert.ok(workspace.getPaneItems().includes(editor));
+            assert.notEqual(workspace.getActivePaneItem(), editor);
           });
         });
 
@@ -442,11 +457,11 @@ describe("Workspace", () => {
             let editor = await workspace.open("a");
 
             const firstDirectory = lumine.project.getDirectories()[0];
-            expect(firstDirectory).toBeDefined();
-            expect(editor.getURI()).toBe(firstDirectory.resolve("a"));
-            expect(workspace.getActivePaneItem()).toBe(editor);
-            expect(workspace.getActivePane().items).toEqual([editor]);
-            expect(workspace.getActivePane().activate).toHaveBeenCalled();
+            assert.notEqual(firstDirectory, undefined);
+            assert.equal(editor.getURI(), firstDirectory.resolve("a"));
+            assert.equal(workspace.getActivePaneItem(), editor);
+            assert.ok(isEqual(workspace.getActivePane().items, [editor]));
+            assert.notEqual(workspace.getActivePane().activate.mock.callCount(), 0);
           });
 
           it("discovers existing editors that are still opening", async () => {
@@ -462,35 +477,39 @@ describe("Workspace", () => {
               }),
             ]);
 
-            expect(editor0).toEqual(editor1);
-            expect(workspace.getActivePane().items).toEqual([editor0]);
+            assert.deepEqual(editor0, editor1);
+            assert.ok(isEqual(workspace.getActivePane().items, [editor0]));
           });
 
-          it("uses the location specified by the model's `getDefaultLocation()` method", async () => {
+          it("uses the location specified by the model's `getDefaultLocation()` method", async (t) => {
             const item = {
               canCopy: () => false,
-              getDefaultLocation: jasmine.createSpy().and.returnValue("right"),
+              getDefaultLocation: t.mock.fn(() => "right"),
               getElement: () => document.createElement("div"),
             };
-            const opener = jasmine.createSpy().and.returnValue(item);
+            const opener = t.mock.fn(() => item);
             const dock = lumine.workspace.getRightDock();
-            spyOn(lumine.workspace.itemLocationStore, "load").and.returnValue(Promise.resolve());
+            t.mock.method(
+              lumine.workspace.itemLocationStore,
+              "load",
+              _.constant(Promise.resolve()),
+            );
             lumine.workspace.addPathOpener({
               id: "implicit-right-view",
               label: "Right View",
               canOpen: (uri) => uri === lumine.project.resolvePath("a"),
               open: opener,
             });
-            expect(dock.getPaneItems()).toHaveLength(0);
+            assert.equal(dock.getPaneItems().length, 0);
 
             await lumine.workspace.open("a");
 
-            expect(dock.getPaneItems()).toHaveLength(1);
-            expect(opener).toHaveBeenCalled();
-            expect(item.getDefaultLocation).toHaveBeenCalled();
+            assert.equal(dock.getPaneItems().length, 1);
+            assert.notEqual(opener.mock.callCount(), 0);
+            assert.notEqual(item.getDefaultLocation.mock.callCount(), 0);
           });
 
-          it("prefers the last location the user used for that item", async () => {
+          it("prefers the last location the user used for that item", async (t) => {
             const ITEM_URI = "lumine://test";
             const item = {
               canCopy: () => false,
@@ -501,16 +520,16 @@ describe("Workspace", () => {
             };
             const opener = (uri) => (uri === ITEM_URI ? item : null);
             const dock = lumine.workspace.getRightDock();
-            spyOn(lumine.workspace.itemLocationStore, "load").and.callFake((uri) =>
+            t.mock.method(lumine.workspace.itemLocationStore, "load", (uri) =>
               uri === "lumine://test" ? Promise.resolve("right") : Promise.resolve(),
             );
-            spyOn(lumine.workspace, "getOpeners").and.returnValue([opener]);
-            expect(dock.getPaneItems()).toHaveLength(0);
+            t.mock.method(lumine.workspace, "getOpeners", _.constant([opener]));
+            assert.equal(dock.getPaneItems().length, 0);
 
             await lumine.workspace.open(ITEM_URI);
 
-            expect(dock.getPaneItems()).toHaveLength(1);
-            expect(dock.getPaneItems()[0]).toBe(item);
+            assert.equal(dock.getPaneItems().length, 1);
+            assert.equal(dock.getPaneItems()[0], item);
           });
         });
       });
@@ -519,18 +538,18 @@ describe("Workspace", () => {
         it("activates that item if it is in that container's active pane", async () => {
           const item = await lumine.workspace.open("a");
           lumine.workspace.getLeftDock().activate();
-          expect(await lumine.workspace.open("a", { searchAllPanes: false })).toBe(item);
-          expect(lumine.workspace.getActivePaneContainer().getLocation()).toBe("center");
-          expect(lumine.workspace.getPaneItems()).toEqual([item]);
+          assert.equal(await lumine.workspace.open("a", { searchAllPanes: false }), item);
+          assert.equal(lumine.workspace.getActivePaneContainer().getLocation(), "center");
+          assert.ok(isEqual(lumine.workspace.getPaneItems(), [item]));
 
           lumine.workspace.getActivePane().splitRight();
           lumine.workspace.getLeftDock().activate();
           const item2 = await lumine.workspace.open("a", {
             searchAllPanes: false,
           });
-          expect(item2).not.toBe(item);
-          expect(lumine.workspace.getActivePaneContainer().getLocation()).toBe("center");
-          expect(lumine.workspace.getPaneItems()).toEqual([item, item2]);
+          assert.notEqual(item2, item);
+          assert.equal(lumine.workspace.getActivePaneContainer().getLocation(), "center");
+          assert.ok(isEqual(lumine.workspace.getPaneItems(), [item, item2]));
         });
       });
     });
@@ -549,12 +568,12 @@ describe("Workspace", () => {
           pane2.activate();
           editor2 = await workspace.open("b");
 
-          expect(workspace.getActivePaneItem()).toBe(editor2);
+          assert.equal(workspace.getActivePaneItem(), editor2);
 
           await workspace.open("a", { searchAllPanes: true });
 
-          expect(workspace.getActivePane()).toBe(pane1);
-          expect(workspace.getActivePaneItem()).toBe(editor1);
+          assert.equal(workspace.getActivePane(), pane1);
+          assert.equal(workspace.getActivePaneItem(), editor1);
         });
 
         it("discovers existing editors that are still opening in an inactive pane", async () => {
@@ -574,29 +593,29 @@ describe("Workspace", () => {
 
           await Promise.all([promise0, promise1]);
 
-          expect(editor0).toBeDefined();
-          expect(editor1).toBeDefined();
+          assert.notEqual(editor0, undefined);
+          assert.notEqual(editor1, undefined);
 
-          expect(editor0).toEqual(editor1);
-          expect(workspace.getActivePane().items).toEqual([editor0]);
+          assert.deepEqual(editor0, editor1);
+          assert.ok(isEqual(workspace.getActivePane().items, [editor0]));
         });
 
-        it("activates the pane in the dock with the matching item", async () => {
+        it("activates the pane in the dock with the matching item", async (t) => {
           const dock = lumine.workspace.getRightDock();
           const ITEM_URI = "lumine://test";
           const item = {
             canCopy: () => false,
             getURI: () => ITEM_URI,
-            getDefaultLocation: jasmine.createSpy().and.returnValue("left"),
+            getDefaultLocation: t.mock.fn(() => "left"),
             getAllowedLocations: () => ["left", "right"],
             getElement: () => document.createElement("div"),
           };
           dock.getActivePane().addItem(item);
-          spyOn(dock.paneForItem(item), "activate");
+          t.mock.method(dock.paneForItem(item), "activate", () => {});
 
           await lumine.workspace.open(ITEM_URI, { searchAllPanes: true });
 
-          expect(dock.paneForItem(item).activate).toHaveBeenCalled();
+          assert.notEqual(dock.paneForItem(item).activate.mock.callCount(), 0);
         });
       });
 
@@ -604,7 +623,7 @@ describe("Workspace", () => {
         it("opens an editor for the given uri in the active pane", async () => {
           let editor = await workspace.open("a", { searchAllPanes: true });
 
-          expect(workspace.getActivePaneItem()).toBe(editor);
+          assert.equal(workspace.getActivePaneItem(), editor);
         });
       });
     });
@@ -612,7 +631,8 @@ describe("Workspace", () => {
     describe("when attempting to open an editor in a dock", () => {
       it("opens the editor in the workspace center", async () => {
         await lumine.workspace.open("sample.txt", { location: "right" });
-        expect(lumine.workspace.getCenter().getActivePaneItem().getFileName()).toEqual(
+        assert.deepEqual(
+          lumine.workspace.getCenter().getActivePaneItem().getFileName(),
           "sample.txt",
         );
       });
@@ -622,7 +642,7 @@ describe("Workspace", () => {
       it("adds the item itself to the workspace", async () => {
         const item = copyableElement("div");
         await lumine.workspace.open(item);
-        expect(lumine.workspace.getActivePaneItem()).toBe(item);
+        assert.equal(lumine.workspace.getActivePaneItem(), item);
       });
 
       describe("when the active pane already contains the item", () => {
@@ -631,12 +651,12 @@ describe("Workspace", () => {
 
           await lumine.workspace.open(item);
           await lumine.workspace.open();
-          expect(lumine.workspace.getActivePaneItem()).not.toBe(item);
-          expect(lumine.workspace.getActivePane().getItems().length).toBe(2);
+          assert.notEqual(lumine.workspace.getActivePaneItem(), item);
+          assert.equal(lumine.workspace.getActivePane().getItems().length, 2);
 
           await lumine.workspace.open(item);
-          expect(lumine.workspace.getActivePaneItem()).toBe(item);
-          expect(lumine.workspace.getActivePane().getItems().length).toBe(2);
+          assert.equal(lumine.workspace.getActivePaneItem(), item);
+          assert.equal(lumine.workspace.getActivePane().getItems().length, 2);
         });
       });
 
@@ -647,47 +667,46 @@ describe("Workspace", () => {
           await lumine.workspace.open(item);
           const originalPane = lumine.workspace.getActivePane();
           await lumine.workspace.open(null, { split: "right" });
-          expect(lumine.workspace.getActivePaneItem()).not.toBe(item);
-          expect(lumine.workspace.getActivePane().getItems().length).toBe(1);
+          assert.notEqual(lumine.workspace.getActivePaneItem(), item);
+          assert.equal(lumine.workspace.getActivePane().getItems().length, 1);
 
           await lumine.workspace.open(item);
-          expect(lumine.workspace.getActivePane()).toBe(originalPane);
-          expect(lumine.workspace.getActivePaneItem()).toBe(item);
-          expect(originalPane.getItems().length).toBe(1);
+          assert.equal(lumine.workspace.getActivePane(), originalPane);
+          assert.equal(lumine.workspace.getActivePaneItem(), item);
+          assert.equal(originalPane.getItems().length, 1);
         });
       });
     });
 
     describe("when the 'split' option is set", () => {
       describe("with an explicit pane", () => {
-        it("does not materialize the split until the item is ready", async () => {
+        it("does not materialize the split until the item is ready", async (t) => {
           const anchorPane = workspace.getActivePane();
           const anchorItem = copyableElement("div");
           anchorPane.addItem(anchorItem);
           const item = copyableElement("div");
           let resolveItem;
           const itemPromise = new Promise((resolve) => (resolveItem = resolve));
-          const createItem = spyOn(workspace, "createItemForURI").and.returnValue(itemPromise);
+          const createItem = t.mock.method(workspace, "createItemForURI", () => itemPromise);
 
           const opening = workspace.open("deferred.txt", {
             pane: anchorPane,
             split: "right",
             activatePane: false,
           });
-          await conditionPromise(() => createItem.calls.count() === 1);
+          await conditionPromise(() => createItem.mock.callCount() === 1);
 
-          expect(workspace.getCenter().getPanes()).toEqual([anchorPane]);
+          assert.ok(isEqual(workspace.getCenter().getPanes(), [anchorPane]));
 
           resolveItem(item);
-          expect(await opening).toBe(item);
+          assert.equal(await opening, item);
 
           const openedPane = workspace.paneForItem(item);
-          expect(openedPane).not.toBe(anchorPane);
-          expect(openedPane.getItems()).toEqual([item]);
-          expect(workspace.getCenter().paneContainer.root.children).toEqual([
-            anchorPane,
-            openedPane,
-          ]);
+          assert.notEqual(openedPane, anchorPane);
+          assert.ok(isEqual(openedPane.getItems(), [item]));
+          assert.ok(
+            isEqual(workspace.getCenter().paneContainer.root.children, [anchorPane, openedPane]),
+          );
         });
       });
 
@@ -698,29 +717,29 @@ describe("Workspace", () => {
           const editor = await workspace.open("a", { split: "left" });
           const pane2 = workspace.paneForItem(editor);
 
-          expect(pane2).not.toBe(pane1);
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(workspace.getCenter().paneContainer.root.children).toEqual([pane2, pane1]);
+          assert.notEqual(pane2, pane1);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(workspace.getCenter().paneContainer.root.children, [pane2, pane1]));
         });
 
         it("opens the editor in the leftmost pane of the current pane axis", async () => {
           const pane1 = workspace.getActivePane();
           const pane2 = pane1.splitRight();
-          expect(workspace.getActivePane()).toBe(pane2);
+          assert.equal(workspace.getActivePane(), pane2);
 
           let editor = await workspace.open("a", { split: "left" });
 
-          expect(workspace.getActivePane()).toBe(pane1);
-          expect(pane1.items).toEqual([editor]);
-          expect(pane2.items).toEqual([]);
+          assert.equal(workspace.getActivePane(), pane1);
+          assert.ok(isEqual(pane1.items, [editor]));
+          assert.ok(isEqual(pane2.items, []));
 
           // Focus right pane and reopen the file on the left
           pane2.focus();
           editor = await workspace.open("a", { split: "left" });
 
-          expect(workspace.getActivePane()).toBe(pane1);
-          expect(pane1.items).toEqual([editor]);
-          expect(pane2.items).toEqual([]);
+          assert.equal(workspace.getActivePane(), pane1);
+          assert.ok(isEqual(pane1.items, [editor]));
+          assert.ok(isEqual(pane2.items, []));
         });
       });
 
@@ -730,20 +749,22 @@ describe("Workspace", () => {
           const pane2 = pane1.splitLeft();
           const pane3 = pane2.splitDown();
           pane1.activate();
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.equal(workspace.getActivePane(), pane1);
 
           const editor = await workspace.open("a", { split: "left" });
           const pane4 = workspace.paneForItem(editor);
 
-          expect(workspace.getActivePane()).toBe(pane4);
-          expect(pane1.items).toEqual([]);
-          expect(pane4.items).toEqual([editor]);
-          expect(workspace.getCenter().paneContainer.root.children).toEqual([
-            pane2.parent,
-            pane4,
-            pane1,
-          ]);
-          expect(pane2.parent.children).toEqual([pane2, pane3]);
+          assert.equal(workspace.getActivePane(), pane4);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane4.items, [editor]));
+          assert.ok(
+            isEqual(workspace.getCenter().paneContainer.root.children, [
+              pane2.parent,
+              pane4,
+              pane1,
+            ]),
+          );
+          assert.ok(isEqual(pane2.parent.children, [pane2, pane3]));
         });
       });
 
@@ -756,17 +777,17 @@ describe("Workspace", () => {
           editor = await workspace.open("a", { split: "right" });
 
           pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(pane1.items).toEqual([]);
-          expect(pane2.items).toEqual([editor]);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane2.items, [editor]));
 
           // Focus right pane and reopen the file on the right
           pane1.focus();
           editor = await workspace.open("a", { split: "right" });
 
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(pane1.items).toEqual([]);
-          expect(pane2.items).toEqual([editor]);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane2.items, [editor]));
         });
 
         describe("when a pane axis is the rightmost sibling of the current pane", () => {
@@ -776,16 +797,16 @@ describe("Workspace", () => {
             const pane2 = pane1.splitRight();
             pane2.splitDown();
             pane1.activate();
-            expect(workspace.getActivePane()).toBe(pane1);
+            assert.equal(workspace.getActivePane(), pane1);
             let pane4;
 
             editor = await workspace.open("a", { split: "right" });
 
             pane4 = workspace.getPanes().filter((p) => p !== pane1)[0];
-            expect(workspace.getActivePane()).toBe(pane4);
-            expect(pane4.items).toEqual([editor]);
-            expect(workspace.getCenter().paneContainer.root.children[0]).toBe(pane1);
-            expect(workspace.getCenter().paneContainer.root.children[1]).toBe(pane4);
+            assert.equal(workspace.getActivePane(), pane4);
+            assert.ok(isEqual(pane4.items, [editor]));
+            assert.equal(workspace.getCenter().paneContainer.root.children[0], pane1);
+            assert.equal(workspace.getCenter().paneContainer.root.children[1], pane4);
           });
         });
       });
@@ -797,29 +818,29 @@ describe("Workspace", () => {
           const editor = await workspace.open("a", { split: "up" });
           const pane2 = workspace.paneForItem(editor);
 
-          expect(pane2).not.toBe(pane1);
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(workspace.getCenter().paneContainer.root.children).toEqual([pane2, pane1]);
+          assert.notEqual(pane2, pane1);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(workspace.getCenter().paneContainer.root.children, [pane2, pane1]));
         });
 
         it("opens the editor in the topmost pane of the current pane axis", async () => {
           const pane1 = workspace.getActivePane();
           const pane2 = pane1.splitDown();
-          expect(workspace.getActivePane()).toBe(pane2);
+          assert.equal(workspace.getActivePane(), pane2);
 
           let editor = await workspace.open("a", { split: "up" });
 
-          expect(workspace.getActivePane()).toBe(pane1);
-          expect(pane1.items).toEqual([editor]);
-          expect(pane2.items).toEqual([]);
+          assert.equal(workspace.getActivePane(), pane1);
+          assert.ok(isEqual(pane1.items, [editor]));
+          assert.ok(isEqual(pane2.items, []));
 
           // Focus bottom pane and reopen the file on the top
           pane2.focus();
           editor = await workspace.open("a", { split: "up" });
 
-          expect(workspace.getActivePane()).toBe(pane1);
-          expect(pane1.items).toEqual([editor]);
-          expect(pane2.items).toEqual([]);
+          assert.equal(workspace.getActivePane(), pane1);
+          assert.ok(isEqual(pane1.items, [editor]));
+          assert.ok(isEqual(pane2.items, []));
         });
       });
 
@@ -829,20 +850,22 @@ describe("Workspace", () => {
           const pane2 = pane1.splitUp();
           const pane3 = pane2.splitRight();
           pane1.activate();
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.equal(workspace.getActivePane(), pane1);
 
           const editor = await workspace.open("a", { split: "up" });
           const pane4 = workspace.paneForItem(editor);
 
-          expect(workspace.getActivePane()).toBe(pane4);
-          expect(pane1.items).toEqual([]);
-          expect(pane4.items).toEqual([editor]);
-          expect(workspace.getCenter().paneContainer.root.children).toEqual([
-            pane2.parent,
-            pane4,
-            pane1,
-          ]);
-          expect(pane2.parent.children).toEqual([pane2, pane3]);
+          assert.equal(workspace.getActivePane(), pane4);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane4.items, [editor]));
+          assert.ok(
+            isEqual(workspace.getCenter().paneContainer.root.children, [
+              pane2.parent,
+              pane4,
+              pane1,
+            ]),
+          );
+          assert.ok(isEqual(pane2.parent.children, [pane2, pane3]));
         });
       });
 
@@ -855,17 +878,17 @@ describe("Workspace", () => {
           editor = await workspace.open("a", { split: "down" });
 
           pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(pane1.items).toEqual([]);
-          expect(pane2.items).toEqual([editor]);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane2.items, [editor]));
 
           // Focus bottom pane and reopen the file on the right
           pane1.focus();
           editor = await workspace.open("a", { split: "down" });
 
-          expect(workspace.getActivePane()).toBe(pane2);
-          expect(pane1.items).toEqual([]);
-          expect(pane2.items).toEqual([editor]);
+          assert.equal(workspace.getActivePane(), pane2);
+          assert.ok(isEqual(pane1.items, []));
+          assert.ok(isEqual(pane2.items, [editor]));
         });
 
         describe("when a pane axis is the bottommost sibling of the current pane", () => {
@@ -874,16 +897,16 @@ describe("Workspace", () => {
             const pane1 = workspace.getActivePane();
             const pane2 = pane1.splitDown();
             pane1.activate();
-            expect(workspace.getActivePane()).toBe(pane1);
+            assert.equal(workspace.getActivePane(), pane1);
             let pane4;
 
             editor = await workspace.open("a", { split: "down" });
 
             pane4 = workspace.getPanes().filter((p) => p !== pane1)[0];
-            expect(workspace.getActivePane()).toBe(pane4);
-            expect(pane4.items).toEqual([editor]);
-            expect(workspace.getCenter().paneContainer.root.children[0]).toBe(pane1);
-            expect(workspace.getCenter().paneContainer.root.children[1]).toBe(pane2);
+            assert.equal(workspace.getActivePane(), pane4);
+            assert.ok(isEqual(pane4.items, [editor]));
+            assert.equal(workspace.getCenter().paneContainer.root.children[0], pane1);
+            assert.equal(workspace.getCenter().paneContainer.root.children[1], pane2);
           });
         });
       });
@@ -898,9 +921,9 @@ describe("Workspace", () => {
           });
 
           const pane2 = workspace.paneForItem(editor);
-          expect(pane2).not.toBe(pane1);
-          expect(pane2.items).toEqual([editor]);
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.notEqual(pane2, pane1);
+          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(workspace.getActivePane(), pane1);
         });
 
         it("leaves the original pane active when splitting right", async () => {
@@ -912,9 +935,9 @@ describe("Workspace", () => {
           });
 
           const pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
-          expect(pane2).toBeDefined();
-          expect(pane2.items).toEqual([editor]);
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.notEqual(pane2, undefined);
+          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(workspace.getActivePane(), pane1);
         });
 
         it("leaves the original pane active when splitting down", async () => {
@@ -926,9 +949,9 @@ describe("Workspace", () => {
           });
 
           const pane2 = workspace.getPanes().filter((p) => p !== pane1)[0];
-          expect(pane2).toBeDefined();
-          expect(pane2.items).toEqual([editor]);
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.notEqual(pane2, undefined);
+          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(workspace.getActivePane(), pane1);
         });
 
         it("leaves the original pane active when splitting up", async () => {
@@ -940,9 +963,9 @@ describe("Workspace", () => {
           });
 
           const pane2 = workspace.paneForItem(editor);
-          expect(pane2).not.toBe(pane1);
-          expect(pane2.items).toEqual([editor]);
-          expect(workspace.getActivePane()).toBe(pane1);
+          assert.notEqual(pane2, pane1);
+          assert.ok(isEqual(pane2.items, [editor]));
+          assert.equal(workspace.getActivePane(), pane1);
         });
       });
     });
@@ -951,38 +974,38 @@ describe("Workspace", () => {
       it("moves the cursor to the indicated location", async () => {
         await workspace.open("a", { initialLine: 1, initialColumn: 5 });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([1, 5]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [1, 5]));
 
         await workspace.open("a", { initialLine: 2, initialColumn: 4 });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([2, 4]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 4]));
 
         await workspace.open("a", { initialLine: 0, initialColumn: 0 });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 0]));
 
         await workspace.open("a", { initialLine: NaN, initialColumn: 4 });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 4]));
 
         await workspace.open("a", { initialLine: 2, initialColumn: NaN });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 0]));
 
         await workspace.open("a", {
           initialLine: Infinity,
           initialColumn: Infinity,
         });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([2, 11]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 11]));
 
         await workspace.open("a", { initialLine: null, initialColumn: 4 });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([0, 4]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 4]));
 
         await workspace.open("a", { initialLine: 2, initialColumn: null });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([2, 0]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [2, 0]));
       });
 
       it("does not throw when opened without position options", async () => {
@@ -1003,7 +1026,7 @@ describe("Workspace", () => {
 
         await workspace.open(filePath, { initialLine: null, initialColumn: null });
 
-        expect(workspace.getActiveTextEditor().getCursorBufferPosition()).toEqual([0, 0]);
+        assert.ok(isEqual(workspace.getActiveTextEditor().getCursorBufferPosition(), [0, 0]));
       });
 
       it("unfolds the fold containing the line", async () => {
@@ -1014,37 +1037,39 @@ describe("Workspace", () => {
         editor = workspace.getActiveTextEditor();
         await editor.getBuffer().getLanguageMode().ready;
         await editor.foldBufferRow(2);
-        expect(editor.isFoldedAtBufferRow(2)).toBe(true);
-        expect(editor.isFoldedAtBufferRow(3)).toBe(true);
+        assert.equal(editor.isFoldedAtBufferRow(2), true);
+        assert.equal(editor.isFoldedAtBufferRow(3), true);
 
         await workspace.open("../sample-with-many-folds.js", {
           initialLine: 2,
         });
-        expect(editor.isFoldedAtBufferRow(2)).toBe(false);
-        expect(editor.isFoldedAtBufferRow(3)).toBe(false);
+        assert.equal(editor.isFoldedAtBufferRow(2), false);
+        assert.equal(editor.isFoldedAtBufferRow(3), false);
       });
     });
 
     describe("when the file size is over the limit defined in `core.warnOnLargeFileLimit`", () => {
       const shouldPromptForFileOfSize = async (size, shouldPrompt) => {
-        fsGetSizeSyncSpy.and.returnValue(size * 1048577);
+        fsGetSizeSyncSpy.mock.mockImplementation(() => size * 1048577);
 
         let selectedButtonIndex = 1; // cancel
-        lumine.applicationDelegate.confirm.and.callFake(() => Promise.resolve(selectedButtonIndex));
+        lumine.applicationDelegate.confirm.mock.mockImplementation(() =>
+          Promise.resolve(selectedButtonIndex),
+        );
 
         let editor = await workspace.open("sample.js");
         if (shouldPrompt) {
-          expect(editor).toBeUndefined();
-          expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
+          assert.equal(editor, undefined);
+          assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
 
-          lumine.applicationDelegate.confirm.calls.reset();
+          lumine.applicationDelegate.confirm.mock.resetCalls();
           selectedButtonIndex = 0; // open the file
 
           await workspace.open("sample.js");
 
-          expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
+          assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
         } else {
-          expect(editor).not.toBeUndefined();
+          assert.notEqual(editor, undefined);
         }
       };
 
@@ -1065,10 +1090,10 @@ describe("Workspace", () => {
     });
 
     describe("when `core.maxTextEditors` editors are already open", () => {
-      beforeEach(() => {
+      beforeEach((t) => {
         // The limit stands down in spec mode, since suites open far more files
         // than any sane limit; these specs are the ones that want it.
-        spyOn(lumine.window, "isSpecMode").and.returnValue(false);
+        t.mock.method(lumine.window, "isSpecMode", () => false);
       });
 
       it("refuses the open, resolving with nothing", async () => {
@@ -1077,33 +1102,34 @@ describe("Workspace", () => {
 
         const editor = await workspace.open("sample.txt");
 
-        expect(editor).toBeUndefined();
-        expect(workspace.getTextEditors().length).toBe(1);
+        assert.equal(editor, undefined);
+        assert.equal(workspace.getTextEditors().length, 1);
       });
 
-      it("says so once, with a button that opens it anyway", async () => {
+      it("says so once, with a button that opens it anyway", async (t) => {
         await workspace.open("sample.js");
         lumine.config.set("core.maxTextEditors", 1);
-        spyOn(workspace.notificationManager, "addWarning").and.callThrough();
+        t.mock.method(workspace.notificationManager, "addWarning");
 
         await workspace.open("sample.txt");
         await workspace.open("sample.txt");
 
-        expect(workspace.notificationManager.addWarning.calls.count()).toBe(2);
-        const [message, options] = workspace.notificationManager.addWarning.calls.mostRecent().args;
-        expect(message).toBe("Too many editors are open");
-        expect(options.description).toContain("core.maxTextEditors");
+        assert.equal(workspace.notificationManager.addWarning.mock.callCount(), 2);
+        const [message, options] =
+          workspace.notificationManager.addWarning.mock.calls.at(-1).arguments;
+        assert.equal(message, "Too many editors are open");
+        assert.ok(options.description.includes("core.maxTextEditors"));
 
         await options.buttons[0].onDidClick();
-        expect(workspace.getTextEditors().length).toBe(2);
+        assert.equal(workspace.getTextEditors().length, 2);
       });
 
       it("never refuses an item that is already open", async () => {
         const first = await workspace.open("sample.js");
         lumine.config.set("core.maxTextEditors", 1);
 
-        expect(await workspace.open("sample.js")).toBe(first);
-        expect(workspace.getTextEditors().length).toBe(1);
+        assert.equal(await workspace.open("sample.js"), first);
+        assert.equal(workspace.getTextEditors().length, 1);
       });
 
       // Only editors carry the cost the limit exists for, and refusing the
@@ -1121,8 +1147,8 @@ describe("Workspace", () => {
             : undefined,
         );
 
-        expect(await workspace.open("lumine://a-view")).not.toBeUndefined();
-        expect(workspace.getCenter().getPaneItems().length).toBe(2);
+        assert.notEqual(await workspace.open("lumine://a-view"), undefined);
+        assert.equal(workspace.getCenter().getPaneItems().length, 2);
       });
 
       it("does not count a preview against the limit when one is already pending", async () => {
@@ -1131,15 +1157,15 @@ describe("Workspace", () => {
 
         const editor = await workspace.open("sample.txt", { pending: true });
 
-        expect(editor).not.toBeUndefined();
-        expect(workspace.getTextEditors().length).toBe(1);
+        assert.notEqual(editor, undefined);
+        assert.equal(workspace.getTextEditors().length, 1);
       });
 
       it("does not limit anything when set to 0", async () => {
         await workspace.open("sample.js");
         lumine.config.set("core.maxTextEditors", 0);
 
-        expect(await workspace.open("sample.txt")).not.toBeUndefined();
+        assert.notEqual(await workspace.open("sample.txt"), undefined);
       });
     });
 
@@ -1164,40 +1190,40 @@ describe("Workspace", () => {
         workspace.addOpener(barOpener);
 
         const pathToOpen = lumine.project.getDirectories()[0].resolve("a.foo");
-        expect(await workspace.open(pathToOpen, { hey: "there" })).toEqual(
-          jasmine.objectContaining({
-            foo: pathToOpen,
-            options: { hey: "there" },
-          }),
-        );
+        assert.partialDeepStrictEqual(await workspace.open(pathToOpen, { hey: "there" }), {
+          foo: pathToOpen,
+          options: { hey: "there" },
+        });
 
-        expect(await workspace.open("bar://baz")).toEqual(
-          jasmine.objectContaining({ bar: "bar://baz" }),
-        );
+        assert.partialDeepStrictEqual(await workspace.open("bar://baz"), { bar: "bar://baz" });
       });
     });
 
-    it("skips implicit text fallback when requested and still opens handled URIs", async () => {
+    it("skips implicit text fallback when requested and still opens handled URIs", async (t) => {
       const uri = "lumine://workspace-opener-spec/settings";
-      const openTextFile = spyOn(workspace, "openTextFile").and.resolveTo();
-      expect(await workspace.open(uri, { fallbackToTextEditor: false })).toBeUndefined();
-      expect(openTextFile).not.toHaveBeenCalled();
+      const openTextFile = t.mock.method(workspace, "openTextFile", async () => undefined);
+      assert.equal(await workspace.open(uri, { fallbackToTextEditor: false }), undefined);
+      assert.equal(openTextFile.mock.callCount(), 0);
 
       await workspace.open(uri);
-      expect(openTextFile).toHaveBeenCalledTimes(1);
+      assert.equal(openTextFile.mock.callCount(), 1);
 
-      const filePath = path.join(__dirname, "fixtures", "explicit-text-editor.txt");
+      const filePath = path.join(
+        require("node:path").resolve(__dirname, "../../spec"),
+        "fixtures",
+        "explicit-text-editor.txt",
+      );
       await workspace.open(filePath, { fallbackToTextEditor: false });
-      expect(openTextFile).toHaveBeenCalledTimes(1);
+      assert.equal(openTextFile.mock.callCount(), 1);
       await workspace.open(filePath, { opener: "text-editor", fallbackToTextEditor: false });
-      expect(openTextFile).toHaveBeenCalledTimes(2);
+      assert.equal(openTextFile.mock.callCount(), 2);
 
       const item = document.createElement("div");
       item.getURI = () => uri;
       const opener = workspace.addOpener((candidate) => (candidate === uri ? item : undefined));
       try {
-        expect(await workspace.open(uri, { fallbackToTextEditor: false })).toBe(item);
-        expect(openTextFile).toHaveBeenCalledTimes(2);
+        assert.equal(await workspace.open(uri, { fallbackToTextEditor: false }), item);
+        assert.equal(openTextFile.mock.callCount(), 2);
       } finally {
         opener.dispose();
         await workspace.paneForItem(item)?.destroyItem(item);
@@ -1205,51 +1231,55 @@ describe("Workspace", () => {
     });
 
     if (process.platform === "darwin") {
-      it("adds the file to the application's recent documents list", async () => {
-        spyOn(lumine.applicationDelegate, "addRecentDocument");
+      it("adds the file to the application's recent documents list", async (t) => {
+        t.mock.method(lumine.applicationDelegate, "addRecentDocument", () => {});
         await workspace.open();
 
-        expect(lumine.applicationDelegate.addRecentDocument).not.toHaveBeenCalled();
+        assert.equal(lumine.applicationDelegate.addRecentDocument.mock.callCount(), 0);
 
         await workspace.open("something://a/url");
 
-        expect(lumine.applicationDelegate.addRecentDocument).not.toHaveBeenCalled();
+        assert.equal(lumine.applicationDelegate.addRecentDocument.mock.callCount(), 0);
 
         await workspace.open(__filename);
 
-        expect(lumine.applicationDelegate.addRecentDocument).toHaveBeenCalledWith(__filename);
+        assert.ok(
+          lumine.applicationDelegate.addRecentDocument.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [__filename]),
+          ),
+        );
       });
     }
 
-    it("notifies ::onDidAddTextEditor observers", async () => {
-      const absolutePath = require.resolve("./fixtures/dir/a");
-      const newEditorHandler = jasmine.createSpy("newEditorHandler");
+    it("notifies ::onDidAddTextEditor observers", async (t) => {
+      const absolutePath = require.resolve("../../spec/fixtures/dir/a");
+      const newEditorHandler = t.mock.fn();
       workspace.onDidAddTextEditor(newEditorHandler);
 
       let editor = await workspace.open(absolutePath);
 
-      expect(newEditorHandler.calls.argsFor(0)[0].textEditor).toBe(editor);
+      assert.equal(newEditorHandler.mock.calls[0].arguments[0].textEditor, editor);
     });
 
     describe("when there is an error opening the file", () => {
       let notificationSpy = null;
-      beforeEach(() =>
-        lumine.notifications.onDidAddNotification((notificationSpy = jasmine.createSpy())),
-      );
+      beforeEach((t) => {
+        return lumine.notifications.onDidAddNotification((notificationSpy = t.mock.fn()));
+      });
 
       describe("when a file does not exist", () => {
         it("creates an empty buffer for the specified path", async () => {
           await workspace.open("not-a-file.md");
 
           const editor = workspace.getActiveTextEditor();
-          expect(notificationSpy).not.toHaveBeenCalled();
-          expect(editor.getPath()).toContain("not-a-file.md");
+          assert.equal(notificationSpy.mock.callCount(), 0);
+          assert.ok(editor.getPath().includes("not-a-file.md"));
         });
       });
 
       describe("when the user does not have access to the file", () => {
         beforeEach(() => {
-          fsOpenSyncSpy.and.callFake((path) => {
+          fsOpenSyncSpy.mock.mockImplementation((path) => {
             const error = new Error(`EACCES, permission denied '${path}'`);
             error.path = path;
             error.code = "EACCES";
@@ -1260,17 +1290,17 @@ describe("Workspace", () => {
         it("creates a notification", async () => {
           await workspace.open("file1");
 
-          expect(notificationSpy).toHaveBeenCalled();
-          const notification = notificationSpy.calls.mostRecent().args[0];
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toBe("Unable to open file");
-          expect(notification.getDetail()).toContain("file1");
+          assert.notEqual(notificationSpy.mock.callCount(), 0);
+          const notification = notificationSpy.mock.calls.at(-1).arguments[0];
+          assert.equal(notification.getType(), "warning");
+          assert.equal(notification.getMessage(), "Unable to open file");
+          assert.ok(notification.getDetail().includes("file1"));
         });
       });
 
       describe("when the the operation is not permitted", () => {
         beforeEach(() => {
-          fsOpenSyncSpy.and.callFake((path) => {
+          fsOpenSyncSpy.mock.mockImplementation((path) => {
             const error = new Error(`EPERM, operation not permitted '${path}'`);
             error.path = path;
             error.code = "EPERM";
@@ -1281,17 +1311,17 @@ describe("Workspace", () => {
         it("creates a notification", async () => {
           await workspace.open("file1");
 
-          expect(notificationSpy).toHaveBeenCalled();
-          const notification = notificationSpy.calls.mostRecent().args[0];
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toContain("Unable to open");
-          expect(notification.getDetail()).toContain("file1");
+          assert.notEqual(notificationSpy.mock.callCount(), 0);
+          const notification = notificationSpy.mock.calls.at(-1).arguments[0];
+          assert.equal(notification.getType(), "warning");
+          assert.ok(notification.getMessage().includes("Unable to open"));
+          assert.ok(notification.getDetail().includes("file1"));
         });
       });
 
       describe("when the the file is already open in windows", () => {
         beforeEach(() => {
-          fsOpenSyncSpy.and.callFake((path) => {
+          fsOpenSyncSpy.mock.mockImplementation((path) => {
             const error = new Error(`EBUSY, resource busy or locked '${path}'`);
             error.path = path;
             error.code = "EBUSY";
@@ -1302,25 +1332,24 @@ describe("Workspace", () => {
         it("creates a notification", async () => {
           await workspace.open("file1");
 
-          expect(notificationSpy).toHaveBeenCalled();
-          const notification = notificationSpy.calls.mostRecent().args[0];
-          expect(notification.getType()).toBe("warning");
-          expect(notification.getMessage()).toContain("Unable to open");
-          expect(notification.getDetail()).toContain("file1");
+          assert.notEqual(notificationSpy.mock.callCount(), 0);
+          const notification = notificationSpy.mock.calls.at(-1).arguments[0];
+          assert.equal(notification.getType(), "warning");
+          assert.ok(notification.getMessage().includes("Unable to open"));
+          assert.ok(notification.getDetail().includes("file1"));
         });
       });
 
       describe("when there is an unhandled error", () => {
         beforeEach(() => {
-          fsOpenSyncSpy.and.callFake((_path) => {
+          fsOpenSyncSpy.mock.mockImplementation((_path) => {
             throw new Error("I dont even know what is happening right now!!");
           });
         });
 
-        it("rejects the promise", (done) => {
-          workspace.open("file1").catch((error) => {
-            expect(error.message).toBe("I dont even know what is happening right now!!");
-            done();
+        it("rejects the promise", async () => {
+          await assert.rejects(workspace.open("file1"), {
+            message: "I dont even know what is happening right now!!",
           });
         });
       });
@@ -1334,11 +1363,11 @@ describe("Workspace", () => {
         editor = await lumine.workspace.open("sample.js", { pending: true });
         pane = lumine.workspace.getActivePane();
 
-        expect(pane.getPendingItem()).toEqual(editor);
+        assert.deepEqual(pane.getPendingItem(), editor);
 
         await lumine.workspace.open("sample.js");
 
-        expect(pane.getPendingItem()).toBeNull();
+        assert.equal(pane.getPendingItem(), null);
       });
     });
 
@@ -1352,13 +1381,13 @@ describe("Workspace", () => {
 
         const pane = lumine.workspace.getActivePane();
         pane.activateItem(editor1);
-        expect(pane.getItems().length).toBe(2);
-        expect(pane.getItems()).toEqual([editor1, editor2]);
+        assert.equal(pane.getItems().length, 2);
+        assert.ok(isEqual(pane.getItems(), [editor1, editor2]));
       });
     });
 
     describe("when replacing a pending item which is the last item in a second pane", () => {
-      it("does not destroy the pane even if core.destroyEmptyPanes is on", async () => {
+      it("does not destroy the pane even if core.destroyEmptyPanes is on", async (t) => {
         lumine.config.set("core.destroyEmptyPanes", true);
         let editor1;
         let editor2;
@@ -1367,17 +1396,17 @@ describe("Workspace", () => {
 
         editor1 = await lumine.workspace.open("sample.js", { pending: true, split: "right" });
         rightPane = lumine.workspace.getActivePane();
-        spyOn(rightPane, "destroy").and.callThrough();
+        t.mock.method(rightPane, "destroy");
 
-        expect(leftPane).not.toBe(rightPane);
-        expect(lumine.workspace.getActivePane()).toBe(rightPane);
-        expect(lumine.workspace.getActivePane().getItems().length).toBe(1);
-        expect(rightPane.getPendingItem()).toBe(editor1);
+        assert.notEqual(leftPane, rightPane);
+        assert.equal(lumine.workspace.getActivePane(), rightPane);
+        assert.equal(lumine.workspace.getActivePane().getItems().length, 1);
+        assert.equal(rightPane.getPendingItem(), editor1);
 
         editor2 = await lumine.workspace.open("sample.txt", { pending: true });
 
-        expect(rightPane.getPendingItem()).toBe(editor2);
-        expect(rightPane.destroy.calls.count()).toBe(0);
+        assert.equal(rightPane.getPendingItem(), editor2);
+        assert.equal(rightPane.destroy.mock.callCount(), 0);
       });
     });
 
@@ -1388,8 +1417,13 @@ describe("Workspace", () => {
 
         await lumine.workspace.open(editor);
 
-        expect(lumine.project.getBuffers().map((buffer) => buffer.id)).toContain(buffer.id);
-        expect(buffer.getLanguageMode().getLanguageId()).toBe("text.plain.null-grammar");
+        assert.ok(
+          lumine.project
+            .getBuffers()
+            .map((buffer) => buffer.id)
+            .includes(buffer.id),
+        );
+        assert.equal(buffer.getLanguageMode().getLanguageId(), "text.plain.null-grammar");
       });
     });
   });
@@ -1407,19 +1441,26 @@ describe("Workspace", () => {
       };
 
       lumine.workspace.getActivePane().activateItem(item);
-      expect(lumine.workspace.paneForItem(item)).toBe(lumine.workspace.getCenter().getActivePane());
-      expect(lumine.workspace.paneContainerForItem(item)).toBe(lumine.workspace.getCenter());
-      expect(lumine.workspace.paneForURI(uri)).toBe(lumine.workspace.getCenter().getActivePane());
-      expect(lumine.workspace.paneContainerForURI(uri)).toBe(lumine.workspace.getCenter());
+      assert.equal(
+        lumine.workspace.paneForItem(item),
+        lumine.workspace.getCenter().getActivePane(),
+      );
+      assert.equal(lumine.workspace.paneContainerForItem(item), lumine.workspace.getCenter());
+      assert.equal(lumine.workspace.paneForURI(uri), lumine.workspace.getCenter().getActivePane());
+      assert.equal(lumine.workspace.paneContainerForURI(uri), lumine.workspace.getCenter());
 
       lumine.workspace.getActivePane().destroyActiveItem();
       lumine.workspace.getLeftDock().getActivePane().activateItem(item);
-      expect(lumine.workspace.paneForItem(item)).toBe(
+      assert.equal(
+        lumine.workspace.paneForItem(item),
         lumine.workspace.getLeftDock().getActivePane(),
       );
-      expect(lumine.workspace.paneContainerForItem(item)).toBe(lumine.workspace.getLeftDock());
-      expect(lumine.workspace.paneForURI(uri)).toBe(lumine.workspace.getLeftDock().getActivePane());
-      expect(lumine.workspace.paneContainerForURI(uri)).toBe(lumine.workspace.getLeftDock());
+      assert.equal(lumine.workspace.paneContainerForItem(item), lumine.workspace.getLeftDock());
+      assert.equal(
+        lumine.workspace.paneForURI(uri),
+        lumine.workspace.getLeftDock().getActivePane(),
+      );
+      assert.equal(lumine.workspace.paneContainerForURI(uri), lumine.workspace.getLeftDock());
     });
   });
 
@@ -1438,20 +1479,28 @@ describe("Workspace", () => {
       };
     });
 
-    it("keeps its Boolean result and reports asynchronous close failures", async () => {
+    it("keeps its Boolean result and reports asynchronous close failures", async (t) => {
       workspace.getActivePane().addItem(item);
       const error = new Error("close hook failed");
-      const addError = spyOn(lumine.notifications, "addError");
+      const addError = t.mock.method(lumine.notifications, "addError", () => {});
       const subscription = workspace.onWillDestroyPaneItem(() => Promise.reject(error));
       try {
-        expect(workspace.hide(item)).toBe(true);
+        assert.equal(workspace.hide(item), true);
         await new Promise((resolve) => setImmediate(resolve));
 
-        expect(workspace.paneForItem(item)).toBeDefined();
-        expect(addError).toHaveBeenCalledOnceWith("Unable to close workspace item", {
-          detail: error.message,
-          stack: error.stack,
-        });
+        assert.notEqual(workspace.paneForItem(item), undefined);
+        assert.deepEqual(
+          addError.mock.calls.map((call) => call.arguments),
+          [
+            [
+              "Unable to close workspace item",
+              {
+                detail: error.message,
+                stack: error.stack,
+              },
+            ],
+          ],
+        );
       } finally {
         subscription.dispose();
       }
@@ -1462,7 +1511,7 @@ describe("Workspace", () => {
         const pane = lumine.workspace.getActivePane();
         pane.addItem(item);
         lumine.workspace.hide(URI);
-        expect(pane.getItems().length).toBe(0);
+        assert.equal(pane.getItems().length, 0);
       });
 
       it("if the item for the given URI is in a dock, hides the dock", () => {
@@ -1470,10 +1519,10 @@ describe("Workspace", () => {
         const pane = dock.getActivePane();
         pane.addItem(item);
         dock.activate();
-        expect(dock.isVisible()).toBe(true);
+        assert.equal(dock.isVisible(), true);
         const itemFound = lumine.workspace.hide(URI);
-        expect(itemFound).toBe(true);
-        expect(dock.isVisible()).toBe(false);
+        assert.equal(itemFound, true);
+        assert.equal(dock.isVisible(), false);
       });
     });
 
@@ -1482,7 +1531,7 @@ describe("Workspace", () => {
         const pane = lumine.workspace.getActivePane();
         pane.addItem(item);
         lumine.workspace.hide(item);
-        expect(pane.getItems().length).toBe(0);
+        assert.equal(pane.getItems().length, 0);
       });
 
       it("if the item is in a dock, hides the dock", () => {
@@ -1490,10 +1539,10 @@ describe("Workspace", () => {
         const pane = dock.getActivePane();
         pane.addItem(item);
         dock.activate();
-        expect(dock.isVisible()).toBe(true);
+        assert.equal(dock.isVisible(), true);
         const itemFound = lumine.workspace.hide(item);
-        expect(itemFound).toBe(true);
-        expect(dock.isVisible()).toBe(false);
+        assert.equal(itemFound, true);
+        assert.equal(dock.isVisible(), false);
       });
     });
   });
@@ -1506,7 +1555,9 @@ describe("Workspace", () => {
       isolatedWorkspace = environment.workspace;
     });
 
-    afterEach(() => environment.destroy());
+    afterEach(() => {
+      return environment.destroy();
+    });
 
     const buildItem = (title, persistent = false) => {
       let destroyed = false;
@@ -1516,7 +1567,7 @@ describe("Workspace", () => {
         getTitle: () => title,
         isPersistentDockItem: () => persistent,
         isDestroyed: () => destroyed,
-        destroy: jasmine.createSpy(`${title} destroy`).and.callFake(() => (destroyed = true)),
+        destroy: mock.fn(() => (destroyed = true)),
       };
     };
 
@@ -1528,27 +1579,28 @@ describe("Workspace", () => {
       );
     };
 
-    it("checks the transition guard before detaching or destroying any item", async () => {
+    it("checks the transition guard before detaching or destroying any item", async (t) => {
       const pane = isolatedWorkspace.getCenter().getActivePane();
       const persistent = buildItem("Persistent item", true);
       pane.addItem(persistent);
-      const destroyItem = spyOn(pane, "destroyItem").and.callThrough();
+      const destroyItem = t.mock.method(pane, "destroyItem");
       const cancelled = Object.assign(new Error("Transition cancelled"), { code: "ABORT_ERR" });
 
-      await expectAsync(
+      await assert.rejects(
         isolatedWorkspace.clear({ locations: ["center"] }, () => {
           throw cancelled;
         }),
-      ).toBeRejectedWith(cancelled);
+        (thrown) => thrown === cancelled,
+      );
 
-      expect(pane.isDestroyed()).toBe(false);
-      expect(pane.getItems()).toEqual([persistent]);
-      expect(destroyItem).not.toHaveBeenCalled();
-      expect(persistent.destroy).not.toHaveBeenCalled();
+      assert.equal(pane.isDestroyed(), false);
+      assert.ok(isEqual(pane.getItems(), [persistent]));
+      assert.equal(destroyItem.mock.callCount(), 0);
+      assert.equal(persistent.destroy.mock.callCount(), 0);
     });
 
     for (const adoptPersistentItem of [false, true]) {
-      it(`preserves the replacement pane and ${adoptPersistentItem ? "its adopted persistent item" : "disposes detached old items"} after cancellation during clear`, async () => {
+      it(`preserves the replacement pane and ${adoptPersistentItem ? "its adopted persistent item" : "disposes detached old items"} after cancellation during clear`, async (t) => {
         const oldPane = isolatedWorkspace.getCenter().getActivePane();
         const persistent = buildItem("Persistent item", true);
         const outgoing = buildItem("Outgoing item");
@@ -1556,16 +1608,20 @@ describe("Workspace", () => {
         oldPane.addItem(outgoing);
         let release;
         const destroying = new Promise((resolve) => (release = resolve));
-        spyOn(oldPane, "destroyItem").and.returnValue(destroying);
+        t.mock.method(oldPane, "destroyItem", () => destroying);
         const cancelled = Object.assign(new Error("Transition cancelled"), { code: "ABORT_ERR" });
         let current = true;
         const assertCurrent = () => {
           if (!current) throw cancelled;
         };
         const clearing = isolatedWorkspace.clear({ locations: ["center"] }, assertCurrent);
-        const rejected = expectAsync(clearing).toBeRejectedWith(cancelled);
-        expect(oldPane.destroyItem).toHaveBeenCalledWith(outgoing, true);
-        expect(isolatedWorkspace.paneForItem(persistent)).toBeUndefined();
+        const rejected = assert.rejects(clearing, (thrown) => thrown === cancelled);
+        assert.ok(
+          oldPane.destroyItem.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [outgoing, true]),
+          ),
+        );
+        assert.equal(isolatedWorkspace.paneForItem(persistent), undefined);
 
         current = false;
         isolatedWorkspace.reset(environment.packages);
@@ -1577,35 +1633,38 @@ describe("Workspace", () => {
         release(true);
         await rejected;
 
-        expect(newPane).not.toBe(oldPane);
-        expect(newPane.isDestroyed()).toBe(false);
-        expect(newPane.getItems()).toContain(incoming);
-        expect(incoming.destroy).not.toHaveBeenCalled();
-        expect(isolatedWorkspace.destroyedItemURIs).toEqual(["new-generation-history"]);
+        assert.notEqual(newPane, oldPane);
+        assert.equal(newPane.isDestroyed(), false);
+        assert.ok(newPane.getItems().includes(incoming));
+        assert.equal(incoming.destroy.mock.callCount(), 0);
+        assert.ok(isEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]));
         if (adoptPersistentItem) {
-          expect(isolatedWorkspace.paneForItem(persistent)).toBe(newPane);
-          expect(persistent.destroy).not.toHaveBeenCalled();
+          assert.equal(isolatedWorkspace.paneForItem(persistent), newPane);
+          assert.equal(persistent.destroy.mock.callCount(), 0);
         } else {
-          expect(isolatedWorkspace.paneForItem(persistent)).toBeUndefined();
-          expect(persistent.destroy).toHaveBeenCalledTimes(1);
+          assert.equal(isolatedWorkspace.paneForItem(persistent), undefined);
+          assert.equal(persistent.destroy.mock.callCount(), 1);
         }
       });
     }
 
-    it("reattaches persistent items when destruction fails in the current generation", async () => {
+    it("reattaches persistent items when destruction fails in the current generation", async (t) => {
       const pane = isolatedWorkspace.getCenter().getActivePane();
       const persistent = buildItem("Persistent item", true);
       const outgoing = buildItem("Outgoing item");
       pane.addItem(persistent);
       pane.addItem(outgoing);
       const error = new Error("Item destruction failed");
-      spyOn(pane, "destroyItem").and.returnValue(Promise.reject(error));
+      t.mock.method(pane, "destroyItem", _.constant(Promise.reject(error)));
 
-      await expectAsync(isolatedWorkspace.clear({ locations: ["center"] })).toBeRejectedWith(error);
+      await assert.rejects(
+        isolatedWorkspace.clear({ locations: ["center"] }),
+        (thrown) => thrown === error,
+      );
 
-      expect(isolatedWorkspace.paneForItem(persistent)).toBe(pane);
-      expect(persistent.destroy).not.toHaveBeenCalled();
-      expect(pane.isDestroyed()).toBe(false);
+      assert.equal(isolatedWorkspace.paneForItem(persistent), pane);
+      assert.equal(persistent.destroy.mock.callCount(), 0);
+      assert.equal(pane.isDestroyed(), false);
     });
 
     for (const operation of ["clear", "deserialize"]) {
@@ -1620,13 +1679,13 @@ describe("Workspace", () => {
           if (item === second) throw failure;
         });
         try {
-          await expectAsync(runLayoutChange(operation)).toBeRejectedWith(failure);
+          await assert.rejects(runLayoutChange(operation), (thrown) => thrown === failure);
 
-          expect(isolatedWorkspace.getPaneItems()).toContain(first);
-          expect(isolatedWorkspace.getPaneItems()).toContain(second);
-          expect(first.destroy).not.toHaveBeenCalled();
-          expect(second.destroy).not.toHaveBeenCalled();
-          expect(pane.isDestroyed()).toBe(false);
+          assert.ok(isolatedWorkspace.getPaneItems().includes(first));
+          assert.ok(isolatedWorkspace.getPaneItems().includes(second));
+          assert.equal(first.destroy.mock.callCount(), 0);
+          assert.equal(second.destroy.mock.callCount(), 0);
+          assert.equal(pane.isDestroyed(), false);
         } finally {
           subscription.dispose();
         }
@@ -1652,26 +1711,26 @@ describe("Workspace", () => {
           try {
             const failure = await runLayoutChange(operation).catch((error) => error);
 
-            expect(failure.code).toBe("ABORT_ERR");
-            expect(newPane.isDestroyed()).toBe(false);
-            expect(newPane.getItems()).toContain(incoming);
-            expect(incoming.destroy).not.toHaveBeenCalled();
-            expect(isolatedWorkspace.destroyedItemURIs).toEqual(["new-generation-history"]);
+            assert.equal(failure.code, "ABORT_ERR");
+            assert.equal(newPane.isDestroyed(), false);
+            assert.ok(newPane.getItems().includes(incoming));
+            assert.equal(incoming.destroy.mock.callCount(), 0);
+            assert.ok(isEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]));
             if (adoptFirst) {
-              expect(isolatedWorkspace.paneForItem(first)).toBe(newPane);
-              expect(first.destroy).not.toHaveBeenCalled();
+              assert.equal(isolatedWorkspace.paneForItem(first), newPane);
+              assert.equal(first.destroy.mock.callCount(), 0);
             } else {
-              expect(isolatedWorkspace.paneForItem(first)).toBeUndefined();
-              expect(first.destroy).toHaveBeenCalledTimes(1);
+              assert.equal(isolatedWorkspace.paneForItem(first), undefined);
+              assert.equal(first.destroy.mock.callCount(), 1);
             }
-            expect(second.destroy).toHaveBeenCalledTimes(1);
+            assert.equal(second.destroy.mock.callCount(), 1);
           } finally {
             subscription.dispose();
           }
         });
       }
 
-      it(`preserves ${operation} removal and orphan cleanup failures in order`, async () => {
+      it(`preserves ${operation} removal and orphan cleanup failures in order`, async (t) => {
         const oldPane = isolatedWorkspace.getCenter().getActivePane();
         const first = buildItem("First persistent item", true);
         const second = buildItem("Second persistent item", true);
@@ -1680,7 +1739,7 @@ describe("Workspace", () => {
         const primary = Object.freeze(new Error("Removal observer failed"));
         const cleanup = new Error("Orphan disposal failed");
         const destroyFirst = first.destroy;
-        first.destroy = jasmine.createSpy("dispose orphan with a failure").and.callFake(() => {
+        first.destroy = t.mock.fn(() => {
           destroyFirst();
           throw cleanup;
         });
@@ -1696,15 +1755,15 @@ describe("Workspace", () => {
         try {
           const failure = await runLayoutChange(operation).catch((error) => error);
 
-          expect(failure instanceof AggregateError).toBe(true);
-          expect(failure.errors).toEqual([primary, cleanup]);
-          expect(failure.cause).toBe(primary);
-          expect(first.destroy).toHaveBeenCalledTimes(1);
-          expect(first.isDestroyed()).toBe(true);
-          expect(second.destroy).toHaveBeenCalledTimes(1);
-          expect(newPane.isDestroyed()).toBe(false);
-          expect(newPane.getItems()).toEqual([incoming]);
-          expect(incoming.destroy).not.toHaveBeenCalled();
+          assert.equal(failure instanceof AggregateError, true);
+          assert.ok(isEqual(failure.errors, [primary, cleanup]));
+          assert.equal(failure.cause, primary);
+          assert.equal(first.destroy.mock.callCount(), 1);
+          assert.equal(first.isDestroyed(), true);
+          assert.equal(second.destroy.mock.callCount(), 1);
+          assert.equal(newPane.isDestroyed(), false);
+          assert.ok(isEqual(newPane.getItems(), [incoming]));
+          assert.equal(incoming.destroy.mock.callCount(), 0);
         } finally {
           subscription.dispose();
         }
@@ -1712,19 +1771,19 @@ describe("Workspace", () => {
     }
 
     for (const transition of ["reset", "destroy"]) {
-      it(`does not build an editor from a shared buffer after workspace ${transition}`, async () => {
+      it(`does not build an editor from a shared buffer after workspace ${transition}`, async (t) => {
         const buffer = new TextBuffer({
           text: "Shared buffer",
           fileWatchClient: environment.fileWatchClient,
         });
         buffer.retain();
         environment.project.addBuffer(buffer);
-        const destroy = spyOn(buffer, "destroy").and.callThrough();
-        const build = spyOn(environment.textEditorFactory, "build").and.callThrough();
+        const destroy = t.mock.method(buffer, "destroy");
+        const build = t.mock.method(environment.textEditorFactory, "build");
         let resolveBuffer, started;
         const entered = new Promise((resolve) => (started = resolve));
         const loading = new Promise((resolve) => (resolveBuffer = resolve));
-        spyOn(environment.project, "bufferForPath").and.callFake(() => {
+        t.mock.method(environment.project, "bufferForPath", () => {
           started();
           return loading;
         });
@@ -1732,16 +1791,16 @@ describe("Workspace", () => {
         await entered;
         if (transition === "destroy") environment.destroy();
         else isolatedWorkspace.reset(environment.packages);
-        const destructionCount = destroy.calls.count();
+        const destructionCount = destroy.mock.callCount();
         resolveBuffer(buffer);
         try {
-          expect(await opening).toBeUndefined();
-          expect(build).not.toHaveBeenCalled();
-          expect(destroy.calls.count()).toBe(destructionCount);
+          assert.equal(await opening, undefined);
+          assert.equal(build.mock.callCount(), 0);
+          assert.equal(destroy.mock.callCount(), destructionCount);
           if (transition === "reset") {
-            expect(buffer.isDestroyed()).toBe(false);
-            expect(environment.project.getBuffers()).toContain(buffer);
-            expect(isolatedWorkspace.getPaneItems()).toEqual([]);
+            assert.equal(buffer.isDestroyed(), false);
+            assert.ok(environment.project.getBuffers().includes(buffer));
+            assert.ok(isEqual(isolatedWorkspace.getPaneItems(), []));
           }
         } finally {
           buffer.release();
@@ -1749,7 +1808,7 @@ describe("Workspace", () => {
       });
     }
 
-    it("preserves an editor factory failure for a live open without destroying its shared buffer", async () => {
+    it("preserves an editor factory failure for a live open without destroying its shared buffer", async (t) => {
       const buffer = new TextBuffer({
         text: "Shared buffer",
         fileWatchClient: environment.fileWatchClient,
@@ -1757,15 +1816,17 @@ describe("Workspace", () => {
       buffer.retain();
       environment.project.addBuffer(buffer);
       const failure = Object.freeze(new Error("Editor construction failed"));
-      const build = spyOn(environment.textEditorFactory, "build").and.throwError(failure);
-      const destroy = spyOn(buffer, "destroy").and.callThrough();
-      spyOn(environment.project, "bufferForPath").and.returnValue(Promise.resolve(buffer));
+      const build = t.mock.method(environment.textEditorFactory, "build", () => {
+        throw failure;
+      });
+      const destroy = t.mock.method(buffer, "destroy");
+      t.mock.method(environment.project, "bufferForPath", _.constant(Promise.resolve(buffer)));
       try {
-        await expectAsync(isolatedWorkspace.open(__filename)).toBeRejectedWith(failure);
+        await assert.rejects(isolatedWorkspace.open(__filename), (thrown) => thrown === failure);
 
-        expect(build).toHaveBeenCalledTimes(1);
-        expect(buffer.isDestroyed()).toBe(false);
-        expect(destroy).not.toHaveBeenCalled();
+        assert.equal(build.mock.callCount(), 1);
+        assert.equal(buffer.isDestroyed(), false);
+        assert.equal(destroy.mock.callCount(), 0);
       } finally {
         buffer.release();
       }
@@ -1783,11 +1844,11 @@ describe("Workspace", () => {
         const closing = workspace.toggle(editor).then(() => (settled = true));
         await Promise.resolve();
 
-        expect(settled).toBe(false);
-        expect(workspace.paneForItem(editor)).toBeDefined();
+        assert.equal(settled, false);
+        assert.notEqual(workspace.paneForItem(editor), undefined);
         release();
         await closing;
-        expect(editor.isDestroyed()).toBe(true);
+        assert.equal(editor.isDestroyed(), true);
       } finally {
         release();
         subscription.dispose();
@@ -1798,9 +1859,9 @@ describe("Workspace", () => {
       const editor = await workspace.open();
       const subscription = workspace.onWillDestroyPaneItem((event) => event.prevent());
       try {
-        expect(await workspace.toggle(editor)).toBe(false);
-        expect(workspace.paneForItem(editor)).toBeDefined();
-        expect(editor.isDestroyed()).toBe(false);
+        assert.equal(await workspace.toggle(editor), false);
+        assert.notEqual(workspace.paneForItem(editor), undefined);
+        assert.equal(editor.isDestroyed(), false);
       } finally {
         subscription.dispose();
       }
@@ -1808,16 +1869,16 @@ describe("Workspace", () => {
 
     it("resolves to false when saving is cancelled", async () => {
       const editor = await workspace.open(temp.openSync().path);
-      jasmine.unspy(editor, "shouldPromptToSave");
+      editor.shouldPromptToSave.mock.restore();
       lumine.config.set("core.promptOnCloseDirtyBuffer", true);
       editor.setText("Unsaved changes");
-      lumine.applicationDelegate.confirm.and.returnValue(Promise.resolve(1));
+      lumine.applicationDelegate.confirm.mock.mockImplementation(_.constant(Promise.resolve(1)));
 
-      expect(editor.shouldPromptToSave()).toBe(true);
-      expect(await workspace.toggle(editor)).toBe(false);
-      expect(lumine.applicationDelegate.confirm).toHaveBeenCalled();
-      expect(workspace.paneForItem(editor)).toBeDefined();
-      expect(editor.isDestroyed()).toBe(false);
+      assert.equal(editor.shouldPromptToSave(), true);
+      assert.equal(await workspace.toggle(editor), false);
+      assert.notEqual(lumine.applicationDelegate.confirm.mock.callCount(), 0);
+      assert.notEqual(workspace.paneForItem(editor), undefined);
+      assert.equal(editor.isDestroyed(), false);
     });
 
     it("rejects when a center-item close hook fails", async () => {
@@ -1825,8 +1886,8 @@ describe("Workspace", () => {
       const error = new Error("close hook failed");
       const subscription = workspace.onWillDestroyPaneItem(() => Promise.reject(error));
       try {
-        await expectAsync(workspace.toggle(editor)).toBeRejectedWith(error);
-        expect(workspace.paneForItem(editor)).toBeDefined();
+        await assert.rejects(workspace.toggle(editor), (thrown) => thrown === error);
+        assert.notEqual(workspace.paneForItem(editor), undefined);
       } finally {
         subscription.dispose();
       }
@@ -1855,27 +1916,27 @@ describe("Workspace", () => {
         };
 
         const dock = workspace.getLeftDock();
-        expect(dock.isVisible()).toBe(false);
+        assert.equal(dock.isVisible(), false);
 
         await workspace.toggle(item1);
-        expect(dock.isVisible()).toBe(true);
-        expect(dock.getActivePaneItem()).toBe(item1);
+        assert.equal(dock.isVisible(), true);
+        assert.equal(dock.getActivePaneItem(), item1);
 
         await workspace.toggle(item2);
-        expect(dock.isVisible()).toBe(true);
-        expect(dock.getActivePaneItem()).toBe(item2);
+        assert.equal(dock.isVisible(), true);
+        assert.equal(dock.getActivePaneItem(), item2);
 
         await workspace.toggle(item1);
-        expect(dock.isVisible()).toBe(true);
-        expect(dock.getActivePaneItem()).toBe(item1);
+        assert.equal(dock.isVisible(), true);
+        assert.equal(dock.getActivePaneItem(), item1);
 
         await workspace.toggle(item1);
-        expect(dock.isVisible()).toBe(false);
-        expect(dock.getActivePaneItem()).toBe(item1);
+        assert.equal(dock.isVisible(), false);
+        assert.equal(dock.getActivePaneItem(), item1);
 
         await workspace.toggle(item2);
-        expect(dock.isVisible()).toBe(true);
-        expect(dock.getActivePaneItem()).toBe(item2);
+        assert.equal(dock.isVisible(), true);
+        assert.equal(dock.getActivePaneItem(), item2);
       });
     });
 
@@ -1901,16 +1962,16 @@ describe("Workspace", () => {
           },
         };
 
-        expect(workspace.getActivePaneItem()).toBeUndefined();
+        assert.equal(workspace.getActivePaneItem(), undefined);
         await workspace.toggle(item1);
-        expect(workspace.getActivePaneItem()).toBe(item1);
+        assert.equal(workspace.getActivePaneItem(), item1);
         await workspace.toggle(item2);
-        expect(workspace.getActivePaneItem()).toBe(item2);
+        assert.equal(workspace.getActivePaneItem(), item2);
         await workspace.toggle(item1);
-        expect(workspace.getActivePaneItem()).toBe(item1);
+        assert.equal(workspace.getActivePaneItem(), item1);
         await workspace.toggle(item1);
-        expect(workspace.paneForItem(item1)).toBeUndefined();
-        expect(workspace.getActivePaneItem()).toBe(item2);
+        assert.equal(workspace.paneForItem(item1), undefined);
+        assert.equal(workspace.getActivePaneItem(), item2);
       });
     });
   });
@@ -1997,88 +2058,88 @@ describe("Workspace", () => {
         activeItems.length = 0;
       }
 
-      expect(workspace.getActivePaneContainer()).toBe(center);
-      expect(workspace.getActivePane()).toBe(centerPane2);
-      expect(workspace.getActivePaneItem()).toBe(centerItem3);
+      assert.equal(workspace.getActivePaneContainer(), center);
+      assert.equal(workspace.getActivePane(), centerPane2);
+      assert.equal(workspace.getActivePaneItem(), centerItem3);
 
       leftDock.activate();
-      expect(workspace.getActivePaneContainer()).toBe(leftDock);
-      expect(workspace.getActivePane()).toBe(leftPane2);
-      expect(workspace.getActivePaneItem()).toBe(leftItem3);
-      expect(activePaneContainers).toEqual([leftDock]);
-      expect(activePanes).toEqual([leftPane2]);
-      expect(activeItems).toEqual([leftItem3]);
+      assert.equal(workspace.getActivePaneContainer(), leftDock);
+      assert.equal(workspace.getActivePane(), leftPane2);
+      assert.equal(workspace.getActivePaneItem(), leftItem3);
+      assert.ok(isEqual(activePaneContainers, [leftDock]));
+      assert.ok(isEqual(activePanes, [leftPane2]));
+      assert.ok(isEqual(activeItems, [leftItem3]));
 
       clearEvents();
       leftPane1.activate();
       leftPane1.activate();
-      expect(workspace.getActivePaneContainer()).toBe(leftDock);
-      expect(workspace.getActivePane()).toBe(leftPane1);
-      expect(workspace.getActivePaneItem()).toBe(leftItem1);
-      expect(activePaneContainers).toEqual([]);
-      expect(activePanes).toEqual([leftPane1]);
-      expect(activeItems).toEqual([leftItem1]);
+      assert.equal(workspace.getActivePaneContainer(), leftDock);
+      assert.equal(workspace.getActivePane(), leftPane1);
+      assert.equal(workspace.getActivePaneItem(), leftItem1);
+      assert.ok(isEqual(activePaneContainers, []));
+      assert.ok(isEqual(activePanes, [leftPane1]));
+      assert.ok(isEqual(activeItems, [leftItem1]));
 
       clearEvents();
       leftPane1.activateItem(leftItem2);
       leftPane1.activateItem(leftItem2);
-      expect(workspace.getActivePaneContainer()).toBe(leftDock);
-      expect(workspace.getActivePane()).toBe(leftPane1);
-      expect(workspace.getActivePaneItem()).toBe(leftItem2);
-      expect(activePaneContainers).toEqual([]);
-      expect(activePanes).toEqual([]);
-      expect(activeItems).toEqual([leftItem2]);
+      assert.equal(workspace.getActivePaneContainer(), leftDock);
+      assert.equal(workspace.getActivePane(), leftPane1);
+      assert.equal(workspace.getActivePaneItem(), leftItem2);
+      assert.ok(isEqual(activePaneContainers, []));
+      assert.ok(isEqual(activePanes, []));
+      assert.ok(isEqual(activeItems, [leftItem2]));
 
       clearEvents();
-      expect(rightDock.getActivePane()).toBe(rightPane2);
+      assert.equal(rightDock.getActivePane(), rightPane2);
       rightPane1.activate();
       rightPane1.activate();
-      expect(workspace.getActivePaneContainer()).toBe(rightDock);
-      expect(workspace.getActivePane()).toBe(rightPane1);
-      expect(workspace.getActivePaneItem()).toBe(rightItem1);
-      expect(activePaneContainers).toEqual([rightDock]);
-      expect(activePanes).toEqual([rightPane1]);
-      expect(activeItems).toEqual([rightItem1]);
+      assert.equal(workspace.getActivePaneContainer(), rightDock);
+      assert.equal(workspace.getActivePane(), rightPane1);
+      assert.equal(workspace.getActivePaneItem(), rightItem1);
+      assert.ok(isEqual(activePaneContainers, [rightDock]));
+      assert.ok(isEqual(activePanes, [rightPane1]));
+      assert.ok(isEqual(activeItems, [rightItem1]));
 
       clearEvents();
       rightPane1.activateItem(rightItem2);
-      expect(workspace.getActivePaneContainer()).toBe(rightDock);
-      expect(workspace.getActivePane()).toBe(rightPane1);
-      expect(workspace.getActivePaneItem()).toBe(rightItem2);
-      expect(activePaneContainers).toEqual([]);
-      expect(activePanes).toEqual([]);
-      expect(activeItems).toEqual([rightItem2]);
+      assert.equal(workspace.getActivePaneContainer(), rightDock);
+      assert.equal(workspace.getActivePane(), rightPane1);
+      assert.equal(workspace.getActivePaneItem(), rightItem2);
+      assert.ok(isEqual(activePaneContainers, []));
+      assert.ok(isEqual(activePanes, []));
+      assert.ok(isEqual(activeItems, [rightItem2]));
 
       clearEvents();
-      expect(bottomDock.getActivePane()).toBe(bottomPane2);
+      assert.equal(bottomDock.getActivePane(), bottomPane2);
       bottomPane2.activate();
       bottomPane2.activate();
-      expect(workspace.getActivePaneContainer()).toBe(bottomDock);
-      expect(workspace.getActivePane()).toBe(bottomPane2);
-      expect(workspace.getActivePaneItem()).toBe(bottomItem3);
-      expect(activePaneContainers).toEqual([bottomDock]);
-      expect(activePanes).toEqual([bottomPane2]);
-      expect(activeItems).toEqual([bottomItem3]);
+      assert.equal(workspace.getActivePaneContainer(), bottomDock);
+      assert.equal(workspace.getActivePane(), bottomPane2);
+      assert.equal(workspace.getActivePaneItem(), bottomItem3);
+      assert.ok(isEqual(activePaneContainers, [bottomDock]));
+      assert.ok(isEqual(activePanes, [bottomPane2]));
+      assert.ok(isEqual(activeItems, [bottomItem3]));
 
       clearEvents();
       center.activate();
       center.activate();
-      expect(workspace.getActivePaneContainer()).toBe(center);
-      expect(workspace.getActivePane()).toBe(centerPane2);
-      expect(workspace.getActivePaneItem()).toBe(centerItem3);
-      expect(activePaneContainers).toEqual([center]);
-      expect(activePanes).toEqual([centerPane2]);
-      expect(activeItems).toEqual([centerItem3]);
+      assert.equal(workspace.getActivePaneContainer(), center);
+      assert.equal(workspace.getActivePane(), centerPane2);
+      assert.equal(workspace.getActivePaneItem(), centerItem3);
+      assert.ok(isEqual(activePaneContainers, [center]));
+      assert.ok(isEqual(activePanes, [centerPane2]));
+      assert.ok(isEqual(activeItems, [centerItem3]));
 
       clearEvents();
       centerPane1.activate();
       centerPane1.activate();
-      expect(workspace.getActivePaneContainer()).toBe(center);
-      expect(workspace.getActivePane()).toBe(centerPane1);
-      expect(workspace.getActivePaneItem()).toBe(centerItem1);
-      expect(activePaneContainers).toEqual([]);
-      expect(activePanes).toEqual([centerPane1]);
-      expect(activeItems).toEqual([centerItem1]);
+      assert.equal(workspace.getActivePaneContainer(), center);
+      assert.equal(workspace.getActivePane(), centerPane1);
+      assert.equal(workspace.getActivePaneItem(), centerItem1);
+      assert.ok(isEqual(activePaneContainers, []));
+      assert.ok(isEqual(activePanes, [centerPane1]));
+      assert.ok(isEqual(activeItems, [centerItem1]));
     });
   });
 
@@ -2102,49 +2163,49 @@ describe("Workspace", () => {
       lumine.workspace.getLeftDock().activate();
 
       await timeoutPromise(100);
-      expect(emittedItems).toEqual([lumine.workspace.getLeftDock().getActivePaneItem()]);
+      assert.ok(isEqual(emittedItems, [lumine.workspace.getLeftDock().getActivePaneItem()]));
     });
   });
 
   describe("the pane-item-used and text-editor-used hooks", () => {
-    it("emits the pane-item hook for a non-text pane item", () => {
+    it("emits the pane-item hook for a non-text pane item", (t) => {
       Promise.resolve();
-      const paneItemUsed = jasmine.createSpy("pane item used");
-      const textEditorUsed = jasmine.createSpy("text editor used");
+      const paneItemUsed = t.mock.fn();
+      const textEditorUsed = t.mock.fn();
       lumine.hooks.on("core:pane-item-used", paneItemUsed);
       lumine.hooks.on("core:text-editor-used", textEditorUsed);
 
       lumine.workspace.getActivePane().addItem(copyableElement("div"));
 
-      expect(paneItemUsed.calls.count()).toBe(1);
-      expect(textEditorUsed).not.toHaveBeenCalled();
+      assert.equal(paneItemUsed.mock.callCount(), 1);
+      assert.equal(textEditorUsed.mock.callCount(), 0);
     });
 
-    it("emits both hooks for NullGrammar without calling it a real grammar", async () => {
+    it("emits both hooks for NullGrammar without calling it a real grammar", async (t) => {
       Promise.resolve();
-      const paneItemUsed = jasmine.createSpy("pane item used");
-      const textEditorUsed = jasmine.createSpy("text editor used");
-      const grammarUsed = jasmine.createSpy("grammar used");
+      const paneItemUsed = t.mock.fn();
+      const textEditorUsed = t.mock.fn();
+      const grammarUsed = t.mock.fn();
       lumine.hooks.on("core:pane-item-used", paneItemUsed);
       lumine.hooks.on("core:text-editor-used", textEditorUsed);
       lumine.hooks.on("core:grammar-used", grammarUsed);
 
       await lumine.workspace.open(null, { autoIndent: false });
 
-      expect(paneItemUsed.calls.count()).toBe(1);
-      expect(textEditorUsed.calls.count()).toBe(1);
-      expect(grammarUsed).not.toHaveBeenCalled();
+      assert.equal(paneItemUsed.mock.callCount(), 1);
+      assert.equal(textEditorUsed.mock.callCount(), 1);
+      assert.equal(grammarUsed.mock.callCount(), 0);
     });
 
-    it("does not treat a mini editor registered with a document role as a text surface", () => {
+    it("does not treat a mini editor registered with a document role as a text surface", (t) => {
       Promise.resolve();
-      const textEditorUsed = jasmine.createSpy("text editor used");
+      const textEditorUsed = t.mock.fn();
       lumine.hooks.on("core:text-editor-used", textEditorUsed);
       const mini = lumine.workspace.buildTextEditor({ mini: true });
 
       const registration = lumine.textEditors.add(mini, { role: "viewer" });
 
-      expect(textEditorUsed).not.toHaveBeenCalled();
+      assert.equal(textEditorUsed.mock.callCount(), 0);
       registration.dispose();
       mini.destroy();
     });
@@ -2161,35 +2222,35 @@ describe("Workspace", () => {
       lumine.hooks.on("language-javascript:grammar-used", () => hooks.push("package"));
 
       const editor = await lumine.workspace.open("sample.js", { autoIndent: false });
-      expect(hooks).toEqual(["core", "root", "package"]);
+      assert.ok(isEqual(hooks, ["core", "root", "package"]));
 
       lumine.grammars.assignLanguageMode(editor, "source.js");
-      expect(hooks).toEqual(["core", "root", "package"]);
+      assert.ok(isEqual(hooks, ["core", "root", "package"]));
     });
 
-    it("does not emit grammar hooks for NullGrammar", async () => {
+    it("does not emit grammar hooks for NullGrammar", async (t) => {
       Promise.resolve();
-      const coreGrammarUsed = jasmine.createSpy("core grammar used");
-      const nullRootScopeUsed = jasmine.createSpy("null root scope used");
-      const missingPackageUsed = jasmine.createSpy("missing package used");
+      const coreGrammarUsed = t.mock.fn();
+      const nullRootScopeUsed = t.mock.fn();
+      const missingPackageUsed = t.mock.fn();
       lumine.hooks.on("core:grammar-used", coreGrammarUsed);
       lumine.hooks.on("text.plain.null-grammar:root-scope-used", nullRootScopeUsed);
       lumine.hooks.on("undefined:grammar-used", missingPackageUsed);
 
       await lumine.workspace.open(null, { autoIndent: false });
 
-      expect(coreGrammarUsed).not.toHaveBeenCalled();
-      expect(nullRootScopeUsed).not.toHaveBeenCalled();
-      expect(missingPackageUsed).not.toHaveBeenCalled();
+      assert.equal(coreGrammarUsed.mock.callCount(), 0);
+      assert.equal(nullRootScopeUsed.mock.callCount(), 0);
+      assert.equal(missingPackageUsed.mock.callCount(), 0);
     });
 
-    it("fires when opening a file or changing the grammar of an open file", async () => {
+    it("fires when opening a file or changing the grammar of an open file", async (t) => {
       await lumine.packages.activatePackage("language-javascript");
       await lumine.packages.activatePackage("language-python");
 
-      const observeTextEditorsSpy = jasmine.createSpy("observeTextEditors");
-      const javascriptGrammarUsed = jasmine.createSpy("javascript");
-      const pythonGrammarUsed = jasmine.createSpy("python");
+      const observeTextEditorsSpy = t.mock.fn();
+      const javascriptGrammarUsed = t.mock.fn();
+      const pythonGrammarUsed = t.mock.fn();
 
       Promise.resolve();
       lumine.hooks.on("language-javascript:grammar-used", () => {
@@ -2198,20 +2259,20 @@ describe("Workspace", () => {
       });
       lumine.hooks.on("language-python:grammar-used", pythonGrammarUsed);
 
-      expect(javascriptGrammarUsed).not.toHaveBeenCalled();
-      expect(observeTextEditorsSpy).not.toHaveBeenCalled();
+      assert.equal(javascriptGrammarUsed.mock.callCount(), 0);
+      assert.equal(observeTextEditorsSpy.mock.callCount(), 0);
       const editor = await lumine.workspace.open("sample.js", {
         autoIndent: false,
       });
-      expect(javascriptGrammarUsed).toHaveBeenCalled();
-      expect(observeTextEditorsSpy.calls.count()).toBe(1);
+      assert.notEqual(javascriptGrammarUsed.mock.callCount(), 0);
+      assert.equal(observeTextEditorsSpy.mock.callCount(), 1);
 
-      expect(pythonGrammarUsed).not.toHaveBeenCalled();
+      assert.equal(pythonGrammarUsed.mock.callCount(), 0);
       lumine.grammars.assignLanguageMode(editor, "source.python");
-      expect(pythonGrammarUsed).toHaveBeenCalled();
+      assert.notEqual(pythonGrammarUsed.mock.callCount(), 0);
     });
 
-    it("observes document, fragment, and viewer editors but not input editors", async () => {
+    it("observes document, fragment, and viewer editors but not input editors", async (t) => {
       await Promise.all([
         lumine.packages.activatePackage("language-javascript"),
         lumine.packages.activatePackage("language-python"),
@@ -2220,10 +2281,10 @@ describe("Workspace", () => {
       ]);
 
       Promise.resolve();
-      const documentGrammarUsed = jasmine.createSpy("document grammar used");
-      const fragmentGrammarUsed = jasmine.createSpy("fragment grammar used");
-      const viewerGrammarUsed = jasmine.createSpy("viewer grammar used");
-      const inputGrammarUsed = jasmine.createSpy("input grammar used");
+      const documentGrammarUsed = t.mock.fn();
+      const fragmentGrammarUsed = t.mock.fn();
+      const viewerGrammarUsed = t.mock.fn();
+      const inputGrammarUsed = t.mock.fn();
       lumine.hooks.on("language-c:grammar-used", documentGrammarUsed);
       lumine.hooks.on("language-javascript:grammar-used", fragmentGrammarUsed);
       lumine.hooks.on("language-python:grammar-used", viewerGrammarUsed);
@@ -2243,10 +2304,10 @@ describe("Workspace", () => {
       const viewerRegistration = lumine.textEditors.add(viewer, { role: "viewer" });
       const inputRegistration = lumine.textEditors.add(input, { role: "input" });
 
-      expect(documentGrammarUsed.calls.count()).toBe(1);
-      expect(fragmentGrammarUsed.calls.count()).toBe(1);
-      expect(viewerGrammarUsed.calls.count()).toBe(1);
-      expect(inputGrammarUsed).not.toHaveBeenCalled();
+      assert.equal(documentGrammarUsed.mock.callCount(), 1);
+      assert.equal(fragmentGrammarUsed.mock.callCount(), 1);
+      assert.equal(viewerGrammarUsed.mock.callCount(), 1);
+      assert.equal(inputGrammarUsed.mock.callCount(), 0);
 
       documentRegistration.dispose();
       fragmentRegistration.dispose();
@@ -2258,15 +2319,15 @@ describe("Workspace", () => {
       input.destroy();
     });
 
-    it("emits package hooks for real injection layers without root-scope hooks", async () => {
+    it("emits package hooks for real injection layers without root-scope hooks", async (t) => {
       await Promise.all([
         lumine.packages.activatePackage("language-html"),
         lumine.packages.activatePackage("language-javascript"),
       ]);
 
       Promise.resolve();
-      const javascriptGrammarUsed = jasmine.createSpy("javascript injection");
-      const javascriptRootScopeUsed = jasmine.createSpy("javascript root scope");
+      const javascriptGrammarUsed = t.mock.fn();
+      const javascriptRootScopeUsed = t.mock.fn();
       let editor;
       const usedGrammars = () => {
         const mode = editor.getBuffer().getLanguageMode();
@@ -2276,9 +2337,10 @@ describe("Workspace", () => {
       };
       lumine.hooks.on("language-javascript:grammar-used", () => {
         javascriptGrammarUsed();
-        expect(
+        assert.equal(
           usedGrammars().some((grammar) => grammar.packageName === "language-javascript"),
-        ).toBe(false);
+          false,
+        );
       });
       lumine.hooks.on("source.js:root-scope-used", javascriptRootScopeUsed);
 
@@ -2287,22 +2349,23 @@ describe("Workspace", () => {
       lumine.grammars.assignLanguageMode(editor, "text.html.basic");
       await editor.getBuffer().getLanguageMode().ready;
 
-      expect(javascriptGrammarUsed.calls.count()).toBe(1);
-      expect(javascriptRootScopeUsed).not.toHaveBeenCalled();
-      expect(usedGrammars().some((grammar) => grammar.packageName === "language-javascript")).toBe(
+      assert.equal(javascriptGrammarUsed.mock.callCount(), 1);
+      assert.equal(javascriptRootScopeUsed.mock.callCount(), 0);
+      assert.equal(
+        usedGrammars().some((grammar) => grammar.packageName === "language-javascript"),
         true,
       );
     });
   });
 
   describe("the root-scope-used hook", () => {
-    it("fires when opening a file or changing the grammar of an open file", async () => {
+    it("fires when opening a file or changing the grammar of an open file", async (t) => {
       await lumine.packages.activatePackage("language-javascript");
       await lumine.packages.activatePackage("language-python");
 
-      const observeTextEditorsSpy = jasmine.createSpy("observeTextEditors");
-      const javascriptGrammarUsed = jasmine.createSpy("javascript");
-      const pythonGrammarUsed = jasmine.createSpy("python");
+      const observeTextEditorsSpy = t.mock.fn();
+      const javascriptGrammarUsed = t.mock.fn();
+      const pythonGrammarUsed = t.mock.fn();
 
       Promise.resolve();
       lumine.hooks.on("source.js:root-scope-used", () => {
@@ -2311,32 +2374,32 @@ describe("Workspace", () => {
       });
       lumine.hooks.on("source.python:root-scope-used", pythonGrammarUsed);
 
-      expect(javascriptGrammarUsed).not.toHaveBeenCalled();
-      expect(observeTextEditorsSpy).not.toHaveBeenCalled();
+      assert.equal(javascriptGrammarUsed.mock.callCount(), 0);
+      assert.equal(observeTextEditorsSpy.mock.callCount(), 0);
       const editor = await lumine.workspace.open("sample.js", {
         autoIndent: false,
       });
-      expect(javascriptGrammarUsed).toHaveBeenCalled();
-      expect(observeTextEditorsSpy.calls.count()).toBe(1);
+      assert.notEqual(javascriptGrammarUsed.mock.callCount(), 0);
+      assert.equal(observeTextEditorsSpy.mock.callCount(), 1);
 
-      expect(pythonGrammarUsed).not.toHaveBeenCalled();
+      assert.equal(pythonGrammarUsed.mock.callCount(), 0);
       lumine.grammars.assignLanguageMode(editor, "source.python");
-      expect(pythonGrammarUsed).toHaveBeenCalled();
+      assert.notEqual(pythonGrammarUsed.mock.callCount(), 0);
     });
   });
 
   describe("the file opened hook", () => {
-    it("fires when opening a file", async () => {
-      const packageUsed = jasmine.createSpy("my-fake-package");
+    it("fires when opening a file", async (t) => {
+      const packageUsed = t.mock.fn();
 
       Promise.resolve();
       lumine.hooks.on("sample.js:file-name-opened", packageUsed);
 
-      expect(packageUsed).not.toHaveBeenCalled();
+      assert.equal(packageUsed.mock.callCount(), 0);
       await lumine.workspace.open("sample.js", {
         autoIndent: false,
       });
-      expect(packageUsed).toHaveBeenCalled();
+      assert.notEqual(packageUsed.mock.callCount(), 0);
     });
   });
 
@@ -2350,65 +2413,65 @@ describe("Workspace", () => {
       await workspace.open();
 
       // does not reopen items with no uri
-      expect(workspace.getActivePaneItem().getURI()).toBeUndefined();
+      assert.equal(workspace.getActivePaneItem().getURI(), undefined);
       pane.destroyActiveItem();
 
       await workspace.reopenItem();
 
       const firstDirectory = lumine.project.getDirectories()[0];
-      expect(firstDirectory).toBeDefined();
+      assert.notEqual(firstDirectory, undefined);
 
-      expect(workspace.getActivePaneItem().getURI()).not.toBeUndefined();
+      assert.notEqual(workspace.getActivePaneItem().getURI(), undefined);
 
       // destroy all items
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("file1"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("file1"));
       pane.destroyActiveItem();
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("b"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("b"));
       pane.destroyActiveItem();
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("a"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("a"));
       pane.destroyActiveItem();
 
       // reopens items with uris
-      expect(workspace.getActivePaneItem()).toBeUndefined();
+      assert.equal(workspace.getActivePaneItem(), undefined);
 
       await workspace.reopenItem();
 
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("a"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("a"));
 
       // does not reopen items that are already open
       await workspace.open("b");
 
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("b"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("b"));
 
       await workspace.reopenItem();
 
-      expect(workspace.getActivePaneItem().getURI()).toBe(firstDirectory.resolve("file1"));
+      assert.equal(workspace.getActivePaneItem().getURI(), firstDirectory.resolve("file1"));
     });
   });
 
   describe("::openLicense()", () => {
     it("opens the license as plain-text in a buffer", async () => {
       await workspace.openLicense();
-      expect(workspace.getActivePaneItem().getText()).toMatch(/Copyright/);
+      assert.match(workspace.getActivePaneItem().getText(), /Copyright/);
     });
   });
 
   describe("::openThirdPartyNotices()", () => {
     it("opens inherited terms separately from the editor's own license", async () => {
       const license = await workspace.openLicense();
-      expect(license.getText()).not.toMatch(/BEGIN THIRD-PARTY LICENSE/);
+      assert.doesNotMatch(license.getText(), /BEGIN THIRD-PARTY LICENSE/);
       const notices = await workspace.openThirdPartyNotices();
-      expect(notices.getText()).toMatch(/BEGIN THIRD-PARTY LICENSE/);
-      expect(notices.getPath()).not.toBe(license.getPath());
+      assert.match(notices.getText(), /BEGIN THIRD-PARTY LICENSE/);
+      assert.notEqual(notices.getPath(), license.getPath());
     });
   });
 
   describe("::isTextEditor(obj)", () => {
     it("returns true when the passed object is an instance of `TextEditor`", () => {
-      expect(workspace.isTextEditor(new TextEditor())).toBe(true);
-      expect(workspace.isTextEditor({ getText: () => null })).toBe(false);
-      expect(workspace.isTextEditor(null)).toBe(false);
-      expect(workspace.isTextEditor(undefined)).toBe(false);
+      assert.equal(workspace.isTextEditor(new TextEditor()), true);
+      assert.equal(workspace.isTextEditor({ getText: () => null }), false);
+      assert.equal(workspace.isTextEditor(null), false);
+      assert.equal(workspace.isTextEditor(undefined), false);
     });
   });
 
@@ -2423,7 +2486,7 @@ describe("Workspace", () => {
       ];
 
       for (const editor of editors) {
-        expect(editor.getGrammar().scopeName).toBe("text.plain");
+        assert.equal(editor.getGrammar().scopeName, "text.plain");
       }
 
       for (const editor of editors) editor.destroy();
@@ -2437,12 +2500,12 @@ describe("Workspace", () => {
       const second = workspace.buildTextEditor({ buffer });
 
       first.destroy();
-      expect(buffer.isDestroyed()).toBe(false);
-      expect(lumine.grammars.grammarScoresByBuffer.has(buffer)).toBe(true);
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(lumine.grammars.grammarScoresByBuffer.has(buffer), true);
 
       second.destroy();
-      expect(buffer.isDestroyed()).toBe(false);
-      expect(lumine.grammars.grammarScoresByBuffer.has(buffer)).toBe(false);
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(lumine.grammars.grammarScoresByBuffer.has(buffer), false);
 
       buffer.release();
     });
@@ -2457,7 +2520,7 @@ describe("Workspace", () => {
           workspaceCenter.getActivePane().activateItem(editor);
           workspaceCenter.activate();
 
-          expect(workspace.getActiveTextEditor()).toBe(editor);
+          assert.equal(workspace.getActiveTextEditor(), editor);
         });
       });
 
@@ -2468,7 +2531,7 @@ describe("Workspace", () => {
           workspaceCenter.getActivePane().activateItem(editor);
           workspace.getLeftDock().activate();
 
-          expect(workspace.getActiveTextEditor()).toBe(editor);
+          assert.equal(workspace.getActiveTextEditor(), editor);
         });
       });
     });
@@ -2479,7 +2542,7 @@ describe("Workspace", () => {
         const nonEditorItem = copyableElement("div");
         workspaceCenter.getActivePane().activateItem(nonEditorItem);
 
-        expect(workspace.getActiveTextEditor()).toBeUndefined();
+        assert.equal(workspace.getActiveTextEditor(), undefined);
       });
     });
   });
@@ -2490,18 +2553,19 @@ describe("Workspace", () => {
       const descendant = document.createElement("span");
       editor.getElement().appendChild(descendant);
 
-      expect(workspace.getTextEditorForElement(descendant)).toBe(editor);
-      expect(workspace.getTextEditorForElement(document)).toBeNull();
-      expect(workspace.getTextEditorForElement(null)).toBeNull();
+      assert.equal(workspace.getTextEditorForElement(descendant), editor);
+      assert.equal(workspace.getTextEditorForElement(document), null);
+      assert.equal(workspace.getTextEditorForElement(null), null);
       editor.destroy();
     });
 
     it("can exclude mini editors", () => {
       const mini = workspace.buildTextEditor({ mini: true });
-      expect(workspace.getTextEditorForElement(mini.getElement())).toBe(mini);
-      expect(
+      assert.equal(workspace.getTextEditorForElement(mini.getElement()), mini);
+      assert.equal(
         workspace.getTextEditorForElement(mini.getElement(), { includeMini: false }),
-      ).toBeNull();
+        null,
+      );
       mini.destroy();
     });
 
@@ -2512,7 +2576,7 @@ describe("Workspace", () => {
       inner.getElement().appendChild(target);
       outer.getElement().appendChild(inner.getElement());
 
-      expect(workspace.getTextEditorForElement(target)).toBe(inner);
+      assert.equal(workspace.getTextEditorForElement(target), inner);
       inner.destroy();
       outer.destroy();
     });
@@ -2520,7 +2584,7 @@ describe("Workspace", () => {
 
   describe("::getPaneItemForTarget()", () => {
     it("resolves a registered control without changing the active command context", async () => {
-      jasmine.attachToDOM(workspace.getElement());
+      globalThis.attachToDOM(workspace.getElement());
       const representedItem = await workspace.open();
       const activeItem = await workspace.open();
       const pane = workspace.paneForItem(representedItem);
@@ -2532,23 +2596,23 @@ describe("Workspace", () => {
       const registration = workspace.addPaneItemTarget(control, representedItem);
 
       try {
-        expect(workspace.getPaneItemForTarget(descendant)).toBe(representedItem);
+        assert.equal(workspace.getPaneItemForTarget(descendant), representedItem);
         const context = workspace.resolveCommandContext(descendant);
-        expect(context.pane).toBe(pane);
-        expect(context.item).toBe(activeItem);
-        expect(context.documentItem).toBe(activeItem);
-        expect(context.fileEditor).toBe(activeItem);
+        assert.equal(context.pane, pane);
+        assert.equal(context.item, activeItem);
+        assert.equal(context.documentItem, activeItem);
+        assert.equal(context.fileEditor, activeItem);
 
         const frameTarget = frame.contentDocument.body;
-        expect(workspace.getPaneItemForTarget(frameTarget)).toBeUndefined();
+        assert.equal(workspace.getPaneItemForTarget(frameTarget), undefined);
         const frameContext = workspace.resolveCommandContext(frameTarget);
-        expect(frameContext.window).toBe(context.window);
-        expect(frameContext.pane).toBe(pane);
-        expect(frameContext.documentItem).toBe(activeItem);
+        assert.equal(frameContext.window, context.window);
+        assert.equal(frameContext.pane, pane);
+        assert.equal(frameContext.documentItem, activeItem);
 
         registration.dispose();
-        expect(workspace.getPaneItemForTarget(descendant)).toBeUndefined();
-        expect(workspace.paneForItem(representedItem)).toBe(pane);
+        assert.equal(workspace.getPaneItemForTarget(descendant), undefined);
+        assert.equal(workspace.paneForItem(representedItem), pane);
       } finally {
         registration.dispose();
         control.remove();
@@ -2558,7 +2622,7 @@ describe("Workspace", () => {
 
   describe("::resolveCommandContext()", () => {
     it("captures a directly targeted file editor and the backing editor of an embedded cell", async () => {
-      jasmine.attachToDOM(workspace.getElement());
+      globalThis.attachToDOM(workspace.getElement());
       const direct = await workspace.open();
       const backing = workspace.buildTextEditor();
       const cell = workspace.buildTextEditor();
@@ -2577,33 +2641,33 @@ describe("Workspace", () => {
       await workspace.open(notebook);
 
       const directContext = workspace.resolveCommandContext(direct.getElement());
-      expect(directContext.documentItem).toBe(notebook);
-      expect(directContext.fileEditor).toBe(direct);
+      assert.equal(directContext.documentItem, notebook);
+      assert.equal(directContext.fileEditor, direct);
       const embeddedContext = workspace.resolveCommandContext(cell.getElement());
-      expect(embeddedContext.documentItem).toBe(notebook);
-      expect(embeddedContext.embeddedEditor).toBe(cell);
-      expect(embeddedContext.fileEditor).toBe(backing);
+      assert.equal(embeddedContext.documentItem, notebook);
+      assert.equal(embeddedContext.embeddedEditor, cell);
+      assert.equal(embeddedContext.fileEditor, backing);
     });
 
-    it("checks pane ownership without enumerating the workspace layout", () => {
+    it("checks pane ownership without enumerating the workspace layout", (t) => {
       const active = workspace.getCenter().getActivePane();
       const split = active.splitRight({ activate: false });
       const splitElement = split.getElement();
       const parent = split.getParent();
       const unregisteredCenter = workspace.createCenter();
       const unregistered = unregisteredCenter.getActivePane().getElement();
-      const enumerate = spyOn(workspace, "getPanes").and.callThrough();
+      const enumerate = t.mock.method(workspace, "getPanes");
 
       try {
-        expect(workspace.resolveCommandContext(splitElement).pane).toBe(split);
-        expect(workspace.resolveCommandContext(unregistered).pane).toBe(active);
-        expect(enumerate).not.toHaveBeenCalled();
+        assert.equal(workspace.resolveCommandContext(splitElement).pane, split);
+        assert.equal(workspace.resolveCommandContext(unregistered).pane, active);
+        assert.equal(enumerate.mock.callCount(), 0);
 
         split.destroy();
-        expect(split.getParent()).toBe(parent);
-        enumerate.calls.reset();
-        expect(workspace.resolveCommandContext(splitElement).pane).toBe(active);
-        expect(enumerate).not.toHaveBeenCalled();
+        assert.equal(split.getParent(), parent);
+        enumerate.mock.resetCalls();
+        assert.equal(workspace.resolveCommandContext(splitElement).pane, active);
+        assert.equal(enumerate.mock.callCount(), 0);
       } finally {
         if (!split.isDestroyed()) split.destroy();
         unregisteredCenter.destroy();
@@ -2616,12 +2680,12 @@ describe("Workspace", () => {
       const unrelated = workspace.buildTextEditor();
       lumine.textEditors.add(unrelated, { role: "viewer" });
       const focused = workspace.buildTextEditor({ mini: true });
-      jasmine.attachToDOM(focused.getElement());
+      globalThis.attachToDOM(focused.getElement());
       focused.getElement().focus();
 
-      expect(workspace.getFocusedTextEditor()).toBe(focused);
-      expect(workspace.getFocusedTextEditor({ includeMini: false })).toBeNull();
-      expect(unrelated.component).toBeUndefined();
+      assert.equal(workspace.getFocusedTextEditor(), focused);
+      assert.equal(workspace.getFocusedTextEditor({ includeMini: false }), null);
+      assert.equal(unrelated.component, undefined);
       focused.destroy();
       unrelated.destroy();
     });
@@ -2639,7 +2703,7 @@ describe("Workspace", () => {
 
       await workspace.open();
 
-      expect(observed).toEqual(workspace.getTextEditors());
+      assert.deepEqual(observed, workspace.getTextEditors());
     });
 
     it("observes reentrant additions once and still observes a later reopening", async () => {
@@ -2660,41 +2724,51 @@ describe("Workspace", () => {
         }
       });
       try {
-        expect(observed).toEqual([first, second, added]);
+        assert.ok(isEqual(observed, [first, second, added]));
 
         pane.removeItem(added, false);
         pane.addItem(added);
-        expect(observed).toEqual([first, second, added, added]);
+        assert.ok(isEqual(observed, [first, second, added, added]));
 
         await workspace.movePaneItem(added, { sourcePane: pane, splitDirection: "right" });
-        expect(observed).toEqual([first, second, added, added]);
+        assert.ok(isEqual(observed, [first, second, added, added]));
       } finally {
         subscription.dispose();
       }
     });
 
-    it("unsubscribes if an initial callback throws", () => {
+    it("unsubscribes if an initial callback throws", (t) => {
       const pane = workspace.getCenter().getActivePane();
       const first = workspace.buildTextEditor();
       pane.addItem(first);
       const failure = new Error("Editor observation failed");
-      const observe = jasmine.createSpy("observe").and.throwError(failure);
+      const observe = t.mock.fn(() => {
+        throw failure;
+      });
 
-      expect(() => workspace.observeTextEditors(observe)).toThrow(failure);
+      assert.throws(
+        () => workspace.observeTextEditors(observe),
+        (thrown) => thrown === failure,
+      );
       pane.addItem(workspace.buildTextEditor());
 
-      expect(observe.calls.allArgs()).toEqual([[first]]);
+      assert.ok(
+        isEqual(
+          observe.mock.calls.map((call) => call.arguments),
+          [[first]],
+        ),
+      );
     });
 
-    it("ignores a live notification copied before the observer is disposed", () => {
+    it("ignores a live notification copied before the observer is disposed", (t) => {
       const pane = workspace.getCenter().getActivePane();
-      const observe = jasmine.createSpy("observe");
+      const observe = t.mock.fn();
       let observation;
       const stopBeforeDelivery = workspace.onDidAddTextEditor(() => observation.dispose());
       try {
         observation = workspace.observeTextEditors(observe);
         pane.addItem(workspace.buildTextEditor());
-        expect(observe).not.toHaveBeenCalled();
+        assert.equal(observe.mock.callCount(), 0);
       } finally {
         stopBeforeDelivery.dispose();
         observation?.dispose();
@@ -2717,10 +2791,12 @@ describe("Workspace", () => {
       const editorAddedAfterRegisteringObserver = new TextEditor();
       pane.activateItem(editorAddedAfterRegisteringObserver);
 
-      expect(observed).toEqual([
-        activeEditorBeforeRegisteringObserver,
-        editorAddedAfterRegisteringObserver,
-      ]);
+      assert.ok(
+        isEqual(observed, [
+          activeEditorBeforeRegisteringObserver,
+          editorAddedAfterRegisteringObserver,
+        ]),
+      );
     });
   });
 
@@ -2738,7 +2814,7 @@ describe("Workspace", () => {
     };
 
     beforeEach(() => {
-      jasmine.attachToDOM(workspace.getElement());
+      globalThis.attachToDOM(workspace.getElement());
       sourceDock = workspace.getLeftDock();
       destinationDock = workspace.getRightDock();
       sourcePane = sourceDock.getActivePane();
@@ -2764,14 +2840,14 @@ describe("Workspace", () => {
     }
 
     it("moves a sole dock item and publishes only the destination container and item", () => {
-      expect(moveAndActivate()).toBe(movedItem);
+      assert.equal(moveAndActivate(), movedItem);
 
-      expect(sourceDock.isVisible()).toBe(false);
-      expect(destinationDock.isVisible()).toBe(true);
-      expect(workspace.getActivePaneContainer()).toBe(destinationDock);
-      expect(workspace.getActivePaneItem()).toBe(movedItem);
-      expect(containers).toEqual([destinationDock]);
-      expect(observed).toEqual([movedItem]);
+      assert.equal(sourceDock.isVisible(), false);
+      assert.equal(destinationDock.isVisible(), true);
+      assert.equal(workspace.getActivePaneContainer(), destinationDock);
+      assert.equal(workspace.getActivePaneItem(), movedItem);
+      assert.ok(isEqual(containers, [destinationDock]));
+      assert.ok(isEqual(observed, [movedItem]));
     });
 
     it("does not replay the source sibling's earlier activation after the destination", () => {
@@ -2782,31 +2858,31 @@ describe("Workspace", () => {
 
       moveAndActivate();
 
-      expect(sourcePane.isDestroyed()).toBe(true);
-      expect(sourceDock.getActivePane()).toBe(sibling);
-      expect(sourceDock.getActivePaneItem()).toBe(siblingItem);
-      expect(workspace.getActivePaneContainer()).toBe(destinationDock);
-      expect(workspace.getActivePaneItem()).toBe(movedItem);
-      expect(containers).toEqual([destinationDock]);
-      expect(observed).toEqual([movedItem]);
-      expect(sourceActivations).toEqual([]);
+      assert.equal(sourcePane.isDestroyed(), true);
+      assert.equal(sourceDock.getActivePane(), sibling);
+      assert.equal(sourceDock.getActivePaneItem(), siblingItem);
+      assert.equal(workspace.getActivePaneContainer(), destinationDock);
+      assert.equal(workspace.getActivePaneItem(), movedItem);
+      assert.ok(isEqual(containers, [destinationDock]));
+      assert.ok(isEqual(observed, [movedItem]));
+      assert.ok(isEqual(sourceActivations, []));
     });
 
-    it("avoids a center fallback while atomically moving the focused dock item", () => {
+    it("avoids a center fallback while atomically moving the focused dock item", (t) => {
       const centerPane = workspace.getCenter().getActivePane();
       centerPane.addItem(new TextEditor());
       movedItem.element.focus();
-      expect(sourceDock.getElement().contains(document.activeElement)).toBe(true);
-      const centerActivation = spyOn(centerPane, "activate").and.callThrough();
+      assert.equal(sourceDock.getElement().contains(document.activeElement), true);
+      const centerActivation = t.mock.method(centerPane, "activate");
 
       moveAndActivate();
 
-      expect(centerActivation).not.toHaveBeenCalled();
-      expect(workspace.getActivePaneContainer()).toBe(destinationDock);
-      expect(workspace.getActivePaneItem()).toBe(movedItem);
-      expect(containers).toEqual([destinationDock]);
-      expect(observed).toEqual([movedItem]);
-      expect(destinationPane.getElement().hasFocus()).toBe(true);
+      assert.equal(centerActivation.mock.callCount(), 0);
+      assert.equal(workspace.getActivePaneContainer(), destinationDock);
+      assert.equal(workspace.getActivePaneItem(), movedItem);
+      assert.ok(isEqual(containers, [destinationDock]));
+      assert.ok(isEqual(observed, [movedItem]));
+      assert.equal(destinationPane.getElement().hasFocus(), true);
     });
 
     it("reveals a hidden destination before its local activation focuses the item", () => {
@@ -2821,9 +2897,9 @@ describe("Workspace", () => {
 
       moveAndActivate();
 
-      expect(focusedWhileSelecting).toBe(true);
-      expect(destinationPane.getElement().hasFocus()).toBe(true);
-      expect(workspace.getActivePaneContainer()).toBe(destinationDock);
+      assert.equal(focusedWhileSelecting, true);
+      assert.equal(destinationPane.getElement().hasFocus(), true);
+      assert.equal(workspace.getActivePaneContainer(), destinationDock);
     });
   });
 
@@ -2841,13 +2917,13 @@ describe("Workspace", () => {
 
       const dock = workspace.getLeftDock();
       dock.activate();
-      expect(lumine.workspace.getActivePaneContainer()).toBe(dock);
+      assert.equal(lumine.workspace.getActivePaneContainer(), dock);
 
       const editor = new TextEditor();
       center.getActivePane().activateItem(editor);
-      expect(lumine.workspace.getActivePaneContainer()).toBe(dock);
+      assert.equal(lumine.workspace.getActivePaneContainer(), dock);
 
-      expect(observed).toEqual([editor]);
+      assert.ok(isEqual(observed, [editor]));
     });
 
     it("publishes only the selected editor when selecting and focusing another pane", () => {
@@ -2865,9 +2941,9 @@ describe("Workspace", () => {
 
       rightPane.activateItem(selectedRightEditor, { activatePane: true });
 
-      expect(workspace.getActiveTextEditor()).toBe(selectedRightEditor);
-      expect(observed).toEqual([selectedRightEditor]);
-      expect(activeItems).toEqual([selectedRightEditor]);
+      assert.equal(workspace.getActiveTextEditor(), selectedRightEditor);
+      assert.ok(isEqual(observed, [selectedRightEditor]));
+      assert.ok(isEqual(activeItems, [selectedRightEditor]));
     });
 
     it("does not expose the source fallback editor when splitting its active item", async () => {
@@ -2883,10 +2959,10 @@ describe("Workspace", () => {
         splitDirection: "right",
       });
 
-      expect(workspace.getActivePane()).toBe(split);
-      expect(pane.getActiveItem()).toBe(fallbackEditor);
-      expect(observed).toEqual([editor]);
-      expect(activeItems).toEqual([editor]);
+      assert.equal(workspace.getActivePane(), split);
+      assert.equal(pane.getActiveItem(), fallbackEditor);
+      assert.ok(isEqual(observed, [editor]));
+      assert.ok(isEqual(activeItems, [editor]));
     });
 
     it("does not expose an empty editor context when closing the last item of an active pane", () => {
@@ -2899,8 +2975,8 @@ describe("Workspace", () => {
 
       pane.destroyItem(editor);
 
-      expect(workspace.getActivePane()).toBe(survivor);
-      expect(observed).toEqual([survivorEditor]);
+      assert.equal(workspace.getActivePane(), survivor);
+      assert.ok(isEqual(observed, [survivorEditor]));
     });
 
     it("invokes the observer when the last text editor is closed", () => {
@@ -2909,7 +2985,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       pane.destroyItem(editor);
-      expect(observed).toEqual([undefined]);
+      assert.ok(isEqual(observed, [undefined]));
     });
 
     it("invokes the observer when the workspace center's active pane item changes from an editor item to a non-editor item", () => {
@@ -2919,7 +2995,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       pane.activateItem(nonEditorItem);
-      expect(observed).toEqual([undefined]);
+      assert.ok(isEqual(observed, [undefined]));
     });
 
     it("does not invoke the observer when the workspace center's active pane item changes from a non-editor item to another non-editor item", () => {
@@ -2930,7 +3006,7 @@ describe("Workspace", () => {
       pane.activateItem(nonEditorItem1);
       pane.activateItem(nonEditorItem2);
 
-      expect(observed).toEqual([]);
+      assert.ok(isEqual(observed, []));
     });
 
     it("invokes the observer when closing the one and only text editor after deserialization", async () => {
@@ -2940,7 +3016,7 @@ describe("Workspace", () => {
 
       workspace.onDidChangeActiveTextEditor((editor) => observed.push(editor));
       workspace.closeActivePaneItemOrEmptyPaneOrWindow();
-      expect(observed).toEqual([undefined]);
+      assert.ok(isEqual(observed, [undefined]));
     });
   });
 
@@ -2986,11 +3062,11 @@ describe("Workspace", () => {
 
       pane.activateItem(item);
 
-      expect(workspace.getActiveTextEditor()).toBeUndefined();
-      expect(workspace.getActiveFileTextEditor()).toBe(fileEditor);
-      expect(workspace.getActiveEmbeddedTextEditor()).toBe(cellEditorA);
-      expect(files).toEqual([fileEditor]);
-      expect(embedded).toEqual([cellEditorA]);
+      assert.equal(workspace.getActiveTextEditor(), undefined);
+      assert.equal(workspace.getActiveFileTextEditor(), fileEditor);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), cellEditorA);
+      assert.ok(isEqual(files, [fileEditor]));
+      assert.ok(isEqual(embedded, [cellEditorA]));
     });
 
     it("follows the item's change signal and dedupes each resolution", () => {
@@ -3005,14 +3081,14 @@ describe("Workspace", () => {
       changeCallbacks.forEach((callback) => callback());
 
       // The file editor did not change, so only the embedded event fired.
-      expect(files).toEqual([]);
-      expect(embedded).toEqual([cellEditorB]);
+      assert.ok(isEqual(files, []));
+      assert.ok(isEqual(embedded, [cellEditorB]));
 
       changeCallbacks.forEach((callback) => callback());
-      expect(embedded).toEqual([cellEditorB]);
+      assert.ok(isEqual(embedded, [cellEditorB]));
     });
 
-    it("reports both a notebook's source grammar and its active cell grammar", async () => {
+    it("reports both a notebook's source grammar and its active cell grammar", async (t) => {
       await Promise.all([
         lumine.packages.activatePackage("language-json"),
         lumine.packages.activatePackage("language-python"),
@@ -3021,15 +3097,15 @@ describe("Workspace", () => {
       lumine.grammars.assignLanguageMode(cellEditorA, "source.python");
 
       Promise.resolve();
-      const sourceGrammarUsed = jasmine.createSpy("notebook source grammar");
-      const cellGrammarUsed = jasmine.createSpy("notebook cell grammar");
+      const sourceGrammarUsed = t.mock.fn();
+      const cellGrammarUsed = t.mock.fn();
       lumine.hooks.on("language-json:grammar-used", sourceGrammarUsed);
       lumine.hooks.on("language-python:grammar-used", cellGrammarUsed);
 
       pane.activateItem(item);
 
-      expect(sourceGrammarUsed.calls.count()).toBe(1);
-      expect(cellGrammarUsed.calls.count()).toBe(1);
+      assert.equal(sourceGrammarUsed.mock.callCount(), 1);
+      assert.equal(cellGrammarUsed.mock.callCount(), 1);
     });
 
     it("resolves a plain text editor to itself on both axes", () => {
@@ -3041,10 +3117,10 @@ describe("Workspace", () => {
 
       pane.activateItem(editor);
 
-      expect(workspace.getActiveFileTextEditor()).toBe(editor);
-      expect(workspace.getActiveEmbeddedTextEditor()).toBe(editor);
-      expect(files).toEqual([editor]);
-      expect(embedded).toEqual([editor]);
+      assert.equal(workspace.getActiveFileTextEditor(), editor);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), editor);
+      assert.ok(isEqual(files, [editor]));
+      assert.ok(isEqual(embedded, [editor]));
 
       editor.destroy();
     });
@@ -3053,7 +3129,7 @@ describe("Workspace", () => {
       pane.activateItem(item);
       // Workspace and command-state observers may each resolve this protocol.
       // Every listener must still be released when the item stops being active.
-      expect(changeCallbacks.length).toBeGreaterThan(0);
+      assert.ok(changeCallbacks.length > 0);
 
       const files = [];
       const embedded = [];
@@ -3062,21 +3138,21 @@ describe("Workspace", () => {
 
       pane.activateItem(copyableElement("div"));
 
-      expect(workspace.getActiveFileTextEditor()).toBeUndefined();
-      expect(workspace.getActiveEmbeddedTextEditor()).toBeUndefined();
-      expect(files).toEqual([undefined]);
-      expect(embedded).toEqual([undefined]);
+      assert.equal(workspace.getActiveFileTextEditor(), undefined);
+      assert.equal(workspace.getActiveEmbeddedTextEditor(), undefined);
+      assert.ok(isEqual(files, [undefined]));
+      assert.ok(isEqual(embedded, [undefined]));
       // The old item's signal is let go when it stops being active.
-      expect(changeCallbacks.length).toBe(0);
+      assert.equal(changeCallbacks.length, 0);
     });
   });
 
   describe("when an editor is destroyed", () => {
     it("removes the editor", async () => {
       const editor = await workspace.open("a");
-      expect(workspace.getTextEditors()).toHaveLength(1);
+      assert.equal(workspace.getTextEditors().length, 1);
       editor.destroy();
-      expect(workspace.getTextEditors()).toHaveLength(0);
+      assert.equal(workspace.getTextEditors().length, 0);
     });
   });
 
@@ -3087,17 +3163,22 @@ describe("Workspace", () => {
       const editor = await workspace.open("a");
 
       lumine.grammars.assignLanguageMode(editor, "source.js");
-      expect(editor.getGrammar().name).toBe("JavaScript");
+      assert.equal(editor.getGrammar().name, "JavaScript");
 
       await workspace.copyPaneItem(workspace.getActivePaneItem(), { splitDirection: "right" });
       const newEditor = workspace.getActiveTextEditor();
-      expect(newEditor).not.toBe(editor);
-      expect(newEditor.getGrammar().name).toBe("JavaScript");
+      assert.notEqual(newEditor, editor);
+      assert.equal(newEditor.getGrammar().name, "JavaScript");
     });
   });
 
   it("stores the active grammars used by all the open editors", async () => {
-    const workspaceTodo = path.resolve(__dirname, "..", "..", "language-todo");
+    const workspaceTodo = path.resolve(
+      require("node:path").resolve(__dirname, "../../spec"),
+      "..",
+      "..",
+      "language-todo",
+    );
     const todoPackage = fs.existsSync(workspaceTodo) ? workspaceTodo : "language-todo";
     await Promise.all([
       lumine.packages.activatePackage("language-javascript"),
@@ -3138,7 +3219,7 @@ describe("Workspace", () => {
     // its loaded packages could provide. JavaScript contributes nothing here
     // because no open editor references source.js; the FIXME comment activates
     // the TODO injection.
-    expect(grammarScopes).toEqual(["source.python", "text.todo"]);
+    assert.ok(isEqual(grammarScopes, ["source.python", "text.todo"]));
 
     lumine2.destroy();
   });
@@ -3151,7 +3232,7 @@ describe("Workspace", () => {
       lumine.project.setPaths([]);
       lumine.workspace.getActiveTextEditor().buffer.setPath(path.join(temp.dir, "renamed"));
 
-      expect(document.title).toBe("Lumine");
+      assert.equal(document.title, "Lumine");
     });
   });
 
@@ -3167,27 +3248,33 @@ describe("Workspace", () => {
     });
 
     it("calls setDocumentEdited when the active item changes", () => {
-      expect(lumine.workspace.getActivePaneItem()).toBe(item2);
+      assert.equal(lumine.workspace.getActivePaneItem(), item2);
       item1.insertText("a");
-      expect(item1.getFileState()).toBe("modified");
+      assert.equal(item1.getFileState(), "modified");
       lumine.workspace.getActivePane().activateNextItem();
 
-      expect(setDocumentEdited).toHaveBeenCalledWith(true);
+      assert.ok(
+        setDocumentEdited.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [true])),
+      );
     });
 
     it("calls lumine.setDocumentEdited when the active item's modified status changes", async () => {
-      expect(lumine.workspace.getActivePaneItem()).toBe(item2);
+      assert.equal(lumine.workspace.getActivePaneItem(), item2);
       item2.insertText("a");
       await timeoutPromise(item2.getBuffer().getStoppedChangingDelay());
 
-      expect(item2.getFileState()).toBe("modified");
-      expect(setDocumentEdited).toHaveBeenCalledWith(true);
+      assert.equal(item2.getFileState(), "modified");
+      assert.ok(
+        setDocumentEdited.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [true])),
+      );
 
       item2.undo();
       await timeoutPromise(item2.getBuffer().getStoppedChangingDelay());
 
-      expect(item2.getFileState()).toBe("unmodified");
-      expect(setDocumentEdited).toHaveBeenCalledWith(false);
+      assert.equal(item2.getFileState(), "unmodified");
+      assert.ok(
+        setDocumentEdited.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [false])),
+      );
     });
 
     it("does not mark a read-only removed item as document-edited", () => {
@@ -3199,7 +3286,9 @@ describe("Workspace", () => {
       lumine.workspace.getActivePane().addItem(item);
       lumine.workspace.getActivePane().activateItem(item);
 
-      expect(setDocumentEdited).toHaveBeenCalledWith(false);
+      assert.ok(
+        setDocumentEdited.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [false])),
+      );
     });
   });
 
@@ -3235,7 +3324,7 @@ describe("Workspace", () => {
       item.setFileState("removed");
       await conditionPromise(() => item.destroyed);
 
-      expect(lumine.workspace.paneForItem(item)).toBeUndefined();
+      assert.equal(lumine.workspace.paneForItem(item), undefined);
     });
 
     it("does not close an item that was dirty before removal", async () => {
@@ -3245,8 +3334,8 @@ describe("Workspace", () => {
       item.setFileState("removed");
       await timeoutPromise(20);
 
-      expect(item.destroyed).toBe(false);
-      expect(lumine.workspace.paneForItem(item)).toBeDefined();
+      assert.equal(item.destroyed, false);
+      assert.notEqual(lumine.workspace.paneForItem(item), undefined);
     });
   });
 
@@ -3276,133 +3365,163 @@ describe("Workspace", () => {
       return this.model;
     };
 
-    beforeEach(() =>
-      lumine.views.addViewProvider(TestItem, (model) => new TestItemElement().initialize(model)),
-    );
+    beforeEach(() => {
+      return lumine.views.addViewProvider(TestItem, (model) =>
+        new TestItemElement().initialize(model),
+      );
+    });
 
     describe("::addLeftPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getLeftPanels().length).toBe(0);
-        lumine.workspace.panelContainers.left.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getLeftPanels().length, 0);
+        lumine.workspace.panelContainers.left.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addLeftPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getLeftPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addRightPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getRightPanels().length).toBe(0);
-        lumine.workspace.panelContainers.right.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getRightPanels().length, 0);
+        lumine.workspace.panelContainers.right.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addRightPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getRightPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addTopPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getTopPanels().length).toBe(0);
-        lumine.workspace.panelContainers.top.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getTopPanels().length, 0);
+        lumine.workspace.panelContainers.top.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addTopPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getTopPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addBottomPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getBottomPanels().length).toBe(0);
-        lumine.workspace.panelContainers.bottom.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getBottomPanels().length, 0);
+        lumine.workspace.panelContainers.bottom.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addBottomPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getBottomPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addHeaderPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getHeaderPanels().length).toBe(0);
-        lumine.workspace.panelContainers.header.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getHeaderPanels().length, 0);
+        lumine.workspace.panelContainers.header.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addHeaderPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getHeaderPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addFooterPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getFooterPanels().length).toBe(0);
-        lumine.workspace.panelContainers.footer.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getFooterPanels().length, 0);
+        lumine.workspace.panelContainers.footer.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addFooterPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getFooterPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
     describe("::addModalPanel(model)", () => {
-      it("adds a panel to the correct panel container", () => {
+      it("adds a panel to the correct panel container", (t) => {
         let addPanelSpy;
-        expect(lumine.workspace.getModalPanels().length).toBe(0);
-        lumine.workspace.panelContainers.modal.onDidAddPanel((addPanelSpy = jasmine.createSpy()));
+        assert.equal(lumine.workspace.getModalPanels().length, 0);
+        lumine.workspace.panelContainers.modal.onDidAddPanel((addPanelSpy = t.mock.fn()));
 
         const model = new TestItem();
         const panel = lumine.workspace.addModalPanel({ item: model });
 
-        expect(panel).toBeDefined();
-        expect(addPanelSpy).toHaveBeenCalledWith({ panel, index: 0 });
+        assert.notEqual(panel, undefined);
+        assert.ok(
+          addPanelSpy.mock.calls.some((call) =>
+            isDeepStrictEqual(call.arguments, [{ panel, index: 0 }]),
+          ),
+        );
 
         const itemView = lumine.views.getView(lumine.workspace.getModalPanels()[0].getItem());
-        expect(itemView instanceof TestItemElement).toBe(true);
-        expect(itemView.getModel()).toBe(model);
+        assert.equal(itemView instanceof TestItemElement, true);
+        assert.equal(itemView.getModel(), model);
       });
     });
 
@@ -3413,8 +3532,8 @@ describe("Workspace", () => {
 
         const itemWithNoPanel = new TestItem();
 
-        expect(lumine.workspace.panelForItem(item)).toBe(panel);
-        expect(lumine.workspace.panelForItem(itemWithNoPanel)).toBe(null);
+        assert.equal(lumine.workspace.panelForItem(item), panel);
+        assert.equal(lumine.workspace.panelForItem(itemWithNoPanel), null);
       });
     });
   });
@@ -3448,23 +3567,25 @@ describe("Workspace", () => {
       const panelCount = lumine.workspace.getModalPanels().length;
       const list = build();
 
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
-      expect(list.getElement().isConnected).toBe(false);
-      expect(list.getElement().classList.contains("select-list")).toBe(true);
-      expect(Array.from(list.getElement().querySelectorAll("li"), (li) => li.textContent)).toEqual([
-        "alpha",
-        "beta",
-      ]);
-      expect(list.getSelectedItem()).toBe("alpha");
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
+      assert.equal(list.getElement().isConnected, false);
+      assert.equal(list.getElement().classList.contains("select-list"), true);
+      assert.ok(
+        isEqual(
+          Array.from(list.getElement().querySelectorAll("li"), (li) => li.textContent),
+          ["alpha", "beta"],
+        ),
+      );
+      assert.equal(list.getSelectedItem(), "alpha");
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
     });
 
     it("gives every caller its own model", () => {
       const first = build();
       const second = build();
 
-      expect(first).not.toBe(second);
-      expect(first.getQueryEditor()).not.toBe(second.getQueryEditor());
+      assert.notEqual(first, second);
+      assert.notEqual(first.getQueryEditor(), second.getQueryEditor());
     });
 
     it("hands renderItem a highlight function bound to the item", async () => {
@@ -3480,7 +3601,12 @@ describe("Workspace", () => {
       await list.setQuery("al");
 
       const matches = element.querySelectorAll(".character-match");
-      expect(Array.from(matches, (m) => m.textContent)).toEqual(["al"]);
+      assert.ok(
+        isEqual(
+          Array.from(matches, (m) => m.textContent),
+          ["al"],
+        ),
+      );
     });
 
     it("builds a two-line row when renderItem returns a descriptor", () => {
@@ -3489,9 +3615,9 @@ describe("Workspace", () => {
       });
 
       const li = list.getElement().querySelector("li");
-      expect(li.classList.contains("two-lines")).toBe(true);
-      expect(li.querySelector(".primary-line").textContent).toBe("alpha");
-      expect(li.querySelector(".secondary-line").textContent).toBe("detail");
+      assert.equal(li.classList.contains("two-lines"), true);
+      assert.equal(li.querySelector(".primary-line").textContent, "alpha");
+      assert.equal(li.querySelector(".secondary-line").textContent, "detail");
     });
   });
 
@@ -3533,14 +3659,14 @@ describe("Workspace", () => {
       const list = build();
       const host = add(list);
 
-      expect(host.getModel()).toBe(list);
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(host.getModel(), list);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
 
       await host.show();
 
-      expect(lumine.workspace.getModalPanels()).toContain(host.getPanel());
-      expect(host.getPanel().getItem()).toBe(list);
-      expect(host.isVisible()).toBe(true);
+      assert.ok(lumine.workspace.getModalPanels().includes(host.getPanel()));
+      assert.equal(host.getPanel().getItem(), list);
+      assert.equal(host.isVisible(), true);
     });
 
     it("does not own a model supplied by the caller", async () => {
@@ -3549,8 +3675,8 @@ describe("Workspace", () => {
 
       await host.destroy();
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(list.isDestroyed()).toBe(false);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(list.isDestroyed(), false);
     });
 
     it("owns a model built from options", async () => {
@@ -3560,25 +3686,26 @@ describe("Workspace", () => {
 
       await host.destroy();
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(list.isDestroyed()).toBe(true);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(list.isDestroyed(), true);
     });
 
     it("allows only one live host for a model", () => {
       const list = build();
       add(list);
 
-      expect(() => lumine.workspace.addSelectList(list)).toThrowError(
-        "This dialog model already has a modal host.",
-      );
+      assert.throws(() => lumine.workspace.addSelectList(list), {
+        message: "This dialog model already has a modal host.",
+      });
     });
 
     it("rejects an input-dialog model instead of treating it as list options", async () => {
       const dialog = lumine.workspace.buildInputDialog();
       try {
-        expect(() => lumine.workspace.addSelectList(dialog)).toThrowError(
-          TypeError,
-          /requires a SelectList model/,
+        assert.throws(
+          () => lumine.workspace.addSelectList(dialog),
+          (error) =>
+            error instanceof TypeError && /requires a SelectList model/.test(error.message),
         );
       } finally {
         await dialog.destroy();
@@ -3593,8 +3720,8 @@ describe("Workspace", () => {
       const second = add(list);
       await second.show();
 
-      expect(second.getModel()).toBe(list);
-      expect(second.isVisible()).toBe(true);
+      assert.equal(second.getModel(), list);
+      assert.equal(second.isVisible(), true);
     });
 
     it("destroys the live host when its model is destroyed directly", async () => {
@@ -3604,8 +3731,8 @@ describe("Workspace", () => {
 
       await list.destroy();
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(lumine.workspace.getModalPanels()).not.toContain(panel);
+      assert.equal(host.isDestroyed(), true);
+      assert.ok(!lumine.workspace.getModalPanels().includes(panel));
     });
 
     it("destroys an owned model when its panel is destroyed directly", async () => {
@@ -3616,12 +3743,12 @@ describe("Workspace", () => {
       host.getPanel().destroy();
       await conditionPromise(() => host.isDestroyed() && list.isDestroyed());
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(list.isDestroyed()).toBe(true);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(list.isDestroyed(), true);
     });
 
     it("chains hosts into the modal breadcrumb trail via show({crumb})", () => {
-      jasmine.attachToDOM(lumine.workspace.getElement());
+      globalThis.attachToDOM(lumine.workspace.getElement());
       let cancelled = false;
       const root = add(listOptions(), { crumb: "Root" });
       const step = add(listOptions());
@@ -3630,14 +3757,14 @@ describe("Workspace", () => {
       root.show();
       step.show({ crumb: "Step" });
 
-      expect(cancelled).toBe(false);
-      expect(root.isVisible()).toBe(false);
-      expect(step.isVisible()).toBe(true);
-      expect(lumine.workspace.getModalTrail()).toEqual(["Root", "Step"]);
+      assert.equal(cancelled, false);
+      assert.equal(root.isVisible(), false);
+      assert.equal(step.isVisible(), true);
+      assert.ok(isEqual(lumine.workspace.getModalTrail(), ["Root", "Step"]));
 
-      expect(lumine.workspace.popModal()).toBe(true);
-      expect(root.isVisible()).toBe(true);
-      expect(lumine.workspace.getModalTrail()).toEqual(["Root"]);
+      assert.equal(lumine.workspace.popModal(), true);
+      assert.equal(root.isVisible(), true);
+      assert.ok(isEqual(lumine.workspace.getModalTrail(), ["Root"]));
     });
   });
 
@@ -3662,13 +3789,13 @@ describe("Workspace", () => {
       const panelCount = lumine.workspace.getModalPanels().length;
       const dialog = build({ placeholderText: "Name" });
 
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
-      expect(dialog.getElement().isConnected).toBe(false);
-      expect(dialog.getElement().classList.contains("input-dialog")).toBe(true);
-      expect(dialog.getElement().classList.contains("select-list")).toBe(false);
-      expect(dialog.getElement().querySelector("ol.list-group")).toBeNull();
-      expect(dialog.getQuery()).toBe("");
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
+      assert.equal(dialog.getElement().isConnected, false);
+      assert.equal(dialog.getElement().classList.contains("input-dialog"), true);
+      assert.equal(dialog.getElement().classList.contains("select-list"), false);
+      assert.equal(dialog.getElement().querySelector("ol.list-group"), null);
+      assert.equal(dialog.getQuery(), "");
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
     });
 
     it("reports the typed query through onDidConfirm", () => {
@@ -3679,15 +3806,15 @@ describe("Workspace", () => {
       dialog.getQueryEditor().setText("a-name");
       dialog.confirm();
 
-      expect(confirmed).toBe("a-name");
+      assert.equal(confirmed, "a-name");
     });
 
     it("gives every caller its own dialog model", () => {
       const first = build();
       const second = build();
 
-      expect(first).not.toBe(second);
-      expect(first.getQueryEditor()).not.toBe(second.getQueryEditor());
+      assert.notEqual(first, second);
+      assert.notEqual(first.getQueryEditor(), second.getQueryEditor());
     });
   });
 
@@ -3722,14 +3849,14 @@ describe("Workspace", () => {
       const dialog = build();
       const host = add(dialog);
 
-      expect(host.getModel()).toBe(dialog);
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
+      assert.equal(host.getModel(), dialog);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
 
       await host.show({ query: "a-name" });
 
-      expect(host.getPanel().getItem()).toBe(dialog);
-      expect(host.isVisible()).toBe(true);
-      expect(dialog.getQuery()).toBe("a-name");
+      assert.equal(host.getPanel().getItem(), dialog);
+      assert.equal(host.isVisible(), true);
+      assert.equal(dialog.getQuery(), "a-name");
     });
 
     it("does not own a model supplied by the caller", async () => {
@@ -3738,8 +3865,8 @@ describe("Workspace", () => {
 
       await host.destroy();
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(dialog.isDestroyed()).toBe(false);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(dialog.isDestroyed(), false);
     });
 
     it("owns a model built from options", async () => {
@@ -3749,25 +3876,26 @@ describe("Workspace", () => {
 
       await host.destroy();
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(dialog.isDestroyed()).toBe(true);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(dialog.isDestroyed(), true);
     });
 
     it("allows only one live host for a model", () => {
       const dialog = build();
       add(dialog);
 
-      expect(() => lumine.workspace.addInputDialog(dialog)).toThrowError(
-        "This dialog model already has a modal host.",
-      );
+      assert.throws(() => lumine.workspace.addInputDialog(dialog), {
+        message: "This dialog model already has a modal host.",
+      });
     });
 
     it("rejects a select-list model instead of treating it as dialog options", async () => {
       const list = lumine.workspace.buildSelectList({ items: [] });
       try {
-        expect(() => lumine.workspace.addInputDialog(list)).toThrowError(
-          TypeError,
-          /requires an InputDialog model/,
+        assert.throws(
+          () => lumine.workspace.addInputDialog(list),
+          (error) =>
+            error instanceof TypeError && /requires an InputDialog model/.test(error.message),
         );
       } finally {
         await list.destroy();
@@ -3778,12 +3906,12 @@ describe("Workspace", () => {
       const panelCount = lumine.workspace.getModalPanels().length;
       const host = add({ placeholderText: "Name" }, { visible: true });
 
-      expect(lumine.workspace.getModalPanels().length).toBe(panelCount);
-      expect(host.getModel().component).toBeNull();
-      expect(host.isVisible()).toBe(false);
+      assert.equal(lumine.workspace.getModalPanels().length, panelCount);
+      assert.equal(host.getModel().component, null);
+      assert.equal(host.isVisible(), false);
 
-      expect(host.getPanel().isVisible()).toBe(true);
-      expect(host.isVisible()).toBe(true);
+      assert.equal(host.getPanel().isVisible(), true);
+      assert.equal(host.isVisible(), true);
     });
 
     it("does not destroy a borrowed model when its panel is destroyed directly", async () => {
@@ -3793,8 +3921,8 @@ describe("Workspace", () => {
       host.getPanel().destroy();
       await conditionPromise(() => host.isDestroyed());
 
-      expect(host.isDestroyed()).toBe(true);
-      expect(dialog.isDestroyed()).toBe(false);
+      assert.equal(host.isDestroyed(), true);
+      assert.equal(dialog.isDestroyed(), false);
     });
   });
 
@@ -3835,20 +3963,22 @@ describe("Workspace", () => {
 
           results.sort((a, b) => a.filePath.localeCompare(b.filePath));
 
-          expect(results.length).toBeGreaterThan(0);
-          expect(results[0].filePath).toBe(lumine.project.getDirectories()[0].resolve("a"));
-          expect(results[0].matches).toHaveLength(3);
-          expect(results[0].matches[0]).toEqual({
-            matchText: "aaa",
-            lineText: "aaa bbb",
-            lineTextOffset: 0,
-            range: [
-              [0, 0],
-              [0, 3],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: ["cc aa cc"],
-          });
+          assert.ok(results.length > 0);
+          assert.equal(results[0].filePath, lumine.project.getDirectories()[0].resolve("a"));
+          assert.equal(results[0].matches.length, 3);
+          assert.ok(
+            isEqual(results[0].matches[0], {
+              matchText: "aaa",
+              lineText: "aaa bbb",
+              lineTextOffset: 0,
+              range: [
+                [0, 0],
+                [0, 3],
+              ],
+              leadingContextLines: [],
+              trailingContextLines: ["cc aa cc"],
+            }),
+          );
         });
 
         it("works with with escaped literals (like $ and ^)", async () => {
@@ -3859,27 +3989,35 @@ describe("Workspace", () => {
             (result) => results.push(result),
           );
 
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { filePath, matches } = results[0];
-          expect(filePath).toBe(lumine.project.getDirectories()[0].resolve("a"));
-          expect(matches).toHaveLength(1);
-          expect(matches[0]).toEqual({
-            matchText: "$bill",
-            lineText: "dollar$bill",
-            lineTextOffset: 0,
-            range: [
-              [2, 6],
-              [2, 11],
-            ],
-            leadingContextLines: ["cc aa cc"],
-            trailingContextLines: [],
-          });
+          assert.equal(filePath, lumine.project.getDirectories()[0].resolve("a"));
+          assert.equal(matches.length, 1);
+          assert.ok(
+            isEqual(matches[0], {
+              matchText: "$bill",
+              lineText: "dollar$bill",
+              lineTextOffset: 0,
+              range: [
+                [2, 6],
+                [2, 11],
+              ],
+              leadingContextLines: ["cc aa cc"],
+              trailingContextLines: [],
+            }),
+          );
         });
 
         it("works on evil filenames", async () => {
           lumine.config.set("core.excludeVcsIgnoredPaths", false);
           platform.generateEvilFiles();
-          lumine.project.setPaths([path.join(__dirname, "fixtures", "evil-files")]);
+          lumine.project.setPaths([
+            path.join(
+              require("node:path").resolve(__dirname, "../../spec"),
+              "fixtures",
+              "evil-files",
+            ),
+          ]);
           const paths = [];
           let matches = [];
 
@@ -3891,20 +4029,20 @@ describe("Workspace", () => {
           // Sort the paths to make the test deterministic.
           paths.sort();
 
-          _.each(matches, (m) => expect(m.matchText).toEqual("evil"));
+          _.each(matches, (m) => assert.deepEqual(m.matchText, "evil"));
 
           if (platform.isWindows()) {
-            expect(paths.length).toBe(3);
-            expect(paths[0]).toMatch(/a_file_with_utf8.txt$/);
-            expect(paths[1]).toMatch(/file with spaces.txt$/);
-            expect(path.basename(paths[2])).toBe("utfa\u0306.md");
+            assert.equal(paths.length, 3);
+            assert.match(paths[0], /a_file_with_utf8.txt$/);
+            assert.match(paths[1], /file with spaces.txt$/);
+            assert.equal(path.basename(paths[2]), "utfa\u0306.md");
           } else {
-            expect(paths.length).toBe(5);
-            expect(paths[0]).toMatch(/a_file_with_utf8.txt$/);
-            expect(paths[1]).toMatch(/file with spaces.txt$/);
-            expect(paths[2]).toMatch(/goddam\nnewlines$/m);
-            expect(paths[3]).toMatch(/quote".txt$/m);
-            expect(path.basename(paths[4])).toBe("utfa\u0306.md");
+            assert.equal(paths.length, 5);
+            assert.match(paths[0], /a_file_with_utf8.txt$/);
+            assert.match(paths[1], /file with spaces.txt$/);
+            assert.match(paths[2], /goddam\nnewlines$/m);
+            assert.match(paths[3], /quote".txt$/m);
+            assert.equal(path.basename(paths[4]), "utfa\u0306.md");
           }
         });
 
@@ -3912,7 +4050,7 @@ describe("Workspace", () => {
           const results = [];
           await scan(/DOLLAR/i, {}, (result) => results.push(result));
 
-          expect(results).toHaveLength(1);
+          assert.equal(results.length, 1);
         });
 
         it("decodes multibyte matches split across ripgrep output chunks", async () => {
@@ -3929,13 +4067,13 @@ describe("Workspace", () => {
           const results = [];
           await scan(new RegExp(euro + "+"), {}, (result) => results.push(result));
 
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { matches } = results[0];
-          expect(matches).toHaveLength(1);
-          expect(matches[0].matchText).not.toContain("�");
-          expect(matches[0].lineText).not.toContain("�");
-          expect(matches[0].matchText.length).toBe(line.length);
-          expect(matches[0].lineText.length).toBe(line.length);
+          assert.equal(matches.length, 1);
+          assert.ok(!matches[0].matchText.includes("�"));
+          assert.ok(!matches[0].lineText.includes("�"));
+          assert.equal(matches[0].matchText.length, line.length);
+          assert.equal(matches[0].lineText.length, line.length);
         });
 
         it("matches end-anchored regexes on CRLF files without leaking `\\r`", async () => {
@@ -3951,19 +4089,19 @@ describe("Workspace", () => {
             (result) => results.push(result),
           );
 
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { matches } = results[0];
-          expect(matches).toHaveLength(1);
-          expect(matches[0].matchText).toBe("bbb");
-          expect(matches[0].lineText).toBe("aaa bbb");
-          expect(matches[0].leadingContextLines).toEqual(["alpha"]);
-          expect(matches[0].trailingContextLines).toEqual(["gamma"]);
+          assert.equal(matches.length, 1);
+          assert.equal(matches[0].matchText, "bbb");
+          assert.equal(matches[0].lineText, "aaa bbb");
+          assert.ok(isEqual(matches[0].leadingContextLines, ["alpha"]));
+          assert.ok(isEqual(matches[0].trailingContextLines, ["gamma"]));
           for (const line of [
             matches[0].lineText,
             ...matches[0].leadingContextLines,
             ...matches[0].trailingContextLines,
           ]) {
-            expect(line).not.toContain("\r");
+            assert.ok(!line.includes("\r"));
           }
         });
 
@@ -3975,11 +4113,11 @@ describe("Workspace", () => {
           const results = [];
           await scan(/one\r?\ntwo/, {}, (result) => results.push(result));
 
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { matches } = results[0];
-          expect(matches).toHaveLength(1);
-          expect(matches[0].lineText).toBe("one\ntwo");
-          expect(matches[0].lineText).not.toContain("\r");
+          assert.equal(matches.length, 1);
+          assert.equal(matches[0].lineText, "one\ntwo");
+          assert.ok(!matches[0].lineText.includes("\r"));
         });
 
         if (ripgrep) {
@@ -3993,23 +4131,26 @@ describe("Workspace", () => {
               (result) => results.push(result),
             );
 
-            expect(results.length).toBe(1);
+            assert.equal(results.length, 1);
             const { filePath, matches } = results[0];
-            expect(filePath).toBe(
+            assert.equal(
+              filePath,
               lumine.project.getDirectories()[0].resolve(path.join("a-dir", "oh-git")),
             );
-            expect(matches).toHaveLength(1);
-            expect(matches[0]).toEqual({
-              matchText: "",
-              lineText: "bbb aaaa",
-              lineTextOffset: 0,
-              range: [
-                [0, 0],
-                [0, 0],
-              ],
-              leadingContextLines: [],
-              trailingContextLines: [],
-            });
+            assert.equal(matches.length, 1);
+            assert.ok(
+              isEqual(matches[0], {
+                matchText: "",
+                lineText: "bbb aaaa",
+                lineTextOffset: 0,
+                range: [
+                  [0, 0],
+                  [0, 0],
+                ],
+                leadingContextLines: [],
+                trailingContextLines: [],
+              }),
+            );
           });
 
           describe("newlines on regexps", () => {
@@ -4018,23 +4159,26 @@ describe("Workspace", () => {
 
               await scan(/first\nsecond/, {}, (result) => results.push(result));
 
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(
+              assert.equal(
+                filePath,
                 lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
               );
-              expect(matches).toHaveLength(1);
-              expect(matches[0]).toEqual({
-                matchText: "first\nsecond",
-                lineText: "first\nsecond\\nthird",
-                lineTextOffset: 0,
-                range: [
-                  [3, 0],
-                  [4, 6],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
+              assert.equal(matches.length, 1);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "first\nsecond",
+                  lineText: "first\nsecond\\nthird",
+                  lineTextOffset: 0,
+                  range: [
+                    [3, 0],
+                    [4, 6],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
             });
 
             it("returns correctly the context lines", async () => {
@@ -4049,23 +4193,26 @@ describe("Workspace", () => {
                 (result) => results.push(result),
               );
 
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(
+              assert.equal(
+                filePath,
                 lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
               );
-              expect(matches).toHaveLength(1);
-              expect(matches[0]).toEqual({
-                matchText: "first\nsecond",
-                lineText: "first\nsecond\\nthird",
-                lineTextOffset: 0,
-                range: [
-                  [3, 0],
-                  [4, 6],
-                ],
-                leadingContextLines: ["newline2", "newline3"],
-                trailingContextLines: ["newline4", "newline5"],
-              });
+              assert.equal(matches.length, 1);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "first\nsecond",
+                  lineText: "first\nsecond\\nthird",
+                  lineTextOffset: 0,
+                  range: [
+                    [3, 0],
+                    [4, 6],
+                  ],
+                  leadingContextLines: ["newline2", "newline3"],
+                  trailingContextLines: ["newline4", "newline5"],
+                }),
+              );
             });
 
             it("returns multiple results from the same line", async () => {
@@ -4075,92 +4222,105 @@ describe("Workspace", () => {
 
               results.sort((a, b) => a.filePath.localeCompare(b.filePath));
 
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
 
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(
+              assert.equal(
+                filePath,
                 lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
               );
-              expect(matches).toHaveLength(3);
-              expect(matches[0]).toEqual({
-                matchText: "line1\nne",
-                lineText: "newline1\nnewline2",
-                lineTextOffset: 0,
-                range: [
-                  [0, 3],
-                  [1, 2],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
-              expect(matches[1]).toEqual({
-                matchText: "line2\nne",
-                lineText: "newline2\nnewline3",
-                lineTextOffset: 0,
-                range: [
-                  [1, 3],
-                  [2, 2],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
-              expect(matches[2]).toEqual({
-                matchText: "line4\nne",
-                lineText: "newline4\nnewline5",
-                lineTextOffset: 0,
-                range: [
-                  [5, 3],
-                  [6, 2],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
+              assert.equal(matches.length, 3);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "line1\nne",
+                  lineText: "newline1\nnewline2",
+                  lineTextOffset: 0,
+                  range: [
+                    [0, 3],
+                    [1, 2],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
+              assert.ok(
+                isEqual(matches[1], {
+                  matchText: "line2\nne",
+                  lineText: "newline2\nnewline3",
+                  lineTextOffset: 0,
+                  range: [
+                    [1, 3],
+                    [2, 2],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
+              assert.ok(
+                isEqual(matches[2], {
+                  matchText: "line4\nne",
+                  lineText: "newline4\nnewline5",
+                  lineTextOffset: 0,
+                  range: [
+                    [5, 3],
+                    [6, 2],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
             });
 
             it("works with escaped newlines", async () => {
               const results = [];
 
               await scan(/second\\nthird/, {}, (result) => results.push(result));
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(
+              assert.equal(
+                filePath,
                 lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
               );
-              expect(matches).toHaveLength(1);
-              expect(matches[0]).toEqual({
-                matchText: "second\\nthird",
-                lineText: "second\\nthird",
-                lineTextOffset: 0,
-                range: [
-                  [4, 0],
-                  [4, 13],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
+              assert.equal(matches.length, 1);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "second\\nthird",
+                  lineText: "second\\nthird",
+                  lineTextOffset: 0,
+                  range: [
+                    [4, 0],
+                    [4, 13],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
             });
 
             it("matches a regexp ending with a newline", async () => {
               const results = [];
 
               await scan(/newline3\n/, {}, (result) => results.push(result));
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(
+              assert.equal(
+                filePath,
                 lumine.project.getDirectories()[0].resolve("file-with-newline-literal"),
               );
-              expect(matches).toHaveLength(1);
-              expect(matches[0]).toEqual({
-                matchText: "newline3\n",
-                lineText: "newline3",
-                lineTextOffset: 0,
-                range: [
-                  [2, 0],
-                  [3, 0],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
+              assert.equal(matches.length, 1);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "newline3\n",
+                  lineText: "newline3",
+                  lineTextOffset: 0,
+                  range: [
+                    [2, 0],
+                    [3, 0],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
             });
           });
           describe("pcre2 enabled", () => {
@@ -4169,21 +4329,23 @@ describe("Workspace", () => {
 
               await scan(/(?<!a)aa\b/, { PCRE2: true }, (result) => results.push(result));
 
-              expect(results.length).toBe(1);
+              assert.equal(results.length, 1);
               const { filePath, matches } = results[0];
-              expect(filePath).toBe(lumine.project.getDirectories()[0].resolve("a"));
-              expect(matches).toHaveLength(1);
-              expect(matches[0]).toEqual({
-                matchText: "aa",
-                lineText: "cc aa cc",
-                lineTextOffset: 0,
-                range: [
-                  [1, 3],
-                  [1, 5],
-                ],
-                leadingContextLines: [],
-                trailingContextLines: [],
-              });
+              assert.equal(filePath, lumine.project.getDirectories()[0].resolve("a"));
+              assert.equal(matches.length, 1);
+              assert.ok(
+                isEqual(matches[0], {
+                  matchText: "aa",
+                  lineText: "cc aa cc",
+                  lineTextOffset: 0,
+                  range: [
+                    [1, 3],
+                    [1, 5],
+                  ],
+                  leadingContextLines: [],
+                  trailingContextLines: [],
+                }),
+              );
             });
           });
         }
@@ -4192,21 +4354,23 @@ describe("Workspace", () => {
           const results = [];
 
           await scan(/line with unico/, {}, (result) => results.push(result));
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { filePath, matches } = results[0];
-          expect(filePath).toBe(lumine.project.getDirectories()[0].resolve("file-with-unicode"));
-          expect(matches).toHaveLength(1);
-          expect(matches[0]).toEqual({
-            matchText: "line with unico",
-            lineText: "ДДДДДДДДДДДДДДДДДД line with unicode",
-            lineTextOffset: 0,
-            range: [
-              [0, 19],
-              [0, 34],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: [],
-          });
+          assert.equal(filePath, lumine.project.getDirectories()[0].resolve("file-with-unicode"));
+          assert.equal(matches.length, 1);
+          assert.ok(
+            isEqual(matches[0], {
+              matchText: "line with unico",
+              lineText: "ДДДДДДДДДДДДДДДДДД line with unicode",
+              lineTextOffset: 0,
+              range: [
+                [0, 19],
+                [0, 34],
+              ],
+              leadingContextLines: [],
+              trailingContextLines: [],
+            }),
+          );
         });
 
         it("returns results on files detected as binary", async () => {
@@ -4219,23 +4383,26 @@ describe("Workspace", () => {
             },
             (result) => results.push(result),
           );
-          expect(results.length).toBe(1);
+          assert.equal(results.length, 1);
           const { filePath, matches } = results[0];
-          expect(filePath).toBe(
+          assert.equal(
+            filePath,
             lumine.project.getDirectories()[0].resolve("file-detected-as-binary"),
           );
-          expect(matches).toHaveLength(1);
-          expect(matches[0]).toEqual({
-            matchText: "asciiProperty=Foo",
-            lineText: "asciiProperty=Foo",
-            lineTextOffset: 0,
-            range: [
-              [0, 0],
-              [0, 17],
-            ],
-            leadingContextLines: [],
-            trailingContextLines: ["utf8Property=Fòò", "latin1Property=F��"],
-          });
+          assert.equal(matches.length, 1);
+          assert.ok(
+            isEqual(matches[0], {
+              matchText: "asciiProperty=Foo",
+              lineText: "asciiProperty=Foo",
+              lineTextOffset: 0,
+              range: [
+                [0, 0],
+                [0, 17],
+              ],
+              leadingContextLines: [],
+              trailingContextLines: ["utf8Property=Fòò", "latin1Property=F��"],
+            }),
+          );
         });
 
         describe("when the core.excludeVcsIgnoredPaths config is used", () => {
@@ -4243,7 +4410,12 @@ describe("Workspace", () => {
           let ignoredPath;
 
           beforeEach(async () => {
-            const sourceProjectPath = path.join(__dirname, "fixtures", "git", "working-dir");
+            const sourceProjectPath = path.join(
+              require("node:path").resolve(__dirname, "../../spec"),
+              "fixtures",
+              "git",
+              "working-dir",
+            );
             projectPath = path.join(temp.mkdirSync("lumine"));
 
             fs.cpSync(sourceProjectPath, projectPath, { recursive: true });
@@ -4253,61 +4425,75 @@ describe("Workspace", () => {
             fs.writeFileSync(ignoredPath, "this match should not be included");
           });
 
-          afterEach(async () => removeTemporaryProject(projectPath));
+          afterEach(async () => {
+            return removeTemporaryProject(projectPath);
+          });
 
-          it("excludes ignored files when core.excludeVcsIgnoredPaths is true", async () => {
+          it("excludes ignored files when core.excludeVcsIgnoredPaths is true", async (t) => {
             lumine.project.setPaths([projectPath]);
             lumine.config.set("core.excludeVcsIgnoredPaths", true);
             const editor = await lumine.workspace.open(ignoredPath);
             editor.setText("modified match remains ignored");
-            const resultHandler = jasmine.createSpy("result found");
+            const resultHandler = t.mock.fn();
 
             await scan(/match/, {}, ({ filePath }) => resultHandler(filePath));
 
-            expect(editor.getFileState()).toBe("modified");
-            expect(resultHandler).not.toHaveBeenCalled();
+            assert.equal(editor.getFileState(), "modified");
+            assert.equal(resultHandler.mock.callCount(), 0);
           });
 
-          it("does not exclude ignored files when core.excludeVcsIgnoredPaths is false", async () => {
+          it("does not exclude ignored files when core.excludeVcsIgnoredPaths is false", async (t) => {
             lumine.project.setPaths([projectPath]);
             lumine.config.set("core.excludeVcsIgnoredPaths", false);
             const editor = await lumine.workspace.open(ignoredPath);
             editor.setText("modified buffer without the search term");
-            const resultHandler = jasmine.createSpy("result found");
+            const resultHandler = t.mock.fn();
 
             await scan(/match/, {}, ({ filePath }) => resultHandler(filePath));
 
-            expect(editor.getFileState()).toBe("modified");
-            expect(resultHandler).toHaveBeenCalledWith(path.join(projectPath, "ignored.txt"));
+            assert.equal(editor.getFileState(), "modified");
+            assert.ok(
+              resultHandler.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, [path.join(projectPath, "ignored.txt")]),
+              ),
+            );
           });
 
-          it("includes ignored files when excludeVcsIgnoredPaths is false", async () => {
+          it("includes ignored files when excludeVcsIgnoredPaths is false", async (t) => {
             lumine.project.setPaths([projectPath]);
             lumine.config.set("core.excludeVcsIgnoredPaths", true);
             const editor = await lumine.workspace.open(ignoredPath);
             editor.setText("modified buffer without the search term");
-            const resultHandler = jasmine.createSpy("result found");
+            const resultHandler = t.mock.fn();
 
             await scan(/match/, { excludeVcsIgnoredPaths: false }, ({ filePath }) =>
               resultHandler(filePath),
             );
 
-            expect(editor.getFileState()).toBe("modified");
-            expect(resultHandler).toHaveBeenCalledWith(path.join(projectPath, "ignored.txt"));
+            assert.equal(editor.getFileState(), "modified");
+            assert.ok(
+              resultHandler.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, [path.join(projectPath, "ignored.txt")]),
+              ),
+            );
           });
 
-          it("does not exclude files when searching on an ignored folder even when core.excludeVcsIgnoredPaths is true", async () => {
+          it("does not exclude files when searching on an ignored folder even when core.excludeVcsIgnoredPaths is true", async (t) => {
             fs.mkdirSync(path.join(projectPath, "poop"));
             ignoredPath = path.join(path.join(projectPath, "poop", "whatever.txt"));
             fs.writeFileSync(ignoredPath, "this match should be included");
 
             lumine.project.setPaths([projectPath]);
             lumine.config.set("core.excludeVcsIgnoredPaths", true);
-            const resultHandler = jasmine.createSpy("result found");
+            const resultHandler = t.mock.fn();
 
             await scan(/match/, { paths: ["poop"] }, ({ filePath }) => resultHandler(filePath));
 
-            expect(resultHandler).toHaveBeenCalledWith(ignoredPath);
+            assert.ok(
+              resultHandler.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, [ignoredPath]),
+              ),
+            );
           });
         });
 
@@ -4315,37 +4501,53 @@ describe("Workspace", () => {
           let projectPath;
 
           beforeEach(async () => {
-            const sourceProjectPath = path.join(__dirname, "fixtures", "dir", "a-dir");
+            const sourceProjectPath = path.join(
+              require("node:path").resolve(__dirname, "../../spec"),
+              "fixtures",
+              "dir",
+              "a-dir",
+            );
             projectPath = path.join(temp.mkdirSync("lumine"));
 
             fs.cpSync(sourceProjectPath, projectPath, { recursive: true });
 
             fs.symlinkSync(
-              path.join(__dirname, "fixtures", "dir", "b"),
+              path.join(
+                require("node:path").resolve(__dirname, "../../spec"),
+                "fixtures",
+                "dir",
+                "b",
+              ),
               path.join(projectPath, "symlink"),
             );
           });
 
-          afterEach(async () => removeTemporaryProject(projectPath));
-
-          it("follows symlinks when core.followSymlinks is true", async () => {
-            lumine.project.setPaths([projectPath]);
-            lumine.config.set("core.followSymlinks", true);
-            const resultHandler = jasmine.createSpy("result found");
-
-            await scan(/ccc/, {}, ({ filePath }) => resultHandler(filePath));
-
-            expect(resultHandler).toHaveBeenCalledWith(path.join(projectPath, "symlink"));
+          afterEach(async () => {
+            return removeTemporaryProject(projectPath);
           });
 
-          it("does not follow symlinks when core.followSymlinks is false", async () => {
+          it("follows symlinks when core.followSymlinks is true", async (t) => {
             lumine.project.setPaths([projectPath]);
-            lumine.config.set("core.followSymlinks", false);
-            const resultHandler = jasmine.createSpy("result found");
+            lumine.config.set("core.followSymlinks", true);
+            const resultHandler = t.mock.fn();
 
             await scan(/ccc/, {}, ({ filePath }) => resultHandler(filePath));
 
-            expect(resultHandler).not.toHaveBeenCalled();
+            assert.ok(
+              resultHandler.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, [path.join(projectPath, "symlink")]),
+              ),
+            );
+          });
+
+          it("does not follow symlinks when core.followSymlinks is false", async (t) => {
+            lumine.project.setPaths([projectPath]);
+            lumine.config.set("core.followSymlinks", false);
+            const resultHandler = t.mock.fn();
+
+            await scan(/ccc/, {}, ({ filePath }) => resultHandler(filePath));
+
+            assert.equal(resultHandler.mock.callCount(), 0);
           });
         });
 
@@ -4353,7 +4555,12 @@ describe("Workspace", () => {
           let projectPath;
 
           beforeEach(async () => {
-            const sourceProjectPath = path.join(__dirname, "fixtures", "dir", "a-dir");
+            const sourceProjectPath = path.join(
+              require("node:path").resolve(__dirname, "../../spec"),
+              "fixtures",
+              "dir",
+              "a-dir",
+            );
             projectPath = path.join(temp.mkdirSync("lumine"));
 
             fs.cpSync(sourceProjectPath, projectPath, { recursive: true });
@@ -4364,20 +4571,28 @@ describe("Workspace", () => {
             fs.writeFileSync(path.join(projectPath, ".hidden"), "ccc");
           });
 
-          afterEach(async () => removeTemporaryProject(projectPath));
+          afterEach(async () => {
+            return removeTemporaryProject(projectPath);
+          });
 
-          it("searches on hidden files", async () => {
+          it("searches on hidden files", async (t) => {
             lumine.project.setPaths([projectPath]);
-            const resultHandler = jasmine.createSpy("result found");
+            const resultHandler = t.mock.fn();
 
             await scan(/ccc/, {}, ({ filePath }) => resultHandler(filePath));
 
-            expect(resultHandler).toHaveBeenCalledWith(path.join(projectPath, ".hidden"));
+            assert.ok(
+              resultHandler.mock.calls.some((call) =>
+                isDeepStrictEqual(call.arguments, [path.join(projectPath, ".hidden")]),
+              ),
+            );
           });
         });
 
         it("includes only files when a directory filter is specified", async () => {
-          const projectPath = path.join(path.join(__dirname, "fixtures", "dir"));
+          const projectPath = path.join(
+            path.join(require("node:path").resolve(__dirname, "../../spec"), "fixtures", "dir"),
+          );
           lumine.project.setPaths([projectPath]);
 
           const filePath = path.join(projectPath, "a-dir", "oh-git");
@@ -4390,13 +4605,17 @@ describe("Workspace", () => {
             matches = matches.concat(result.matches);
           });
 
-          expect(paths.length).toBe(1);
-          expect(paths[0]).toBe(filePath);
-          expect(matches.length).toBe(1);
+          assert.equal(paths.length, 1);
+          assert.equal(paths[0], filePath);
+          assert.equal(matches.length, 1);
         });
 
         it("applies path globs only to files on disk when matching buffers are modified", async () => {
-          const projectPath = path.join(__dirname, "fixtures", "workspace-scan");
+          const projectPath = path.join(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "workspace-scan",
+          );
           lumine.project.setPaths([projectPath]);
 
           const aSample1Editor = await lumine.workspace.open(
@@ -4417,7 +4636,7 @@ describe("Workspace", () => {
               paths.push(lumine.project.relativize(result.filePath).replace(/\\/g, "/"));
             });
 
-            expect(paths).toEqual(["b-dir/sample2.js"], glob);
+            assert.ok(isEqual(paths, ["b-dir/sample2.js"]), glob);
           }
 
           for (let glob of negativeGlobs) {
@@ -4426,7 +4645,7 @@ describe("Workspace", () => {
               paths.push(lumine.project.relativize(result.filePath).replace(/\\/g, "/"));
             });
 
-            expect(paths).toEqual([], glob);
+            assert.ok(isEqual(paths, []), glob);
           }
         });
 
@@ -4443,42 +4662,42 @@ describe("Workspace", () => {
             matches = matches.concat(result.matches);
           });
 
-          expect(paths.length).toBe(1);
-          expect(paths[0]).toBe(filePath);
-          expect(matches.length).toBe(1);
+          assert.equal(paths.length, 1);
+          assert.equal(paths[0], filePath);
+          assert.equal(matches.length, 1);
         });
 
-        it("excludes values in core.ignoredNames", async () => {
+        it("excludes values in core.ignoredNames", async (t) => {
           const ignoredNames = lumine.config.get("core.ignoredNames");
           ignoredNames.push("a");
           lumine.config.set("core.ignoredNames", ignoredNames);
           const editor = await lumine.workspace.open("a");
           editor.setText("dollar in a modified ignored buffer");
 
-          const resultHandler = jasmine.createSpy("result found");
+          const resultHandler = t.mock.fn();
           await scan(/dollar/, {}, () => resultHandler());
 
-          expect(editor.getFileState()).toBe("modified");
-          expect(resultHandler).not.toHaveBeenCalled();
+          assert.equal(editor.getFileState(), "modified");
+          assert.equal(resultHandler.mock.callCount(), 0);
         });
 
-        it("can bypass core.ignoredNames for one search", async () => {
+        it("can bypass core.ignoredNames for one search", async (t) => {
           lumine.config.set("core.ignoredNames", ["a"]);
-          const resultHandler = jasmine.createSpy("result found");
+          const resultHandler = t.mock.fn();
 
           await scan(/dollar/, { useCoreIgnoredNames: false }, ({ filePath }) =>
             resultHandler(filePath),
           );
 
-          expect(resultHandler).toHaveBeenCalled();
+          assert.notEqual(resultHandler.mock.callCount(), 0);
         });
 
-        it("adds options.ignoredNames to the core list", async () => {
-          const resultHandler = jasmine.createSpy("result found");
+        it("adds options.ignoredNames to the core list", async (t) => {
+          const resultHandler = t.mock.fn();
 
           await scan(/dollar/, { ignoredNames: ["a"] }, () => resultHandler());
 
-          expect(resultHandler).not.toHaveBeenCalled();
+          assert.equal(resultHandler.mock.callCount(), 0);
         });
 
         it("uses the same ignored-name semantics for matching, crawling, and searching", async () => {
@@ -4521,8 +4740,8 @@ describe("Workspace", () => {
               .map((filePath) => path.relative(projectPath, filePath).replace(/\\/g, "/"))
               .sort();
 
-          expect(relative(crawled)).toEqual(expected.sort());
-          expect(relative(searched)).toEqual(expected.sort());
+          assert.deepEqual(relative(crawled), expected.sort());
+          assert.deepEqual(relative(searched), expected.sort());
         });
 
         it("searches the file on disk instead of its modified buffer", async () => {
@@ -4534,9 +4753,9 @@ describe("Workspace", () => {
           await scan(/dollar|Elephant/, {}, (result) => results.push(result));
 
           const resultForA = _.find(results, ({ filePath }) => path.basename(filePath) === "a");
-          expect(resultForA.matches).toHaveLength(1);
-          expect(resultForA.matches[0].matchText).toBe("dollar");
-          expect(editor.getText()).toBe("Elephant");
+          assert.equal(resultForA.matches.length, 1);
+          assert.equal(resultForA.matches[0].matchText, "dollar");
+          assert.equal(editor.getText(), "Elephant");
         });
 
         it("ignores buffers outside the project", async () => {
@@ -4547,7 +4766,7 @@ describe("Workspace", () => {
 
           await scan(/Elephant/, {}, (result) => results.push(result));
 
-          expect(results).toHaveLength(0);
+          assert.equal(results.length, 0);
         });
 
         describe("when the project has multiple root directories", () => {
@@ -4576,18 +4795,23 @@ describe("Workspace", () => {
 
             await scan(/aaaa/, {}, ({ filePath }) => resultPaths.push(filePath));
 
-            expect(resultPaths.sort()).toEqual([file1, file2].sort());
+            assert.ok(isEqual(resultPaths.sort(), [file1, file2].sort()));
           });
 
-          it("adds progress from roots handled by the same built-in searcher", async () => {
+          it("adds progress from roots handled by the same built-in searcher", async (t) => {
             const resultPaths = [];
-            const onPathsSearched = jasmine.createSpy("onPathsSearched");
+            const onPathsSearched = t.mock.fn();
 
             await scan(/aaaa/, { onPathsSearched }, ({ filePath }) => resultPaths.push(filePath));
 
-            expect(resultPaths.sort()).toEqual([file1, file2].sort());
-            expect(onPathsSearched.calls.count()).toBe(2);
-            expect(onPathsSearched.calls.allArgs().map(([count]) => count)).toEqual([1, 2]);
+            assert.ok(isEqual(resultPaths.sort(), [file1, file2].sort()));
+            assert.equal(onPathsSearched.mock.callCount(), 2);
+            assert.ok(
+              isEqual(
+                onPathsSearched.mock.calls.map((call) => call.arguments).map(([count]) => count),
+                [1, 2],
+              ),
+            );
           });
 
           describe("when an inclusion path starts with the basename of a root directory", () => {
@@ -4599,7 +4823,7 @@ describe("Workspace", () => {
                 }
               });
 
-              expect(resultPaths).toEqual([file1]);
+              assert.ok(isEqual(resultPaths, [file1]));
 
               resultPaths = [];
               await scan(/aaaa/, { paths: [path.join("dir", "a-dir")] }, ({ filePath }) => {
@@ -4608,7 +4832,7 @@ describe("Workspace", () => {
                 }
               });
 
-              expect(resultPaths).toEqual([file1]);
+              assert.ok(isEqual(resultPaths, [file1]));
 
               resultPaths = [];
               await scan(/aaaa/, { paths: [path.basename(dir2)] }, ({ filePath }) => {
@@ -4617,7 +4841,7 @@ describe("Workspace", () => {
                 }
               });
 
-              expect(resultPaths).toEqual([file2]);
+              assert.ok(isEqual(resultPaths, [file2]));
 
               resultPaths = [];
               await scan(
@@ -4630,7 +4854,7 @@ describe("Workspace", () => {
                 },
               );
 
-              expect(resultPaths).toEqual([file2]);
+              assert.ok(isEqual(resultPaths, [file2]));
             });
           });
 
@@ -4643,7 +4867,7 @@ describe("Workspace", () => {
                 }
               });
 
-              expect(resultPaths).toEqual([file1]);
+              assert.ok(isEqual(resultPaths, [file1]));
             });
           });
 
@@ -4656,7 +4880,7 @@ describe("Workspace", () => {
                 }
               });
 
-              expect(resultPaths).toEqual([file1]);
+              assert.ok(isEqual(resultPaths, [file1]));
             });
 
             it("does not apply an exclusion that targets a different root", async () => {
@@ -4671,7 +4895,7 @@ describe("Workspace", () => {
                 },
               );
 
-              expect(resultPaths).toEqual([file1]);
+              assert.ok(isEqual(resultPaths, [file1]));
             });
           });
 
@@ -4722,9 +4946,11 @@ describe("Workspace", () => {
               );
             });
 
-            afterEach(() => providerRegistration.dispose());
+            afterEach(() => {
+              return providerRegistration.dispose();
+            });
 
-            it("can override the built-in directory searcher on a per-directory basis", async () => {
+            it("can override the built-in directory searcher on a per-directory basis", async (t) => {
               const foreignFilePath = "ssh://foreign-directory:8080/hello.txt";
               const numPathsSearchedInDir2 = 1;
               const numPathsToPretendToSearchInCustomDirectorySearcher = 10;
@@ -4751,16 +4977,17 @@ describe("Workspace", () => {
               };
 
               const resultPaths = [];
-              const onPathsSearched = jasmine.createSpy("onPathsSearched");
+              const onPathsSearched = t.mock.fn();
 
               await scan(/aaaa/, { onPathsSearched }, ({ filePath }) => resultPaths.push(filePath));
 
-              expect(resultPaths.sort()).toEqual([foreignFilePath, file2].sort());
+              assert.ok(isEqual(resultPaths.sort(), [foreignFilePath, file2].sort()));
               // onPathsSearched should be called once by each DirectorySearcher. The order is not
               // guaranteed, so we can only verify the total number of paths searched is correct
               // after the second call.
-              expect(onPathsSearched.calls.count()).toBe(2);
-              expect(onPathsSearched.calls.mostRecent().args[0]).toBe(
+              assert.equal(onPathsSearched.mock.callCount(), 2);
+              assert.equal(
+                onPathsSearched.mock.calls.at(-1).arguments[0],
                 numPathsToPretendToSearchInCustomDirectorySearcher + numPathsSearchedInDir2,
               );
             });
@@ -4769,20 +4996,18 @@ describe("Workspace", () => {
               const thenable = scan(/aaaa/, {}, () => {});
               let resultOfPromiseSearch;
 
-              expect(fakeSearch.cancelled).toBe(undefined);
+              assert.equal(fakeSearch.cancelled, undefined);
               thenable.cancel();
-              expect(fakeSearch.cancelled).toBe(true);
+              assert.equal(fakeSearch.cancelled, true);
 
               resultOfPromiseSearch = await thenable;
 
-              expect(resultOfPromiseSearch).toBe("cancelled");
+              assert.equal(resultOfPromiseSearch, "cancelled");
             });
 
-            it("uses the earlier same-directory provider once the most recent one is removed", async () => {
+            it("uses the earlier same-directory provider once the most recent one is removed", async (t) => {
               onFakeSearchCreated = (search) => search.hoistedResolve();
-              const search = jasmine
-                .createSpy("preferred search")
-                .and.callFake((_dirs, _regex, options) => new FakeSearch(options));
+              const search = t.mock.fn((_dirs, _regex, options) => new FakeSearch(options));
               const preferred = lumine.packages.serviceHub.provide(
                 "workspace.search-provider",
                 "1.0.0",
@@ -4793,18 +5018,18 @@ describe("Workspace", () => {
               );
               try {
                 await scan(/aaaa/, {}, () => {});
-                expect(search).toHaveBeenCalledTimes(1);
-                expect(fakeSearch).toBeNull();
+                assert.equal(search.mock.callCount(), 1);
+                assert.equal(fakeSearch, null);
               } finally {
                 preferred.dispose();
               }
 
               await scan(/aaaa/, {}, () => {});
-              expect(search).toHaveBeenCalledTimes(1);
-              expect(fakeSearch).not.toBeNull();
+              assert.equal(search.mock.callCount(), 1);
+              assert.notEqual(fakeSearch, null);
             });
 
-            it("will have the side-effect of failing the overall search if it fails", async () => {
+            it("will have the side-effect of failing the overall search if it fails", async (t) => {
               // This provider's search should be cancelled when the first provider fails
               let cancelableSearch;
               let fakeSearch2 = null;
@@ -4818,7 +5043,7 @@ describe("Workspace", () => {
                 },
               });
 
-              let cancelableSearchCatchSpy = jasmine.createSpy("cancelableSearch catch spy");
+              let cancelableSearchCatchSpy = t.mock.fn();
               cancelableSearch = scan(/aaaa/, () => {});
 
               fakeSearch.hoistedReject();
@@ -4829,8 +5054,8 @@ describe("Workspace", () => {
                 cancelableSearch.then(null, resolve);
               });
 
-              expect(cancelableSearchCatchSpy).toHaveBeenCalled();
-              expect(fakeSearch2.cancelled).toBe(true);
+              assert.notEqual(cancelableSearchCatchSpy.mock.callCount(), 0);
+              assert.equal(fakeSearch2.cancelled, true);
             });
           });
         });
@@ -4863,50 +5088,64 @@ describe("Workspace", () => {
         ];
 
         it("returns valid contexts no matter how many lines are requested", async () => {
-          expect(await search({})).toEqual({
-            leadingContext: [[], [], [], []],
-            trailingContext: [[], [], [], []],
-          });
-
-          expect(
-            await search({
-              leadingContextLineCount: 1,
-              trailingContextLineCount: 1,
+          assert.ok(
+            isEqual(await search({}), {
+              leadingContext: [[], [], [], []],
+              trailingContext: [[], [], [], []],
             }),
-          ).toEqual({
-            leadingContext: expectedLeadingContext.map((result) => result.slice(-1)),
-            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 1)),
-          });
+          );
 
-          expect(
-            await search({
-              leadingContextLineCount: 2,
-              trailingContextLineCount: 2,
-            }),
-          ).toEqual({
-            leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
-            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 2)),
-          });
+          assert.ok(
+            isEqual(
+              await search({
+                leadingContextLineCount: 1,
+                trailingContextLineCount: 1,
+              }),
+              {
+                leadingContext: expectedLeadingContext.map((result) => result.slice(-1)),
+                trailingContext: expectedTrailingContext.map((result) => result.slice(0, 1)),
+              },
+            ),
+          );
 
-          expect(
-            await search({
-              leadingContextLineCount: 5,
-              trailingContextLineCount: 5,
-            }),
-          ).toEqual({
-            leadingContext: expectedLeadingContext.map((result) => result.slice(-5)),
-            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 5)),
-          });
+          assert.ok(
+            isEqual(
+              await search({
+                leadingContextLineCount: 2,
+                trailingContextLineCount: 2,
+              }),
+              {
+                leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
+                trailingContext: expectedTrailingContext.map((result) => result.slice(0, 2)),
+              },
+            ),
+          );
 
-          expect(
-            await search({
-              leadingContextLineCount: 2,
-              trailingContextLineCount: 3,
-            }),
-          ).toEqual({
-            leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
-            trailingContext: expectedTrailingContext.map((result) => result.slice(0, 3)),
-          });
+          assert.ok(
+            isEqual(
+              await search({
+                leadingContextLineCount: 5,
+                trailingContextLineCount: 5,
+              }),
+              {
+                leadingContext: expectedLeadingContext.map((result) => result.slice(-5)),
+                trailingContext: expectedTrailingContext.map((result) => result.slice(0, 5)),
+              },
+            ),
+          );
+
+          assert.ok(
+            isEqual(
+              await search({
+                leadingContextLineCount: 2,
+                trailingContextLineCount: 3,
+              }),
+              {
+                leadingContext: expectedLeadingContext.map((result) => result.slice(-2)),
+                trailingContext: expectedTrailingContext.map((result) => result.slice(0, 3)),
+              },
+            ),
+          );
         });
       });
 
@@ -4925,8 +5164,18 @@ describe("Workspace", () => {
           fs.mkdirSync(projectRoot1);
           fs.mkdirSync(projectRoot2);
 
-          let fixturesDirA = path.resolve(__dirname, "fixtures", "workspace-scan", "a-dir");
-          let fixturesDirB = path.resolve(__dirname, "fixtures", "workspace-scan", "b-dir");
+          let fixturesDirA = path.resolve(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "workspace-scan",
+            "a-dir",
+          );
+          let fixturesDirB = path.resolve(
+            require("node:path").resolve(__dirname, "../../spec"),
+            "fixtures",
+            "workspace-scan",
+            "b-dir",
+          );
 
           fs.cpSync(fixturesDirA, projectRoot1, { recursive: true });
           fs.cpSync(fixturesDirB, projectRoot2, { recursive: true });
@@ -4952,7 +5201,7 @@ describe("Workspace", () => {
             path.join(projectRoot2, "sample1.js"),
           ].sort();
 
-          expect(results).toEqual(sortedExpectedFilePaths);
+          assert.deepEqual(results, sortedExpectedFilePaths);
         });
       });
     }); // Cancels other ongoing searches
@@ -4967,26 +5216,26 @@ describe("Workspace", () => {
       lumine.project.setPaths([projectDir]);
     });
 
-    it("does not start a worker when no paths are requested", async () => {
-      spyOn(Task, "once").and.callThrough();
+    it("does not start a worker when no paths are requested", async (t) => {
+      t.mock.method(Task, "once");
 
       await lumine.workspace.replace(/items/g, "replacement", [], () => {});
 
-      expect(Task.once).not.toHaveBeenCalled();
+      assert.equal(Task.once.mock.callCount(), 0);
     });
 
     describe("when a file doesn't exist", () => {
       it("calls back with an error", async () => {
         const errors = [];
         const missingPath = path.resolve("/not-a-file.js");
-        expect(fs.existsSync(missingPath)).toBeFalsy();
+        assert.ok(!fs.existsSync(missingPath));
 
         await lumine.workspace.replace(/items/gi, "items", [missingPath], (result, error) =>
           errors.push(error),
         );
 
-        expect(errors).toHaveLength(1);
-        expect(errors[0].path).toBe(missingPath);
+        assert.equal(errors.length, 1);
+        assert.equal(errors[0].path, missingPath);
       });
     });
 
@@ -5000,9 +5249,9 @@ describe("Workspace", () => {
           results.push(result);
         });
 
-        expect(results).toHaveLength(1);
-        expect(results[0].filePath).toBe(filePath);
-        expect(results[0].replacements).toBe(6);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].filePath, filePath);
+        assert.equal(results[0].replacements, 6);
       });
 
       it("does not discard the multiline flag", async () => {
@@ -5014,9 +5263,9 @@ describe("Workspace", () => {
           results.push(result);
         });
 
-        expect(results).toHaveLength(1);
-        expect(results[0].filePath).toBe(filePath);
-        expect(results[0].replacements).toBe(8);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].filePath, filePath);
+        assert.equal(results[0].replacements, 8);
       });
 
       it("preserves the unicode flag", async () => {
@@ -5028,8 +5277,8 @@ describe("Workspace", () => {
           results.push(result);
         });
 
-        expect(results).toEqual([{ filePath, replacements: 2 }]);
-        expect(fs.readFileSync(filePath, "utf8")).toBe("X X");
+        assert.ok(isEqual(results, [{ filePath, replacements: 2 }]));
+        assert.equal(fs.readFileSync(filePath, "utf8"), "X X");
       });
     });
 
@@ -5042,29 +5291,29 @@ describe("Workspace", () => {
         return { filePath, editor };
       }
 
-      it("synchronizes an unmodified buffer before reporting the disk replacement", async () => {
+      it("synchronizes an unmodified buffer before reporting the disk replacement", async (t) => {
         const filePath = path.join(projectDir, "sample.js");
         fs.copyFileSync(path.join(fixturesDir, "sample.js"), path.join(projectDir, "sample.js"));
         const results = [];
         const editor = await lumine.workspace.open("sample.js");
         await editor.buffer.getFileWatchStartPromise();
-        spyOn(editor.buffer, "save").and.callThrough();
+        t.mock.method(editor.buffer, "save");
 
-        expect(editor.getFileState()).toBe("unmodified");
+        assert.equal(editor.getFileState(), "unmodified");
 
         await lumine.workspace.replace(/items/gi, "okthen", [filePath], (result) => {
           results.push(result);
-          expect(editor.getFileState()).toBe("unmodified");
-          expect(editor.getText()).toBe(fs.readFileSync(filePath, "utf8"));
+          assert.equal(editor.getFileState(), "unmodified");
+          assert.equal(editor.getText(), fs.readFileSync(filePath, "utf8"));
         });
 
-        expect(results).toHaveLength(1);
-        expect(results[0].filePath).toBe(filePath);
-        expect(results[0].replacements).toBe(6);
-        expect(editor.buffer.save).not.toHaveBeenCalled();
-        expect(editor.getFileState()).toBe("unmodified");
-        expect(editor.getText()).toContain("okthen");
-        expect(fs.readFileSync(filePath, "utf8")).toContain("okthen");
+        assert.equal(results.length, 1);
+        assert.equal(results[0].filePath, filePath);
+        assert.equal(results[0].replacements, 6);
+        assert.equal(editor.buffer.save.mock.callCount(), 0);
+        assert.equal(editor.getFileState(), "unmodified");
+        assert.ok(editor.getText().includes("okthen"));
+        assert.ok(fs.readFileSync(filePath, "utf8").includes("okthen"));
       });
 
       it("produces the same capture replacements for open and unopened files", async () => {
@@ -5086,15 +5335,18 @@ describe("Workspace", () => {
         );
 
         results.sort((a, b) => a.filePath.localeCompare(b.filePath));
-        expect(results).toEqual(
-          [
-            { filePath: openPath, replacements: 2 },
-            { filePath: closedPath, replacements: 2 },
-          ].sort((a, b) => a.filePath.localeCompare(b.filePath)),
+        assert.ok(
+          isEqual(
+            results,
+            [
+              { filePath: openPath, replacements: 2 },
+              { filePath: closedPath, replacements: 2 },
+            ].sort((a, b) => a.filePath.localeCompare(b.filePath)),
+          ),
         );
-        expect(editor.getText()).toBe("<alpha> <beta>");
-        expect(fs.readFileSync(openPath, "utf8")).toBe("<alpha> <beta>");
-        expect(fs.readFileSync(closedPath, "utf8")).toBe("<alpha> <beta>");
+        assert.equal(editor.getText(), "<alpha> <beta>");
+        assert.equal(fs.readFileSync(openPath, "utf8"), "<alpha> <beta>");
+        assert.equal(fs.readFileSync(closedPath, "utf8"), "<alpha> <beta>");
       });
 
       it("does not replace when the path is not specified", async () => {
@@ -5113,37 +5365,37 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        expect(results).toHaveLength(1);
-        expect(results[0].filePath).toBe(commentFilePath);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].filePath, commentFilePath);
       });
 
-      it("merges disk replacements with unrelated unsaved edits before reporting them", async () => {
+      it("merges disk replacements with unrelated unsaved edits before reporting them", async (t) => {
         const { filePath, editor } = await openFile(
           "modified.txt",
           "header\nitems on disk\nfooter\n",
         );
         editor.buffer.insert([0, 0], "local heading\n");
-        spyOn(editor.buffer, "save").and.callThrough();
+        t.mock.method(editor.buffer, "save");
         const results = [];
 
-        expect(editor.getFileState()).toBe("modified");
+        assert.equal(editor.getFileState(), "modified");
 
         await lumine.workspace.replace(/items/gi, "okthen", [filePath], (result) => {
           results.push(result);
-          expect(editor.getText()).toBe("local heading\nheader\nokthen on disk\nfooter\n");
-          expect(editor.getFileState()).toBe("modified");
+          assert.equal(editor.getText(), "local heading\nheader\nokthen on disk\nfooter\n");
+          assert.equal(editor.getFileState(), "modified");
         });
 
-        expect(results).toEqual([{ filePath, replacements: 1 }]);
-        expect(editor.buffer.save).not.toHaveBeenCalled();
-        expect(editor.getText()).toBe("local heading\nheader\nokthen on disk\nfooter\n");
-        expect(editor.getFileState()).toBe("modified");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nokthen on disk\nfooter\n");
+        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.equal(editor.buffer.save.mock.callCount(), 0);
+        assert.equal(editor.getText(), "local heading\nheader\nokthen on disk\nfooter\n");
+        assert.equal(editor.getFileState(), "modified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nokthen on disk\nfooter\n");
 
         await editor.buffer.save();
 
-        expect(fs.readFileSync(filePath, "utf8")).toBe(editor.getText());
-        expect(editor.getFileState()).toBe("unmodified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), editor.getText());
+        assert.equal(editor.getFileState(), "unmodified");
       });
 
       it("undoes the project replacement without undoing earlier unsaved edits", async () => {
@@ -5154,13 +5406,13 @@ describe("Workspace", () => {
         await lumine.workspace.replace(/items/g, "replacement", [filePath], () => {});
 
         editor.undo();
-        expect(editor.getText()).toBe(localText);
-        expect(editor.getFileState()).toBe("modified");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nreplacement\nfooter\n");
+        assert.equal(editor.getText(), localText);
+        assert.equal(editor.getFileState(), "modified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement\nfooter\n");
 
         editor.redo();
-        expect(editor.getText()).toBe("local heading\nheader\nreplacement\nfooter\n");
-        expect(editor.getFileState()).toBe("modified");
+        assert.equal(editor.getText(), "local heading\nheader\nreplacement\nfooter\n");
+        assert.equal(editor.getFileState(), "modified");
       });
 
       it("does not search newly inserted buffer text or persist unsaved edits", async () => {
@@ -5175,12 +5427,13 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        expect(results).toEqual([{ filePath, replacements: 1 }]);
-        expect(editor.getText()).toBe(
+        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.equal(
+          editor.getText(),
           "items only in buffer\nheader\nreplacement on disk\nfooter\n",
         );
-        expect(editor.getFileState()).toBe("modified");
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nreplacement on disk\nfooter\n");
+        assert.equal(editor.getFileState(), "modified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement on disk\nfooter\n");
       });
 
       it("leaves buffer-only matches unchanged when the disk has no matches", async () => {
@@ -5193,10 +5446,10 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        expect(results).toEqual([]);
-        expect(editor.getText()).toBe(contents + "items only in buffer\n");
-        expect(editor.getFileState()).toBe("modified");
-        expect(fs.readFileSync(filePath, "utf8")).toBe(contents);
+        assert.ok(isEqual(results, []));
+        assert.equal(editor.getText(), contents + "items only in buffer\n");
+        assert.equal(editor.getFileState(), "modified");
+        assert.equal(fs.readFileSync(filePath, "utf8"), contents);
       });
 
       it("preserves overlapping local edits, applies other replacements and reports a conflict", async () => {
@@ -5215,13 +5468,14 @@ describe("Workspace", () => {
 
         await lumine.workspace.replace(/items/g, "replacement", [filePath], (result) => {
           results.push(result);
-          expect(editor.getFileState()).toBe("conflicted");
+          assert.equal(editor.getFileState(), "conflicted");
         });
 
-        expect(results).toEqual([{ filePath, replacements: 2 }]);
-        expect(editor.getText()).toBe("header\nlocal one\nreplacement two\nfooter\n");
-        expect(editor.getFileState()).toBe("conflicted");
-        expect(fs.readFileSync(filePath, "utf8")).toBe(
+        assert.ok(isEqual(results, [{ filePath, replacements: 2 }]));
+        assert.equal(editor.getText(), "header\nlocal one\nreplacement two\nfooter\n");
+        assert.equal(editor.getFileState(), "conflicted");
+        assert.equal(
+          fs.readFileSync(filePath, "utf8"),
           "header\nreplacement one\nreplacement two\nfooter\n",
         );
       });
@@ -5268,10 +5522,10 @@ describe("Workspace", () => {
 
           await lumine.workspace.replace(regex, replacement, [filePath, closedPath], () => {});
 
-          expect(fs.readFileSync(filePath, "utf8")).toBe(expectedDiskText);
-          expect(fs.readFileSync(closedPath, "utf8")).toBe(expectedDiskText);
-          expect(editor.getText()).toBe(expectedDiskText + localSuffix);
-          expect(editor.getFileState()).toBe("modified");
+          assert.equal(fs.readFileSync(filePath, "utf8"), expectedDiskText);
+          assert.equal(fs.readFileSync(closedPath, "utf8"), expectedDiskText);
+          assert.equal(editor.getText(), expectedDiskText + localSuffix);
+          assert.equal(editor.getFileState(), "modified");
         });
       }
 
@@ -5287,13 +5541,13 @@ describe("Workspace", () => {
           (result) => results.push(result),
         );
 
-        expect(results).toEqual([{ filePath, replacements: 1 }]);
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nitems items\nfooter\n");
-        expect(editor.getText()).toBe("header\nitems items\nfooter\nlocal only\n");
-        expect(editor.getFileState()).toBe("modified");
+        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nitems items\nfooter\n");
+        assert.equal(editor.getText(), "header\nitems items\nfooter\nlocal only\n");
+        assert.equal(editor.getFileState(), "modified");
       });
 
-      it("merges disk edits into each target buffer without suspending unrelated documents", async () => {
+      it("merges disk edits into each target buffer without suspending unrelated documents", async (t) => {
         const { filePath, editor } = await openFile("shared-target.txt", "items\n");
         const other = await openFile("unrelated.txt", "items\n");
         const hidden = (await TextBuffer.load(filePath)).retain();
@@ -5304,20 +5558,23 @@ describe("Workspace", () => {
           editor.getBuffer().append("visible edit\n");
           // Other editor observers may read paths while the worker runs.
           // Check the replacement's own lookup and file-operation boundary.
-          const lookup = spyOn(lumine.project, "findBuffersForPaths").and.callThrough();
-          const unrelated = spyOn(other.editor.getBuffer(), "beginFileOperation").and.callThrough();
-          const apply = spyOn(other.editor.getBuffer(), "applyFileChanges").and.callThrough();
+          const lookup = t.mock.method(lumine.project, "findBuffersForPaths");
+          const unrelated = t.mock.method(other.editor.getBuffer(), "beginFileOperation");
+          const apply = t.mock.method(other.editor.getBuffer(), "applyFileChanges");
           const result = [];
           await workspace.replace(/items/g, "new", [filePath, filePath], (change) =>
             result.push(change),
           );
-          expect(result).toEqual([{ filePath, replacements: 1 }]);
-          expect(lookup).toHaveBeenCalledOnceWith([filePath]);
-          expect(unrelated).not.toHaveBeenCalled();
-          expect(apply).not.toHaveBeenCalled();
-          expect(editor.getText()).toBe("new\nvisible edit\n");
-          expect(hidden.getText()).toBe("new\nhidden edit\n");
-          expect(other.editor.getText()).toBe("items\n");
+          assert.ok(isEqual(result, [{ filePath, replacements: 1 }]));
+          assert.deepEqual(
+            lookup.mock.calls.map((call) => call.arguments),
+            [[[filePath]]],
+          );
+          assert.equal(unrelated.mock.callCount(), 0);
+          assert.equal(apply.mock.callCount(), 0);
+          assert.equal(editor.getText(), "new\nvisible edit\n");
+          assert.equal(hidden.getText(), "new\nhidden edit\n");
+          assert.equal(other.editor.getText(), "items\n");
         } finally {
           hidden.release();
         }
@@ -5333,20 +5590,20 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        expect(results).toEqual([{ filePath, replacements: 1 }]);
-        expect(editor.getText()).toBe(contents + "local only\n");
-        expect(editor.getFileState()).toBe("modified");
+        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.equal(editor.getText(), contents + "local only\n");
+        assert.equal(editor.getFileState(), "modified");
         editor.undo();
-        expect(editor.getText()).toBe(contents);
-        expect(editor.getFileState()).toBe("unmodified");
+        assert.equal(editor.getText(), contents);
+        assert.equal(editor.getFileState(), "unmodified");
       });
 
-      it("retains edits made after the replacement worker starts", async () => {
+      it("retains edits made after the replacement worker starts", async (t) => {
         const { filePath, editor } = await openFile("during-worker.txt", "header\nitems\nfooter\n");
         const taskOnce = Task.once;
-        spyOn(Task, "once").and.callFake((...args) => {
+        t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../src/replace-handler")) {
+          if (args[0] === require.resolve("../../src/replace-handler")) {
             editor.buffer.insert([0, 0], "items inserted during replace\n");
           }
           return task;
@@ -5354,24 +5611,25 @@ describe("Workspace", () => {
 
         await lumine.workspace.replace(/items/g, "replacement", [filePath], () => {});
 
-        expect(Task.once).toHaveBeenCalled();
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nreplacement\nfooter\n");
-        expect(editor.getText()).toBe(
+        assert.notEqual(Task.once.mock.callCount(), 0);
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement\nfooter\n");
+        assert.equal(
+          editor.getText(),
           "items inserted during replace\nheader\nreplacement\nfooter\n",
         );
-        expect(editor.getFileState()).toBe("modified");
+        assert.equal(editor.getFileState(), "modified");
       });
 
-      it("does not apply the result to a buffer whose path changed during replacement", async () => {
+      it("does not apply the result to a buffer whose path changed during replacement", async (t) => {
         const contents = "header\nitems\nfooter\n";
         const { filePath, editor } = await openFile("retargeted.txt", contents);
         const newPath = path.join(projectDir, "new-path.txt");
         fs.writeFileSync(newPath, contents);
         editor.buffer.append("local only\n");
         const taskOnce = Task.once;
-        spyOn(Task, "once").and.callFake((...args) => {
+        t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../src/replace-handler")) {
+          if (args[0] === require.resolve("../../src/replace-handler")) {
             editor.buffer.setPath(newPath);
           }
           return task;
@@ -5379,19 +5637,19 @@ describe("Workspace", () => {
 
         await lumine.workspace.replace(/items/g, "replacement", [filePath], () => {});
 
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nreplacement\nfooter\n");
-        expect(fs.readFileSync(newPath, "utf8")).toBe(contents);
-        expect(editor.getPath()).toBe(newPath);
-        expect(editor.getText()).toBe(contents + "local only\n");
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement\nfooter\n");
+        assert.equal(fs.readFileSync(newPath, "utf8"), contents);
+        assert.equal(editor.getPath(), newPath);
+        assert.equal(editor.getText(), contents + "local only\n");
       });
 
-      it("finishes replacing the file when its buffer is destroyed during replacement", async () => {
+      it("finishes replacing the file when its buffer is destroyed during replacement", async (t) => {
         const { filePath, editor } = await openFile("destroyed.txt", "header\nitems\nfooter\n");
         const buffer = editor.buffer;
         const taskOnce = Task.once;
-        spyOn(Task, "once").and.callFake((...args) => {
+        t.mock.method(Task, "once", (...args) => {
           const task = taskOnce(...args);
-          if (args[0] === require.resolve("../src/replace-handler")) buffer.destroy();
+          if (args[0] === require.resolve("../../src/replace-handler")) buffer.destroy();
           return task;
         });
         const results = [];
@@ -5400,9 +5658,9 @@ describe("Workspace", () => {
           results.push(result),
         );
 
-        expect(results).toEqual([{ filePath, replacements: 1 }]);
-        expect(buffer.isDestroyed()).toBe(true);
-        expect(fs.readFileSync(filePath, "utf8")).toBe("header\nreplacement\nfooter\n");
+        assert.ok(isEqual(results, [{ filePath, replacements: 1 }]));
+        assert.equal(buffer.isDestroyed(), true);
+        assert.equal(fs.readFileSync(filePath, "utf8"), "header\nreplacement\nfooter\n");
       });
     });
   });
@@ -5410,40 +5668,44 @@ describe("Workspace", () => {
   describe("::saveActivePaneItem()", () => {
     let editor, notificationSpy;
 
-    beforeEach(async () => {
+    beforeEach(async (t) => {
       editor = await lumine.workspace.open("sample.js");
 
-      notificationSpy = jasmine.createSpy("did-add-notification");
+      notificationSpy = t.mock.fn();
       lumine.notifications.onDidAddNotification(notificationSpy);
     });
 
     describe("when there is an error", () => {
-      it("emits a warning when a filesystem-style save error has no code", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning when a filesystem-style save error has no code", async (t) => {
+        t.mock.method(editor, "save", () => {
           throw new Error("'/some/file' is a directory");
         });
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("emits a warning notification when the directory cannot be written to", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning notification when the directory cannot be written to", async (t) => {
+        t.mock.method(editor, "save", () => {
           throw new Error("ENOTDIR, not a directory '/Some/dir/and-a-file.js'");
         });
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("emits a warning notification when the user does not have permission", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning notification when the user does not have permission", async (t) => {
+        t.mock.method(editor, "save", () => {
           const error = new Error("EACCES, permission denied '/Some/dir/and-a-file.js'");
           error.code = "EACCES";
           error.path = "/Some/dir/and-a-file.js";
@@ -5452,13 +5714,15 @@ describe("Workspace", () => {
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("emits a warning notification when the operation is not permitted", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning notification when the operation is not permitted", async (t) => {
+        t.mock.method(editor, "save", () => {
           const error = new Error("EPERM, operation not permitted '/Some/dir/and-a-file.js'");
           error.code = "EPERM";
           error.path = "/Some/dir/and-a-file.js";
@@ -5467,13 +5731,15 @@ describe("Workspace", () => {
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("emits a warning notification when the file is already open by another app", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning notification when the file is already open by another app", async (t) => {
+        t.mock.method(editor, "save", () => {
           const error = new Error("EBUSY, resource busy or locked '/Some/dir/and-a-file.js'");
           error.code = "EBUSY";
           error.path = "/Some/dir/and-a-file.js";
@@ -5482,13 +5748,15 @@ describe("Workspace", () => {
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("emits a warning notification when the file system is read-only", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("emits a warning notification when the file system is read-only", async (t) => {
+        t.mock.method(editor, "save", () => {
           const error = new Error("EROFS, read-only file system '/Some/dir/and-a-file.js'");
           error.code = "EROFS";
           error.path = "/Some/dir/and-a-file.js";
@@ -5497,27 +5765,29 @@ describe("Workspace", () => {
 
         await lumine.workspace.saveActivePaneItem();
 
-        expect(notificationSpy).toHaveBeenCalled();
-        expect(notificationSpy.calls.mostRecent().args[0].getType()).toBe("warning");
-        expect(notificationSpy.calls.mostRecent().args[0].getMessage()).toContain("Unable to save");
+        assert.notEqual(notificationSpy.mock.callCount(), 0);
+        assert.equal(notificationSpy.mock.calls.at(-1).arguments[0].getType(), "warning");
+        assert.ok(
+          notificationSpy.mock.calls.at(-1).arguments[0].getMessage().includes("Unable to save"),
+        );
       });
 
-      it("rejects when the save error is not recognized", async () => {
-        spyOn(editor, "save").and.callFake(() => {
+      it("rejects when the save error is not recognized", async (t) => {
+        t.mock.method(editor, "save", () => {
           throw new Error("no one knows");
         });
 
-        const catchSpy = jasmine.createSpy();
+        const catchSpy = t.mock.fn();
         await lumine.workspace.saveActivePaneItem().catch(catchSpy);
 
-        expect(catchSpy).toHaveBeenCalled();
+        assert.notEqual(catchSpy.mock.callCount(), 0);
       });
     });
   });
 
   describe("::closeActivePaneItemOrEmptyPaneOrWindow", () => {
-    beforeEach(async () => {
-      spyOn(lumine.window, "close");
+    beforeEach(async (t) => {
+      t.mock.method(lumine.window, "close", () => {});
       await lumine.workspace.open();
     });
 
@@ -5535,22 +5805,22 @@ describe("Workspace", () => {
           ).pane
         : pane1.splitRight();
 
-      expect(lumine.workspace.getCenter().getPanes().length).toBe(2);
-      expect(pane2.getItems().length).toBe(1);
+      assert.equal(lumine.workspace.getCenter().getPanes().length, 2);
+      assert.equal(pane2.getItems().length, 1);
       lumine.workspace.closeActivePaneItemOrEmptyPaneOrWindow();
 
-      expect(lumine.workspace.getCenter().getPanes().length).toBe(2);
-      expect(pane2.getItems().length).toBe(0);
+      assert.equal(lumine.workspace.getCenter().getPanes().length, 2);
+      assert.equal(pane2.getItems().length, 0);
 
       lumine.workspace.closeActivePaneItemOrEmptyPaneOrWindow();
 
-      expect(lumine.workspace.getCenter().getPanes().length).toBe(1);
-      expect(pane1.getItems().length).toBe(1);
+      assert.equal(lumine.workspace.getCenter().getPanes().length, 1);
+      assert.equal(pane1.getItems().length, 1);
 
       lumine.workspace.closeActivePaneItemOrEmptyPaneOrWindow();
-      expect(lumine.workspace.getCenter().getPanes().length).toBe(1);
-      expect(pane1.getItems().length).toBe(0);
-      expect(lumine.workspace.getCenter().getPanes().length).toBe(1);
+      assert.equal(lumine.workspace.getCenter().getPanes().length, 1);
+      assert.equal(pane1.getItems().length, 0);
+      assert.equal(lumine.workspace.getCenter().getPanes().length, 1);
 
       // The dock items should not be closed
       await lumine.workspace.open({
@@ -5567,9 +5837,9 @@ describe("Workspace", () => {
         getDefaultLocation: () => "left",
       });
 
-      expect(lumine.workspace.getLeftDock().getPaneItems().length).toBe(2);
+      assert.equal(lumine.workspace.getLeftDock().getPaneItems().length, 2);
       lumine.workspace.closeActivePaneItemOrEmptyPaneOrWindow();
-      expect(lumine.window.close).toHaveBeenCalled();
+      assert.notEqual(lumine.window.close.mock.callCount(), 0);
     });
   });
 
@@ -5581,9 +5851,9 @@ describe("Workspace", () => {
         const dockPane2 = dockPane1.splitRight();
 
         dockPane2.focus();
-        expect(lumine.workspace.getActivePane()).toBe(dockPane2);
+        assert.equal(lumine.workspace.getActivePane(), dockPane2);
         lumine.workspace.activateNextPane();
-        expect(lumine.workspace.getActivePane()).toBe(dockPane1);
+        assert.equal(lumine.workspace.getActivePane(), dockPane1);
       });
     });
 
@@ -5594,9 +5864,9 @@ describe("Workspace", () => {
         const centerPane2 = centerPane1.splitRight();
 
         centerPane2.focus();
-        expect(lumine.workspace.getActivePane()).toBe(centerPane2);
+        assert.equal(lumine.workspace.getActivePane(), centerPane2);
         lumine.workspace.activateNextPane();
-        expect(lumine.workspace.getActivePane()).toBe(centerPane1);
+        assert.equal(lumine.workspace.getActivePane(), centerPane1);
       });
     });
   });
@@ -5609,9 +5879,9 @@ describe("Workspace", () => {
         const dockPane2 = dockPane1.splitRight();
 
         dockPane1.focus();
-        expect(lumine.workspace.getActivePane()).toBe(dockPane1);
+        assert.equal(lumine.workspace.getActivePane(), dockPane1);
         lumine.workspace.activatePreviousPane();
-        expect(lumine.workspace.getActivePane()).toBe(dockPane2);
+        assert.equal(lumine.workspace.getActivePane(), dockPane2);
       });
     });
 
@@ -5622,9 +5892,9 @@ describe("Workspace", () => {
         const centerPane2 = centerPane1.splitRight();
 
         centerPane1.focus();
-        expect(lumine.workspace.getActivePane()).toBe(centerPane1);
+        assert.equal(lumine.workspace.getActivePane(), centerPane1);
         lumine.workspace.activatePreviousPane();
-        expect(lumine.workspace.getActivePane()).toBe(centerPane2);
+        assert.equal(lumine.workspace.getActivePane(), centerPane2);
       });
     });
   });
@@ -5644,28 +5914,28 @@ describe("Workspace", () => {
       leftDock.hide();
       rightDock.hide();
       bottomDock.hide();
-      expect(workspace.getVisiblePanes()).toContain(centerPane);
-      expect(workspace.getVisiblePanes()).not.toContain(leftDockPane);
-      expect(workspace.getVisiblePanes()).not.toContain(rightDockPane);
-      expect(workspace.getVisiblePanes()).not.toContain(bottomDockPane);
+      assert.ok(workspace.getVisiblePanes().includes(centerPane));
+      assert.ok(!workspace.getVisiblePanes().includes(leftDockPane));
+      assert.ok(!workspace.getVisiblePanes().includes(rightDockPane));
+      assert.ok(!workspace.getVisiblePanes().includes(bottomDockPane));
 
       leftDock.show();
-      expect(workspace.getVisiblePanes()).toContain(centerPane);
-      expect(workspace.getVisiblePanes()).toContain(leftDockPane);
-      expect(workspace.getVisiblePanes()).not.toContain(rightDockPane);
-      expect(workspace.getVisiblePanes()).not.toContain(bottomDockPane);
+      assert.ok(workspace.getVisiblePanes().includes(centerPane));
+      assert.ok(workspace.getVisiblePanes().includes(leftDockPane));
+      assert.ok(!workspace.getVisiblePanes().includes(rightDockPane));
+      assert.ok(!workspace.getVisiblePanes().includes(bottomDockPane));
 
       rightDock.show();
-      expect(workspace.getVisiblePanes()).toContain(centerPane);
-      expect(workspace.getVisiblePanes()).toContain(leftDockPane);
-      expect(workspace.getVisiblePanes()).toContain(rightDockPane);
-      expect(workspace.getVisiblePanes()).not.toContain(bottomDockPane);
+      assert.ok(workspace.getVisiblePanes().includes(centerPane));
+      assert.ok(workspace.getVisiblePanes().includes(leftDockPane));
+      assert.ok(workspace.getVisiblePanes().includes(rightDockPane));
+      assert.ok(!workspace.getVisiblePanes().includes(bottomDockPane));
 
       bottomDock.show();
-      expect(workspace.getVisiblePanes()).toContain(centerPane);
-      expect(workspace.getVisiblePanes()).toContain(leftDockPane);
-      expect(workspace.getVisiblePanes()).toContain(rightDockPane);
-      expect(workspace.getVisiblePanes()).toContain(bottomDockPane);
+      assert.ok(workspace.getVisiblePanes().includes(centerPane));
+      assert.ok(workspace.getVisiblePanes().includes(leftDockPane));
+      assert.ok(workspace.getVisiblePanes().includes(rightDockPane));
+      assert.ok(workspace.getVisiblePanes().includes(bottomDockPane));
     });
   });
 
@@ -5679,21 +5949,25 @@ describe("Workspace", () => {
       leftDock.hide();
       rightDock.hide();
       bottomDock.hide();
-      expect(workspace.getVisiblePaneContainers()).toEqual([center]);
+      assert.ok(isEqual(workspace.getVisiblePaneContainers(), [center]));
 
       leftDock.show();
-      expect(workspace.getVisiblePaneContainers().sort()).toEqual([center, leftDock]);
+      assert.ok(isEqual(workspace.getVisiblePaneContainers().sort(), [center, leftDock]));
 
       rightDock.show();
-      expect(workspace.getVisiblePaneContainers().sort()).toEqual([center, leftDock, rightDock]);
+      assert.ok(
+        isEqual(workspace.getVisiblePaneContainers().sort(), [center, leftDock, rightDock]),
+      );
 
       bottomDock.show();
-      expect(workspace.getVisiblePaneContainers().sort()).toEqual([
-        center,
-        leftDock,
-        rightDock,
-        bottomDock,
-      ]);
+      assert.ok(
+        isEqual(workspace.getVisiblePaneContainers().sort(), [
+          center,
+          leftDock,
+          rightDock,
+          bottomDock,
+        ]),
+      );
     });
   });
 
@@ -5705,17 +5979,17 @@ describe("Workspace", () => {
       await lumine.workspace.open("sample.js", { pending: true });
       pane = lumine.workspace.getActivePane();
 
-      expect(pane.getPendingItem()).toBeFalsy();
+      assert.ok(!pane.getPendingItem());
     });
   });
 
   describe("grammar activation", () => {
-    it("notifies the workspace of which grammar is used", async () => {
+    it("notifies the workspace of which grammar is used", async (t) => {
       Promise.resolve();
 
-      const javascriptGrammarUsed = jasmine.createSpy("js grammar used");
-      const pythonGrammarUsed = jasmine.createSpy("python grammar used");
-      const cGrammarUsed = jasmine.createSpy("c grammar used");
+      const javascriptGrammarUsed = t.mock.fn();
+      const pythonGrammarUsed = t.mock.fn();
+      const cGrammarUsed = t.mock.fn();
 
       lumine.hooks.on("language-javascript:grammar-used", javascriptGrammarUsed);
       lumine.hooks.on("language-python:grammar-used", pythonGrammarUsed);
@@ -5727,22 +6001,21 @@ describe("Workspace", () => {
       await lumine.workspace.open("sample-with-comments.js");
 
       // Hooks are triggered when opening new editors
-      expect(javascriptGrammarUsed).toHaveBeenCalled();
+      assert.notEqual(javascriptGrammarUsed.mock.callCount(), 0);
 
       // Hooks are triggered when changing existing editors grammars
       lumine.grammars.assignLanguageMode(lumine.workspace.getActiveTextEditor(), "source.c");
-      expect(cGrammarUsed).toHaveBeenCalled();
+      assert.notEqual(cGrammarUsed.mock.callCount(), 0);
 
       // Hooks are triggered when editors are added in other ways.
       await workspace.copyPaneItem(workspace.getActivePaneItem(), { splitDirection: "right" });
       lumine.grammars.assignLanguageMode(lumine.workspace.getActiveTextEditor(), "source.python");
-      expect(pythonGrammarUsed).toHaveBeenCalled();
+      assert.notEqual(pythonGrammarUsed.mock.callCount(), 0);
     });
   });
 
   describe(".checkoutHeadRevision()", () => {
     it("reverts to the version of its file checked into the project repository", async () => {
-      jasmine.useRealClock();
       lumine.config.set("git.confirmCheckoutHeadRevision", false);
       const directory = temp.mkdirSync("workspace-git-restore");
       const repository = await lumine.repositories.initialize(directory, {
@@ -5760,10 +6033,10 @@ describe("Workspace", () => {
         const editor = await lumine.workspace.open(filePath);
         editor.setCursorBufferPosition([0, 0]);
         editor.insertText("---\n");
-        expect(editor.lineTextForBufferRow(0)).toBe("---");
+        assert.equal(editor.lineTextForBufferRow(0), "---");
 
         await lumine.workspace.checkoutHeadRevision(editor);
-        expect(editor.lineTextForBufferRow(0)).toBe("");
+        assert.equal(editor.lineTextForBufferRow(0), "");
       } finally {
         lumine.repositories.forget(repository);
       }
@@ -5773,7 +6046,7 @@ describe("Workspace", () => {
       const editor = await workspace.open();
       editor.setText("stuff");
       await workspace.checkoutHeadRevision(editor);
-      expect(editor.getText()).toBe("stuff");
+      assert.equal(editor.getText(), "stuff");
     });
   });
 
@@ -5787,7 +6060,7 @@ describe("Workspace", () => {
       lumine.workspace.enablePersistence = false;
     });
 
-    it("stores the new location if it's not the default", () => {
+    it("stores the new location if it's not the default", (t) => {
       const ITEM_URI = "lumine://test";
       const item = {
         canCopy: () => false,
@@ -5799,12 +6072,16 @@ describe("Workspace", () => {
       const centerPane = workspace.getActivePane();
       centerPane.addItem(item);
       const dockPane = lumine.workspace.getRightDock().getActivePane();
-      spyOn(workspace.itemLocationStore, "save");
+      t.mock.method(workspace.itemLocationStore, "save", () => {});
       centerPane.moveItemToPane(item, dockPane);
-      expect(workspace.itemLocationStore.save).toHaveBeenCalledWith(ITEM_URI, "right");
+      assert.ok(
+        workspace.itemLocationStore.save.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [ITEM_URI, "right"]),
+        ),
+      );
     });
 
-    it("clears the location if it's the default", () => {
+    it("clears the location if it's the default", (t) => {
       const ITEM_URI = "lumine://test";
       const item = {
         canCopy: () => false,
@@ -5816,11 +6093,15 @@ describe("Workspace", () => {
       const centerPane = workspace.getActivePane();
       centerPane.addItem(item);
       const dockPane = lumine.workspace.getRightDock().getActivePane();
-      spyOn(workspace.itemLocationStore, "save");
-      spyOn(workspace.itemLocationStore, "delete");
+      t.mock.method(workspace.itemLocationStore, "save", () => {});
+      t.mock.method(workspace.itemLocationStore, "delete", () => {});
       centerPane.moveItemToPane(item, dockPane);
-      expect(workspace.itemLocationStore.delete).toHaveBeenCalledWith(ITEM_URI);
-      expect(workspace.itemLocationStore.save).not.toHaveBeenCalled();
+      assert.ok(
+        workspace.itemLocationStore.delete.mock.calls.some((call) =>
+          isDeepStrictEqual(call.arguments, [ITEM_URI]),
+        ),
+      );
+      assert.equal(workspace.itemLocationStore.save.mock.callCount(), 0);
     });
   });
 });

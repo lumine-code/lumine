@@ -1,91 +1,104 @@
+const { describe, it, beforeEach, afterEach } = require("node:test");
+const useTestClock = require("../../spec/helpers/test-clock");
+const clock = useTestClock();
+const assert = require("node:assert/strict");
 const ChildProcess = require("child_process");
 const timers = require("node:timers");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const BufferedProcess = require("../src/buffered-process");
+const BufferedProcess = require("../../src/buffered-process");
 const { EventEmitter } = require("events");
 const { terminateWindowsProcessTree } = require("lumine");
 
 if (process.platform === "win32") {
   describe("terminateWindowsProcessTree", () => {
-    it("reports an asynchronous launch error once even when close follows", () => {
+    it("reports an asynchronous launch error once even when close follows", (testContext) => {
       const helper = new EventEmitter();
-      const spawn = spyOn(ChildProcess, "spawn").and.returnValue(helper);
-      const complete = jasmine.createSpy("complete");
+      const spawn = testContext.mock.method(ChildProcess, "spawn", () => helper);
+      const complete = testContext.mock.fn();
       const error = new Error("taskkill could not start");
 
-      expect(terminateWindowsProcessTree(321, complete)).toBe(helper);
-      expect(spawn.calls.argsFor(0)).toEqual([
+      assert.equal(terminateWindowsProcessTree(321, complete), helper);
+      assert.deepEqual(spawn.mock.calls[0].arguments, [
         "taskkill",
         ["/PID", "321", "/T", "/F"],
         { windowsHide: true, stdio: "ignore" },
       ]);
-      expect(complete).not.toHaveBeenCalled();
+      assert.ok(!(complete.mock.callCount() > 0));
       helper.emit("error", error);
       helper.emit("close", 0, null);
-      expect(complete).toHaveBeenCalledTimes(1);
-      expect(complete.calls.argsFor(0)[0].error).toBe(error);
+      assert.equal(complete.mock.callCount(), 1);
+      assert.equal(complete.mock.calls[0].arguments[0].error, error);
     });
 
-    it("reports synchronous spawn failures and rejects invalid root IDs before spawning", () => {
+    it("reports synchronous spawn failures and rejects invalid root IDs before spawning", (testContext) => {
       const error = new Error("spawn failed");
-      const spawn = spyOn(ChildProcess, "spawn").and.callFake(() => {
+      const spawn = testContext.mock.method(ChildProcess, "spawn", () => {
         throw error;
       });
-      const complete = jasmine.createSpy("complete");
+      const complete = testContext.mock.fn();
 
-      expect(terminateWindowsProcessTree(321, complete)).toBeNull();
-      expect(complete.calls.argsFor(0)[0].error).toBe(error);
-      expect(terminateWindowsProcessTree(-1, complete)).toBeNull();
-      expect(complete.calls.argsFor(1)[0].error.message).toBe("Expected a positive process ID.");
-      expect(spawn).toHaveBeenCalledTimes(1);
+      assert.equal(terminateWindowsProcessTree(321, complete), null);
+      assert.equal(complete.mock.calls[0].arguments[0].error, error);
+      assert.equal(terminateWindowsProcessTree(-1, complete), null);
+      assert.equal(
+        complete.mock.calls[1].arguments[0].error.message,
+        "Expected a positive process ID.",
+      );
+      assert.equal(spawn.mock.callCount(), 1);
     });
   });
 }
 
 describe("BufferedProcess", function () {
-  it("does not spawn a deferred command after cancellation", () => {
-    const spawn = spyOn(ChildProcess, "spawn");
+  it("does not spawn a deferred command after cancellation", (testContext) => {
+    const spawn = testContext.mock.method(ChildProcess, "spawn", () => {});
     const command = new BufferedProcess({ command: "cancelled", autoStart: false });
     command.kill();
     command.start();
-    expect(spawn).not.toHaveBeenCalled();
+    assert.ok(!(spawn.mock.callCount() > 0));
   });
 
   describe("when a bad command is specified", function () {
-    beforeEach(function () {
-      spyOn(window, "onerror");
+    beforeEach(function (testContext) {
+      const original = window.onerror;
+      window.onerror = testContext.mock.fn();
+      testContext.after(() => {
+        window.onerror = original;
+      });
     });
 
     describe("when there is an error handler specified", function () {
       describe("when an error event is emitted by the process", () =>
-        it("calls the error handler and does not throw an exception", async function () {
+        it("calls the error handler and does not throw an exception", async function (testContext) {
           const bufferedProcess = new BufferedProcess({
             command: "bad-command-nope1",
             args: ["nothing"],
             options: { shell: false },
           });
 
-          const errorSpy = jasmine.createSpy();
+          const errorSpy = testContext.mock.fn();
 
           await new Promise((resolve) => {
-            errorSpy.and.callFake((error) => {
+            errorSpy.mock.mockImplementation((error) => {
               error.handle();
               resolve();
             });
             bufferedProcess.onWillThrowError(errorSpy);
           });
 
-          expect(window.onerror).not.toHaveBeenCalled();
-          expect(errorSpy).toHaveBeenCalled();
-          expect(errorSpy.calls.mostRecent().args[0].error.message).toContain(
-            "spawn bad-command-nope1 ENOENT",
+          assert.ok(!(window.onerror.mock.callCount() > 0));
+          assert.ok(errorSpy.mock.callCount() > 0);
+          assert.ok(
+            errorSpy.mock.calls
+              .at(-1)
+              .arguments[0].error.message.includes("spawn bad-command-nope1 ENOENT"),
           );
         }));
 
       describe("when an error is thrown spawning the process", () =>
-        it("calls the error handler and does not throw an exception", async function () {
-          spyOn(ChildProcess, "spawn").and.callFake(function () {
+        it("calls the error handler and does not throw an exception", async function (testContext) {
+          testContext.mock.method(ChildProcess, "spawn", function () {
             const error = new Error("Something is really wrong");
             error.code = "EAGAIN";
             throw error;
@@ -97,31 +110,33 @@ describe("BufferedProcess", function () {
             options: {},
           });
 
-          const errorSpy = jasmine.createSpy();
+          const errorSpy = testContext.mock.fn();
 
           await new Promise((resolve) => {
-            errorSpy.and.callFake((error) => {
+            errorSpy.mock.mockImplementation((error) => {
               error.handle();
               resolve();
             });
             bufferedProcess.onWillThrowError(errorSpy);
           });
 
-          expect(window.onerror).not.toHaveBeenCalled();
-          expect(errorSpy).toHaveBeenCalled();
-          expect(errorSpy.calls.mostRecent().args[0].error.message).toContain(
-            "Something is really wrong",
+          assert.ok(!(window.onerror.mock.callCount() > 0));
+          assert.ok(errorSpy.mock.callCount() > 0);
+          assert.ok(
+            errorSpy.mock.calls
+              .at(-1)
+              .arguments[0].error.message.includes("Something is really wrong"),
           );
         }));
     });
 
     describe("when there is not an error handler specified", () =>
-      it("throws the normalized exception from an unhandled child error", function () {
+      it("throws the normalized exception from an unhandled child error", function (testContext) {
         // Electron platforms route uncaught Node errors to different global
         // channels. Exercise the child error listener directly; the handled
         // case above separately covers an actual failed operating-system spawn.
         const child = new EventEmitter();
-        spyOn(ChildProcess, "spawn").and.returnValue(child);
+        testContext.mock.method(ChildProcess, "spawn", () => child);
         new BufferedProcess({ command: "bad-command-nope2", options: { shell: false } });
         const error = Object.assign(new Error("missing command"), {
           code: "ENOENT",
@@ -134,20 +149,20 @@ describe("BufferedProcess", function () {
         } catch (failure) {
           caught = failure;
         }
-        expect(caught?.name).toBe("BufferedProcessError");
-        expect(caught?.message).toContain("Failed to spawn command `bad-command-nope2`");
+        assert.equal(caught?.name, "BufferedProcessError");
+        assert.ok(caught.message.includes("Failed to spawn command `bad-command-nope2`"));
       }));
   });
 
-  it("calls the specified stdout callback with whole lines", async function () {
-    const exitCallback = jasmine.createSpy("exit callback");
-    const loremPath = require.resolve("./fixtures/lorem.txt");
+  it("calls the specified stdout callback with whole lines", async function (testContext) {
+    const exitCallback = testContext.mock.fn();
+    const loremPath = require.resolve("../../spec/fixtures/lorem.txt");
     const content = fs.readFileSync(loremPath).toString();
     let stdout = "";
     let allLinesEndWithNewline = true;
 
     await new Promise((resolve) => {
-      exitCallback.and.callFake(resolve);
+      exitCallback.mock.mockImplementation(resolve);
 
       new BufferedProcess({
         command: process.platform === "win32" ? "type" : "cat",
@@ -164,16 +179,16 @@ describe("BufferedProcess", function () {
       });
     });
 
-    expect(allLinesEndWithNewline).toBe(true);
-    expect(stdout).toBe(content);
+    assert.equal(allLinesEndWithNewline, true);
+    assert.equal(stdout, content);
   });
 
   describe("on Windows", function () {
     let originalPlatform = null;
 
-    beforeEach(function () {
+    beforeEach(function (testContext) {
       // Prevent any commands from actually running and affecting the host
-      spyOn(ChildProcess, "spawn");
+      testContext.mock.method(ChildProcess, "spawn", () => {});
       originalPlatform = process.platform;
       Object.defineProperty(process, "platform", { value: "win32" });
     });
@@ -186,16 +201,19 @@ describe("BufferedProcess", function () {
           command: "explorer.exe",
           args: ["/root,C:\\foo"],
         });
-        expect(ChildProcess.spawn.calls.argsFor(0)[1][3]).toBe('"explorer.exe /root,C:\\foo"');
+        assert.equal(
+          ChildProcess.spawn.mock.calls[0].arguments[1][3],
+          '"explorer.exe /root,C:\\foo"',
+        );
       }));
 
     it("spawns the command using a cmd.exe wrapper when options.shell is undefined", function () {
       new BufferedProcess({ command: "dir" });
-      expect(path.basename(ChildProcess.spawn.calls.argsFor(0)[0])).toBe("cmd.exe");
-      expect(ChildProcess.spawn.calls.argsFor(0)[1][0]).toBe("/s");
-      expect(ChildProcess.spawn.calls.argsFor(0)[1][1]).toBe("/d");
-      expect(ChildProcess.spawn.calls.argsFor(0)[1][2]).toBe("/c");
-      expect(ChildProcess.spawn.calls.argsFor(0)[1][3]).toBe('"dir"');
+      assert.equal(path.basename(ChildProcess.spawn.mock.calls[0].arguments[0]), "cmd.exe");
+      assert.equal(ChildProcess.spawn.mock.calls[0].arguments[1][0], "/s");
+      assert.equal(ChildProcess.spawn.mock.calls[0].arguments[1][1], "/d");
+      assert.equal(ChildProcess.spawn.mock.calls[0].arguments[1][2], "/c");
+      assert.equal(ChildProcess.spawn.mock.calls[0].arguments[1][3], '"dir"');
     });
 
     // Killing the cmd.exe wrapper leaves its children running, so the kill has
@@ -203,66 +221,71 @@ describe("BufferedProcess", function () {
     describe("when the process is killed", function () {
       let bufferedProcess, child;
 
-      beforeEach(function () {
+      beforeEach(function (testContext) {
         bufferedProcess = new BufferedProcess({ command: "dir", autoStart: false });
         child = Object.assign(new EventEmitter(), {
           pid: 1234,
           exitCode: null,
           signalCode: null,
-          kill: jasmine.createSpy("kill").and.returnValue(true),
+          kill: testContext.mock.fn(() => true),
         });
         bufferedProcess.process = child;
       });
 
-      it("sweeps once and allows the wrapper time to exit before forcing it", async function () {
-        spyOn(timers, "setTimeout").and.callFake(window.setTimeout.bind(window));
-        spyOn(timers, "clearTimeout").and.callFake(window.clearTimeout.bind(window));
+      it("sweeps once and allows the wrapper time to exit before forcing it", async function (testContext) {
+        testContext.mock.method(timers, "setTimeout", window.setTimeout.bind(window));
+        testContext.mock.method(timers, "clearTimeout", window.clearTimeout.bind(window));
         const sweep = new EventEmitter();
-        ChildProcess.spawn.and.returnValue(sweep);
+        ChildProcess.spawn.mock.mockImplementation(() => sweep);
 
         bufferedProcess.kill();
         bufferedProcess.kill();
 
-        expect(ChildProcess.spawn).toHaveBeenCalledTimes(1);
-        const [command, args] = ChildProcess.spawn.calls.mostRecent().args;
-        expect(command).toBe("taskkill");
-        expect(args).toContain("/T");
-        expect(args).toContain("1234");
+        assert.equal(ChildProcess.spawn.mock.callCount(), 1);
+        const [command, args] = ChildProcess.spawn.mock.calls.at(-1).arguments;
+        assert.equal(command, "taskkill");
+        assert.ok(args.includes("/T"));
+        assert.ok(args.includes("1234"));
 
         // `taskkill` reads the tree as it runs, so the process itself outlives
         // the sweep — killing it first would reparent its children out of
         // reach.
-        expect(child.kill).not.toHaveBeenCalled();
+        assert.ok(!(child.kill.mock.callCount() > 0));
         sweep.emit("close", 0, null);
         await flushMicrotasks();
-        expect(child.kill).not.toHaveBeenCalled();
-        advanceClock(5000);
+        assert.ok(!(child.kill.mock.callCount() > 0));
+        clock.tick(5000);
         await flushMicrotasks();
-        expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
+        assert.deepEqual(
+          child.kill.mock.calls.map((call) => call.arguments),
+          [["SIGKILL"]],
+        );
         child.signalCode = "SIGKILL";
         child.emit("exit", null, child.signalCode);
         await flushMicrotasks();
-        expect(child.listenerCount("exit")).toBe(0);
+        assert.ok(child.listenerCount("exit") === 0);
       });
 
       it("avoids signalling an already exited wrapper when the sweep finishes", async function () {
         const sweep = new EventEmitter();
-        ChildProcess.spawn.and.returnValue(sweep);
+        ChildProcess.spawn.mock.mockImplementation(() => sweep);
         bufferedProcess.kill();
         child.exitCode = 1;
         child.emit("exit", 1, null);
         sweep.emit("close", 0, null);
         await Promise.resolve();
-        expect(child.kill).not.toHaveBeenCalled();
-        expect(bufferedProcess.process).toBeNull();
+        assert.ok(!(child.kill.mock.callCount() > 0));
+        assert.equal(bufferedProcess.process, null);
       });
 
       it("kills the process anyway when the sweep cannot be spawned", async function () {
-        ChildProcess.spawn.and.throwError("ENOENT");
+        ChildProcess.spawn.mock.mockImplementation(() => {
+          throw new Error("ENOENT");
+        });
 
         bufferedProcess.kill();
         await Promise.resolve();
-        expect(child.kill).toHaveBeenCalledTimes(1);
+        assert.equal(child.kill.mock.callCount(), 1);
         child.signalCode = "SIGKILL";
         child.emit("exit", null, child.signalCode);
       });

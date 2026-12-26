@@ -1,10 +1,20 @@
-const Config = require("../src/config");
+const { describe, beforeEach, it, afterEach } = require("node:test");
+
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const Config = require("../../src/config");
+
+function calledWith(fn, ...args) {
+  return fn.mock.calls.some((call) => isDeepStrictEqual(call.arguments, args));
+}
 
 describe("Config", () => {
   let savedSettings;
 
-  beforeEach(() => {
-    spyOn(console, "warn");
+  afterEach(() => lumine.config.requestSave.cancel());
+
+  beforeEach((testContext) => {
+    testContext.mock.method(console, "warn", () => {});
     lumine.config.settingsLoaded = true;
 
     savedSettings = [];
@@ -14,11 +24,11 @@ describe("Config", () => {
   });
 
   it("makes reusing open files across panes an opt-in core setting", () => {
-    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(false);
+    assert.equal(lumine.config.get("core.reuseOpenFilesAcrossPanes"), false);
     lumine.config.set("core.reuseOpenFilesAcrossPanes", true);
-    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(true);
+    assert.equal(lumine.config.get("core.reuseOpenFilesAcrossPanes"), true);
     lumine.config.unset("core.reuseOpenFilesAcrossPanes");
-    expect(lumine.config.get("core.reuseOpenFilesAcrossPanes")).toBe(false);
+    assert.equal(lumine.config.get("core.reuseOpenFilesAcrossPanes"), false);
   });
 
   describe("window-local user settings", () => {
@@ -40,59 +50,62 @@ describe("Config", () => {
       config.resetUserSettings({});
     });
 
-    it("keeps explicit local defaults and saves only the underlying user declarations", () => {
+    afterEach(() => config.requestSave.cancel());
+
+    it("keeps explicit local defaults and saves only the underlying user declarations", async (t) => {
+      const requestSave = t.mock.method(config, "requestSave");
       config.set("test.enabled", true);
-      advanceClock(10);
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
       savedSettings.length = 0;
-      expect(config.set("test.enabled", false, { local: true })).toBe(true);
+      assert.equal(config.set("test.enabled", false, { local: true }), true);
       config.set("test.count", 0, { local: true, scopeSelector: ".source.js" });
-      expect(config.get("test.enabled")).toBe(false);
-      expect(config.getAll("test.count", { scope: ["source.js"] })).toEqual([
+      assert.equal(config.get("test.enabled"), false);
+      assert.deepEqual(config.getAll("test.count", { scope: ["source.js"] }), [
         { scopeSelector: ".js.source", value: 0 },
         { scopeSelector: "*", value: 2 },
       ]);
-      expect(config.inspect("test.enabled", { local: true }).hasOverride).toBe(true);
-      advanceClock(10);
-      expect(savedSettings).toEqual([]);
+      assert.equal(config.inspect("test.enabled", { local: true }).hasOverride, true);
+      assert.equal(requestSave.mock.callCount(), 1);
+      assert.deepEqual(savedSettings, []);
       config.set("test.sibling", 10);
-      advanceClock(10);
-      expect(savedSettings).toEqual([{ "*": { test: { enabled: true, sibling: 10 } } }]);
-      expect(config.get("test.enabled")).toBe(false);
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
+      assert.deepEqual(savedSettings, [{ "*": { test: { enabled: true, sibling: 10 } } }]);
+      assert.equal(config.get("test.enabled"), false);
     });
 
-    it("preserves masks through user-file resets and reveals the latest underlying value", () => {
+    it("preserves masks through user-file resets and reveals the latest underlying value", (testContext) => {
       config.set("test.count", 8, { local: true });
       config.set("test.count", 9, { local: true, scopeSelector: ".source.js" });
       config.resetUserSettings({
         "*": { test: { count: 4 } },
         ".source.js": { test: { count: 5 } },
       });
-      expect(config.get("test.count")).toBe(8);
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(9);
+      assert.equal(config.get("test.count"), 8);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 9);
       config.unset("test.count", { local: true, scopeSelector: ".source.js" });
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(5);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 5);
       config.unset("test.count", { local: true });
-      expect(config.get("test.count")).toBe(4);
-      const changed = jasmine.createSpy("absent local unset");
+      assert.equal(config.get("test.count"), 4);
+      const changed = testContext.mock.fn();
       config.onDidChangeConfiguration(changed);
       config.unset("test.count", { local: true });
-      expect(changed).not.toHaveBeenCalled();
+      assert.ok(!(changed.mock.callCount() > 0));
     });
 
     it("clears only the successfully written local subtree and keeps other selectors", () => {
       config.set("test.count", 8, { local: true });
       config.set("test.sibling", 9, { local: true });
       config.set("test.count", 10, { local: true, scopeSelector: ".source.js" });
-      expect(config.set("test.count", "invalid")).toBe(false);
-      expect(config.get("test.count")).toBe(8);
+      assert.equal(config.set("test.count", "invalid"), false);
+      assert.equal(config.get("test.count"), 8);
       config.set("test.count", 8);
-      expect(config.inspect("test.count").hasLocalOverride).toBe(false);
-      expect(config.get("test.sibling")).toBe(9);
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(10);
+      assert.equal(config.inspect("test.count").hasLocalOverride, false);
+      assert.equal(config.get("test.sibling"), 9);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 10);
       config.set("test", { count: 4 });
-      expect(config.inspect("test", { local: true }).hasOverride).toBe(false);
-      expect(config.get("test.sibling")).toBe(3);
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(10);
+      assert.equal(config.inspect("test", { local: true }).hasOverride, false);
+      assert.equal(config.get("test.sibling"), 3);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 10);
     });
 
     it("removes a scoped mask without removing unrelated local keys in that selector", () => {
@@ -101,8 +114,8 @@ describe("Config", () => {
       config.set("test.count", 8, { local: true, scopeSelector: ".source.js" });
       config.set("test.sibling", 9, { local: true, scopeSelector: ".source.js" });
       config.unset("test.count", { scopeSelector: ".source.js" });
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(2);
-      expect(config.get("test.sibling", { scope: ["source.js"] })).toBe(9);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 2);
+      assert.equal(config.get("test.sibling", { scope: ["source.js"] }), 9);
     });
 
     it("resets local-only selectors while retaining unrelated keys and other sources", () => {
@@ -110,75 +123,82 @@ describe("Config", () => {
       config.set("test.sibling", 9, { local: true, scopeSelector: ".source.js" });
       config.set("test.count", 11, { source: "package", scopeSelector: ".source.js" });
       config.unset("test.count");
-      expect(
+      assert.equal(
         config.inspect("test.count", { local: true, scopeSelector: ".source.js" }).hasOverride,
-      ).toBe(false);
-      expect(config.get("test.count")).toBe(2);
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(11);
-      expect(config.get("test.sibling", { scope: ["source.js"] })).toBe(9);
+        false,
+      );
+      assert.equal(config.get("test.count"), 2);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 11);
+      assert.equal(config.get("test.sibling", { scope: ["source.js"] }), 9);
     });
 
     it("keeps project, scope specificity, and source filtering ahead of local base values", () => {
       config.set("test.count", 4, { scopeSelector: ".source.js" });
       config.set("test.count", 8, { local: true });
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(4);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 4);
       config.set("test.count", 9, { local: true, scopeSelector: ".source" });
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(4);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 4);
       config.resetProjectSettings(
         { "*": { test: { count: 6 } }, ".source.js": { test: { count: 7 } } },
         "project.json",
       );
-      expect(config.get("test.count")).toBe(6);
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(7);
-      expect(
+      assert.equal(config.get("test.count"), 6);
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 7);
+      assert.equal(
         config.get("test.count", { scope: ["source.js"], excludeSources: ["project.json"] }),
-      ).toBe(4);
-      expect(
+        4,
+      );
+      assert.equal(
         config.get("test.count", {
           scope: ["source.js"],
           excludeSources: ["user.json", "project.json"],
         }),
-      ).toBe(2);
-      expect(config.get("test.count", { scope: ["source.js"], sources: ["user.json"] })).toBe(4);
+        2,
+      );
+      assert.equal(config.get("test.count", { scope: ["source.js"], sources: ["user.json"] }), 4);
     });
 
     it("retains insertion order for distinct selectors and reuses the folded store until mutation", () => {
       config.set("test.count", 8, { local: true, scopeSelector: ".a" });
       const firstStore = config.getScopedSettingsStore();
-      expect(config.getScopedSettingsStore()).toBe(firstStore);
+      assert.equal(config.getScopedSettingsStore(), firstStore);
       config.set("test.count", 4, { scopeSelector: ".b" });
-      expect(config.get("test.count", { scope: ["a.b"] })).toBe(4);
-      expect(config.getScopedSettingsStore()).not.toBe(firstStore);
+      assert.equal(config.get("test.count", { scope: ["a.b"] }), 4);
+      assert.notEqual(config.getScopedSettingsStore(), firstStore);
       config.set("test.count", 9, { local: true, scopeSelector: ".a" });
-      expect(config.get("test.count", { scope: ["a.b"] })).toBe(9);
-      expect(config.inspect("test.count", { local: true, scopeSelector: ".a" }).editableValue).toBe(
+      assert.equal(config.get("test.count", { scope: ["a.b"] }), 9);
+      assert.equal(
+        config.inspect("test.count", { local: true, scopeSelector: ".a" }).editableValue,
         9,
       );
     });
 
-    it("invalidates cached scoped project values and notifies observers when the project clears", () => {
+    it("invalidates cached scoped project values and notifies observers when the project clears", (testContext) => {
       config.set("test.count", 2, { local: true, scopeSelector: ".source.js" });
       config.resetProjectSettings(
         { "*": {}, ".source.js": { test: { count: 9 } } },
         "project.json",
       );
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(9);
-      const values = jasmine.createSpy("scoped values");
-      const mutations = jasmine.createSpy("project mutations");
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 9);
+      const values = testContext.mock.fn();
+      const mutations = testContext.mock.fn();
       config.observe("test.count", { scope: ["source.js"] }, values);
       config.onDidChangeConfiguration(mutations);
 
       config.clearProjectSettings();
 
-      expect(config.get("test.count", { scope: ["source.js"] })).toBe(2);
-      expect(values.calls.allArgs()).toEqual([[9], [2]]);
-      expect(mutations.calls.count()).toBe(1);
-      expect(mutations.calls.mostRecent().args[0].changes).toEqual([
+      assert.equal(config.get("test.count", { scope: ["source.js"] }), 2);
+      assert.deepEqual(
+        values.mock.calls.map((call) => call.arguments),
+        [[9], [2]],
+      );
+      assert.equal(mutations.mock.callCount(), 1);
+      assert.deepEqual(mutations.mock.calls.at(-1).arguments[0].changes, [
         { keyPath: "test.count", scopeSelector: ".js.source", source: "project.json" },
       ]);
       config.clearProjectSettings();
-      expect(values.calls.count()).toBe(2);
-      expect(mutations.calls.count()).toBe(1);
+      assert.equal(values.mock.callCount(), 2);
+      assert.equal(mutations.mock.callCount(), 1);
     });
 
     it("reports target-specific editable values while retaining actual project resolution", () => {
@@ -190,78 +210,74 @@ describe("Config", () => {
         { "*": { test: { count: 6 } }, ".source.js": { test: { count: 7 } } },
         "project.json",
       );
-      expect(config.inspect("test.count")).toEqual(
-        jasmine.objectContaining({
-          overrideValue: 4,
-          editableValue: 4,
-          editableInheritedValue: 2,
-          localValue: 8,
-          hasLocalOverride: true,
-          effectiveValue: 6,
-        }),
-      );
-      expect(config.inspect("test.count", { local: true })).toEqual(
-        jasmine.objectContaining({
-          overrideValue: 8,
-          editableValue: 8,
-          editableInheritedValue: 4,
-          effectiveValue: 6,
-        }),
-      );
-      expect(config.inspect("test.count", { scopeSelector: ".source.js" })).toEqual(
-        jasmine.objectContaining({
-          overrideValue: 5,
-          editableValue: 5,
-          editableInheritedValue: 4,
-          effectiveValue: 7,
-        }),
-      );
-      expect(config.inspect("test.count", { local: true, scopeSelector: ".source.js" })).toEqual(
-        jasmine.objectContaining({
+      assert.partialDeepStrictEqual(config.inspect("test.count"), {
+        overrideValue: 4,
+        editableValue: 4,
+        editableInheritedValue: 2,
+        localValue: 8,
+        hasLocalOverride: true,
+        effectiveValue: 6,
+      });
+      assert.partialDeepStrictEqual(config.inspect("test.count", { local: true }), {
+        overrideValue: 8,
+        editableValue: 8,
+        editableInheritedValue: 4,
+        effectiveValue: 6,
+      });
+      assert.partialDeepStrictEqual(config.inspect("test.count", { scopeSelector: ".source.js" }), {
+        overrideValue: 5,
+        editableValue: 5,
+        editableInheritedValue: 4,
+        effectiveValue: 7,
+      });
+      assert.partialDeepStrictEqual(
+        config.inspect("test.count", { local: true, scopeSelector: ".source.js" }),
+        {
           overrideValue: 9,
           editableValue: 9,
           editableInheritedValue: 5,
           localValue: 9,
           effectiveValue: 7,
-        }),
+        },
       );
     });
 
-    it("emits one effective change per write and emits metadata for equal-value masks", () => {
-      const values = jasmine.createSpy("value observer");
-      const mutations = jasmine.createSpy("configuration observer");
+    it("emits one effective change per write and emits metadata for equal-value masks", (testContext) => {
+      const values = testContext.mock.fn();
+      const mutations = testContext.mock.fn();
       config.observe("test.count", values);
       config.onDidChangeConfiguration(mutations);
       config.set("test.count", 2, { local: true });
-      expect(values.calls.count()).toBe(1);
-      expect(mutations.calls.count()).toBe(1);
+      assert.equal(values.mock.callCount(), 1);
+      assert.equal(mutations.mock.callCount(), 1);
       config.set("test.count", 8, { local: true });
       config.set("test.count", 9);
-      expect(values.calls.count()).toBe(3);
-      expect(values.calls.mostRecent().args[0]).toBe(9);
+      assert.equal(values.mock.callCount(), 3);
+      assert.equal(values.mock.calls.at(-1).arguments[0], 9);
       config.set("test.count", 9, { local: true });
       config.set("test.count", 9);
-      expect(values.calls.count()).toBe(3);
-      expect(config.inspect("test.count").hasLocalOverride).toBe(false);
+      assert.equal(values.mock.callCount(), 3);
+      assert.equal(config.inspect("test.count").hasLocalOverride, false);
     });
 
-    it("queues valid startup operations in order and never queues rejected writes", () => {
+    it("queues valid startup operations in order and never queues rejected writes", (t) => {
+      const requestSave = t.mock.method(config, "requestSave");
       config.settingsLoaded = false;
       config.set("test.count", 4, { local: true });
-      expect(config.set("test.count", "invalid")).toBe(false);
+      assert.equal(config.set("test.count", "invalid"), false);
       config.set("test.count", 5);
       config.set("test.count", 6, { local: true });
       config.unset("test.count", { local: true });
       config.set("test.enabled", false, { local: true });
-      expect(config.get("test.count")).toBe(5);
-      expect(config.get("test.enabled")).toBe(false);
-      advanceClock(10);
-      expect(savedSettings).toEqual([]);
+      assert.equal(config.get("test.count"), 5);
+      assert.equal(config.get("test.enabled"), false);
+      assert.equal(requestSave.mock.callCount(), 0);
+      assert.deepEqual(savedSettings, []);
       config.resetUserSettings({ "*": { test: { count: 10, enabled: true } } });
-      expect(config.get("test.count")).toBe(5);
-      expect(config.get("test.enabled")).toBe(false);
-      expect(config.pendingOperations).toEqual([]);
-      expect(config.settings.test).toEqual({ count: 5, enabled: true });
+      assert.equal(config.get("test.count"), 5);
+      assert.equal(config.get("test.enabled"), false);
+      assert.deepEqual(config.pendingOperations, []);
+      assert.deepEqual(config.settings.test, { count: 5, enabled: true });
     });
 
     it("revalidates locals when a schema loads without treating it as a user write", () => {
@@ -271,9 +287,9 @@ describe("Config", () => {
         type: "object",
         properties: { count: { type: "integer", default: 8 } },
       });
-      expect(config.get("custom.count")).toBe(8);
-      expect(config.inspect("custom.count", { local: true }).hasOverride).toBe(true);
-      expect(config.get("custom.count", { scope: ["source.js"] })).toBe(9);
+      assert.equal(config.get("custom.count"), 8);
+      assert.equal(config.inspect("custom.count", { local: true }).hasOverride, true);
+      assert.equal(config.get("custom.count", { scope: ["source.js"] }), 9);
     });
 
     it("rejects unavailable local settings and illegal sources without partial changes", () => {
@@ -282,34 +298,38 @@ describe("Config", () => {
         allowLocal: false,
         properties: { value: { type: "integer", default: 1 } },
       });
-      expect(config.inspect("restricted.value").allowLocal).toBe(false);
-      expect(config.set("restricted.value", 4, { local: true })).toBe(false);
-      expect(
+      assert.equal(config.inspect("restricted.value").allowLocal, false);
+      assert.equal(config.set("restricted.value", 4, { local: true }), false);
+      assert.equal(
         config.set(null, { test: { count: 8 }, restricted: { value: 4 } }, { local: true }),
-      ).toBe(false);
-      expect(config.get("test.count")).toBe(2);
-      expect(() =>
-        config.set("test.count", 4, { local: true, source: "project.json" }),
-      ).toThrowError(TypeError);
-      expect(() => config.unset("test.count", { local: true, source: "package" })).toThrowError(
+        false,
+      );
+      assert.equal(config.get("test.count"), 2);
+      assert.throws(
+        () => config.set("test.count", 4, { local: true, source: "project.json" }),
         TypeError,
       );
-      expect(() => config.set("test.count", 4, { local: "true" })).toThrowError(TypeError);
-      expect(() => config.setSchema("bad", { type: "integer", allowLocal: "no" })).toThrowError(
-        /allowLocal must be a boolean/,
+      assert.throws(
+        () => config.unset("test.count", { local: true, source: "package" }),
+        TypeError,
       );
-      expect(config.set("restricted.value", 4)).toBe(true);
+      assert.throws(() => config.set("test.count", 4, { local: "true" }), TypeError);
+      assert.throws(
+        () => config.setSchema("bad", { type: "integer", allowLocal: "no" }),
+        (error) => error instanceof Error && /allowLocal must be a boolean/.test(error.message),
+      );
+      assert.equal(config.set("restricted.value", 4), true);
     });
 
     it("keeps local state isolated between Config instances and clears it with the renderer", () => {
       config.set("test.count", 8, { local: true });
       const other = new Config({ mainSource: "user.json" });
       other.resetUserSettings({ "*": { test: { count: 4 } } });
-      expect(other.get("test.count")).toBe(4);
+      assert.equal(other.get("test.count"), 4);
       config.clear();
       config.resetUserSettings({ "*": { test: { count: 4 } } });
-      expect(config.get("test.count")).toBe(4);
-      expect(config.inspect("test.count", { local: true }).hasOverride).toBe(false);
+      assert.equal(config.get("test.count"), 4);
+      assert.equal(config.inspect("test.count", { local: true }).hasOverride, false);
     });
   });
 
@@ -348,22 +368,22 @@ describe("Config", () => {
       config.resetUserSettings({});
     });
 
-    it("ignores an unchanged saved roundtrip without rebuilding scoped selectors", () => {
+    it("ignores an unchanged saved roundtrip without rebuilding scoped selectors", (testContext) => {
       config.resetUserSettings({
         "*": { "ide-basedpyright": { features: { diagnostics: false } } },
         ".a": { marker: { disabledLayers: ["first"] } },
         ".b": { marker: { disabledLayers: ["second"] } },
       });
       const originalSelectors = config.scopedSettingsStore.propertySets.slice();
-      const changed = jasmine.createSpy("configuration changed");
+      const changed = testContext.mock.fn();
       config.onDidChangeConfiguration(changed);
       config.saveCallback = (settings) => config.resetUserSettings(settings);
 
       config.save();
 
-      expect(changed).not.toHaveBeenCalled();
-      expect(config.scopedSettingsStore.propertySets).toEqual(originalSelectors);
-      expect(config.get("marker.disabledLayers", { scope: ["a.b"] })).toEqual(["second"]);
+      assert.ok(!(changed.mock.callCount() > 0));
+      assert.deepEqual(config.scopedSettingsStore.propertySets, originalSelectors);
+      assert.deepEqual(config.get("marker.disabledLayers", { scope: ["a.b"] }), ["second"]);
     });
 
     it("reports only changed layer settings and leaves IDE namespaces unaffected", () => {
@@ -381,13 +401,13 @@ describe("Config", () => {
         },
       });
 
-      expect(events.length).toBe(1);
-      expect(events[0].changes).toEqual([
+      assert.equal(events.length, 1);
+      assert.deepEqual(events[0].changes, [
         { keyPath: "minimap.disabledLayers", scopeSelector: null, source: "user.json" },
         { keyPath: "marker.disabledLayers", scopeSelector: null, source: "user.json" },
       ]);
-      expect(events[0].affectsConfiguration("ide-basedpyright")).toBe(false);
-      expect(events[0].affectsConfiguration("ide-ruff.features.diagnostics")).toBe(false);
+      assert.equal(events[0].affectsConfiguration("ide-basedpyright"), false);
+      assert.equal(events[0].affectsConfiguration("ide-ruff.features.diagnostics"), false);
     });
 
     it("publishes one final snapshot after changing base and scoped values", () => {
@@ -409,7 +429,7 @@ describe("Config", () => {
         ".python": { "ide-basedpyright": { features: { diagnostics: false } } },
       });
 
-      expect(snapshots).toEqual([
+      assert.deepEqual(snapshots, [
         {
           changes: [
             {
@@ -439,23 +459,23 @@ describe("Config", () => {
 
       config.resetUserSettings({ "*": {} });
 
-      expect(events.length).toBe(1);
-      expect(events[0].changes).toEqual([
+      assert.equal(events.length, 1);
+      assert.deepEqual(events[0].changes, [
         { keyPath: "marker.disabledLayers", scopeSelector: ".python", source: "user.json" },
         { keyPath: "minimap.disabledLayers", scopeSelector: null, source: "user.json" },
       ]);
-      expect(events[0].affectsConfiguration("ide-basedpyright")).toBe(false);
-      expect(config.get("minimap.disabledLayers")).toEqual([]);
-      expect(config.get("marker.disabledLayers", { scope: [".python"] })).toEqual([]);
+      assert.equal(events[0].affectsConfiguration("ide-basedpyright"), false);
+      assert.deepEqual(config.get("minimap.disabledLayers"), []);
+      assert.deepEqual(config.get("marker.disabledLayers", { scope: [".python"] }), []);
     });
 
-    it("replays pending writes within the final snapshot and preserves local masks", () => {
+    it("replays pending writes within the final snapshot and preserves local masks", (testContext) => {
       config.set("ide-basedpyright.features.diagnostics", false, { local: true });
       config.set("marker.disabledLayers", ["local"], { local: true, scopeSelector: ".python" });
       config.settingsLoaded = false;
       config.set("minimap.disabledLayers", ["navigation"], { save: false });
       const snapshots = [];
-      const effectiveDiagnostics = jasmine.createSpy("effective diagnostics");
+      const effectiveDiagnostics = testContext.mock.fn();
       config.onDidChange("ide-basedpyright.features.diagnostics", effectiveDiagnostics);
       config.onDidChangeConfiguration(() =>
         snapshots.push({
@@ -470,12 +490,12 @@ describe("Config", () => {
         ".python": { marker: { disabledLayers: ["saved"] } },
       });
 
-      expect(snapshots).toEqual([
+      assert.deepEqual(snapshots, [
         { minimap: ["navigation"], marker: ["local"], diagnostics: false },
       ]);
-      expect(effectiveDiagnostics).not.toHaveBeenCalled();
-      expect(config.pendingOperations).toEqual([]);
-      expect(config.inspect("ide-basedpyright.features.diagnostics").hasLocalOverride).toBe(true);
+      assert.ok(!(effectiveDiagnostics.mock.callCount() > 0));
+      assert.deepEqual(config.pendingOperations, []);
+      assert.equal(config.inspect("ide-basedpyright.features.diagnostics").hasLocalOverride, true);
     });
 
     it("escapes literal dots in changed keys", () => {
@@ -485,16 +505,17 @@ describe("Config", () => {
 
       config.resetUserSettings({ "*": { fileTypes: { "source.python": ["pyi"] } } });
 
-      expect(events[0].changes).toEqual([
+      assert.deepEqual(events[0].changes, [
         { keyPath: "fileTypes.source\\.python", scopeSelector: null, source: "user.json" },
       ]);
-      expect(events[0].affectsConfiguration("fileTypes.source\\.python")).toBe(true);
-      expect(events[0].affectsConfiguration("fileTypes.source.python")).toBe(false);
-      expect(events[0].affectsConfiguration("fileTypes")).toBe(true);
-      expect(events[0].affectsConfiguration("fileTypes.source\\.python.extra")).toBe(true);
-      expect(events[0].affectsConfiguration("fileTypes.source\\.python3")).toBe(false);
-      expect(events[0].affectsConfiguration("fileTypes", { scope: [".python"] })).toBe(true);
-      expect(() => events[0].affectsConfiguration("fileTypes", { scope: ".python" })).toThrowError(
+      assert.equal(events[0].affectsConfiguration("fileTypes.source\\.python"), true);
+      assert.equal(events[0].affectsConfiguration("fileTypes.source.python"), false);
+      assert.equal(events[0].affectsConfiguration("fileTypes"), true);
+      assert.equal(events[0].affectsConfiguration("fileTypes.source\\.python.extra"), true);
+      assert.equal(events[0].affectsConfiguration("fileTypes.source\\.python3"), false);
+      assert.equal(events[0].affectsConfiguration("fileTypes", { scope: [".python"] }), true);
+      assert.throws(
+        () => events[0].affectsConfiguration("fileTypes", { scope: ".python" }),
         TypeError,
       );
     });
@@ -516,10 +537,11 @@ describe("Config", () => {
         ".a": { marker: { disabledLayers: ["first"] } },
       });
 
-      expect(config.scopedSettingsStore.propertySets.map((set) => set.selector.index)).toEqual(
+      assert.deepEqual(
+        config.scopedSettingsStore.propertySets.map((set) => set.selector.index),
         indices,
       );
-      expect(config.get("marker.disabledLayers", { scope: ["a.b"] })).toEqual(["second"]);
+      assert.deepEqual(config.get("marker.disabledLayers", { scope: ["a.b"] }), ["second"]);
     });
 
     it("replaces project sources atomically and removes their scoped declarations", () => {
@@ -545,8 +567,8 @@ describe("Config", () => {
         "new-project.json",
       );
 
-      expect(snapshots.length).toBe(1);
-      expect(snapshots[0].changes).toEqual([
+      assert.equal(snapshots.length, 1);
+      assert.deepEqual(snapshots[0].changes, [
         {
           keyPath: "marker.disabledLayers",
           scopeSelector: ".python",
@@ -555,18 +577,18 @@ describe("Config", () => {
         { keyPath: "marker.disabledLayers", scopeSelector: null, source: "old-project.json" },
         { keyPath: "minimap.disabledLayers", scopeSelector: null, source: "new-project.json" },
       ]);
-      expect(snapshots[0].minimap).toEqual(["navigation"]);
-      expect(snapshots[0].marker).toEqual([]);
-      expect(snapshots[0].affectsIDE).toBe(false);
-      expect(config.getSources()).not.toContain("old-project.json");
+      assert.deepEqual(snapshots[0].minimap, ["navigation"]);
+      assert.deepEqual(snapshots[0].marker, []);
+      assert.equal(snapshots[0].affectsIDE, false);
+      assert.ok(!config.getSources().includes("old-project.json"));
     });
   });
 
   describe(".get(keyPath, {scope, sources, excludeSources})", () => {
     it("allows a key path's value to be read", () => {
-      expect(lumine.config.set("foo.bar.baz", 42)).toBe(true);
-      expect(lumine.config.get("foo.bar.baz")).toBe(42);
-      expect(lumine.config.get("foo.quux")).toBeUndefined();
+      assert.equal(lumine.config.set("foo.bar.baz", 42), true);
+      assert.equal(lumine.config.get("foo.bar.baz"), 42);
+      assert.equal(lumine.config.get("foo.quux"), undefined);
     });
 
     it("returns a deep clone of the key path's value", () => {
@@ -574,21 +596,21 @@ describe("Config", () => {
       const retrievedValue = lumine.config.get("value");
       retrievedValue.array[0] = 4;
       retrievedValue.array[1].b = 2.1;
-      expect(lumine.config.get("value")).toEqual({ array: [1, { b: 2 }, 3] });
+      assert.deepEqual(lumine.config.get("value"), { array: [1, { b: 2 }, 3] });
     });
 
     it("merges defaults into the returned value if both the assigned value and the default value are objects", () => {
       lumine.config.setDefaults("foo.bar", { baz: 1, ok: 2 });
       lumine.config.set("foo.bar", { baz: 3 });
-      expect(lumine.config.get("foo.bar")).toEqual({ baz: 3, ok: 2 });
+      assert.deepEqual(lumine.config.get("foo.bar"), { baz: 3, ok: 2 });
 
       lumine.config.setDefaults("other", { baz: 1 });
       lumine.config.set("other", 7);
-      expect(lumine.config.get("other")).toBe(7);
+      assert.equal(lumine.config.get("other"), 7);
 
       lumine.config.set("bar.baz", { a: 3 });
       lumine.config.setDefaults("bar", { baz: 7 });
-      expect(lumine.config.get("bar.baz")).toEqual({ a: 3 });
+      assert.deepEqual(lumine.config.get("bar.baz"), { a: 3 });
     });
 
     describe("when a 'sources' option is specified", () => {
@@ -602,13 +624,13 @@ describe("Config", () => {
         lumine.config.set("x.y", 3, { scopeSelector: ".foo", source: "c" });
         lumine.config.setSchema("x.y", { type: "integer", default: 4 });
 
-        expect(lumine.config.get("x.y", { sources: ["a"], scope: [".foo"] })).toBe(1);
-        expect(lumine.config.get("x.y", { sources: ["b"], scope: [".foo"] })).toBe(2);
-        expect(lumine.config.get("x.y", { sources: ["c"], scope: [".foo"] })).toBe(3);
+        assert.equal(lumine.config.get("x.y", { sources: ["a"], scope: [".foo"] }), 1);
+        assert.equal(lumine.config.get("x.y", { sources: ["b"], scope: [".foo"] }), 2);
+        assert.equal(lumine.config.get("x.y", { sources: ["c"], scope: [".foo"] }), 3);
         // Schema defaults never match a specific source. We could potentially add a special "schema" source.
-        expect(lumine.config.get("x.y", { sources: ["x"], scope: [".foo"] })).toBeUndefined();
+        assert.equal(lumine.config.get("x.y", { sources: ["x"], scope: [".foo"] }), undefined);
 
-        expect(lumine.config.get(null, { sources: ["a"], scope: [".foo"] }).x.y).toBe(1);
+        assert.equal(lumine.config.get(null, { sources: ["a"], scope: [".foo"] }).x.y, 1);
       });
 
       it(`ignores project-specific settings unless specified in the "sources" option`, () => {
@@ -627,21 +649,23 @@ describe("Config", () => {
           },
         });
 
-        expect(lumine.config.get("x.y", { sources: [lumine.config.mainSource] })).toBe(1);
-        expect(
+        assert.equal(lumine.config.get("x.y", { sources: [lumine.config.mainSource] }), 1);
+        assert.equal(
           lumine.config.get("x.y", {
             sources: [lumine.config.mainSource, lumine.config.projectFile],
           }),
-        ).toBe(4);
+          4,
+        );
 
-        expect(lumine.config.get("x.y", { sources: [lumine.config.projectFile] })).toBe(4);
+        assert.equal(lumine.config.get("x.y", { sources: [lumine.config.projectFile] }), 4);
 
-        expect(
+        assert.equal(
           lumine.config.get("u.v", {
             sources: [lumine.config.projectFile],
             excludeSources: [lumine.config.mainSource],
           }),
-        ).toBeUndefined();
+          undefined,
+        );
       });
     });
 
@@ -657,31 +681,34 @@ describe("Config", () => {
         lumine.config.set("x.y", 3, { scopeSelector: ".foo", source: "c" });
         lumine.config.setSchema("x.y", { type: "integer", default: 4 });
 
-        expect(lumine.config.get("x.y", { excludeSources: ["a"], scope: [".foo"] })).toBe(3);
-        expect(lumine.config.get("x.y", { excludeSources: ["c"], scope: [".foo"] })).toBe(2);
-        expect(
+        assert.equal(lumine.config.get("x.y", { excludeSources: ["a"], scope: [".foo"] }), 3);
+        assert.equal(lumine.config.get("x.y", { excludeSources: ["c"], scope: [".foo"] }), 2);
+        assert.equal(
           lumine.config.get("x.y", {
             excludeSources: ["b", "c"],
             scope: [".foo"],
           }),
-        ).toBe(1);
-        expect(
+          1,
+        );
+        assert.ok(
           lumine.config.get("x.y", {
             excludeSources: ["b", "c", "a"],
             scope: [".foo"],
-          }),
-        ).toBe(0);
-        expect(
+          }) === 0,
+        );
+        assert.equal(
           lumine.config.get("x.y", {
             excludeSources: ["b", "c", "a", lumine.config.getUserConfigPath()],
             scope: [".foo"],
           }),
-        ).toBe(4);
-        expect(
+          4,
+        );
+        assert.equal(
           lumine.config.get("x.y", {
             excludeSources: [lumine.config.getUserConfigPath()],
           }),
-        ).toBe(4);
+          4,
+        );
       });
 
       it("merges project-specific settings with other settings when the keypath is an object", () => {
@@ -713,10 +740,10 @@ describe("Config", () => {
         // Here we demonstrate that it now retrieves an object for the given
         // key path at the normal location and applies a project-specific
         // “patch…”
-        expect(lumine.config.get("x")).toEqual({ y: 4, z: "fibrinolysis" });
+        assert.deepEqual(lumine.config.get("x"), { y: 4, z: "fibrinolysis" });
 
         // …without any general settings leaking into the project config.
-        expect(lumine.config.projectSettings.x.z).toBeUndefined();
+        assert.equal(lumine.config.projectSettings.x.z, undefined);
       });
 
       it("ignores the project-specific source when 'excludeSources' tells it to", () => {
@@ -734,8 +761,8 @@ describe("Config", () => {
           },
         });
 
-        expect(lumine.config.get("x.y")).toBe(4);
-        expect(lumine.config.get("x.y", { excludeSources: [lumine.config.projectFile] })).toBe(1);
+        assert.equal(lumine.config.get("x.y"), 4);
+        assert.equal(lumine.config.get("x.y", { excludeSources: [lumine.config.projectFile] }), 1);
       });
     });
 
@@ -749,22 +776,25 @@ describe("Config", () => {
         });
         lumine.config.set("foo.bar.baz", 11, { scopeSelector: ".source" });
 
-        expect(
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string.quoted.double.coffee"],
           }),
-        ).toBe(42);
-        expect(
+          42,
+        );
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.js", ".string.quoted.double.js"],
           }),
-        ).toBe(22);
-        expect(
+          22,
+        );
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.js", ".variable.assignment.js"],
           }),
-        ).toBe(11);
-        expect(lumine.config.get("foo.bar.baz", { scope: [".text"] })).toBeUndefined();
+          11,
+        );
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".text"] }), undefined);
       });
 
       it("favors the most recently added properties in the event of a specificity tie", () => {
@@ -775,26 +805,29 @@ describe("Config", () => {
           scopeSelector: ".source.coffee .string.quoted.double",
         });
 
-        expect(
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string.quoted.single"],
           }),
-        ).toBe(42);
-        expect(
+          42,
+        );
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string.quoted.single.double"],
           }),
-        ).toBe(22);
+          22,
+        );
       });
 
       describe("when there are global defaults", () =>
         it("falls back to the global when there is no scoped property specified", () => {
           lumine.config.setDefaults("foo", { hasDefault: "ok" });
-          expect(
+          assert.equal(
             lumine.config.get("foo.hasDefault", {
               scope: [".source.coffee", ".string.quoted.single"],
             }),
-          ).toBe("ok");
+            "ok",
+          );
         }));
 
       describe("when package settings are added after user settings", () =>
@@ -806,21 +839,21 @@ describe("Config", () => {
             scopeSelector: ".source.coffee",
             source: "some-package",
           });
-          expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(100);
+          assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 100);
         }));
     });
   });
 
   describe(".getAll(keyPath, {scope, sources, excludeSources})", () => {
     it("reads all of the values for a given key-path", () => {
-      expect(lumine.config.set("foo", 41)).toBe(true);
-      expect(lumine.config.set("foo", 43, { scopeSelector: ".a .b" })).toBe(true);
-      expect(lumine.config.set("foo", 42, { scopeSelector: ".a" })).toBe(true);
-      expect(lumine.config.set("foo", 44, { scopeSelector: ".a .b.c" })).toBe(true);
+      assert.equal(lumine.config.set("foo", 41), true);
+      assert.equal(lumine.config.set("foo", 43, { scopeSelector: ".a .b" }), true);
+      assert.equal(lumine.config.set("foo", 42, { scopeSelector: ".a" }), true);
+      assert.equal(lumine.config.set("foo", 44, { scopeSelector: ".a .b.c" }), true);
 
-      expect(lumine.config.set("foo", -44, { scopeSelector: ".d" })).toBe(true);
+      assert.equal(lumine.config.set("foo", -44, { scopeSelector: ".d" }), true);
 
-      expect(lumine.config.getAll("foo", { scope: [".a", ".b.c"] })).toEqual([
+      assert.deepEqual(lumine.config.getAll("foo", { scope: [".a", ".b.c"] }), [
         { scopeSelector: ".a .b.c", value: 44 },
         { scopeSelector: ".a .b", value: 43 },
         { scopeSelector: ".a", value: 42 },
@@ -830,8 +863,8 @@ describe("Config", () => {
 
     it("includes the schema's default value", () => {
       lumine.config.setSchema("foo", { type: "number", default: 40 });
-      expect(lumine.config.set("foo", 43, { scopeSelector: ".a .b" })).toBe(true);
-      expect(lumine.config.getAll("foo", { scope: [".a", ".b.c"] })).toEqual([
+      assert.equal(lumine.config.set("foo", 43, { scopeSelector: ".a .b" }), true);
+      assert.deepEqual(lumine.config.getAll("foo", { scope: [".a", ".b.c"] }), [
         { scopeSelector: ".a .b", value: 43 },
         { scopeSelector: "*", value: 40 },
       ]);
@@ -840,38 +873,39 @@ describe("Config", () => {
 
   describe(".set(keyPath, value, {source, scopeSelector})", () => {
     it("allows a key path's value to be written", () => {
-      expect(lumine.config.set("foo.bar.baz", 42)).toBe(true);
-      expect(lumine.config.get("foo.bar.baz")).toBe(42);
+      assert.equal(lumine.config.set("foo.bar.baz", 42), true);
+      assert.equal(lumine.config.get("foo.bar.baz"), 42);
     });
 
-    it("saves the user's config to disk after it stops changing", () => {
+    it("saves the user's config to disk after it stops changing", async () => {
       lumine.config.set("foo.bar.baz", 42);
-      expect(savedSettings.length).toBe(0);
+      assert.ok(savedSettings.length === 0);
       lumine.config.set("foo.bar.baz", 43);
-      expect(savedSettings.length).toBe(0);
+      assert.ok(savedSettings.length === 0);
       lumine.config.set("foo.bar.baz", 44);
-      advanceClock(10);
-      expect(savedSettings.length).toBe(1);
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
+      assert.equal(savedSettings.length, 1);
     });
 
-    it("does not save when a non-default 'source' is given", () => {
+    it("does not save when a non-default 'source' is given", (t) => {
+      const requestSave = t.mock.method(lumine.config, "requestSave");
       lumine.config.set("foo.bar.baz", 42, {
         source: "some-other-source",
         scopeSelector: ".a",
       });
-      advanceClock(500);
-      expect(savedSettings.length).toBe(0);
+      assert.equal(requestSave.mock.callCount(), 0);
+      assert.ok(savedSettings.length === 0);
     });
 
     it("does not allow a 'source' option without a 'scopeSelector'", () => {
-      expect(() => lumine.config.set("foo", 1, { source: [".source.ruby"] })).toThrow();
+      assert.throws(() => lumine.config.set("foo", 1, { source: [".source.ruby"] }));
     });
 
     describe("when the key-path is null", () =>
       it("sets the root object", () => {
-        expect(lumine.config.set(null, { editor: { tabLength: 6 } })).toBe(true);
-        expect(lumine.config.get("editor.tabLength")).toBe(6);
-        expect(
+        assert.equal(lumine.config.set(null, { editor: { tabLength: 6 } }), true);
+        assert.equal(lumine.config.get("editor.tabLength"), 6);
+        assert.equal(
           lumine.config.set(
             null,
             { editor: { tabLength: 8 } },
@@ -879,8 +913,9 @@ describe("Config", () => {
               scopeSelector: ".source.js",
             },
           ),
-        ).toBe(true);
-        expect(lumine.config.get("editor.tabLength", { scope: [".source.js"] })).toBe(8);
+          true,
+        );
+        assert.equal(lumine.config.get("editor.tabLength", { scope: [".source.js"] }), 8);
       }));
 
     describe("when the value equals the default value", () =>
@@ -914,7 +949,7 @@ describe("Config", () => {
             },
           },
         });
-        expect(lumine.config.settings.foo).toBeUndefined();
+        assert.equal(lumine.config.settings.foo, undefined);
 
         lumine.config.set("foo.same", 1);
         lumine.config.set("foo.changes", 2);
@@ -925,13 +960,13 @@ describe("Config", () => {
 
         const userConfigPath = lumine.config.getUserConfigPath();
 
-        expect(lumine.config.get("foo.same", { sources: [userConfigPath] })).toBeUndefined();
+        assert.equal(lumine.config.get("foo.same", { sources: [userConfigPath] }), undefined);
 
-        expect(lumine.config.get("foo.changes")).toBe(2);
-        expect(lumine.config.get("foo.changes", { sources: [userConfigPath] })).toBe(2);
+        assert.equal(lumine.config.get("foo.changes"), 2);
+        assert.equal(lumine.config.get("foo.changes", { sources: [userConfigPath] }), 2);
 
         lumine.config.set("foo.changes", 1);
-        expect(lumine.config.get("foo.changes", { sources: [userConfigPath] })).toBeUndefined();
+        assert.equal(lumine.config.get("foo.changes", { sources: [userConfigPath] }), undefined);
       }));
 
     describe("when a 'scopeSelector' is given", () =>
@@ -944,22 +979,25 @@ describe("Config", () => {
         });
         lumine.config.set("foo.bar.baz", 11, { scopeSelector: ".source" });
 
-        expect(
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string.quoted.double.coffee"],
           }),
-        ).toBe(42);
+          42,
+        );
 
-        expect(
+        assert.equal(
           lumine.config.set("foo.bar.baz", 100, {
             scopeSelector: ".source.coffee .string.quoted.double.coffee",
           }),
-        ).toBe(true);
-        expect(
+          true,
+        );
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string.quoted.double.coffee"],
           }),
-        ).toBe(100);
+          100,
+        );
       }));
   });
 
@@ -992,14 +1030,14 @@ describe("Config", () => {
     it("sets the value of the key path to its default", () => {
       lumine.config.setDefaults("a", { b: 3 });
       lumine.config.set("a.b", 4);
-      expect(lumine.config.get("a.b")).toBe(4);
+      assert.equal(lumine.config.get("a.b"), 4);
       lumine.config.unset("a.b");
-      expect(lumine.config.get("a.b")).toBe(3);
+      assert.equal(lumine.config.get("a.b"), 3);
 
       lumine.config.set("a.c", 5);
-      expect(lumine.config.get("a.c")).toBe(5);
+      assert.equal(lumine.config.get("a.c"), 5);
       lumine.config.unset("a.c");
-      expect(lumine.config.get("a.c")).toBeUndefined();
+      assert.equal(lumine.config.get("a.c"), undefined);
     });
 
     it("removes defaults from a merged setting when their source is unset", () => {
@@ -1024,25 +1062,25 @@ describe("Config", () => {
       );
       config.set("format", { wrap: true }, { scopeSelector });
 
-      expect(config.get("format", { scope })).toEqual({
+      assert.deepEqual(config.get("format", { scope }), {
         whitespace: { indent: 4, trim: true },
         wrap: true,
       });
       config.unset(null, { source: "format-defaults" });
-      expect(config.get("format", { scope })).toEqual({ whitespace: { indent: 4 }, wrap: true });
-      expect(config.get("format", { scope, sources: ["format-language"] })).toEqual({
+      assert.deepEqual(config.get("format", { scope }), { whitespace: { indent: 4 }, wrap: true });
+      assert.deepEqual(config.get("format", { scope, sources: ["format-language"] }), {
         whitespace: { indent: 4 },
       });
     });
 
-    it("calls ::save()", () => {
+    it("calls ::save()", async () => {
       lumine.config.setDefaults("a", { b: 3 });
       lumine.config.set("a.b", 4);
       savedSettings.length = 0;
 
       lumine.config.unset("a.c");
-      advanceClock(500);
-      expect(savedSettings.length).toBe(1);
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
+      assert.equal(savedSettings.length, 1);
     });
 
     describe("when no 'scopeSelector' is given", () => {
@@ -1056,14 +1094,14 @@ describe("Config", () => {
             scopeSelector: ".b",
             source: "source-a",
           });
-          expect(lumine.config.get("foo.bar", { scope: [".a.b"] })).toEqual({
+          assert.deepEqual(lumine.config.get("foo.bar", { scope: [".a.b"] }), {
             baz: 1,
             quux: 2,
             ok: 0,
           });
 
           lumine.config.unset(null, { source: "source-a" });
-          expect(lumine.config.get("foo.bar", { scope: [".a"] })).toEqual({
+          assert.deepEqual(lumine.config.get("foo.bar", { scope: [".a"] }), {
             baz: 0,
             ok: 0,
           });
@@ -1080,11 +1118,11 @@ describe("Config", () => {
             scopeSelector: ".a.b",
             source: "source-b",
           });
-          expect(lumine.config.get("foo.bar.baz", { scope: [".a.b"] })).toEqual(3);
+          assert.deepEqual(lumine.config.get("foo.bar.baz", { scope: [".a.b"] }), 3);
 
           lumine.config.unset("foo.bar.baz", { source: "source-b" });
-          expect(lumine.config.get("foo.bar.baz", { scope: [".a.b"] })).toEqual(2);
-          expect(lumine.config.get("foo.bar.baz")).toEqual(1);
+          assert.deepEqual(lumine.config.get("foo.bar.baz", { scope: [".a.b"] }), 2);
+          assert.deepEqual(lumine.config.get("foo.bar.baz"), 1);
         }));
 
       describe("when no 'source' is given", () =>
@@ -1097,13 +1135,13 @@ describe("Config", () => {
 
           lumine.config.unset("foo.bar.baz");
 
-          expect(lumine.config.get("foo.bar.baz", { scope: [".a"] })).toBe(100);
-          expect(lumine.config.get("foo.bar.baz", { scope: [".b"] })).toBe(100);
-          expect(lumine.config.get("foo.bar.baz")).toBe(100);
+          assert.equal(lumine.config.get("foo.bar.baz", { scope: [".a"] }), 100);
+          assert.equal(lumine.config.get("foo.bar.baz", { scope: [".b"] }), 100);
+          assert.equal(lumine.config.get("foo.bar.baz"), 100);
 
-          expect(lumine.config.get("foo.bar.ok", { scope: [".a"] })).toBe(2);
-          expect(lumine.config.get("foo.bar.ok", { scope: [".b"] })).toBe(12);
-          expect(lumine.config.get("foo.bar.ok")).toBe(22);
+          assert.equal(lumine.config.get("foo.bar.ok", { scope: [".a"] }), 2);
+          assert.equal(lumine.config.get("foo.bar.ok", { scope: [".b"] }), 12);
+          assert.equal(lumine.config.get("foo.bar.ok"), 22);
         }));
     });
 
@@ -1111,10 +1149,10 @@ describe("Config", () => {
       it("restores the global default when no scoped default set", () => {
         lumine.config.setDefaults("foo", { bar: { baz: 10 } });
         lumine.config.set("foo.bar.baz", 55, { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(55);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 55);
 
         lumine.config.unset("foo.bar.baz", { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(10);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 10);
       });
 
       it("restores the scoped default when a scoped default is set", () => {
@@ -1125,21 +1163,21 @@ describe("Config", () => {
         });
         lumine.config.set("foo.bar.baz", 55, { scopeSelector: ".source.coffee" });
         lumine.config.set("foo.bar.ok", 100, { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(55);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 55);
 
         lumine.config.unset("foo.bar.baz", { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(42);
-        expect(lumine.config.get("foo.bar.ok", { scope: [".source.coffee"] })).toBe(100);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 42);
+        assert.equal(lumine.config.get("foo.bar.ok", { scope: [".source.coffee"] }), 100);
       });
 
-      it("calls ::save()", () => {
+      it("calls ::save()", async () => {
         lumine.config.setDefaults("foo", { bar: { baz: 10 } });
         lumine.config.set("foo.bar.baz", 55, { scopeSelector: ".source.coffee" });
         savedSettings.length = 0;
 
         lumine.config.unset("foo.bar.baz", { scopeSelector: ".source.coffee" });
-        advanceClock(150);
-        expect(savedSettings.length).toBe(1);
+        await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
+        assert.equal(savedSettings.length, 1);
       });
 
       it("allows removing settings for a specific source and scope selector", () => {
@@ -1151,17 +1189,18 @@ describe("Config", () => {
           scopeSelector: ".source.coffee",
           source: "source-b",
         });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(65);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 65);
 
         lumine.config.unset("foo.bar.baz", {
           source: "source-b",
           scopeSelector: ".source.coffee",
         });
-        expect(
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string"],
           }),
-        ).toBe(55);
+          55,
+        );
       });
 
       it("allows removing all settings for a specific source", () => {
@@ -1177,54 +1216,55 @@ describe("Config", () => {
           scopeSelector: ".source.coffee",
           source: "source-b",
         });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(65);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 65);
 
         lumine.config.unset(null, {
           source: "source-b",
           scopeSelector: ".source.coffee",
         });
-        expect(
+        assert.equal(
           lumine.config.get("foo.bar.baz", {
             scope: [".source.coffee", ".string"],
           }),
-        ).toBe(55);
-        expect(
+          55,
+        );
+        assert.ok(
           lumine.config.get("foo.bar.ok", {
             scope: [".source.coffee", ".string"],
-          }),
-        ).toBe(0);
+          }) === 0,
+        );
       });
 
       it("does not call ::save or add a scoped property when no value has been set", () => {
         // see https://github.com/atom/atom/issues/4175
         lumine.config.setDefaults("foo", { bar: { baz: 10 } });
         lumine.config.unset("foo.bar.baz", { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(10);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 10);
 
-        expect(savedSettings.length).toBe(0);
+        assert.ok(savedSettings.length === 0);
 
         const scopedProperties =
           lumine.config.scopedSettingsStore.propertiesForSource("user-config");
-        expect(scopedProperties[".coffee.source"]).toBeUndefined();
+        assert.equal(scopedProperties[".coffee.source"], undefined);
       });
 
-      it("removes the scoped value when it was the only set value on the object", () => {
+      it("removes the scoped value when it was the only set value on the object", async () => {
         lumine.config.setDefaults("foo", { bar: { baz: 10 } });
         lumine.config.set("foo.bar.baz", 55, { scopeSelector: ".source.coffee" });
         lumine.config.set("foo.bar.ok", 20, { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(55);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 55);
 
-        advanceClock(150);
+        await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
 
         savedSettings.length = 0;
 
         lumine.config.unset("foo.bar.baz", { scopeSelector: ".source.coffee" });
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(10);
-        expect(lumine.config.get("foo.bar.ok", { scope: [".source.coffee"] })).toBe(20);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 10);
+        assert.equal(lumine.config.get("foo.bar.ok", { scope: [".source.coffee"] }), 20);
 
-        advanceClock(150);
+        await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
 
-        expect(savedSettings[0][".coffee.source"]).toEqual({
+        assert.deepEqual(savedSettings[0][".coffee.source"], {
           foo: {
             bar: {
               ok: 20,
@@ -1234,22 +1274,23 @@ describe("Config", () => {
 
         lumine.config.unset("foo.bar.ok", { scopeSelector: ".source.coffee" });
 
-        advanceClock(150);
+        await conditionPromise(() => savedSettings.length >= 2, "the pending settings write");
 
-        expect(savedSettings.length).toBe(2);
-        expect(savedSettings[1][".coffee.source"]).toBeUndefined();
+        assert.equal(savedSettings.length, 2);
+        assert.equal(savedSettings[1][".coffee.source"], undefined);
       });
 
-      it("does not call ::save when the value is already at the default", () => {
+      it("does not call ::save when the value is already at the default", async (t) => {
+        const requestSave = t.mock.method(lumine.config, "requestSave");
         lumine.config.setDefaults("foo", { bar: { baz: 10 } });
         lumine.config.set("foo.bar.baz", 55);
-        advanceClock(150);
+        await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
         savedSettings.length = 0;
 
         lumine.config.unset("foo.bar.ok", { scopeSelector: ".source.coffee" });
-        advanceClock(150);
-        expect(savedSettings.length).toBe(0);
-        expect(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] })).toBe(55);
+        assert.equal(requestSave.mock.callCount(), 1);
+        assert.ok(savedSettings.length === 0);
+        assert.equal(lumine.config.get("foo.bar.baz", { scope: [".source.coffee"] }), 55);
       });
     });
   });
@@ -1258,73 +1299,80 @@ describe("Config", () => {
     let observeHandler = [];
 
     describe("when a keyPath is specified", () => {
-      beforeEach(() => {
-        observeHandler = jasmine.createSpy("observeHandler");
+      beforeEach((testContext) => {
+        observeHandler = testContext.mock.fn();
         lumine.config.set("foo.bar.baz", "value 1");
         lumine.config.onDidChange("foo.bar.baz", observeHandler);
       });
 
       it("does not fire the given callback with the current value at the keypath", () =>
-        expect(observeHandler).not.toHaveBeenCalled());
+        assert.ok(!(observeHandler.mock.callCount() > 0)));
 
       it("fires the callback every time the observed value changes", () => {
         lumine.config.set("foo.bar.baz", "value 2");
-        expect(observeHandler).toHaveBeenCalledWith({
-          newValue: "value 2",
-          oldValue: "value 1",
-        });
-        observeHandler.calls.reset();
-        observeHandler.and.callFake(() => {
+        assert.ok(
+          calledWith(observeHandler, {
+            newValue: "value 2",
+            oldValue: "value 1",
+          }),
+        );
+        observeHandler.mock.resetCalls();
+        observeHandler.mock.mockImplementation(() => {
           throw new Error("oops");
         });
-        expect(() => lumine.config.set("foo.bar.baz", "value 1")).toThrowError("oops");
-        expect(observeHandler).toHaveBeenCalledWith({
-          newValue: "value 1",
-          oldValue: "value 2",
-        });
-        observeHandler.calls.reset();
+        assert.throws(
+          () => lumine.config.set("foo.bar.baz", "value 1"),
+          (error) => error instanceof Error && error.message === "oops",
+        );
+        assert.ok(
+          calledWith(observeHandler, {
+            newValue: "value 1",
+            oldValue: "value 2",
+          }),
+        );
+        observeHandler.mock.resetCalls();
 
         // Regression: exception in earlier handler shouldn't put observer
         // into a bad state.
         lumine.config.set("something.else", "new value");
-        expect(observeHandler).not.toHaveBeenCalled();
+        assert.ok(!(observeHandler.mock.callCount() > 0));
       });
     });
 
     describe("when a keyPath is not specified", () => {
-      beforeEach(() => {
-        observeHandler = jasmine.createSpy("observeHandler");
+      beforeEach((testContext) => {
+        observeHandler = testContext.mock.fn();
         lumine.config.set("foo.bar.baz", "value 1");
         lumine.config.onDidChange(observeHandler);
       });
 
       it("does not fire the given callback initially", () =>
-        expect(observeHandler).not.toHaveBeenCalled());
+        assert.ok(!(observeHandler.mock.callCount() > 0)));
 
       it("fires the callback every time any value changes", () => {
-        observeHandler.calls.reset(); // clear the initial call
+        observeHandler.mock.resetCalls(); // clear the initial call
         lumine.config.set("foo.bar.baz", "value 2");
-        expect(observeHandler).toHaveBeenCalled();
-        expect(observeHandler.calls.mostRecent().args[0].newValue.foo.bar.baz).toBe("value 2");
-        expect(observeHandler.calls.mostRecent().args[0].oldValue.foo.bar.baz).toBe("value 1");
+        assert.ok(observeHandler.mock.callCount() > 0);
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].newValue.foo.bar.baz, "value 2");
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].oldValue.foo.bar.baz, "value 1");
 
-        observeHandler.calls.reset();
+        observeHandler.mock.resetCalls();
         lumine.config.set("foo.bar.baz", "value 1");
-        expect(observeHandler).toHaveBeenCalled();
-        expect(observeHandler.calls.mostRecent().args[0].newValue.foo.bar.baz).toBe("value 1");
-        expect(observeHandler.calls.mostRecent().args[0].oldValue.foo.bar.baz).toBe("value 2");
+        assert.ok(observeHandler.mock.callCount() > 0);
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].newValue.foo.bar.baz, "value 1");
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].oldValue.foo.bar.baz, "value 2");
 
-        observeHandler.calls.reset();
+        observeHandler.mock.resetCalls();
         lumine.config.set("foo.bar.int", 1);
-        expect(observeHandler).toHaveBeenCalled();
-        expect(observeHandler.calls.mostRecent().args[0].newValue.foo.bar.int).toBe(1);
-        expect(observeHandler.calls.mostRecent().args[0].oldValue.foo.bar.int).toBe(undefined);
+        assert.ok(observeHandler.mock.callCount() > 0);
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].newValue.foo.bar.int, 1);
+        assert.equal(observeHandler.mock.calls.at(-1).arguments[0].oldValue.foo.bar.int, undefined);
       });
     });
 
     describe("when a 'scope' is given", () =>
-      it("calls the supplied callback when the value at the descriptor/keypath changes", () => {
-        const changeSpy = jasmine.createSpy("onDidChange callback");
+      it("calls the supplied callback when the value at the descriptor/keypath changes", (testContext) => {
+        const changeSpy = testContext.mock.fn();
         lumine.config.onDidChange(
           "foo.bar.baz",
           { scope: [".source.coffee", ".string.quoted.double.coffee"] },
@@ -1332,114 +1380,118 @@ describe("Config", () => {
         );
 
         lumine.config.set("foo.bar.baz", 12);
-        expect(changeSpy).toHaveBeenCalledWith({
-          oldValue: undefined,
-          newValue: 12,
-        });
-        changeSpy.calls.reset();
+        assert.ok(
+          calledWith(changeSpy, {
+            oldValue: undefined,
+            newValue: 12,
+          }),
+        );
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", 22, {
           scopeSelector: ".source .string.quoted.double",
           source: "a",
         });
-        expect(changeSpy).toHaveBeenCalledWith({ oldValue: 12, newValue: 22 });
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, { oldValue: 12, newValue: 22 }));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", 42, {
           scopeSelector: ".source.coffee .string.quoted.double.coffee",
           source: "b",
         });
-        expect(changeSpy).toHaveBeenCalledWith({ oldValue: 22, newValue: 42 });
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, { oldValue: 22, newValue: 42 }));
+        changeSpy.mock.resetCalls();
 
         lumine.config.unset(null, {
           scopeSelector: ".source.coffee .string.quoted.double.coffee",
           source: "b",
         });
-        expect(changeSpy).toHaveBeenCalledWith({ oldValue: 42, newValue: 22 });
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, { oldValue: 42, newValue: 22 }));
+        changeSpy.mock.resetCalls();
 
         lumine.config.unset(null, {
           scopeSelector: ".source .string.quoted.double",
           source: "a",
         });
-        expect(changeSpy).toHaveBeenCalledWith({ oldValue: 22, newValue: 12 });
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, { oldValue: 22, newValue: 12 }));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", undefined);
-        expect(changeSpy).toHaveBeenCalledWith({
-          oldValue: 12,
-          newValue: undefined,
-        });
-        changeSpy.calls.reset();
+        assert.ok(
+          calledWith(changeSpy, {
+            oldValue: 12,
+            newValue: undefined,
+          }),
+        );
+        changeSpy.mock.resetCalls();
       }));
   });
 
   describe(".observe(keyPath, {scope})", () => {
     let [observeHandler, observeSubscription] = [];
 
-    beforeEach(() => {
-      observeHandler = jasmine.createSpy("observeHandler");
+    beforeEach((testContext) => {
+      observeHandler = testContext.mock.fn();
       lumine.config.set("foo.bar.baz", "value 1");
       observeSubscription = lumine.config.observe("foo.bar.baz", observeHandler);
     });
 
     it("fires the given callback with the current value at the keypath", () =>
-      expect(observeHandler).toHaveBeenCalledWith("value 1"));
+      assert.ok(calledWith(observeHandler, "value 1")));
 
-    it("fires the callback every time the observed value changes", () => {
-      observeHandler.calls.reset(); // clear the initial call
+    it("fires the callback every time the observed value changes", async () => {
+      observeHandler.mock.resetCalls(); // clear the initial call
       lumine.config.set("foo.bar.baz", "value 2");
-      expect(observeHandler).toHaveBeenCalledWith("value 2");
+      assert.ok(calledWith(observeHandler, "value 2"));
 
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
       lumine.config.set("foo.bar.baz", "value 1");
-      expect(observeHandler).toHaveBeenCalledWith("value 1");
-      advanceClock(100); // complete pending save that was requested in ::set
+      assert.ok(calledWith(observeHandler, "value 1"));
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
 
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
       lumine.config.resetUserSettings({ foo: {} });
-      expect(observeHandler).toHaveBeenCalledWith(undefined);
+      assert.ok(calledWith(observeHandler, undefined));
     });
 
     it("fires the callback when the observed value is deleted", () => {
-      observeHandler.calls.reset(); // clear the initial call
+      observeHandler.mock.resetCalls(); // clear the initial call
       lumine.config.set("foo.bar.baz", undefined);
-      expect(observeHandler).toHaveBeenCalledWith(undefined);
+      assert.ok(calledWith(observeHandler, undefined));
     });
 
     it("fires the callback when the full key path goes into and out of existence", () => {
-      observeHandler.calls.reset(); // clear the initial call
+      observeHandler.mock.resetCalls(); // clear the initial call
       lumine.config.set("foo.bar", undefined);
-      expect(observeHandler).toHaveBeenCalledWith(undefined);
+      assert.ok(calledWith(observeHandler, undefined));
 
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
       lumine.config.set("foo.bar.baz", "i'm back");
-      expect(observeHandler).toHaveBeenCalledWith("i'm back");
+      assert.ok(calledWith(observeHandler, "i'm back"));
     });
 
     it("does not fire the callback once the subscription is disposed", () => {
-      observeHandler.calls.reset(); // clear the initial call
+      observeHandler.mock.resetCalls(); // clear the initial call
       observeSubscription.dispose();
       lumine.config.set("foo.bar.baz", "value 2");
-      expect(observeHandler).not.toHaveBeenCalled();
+      assert.ok(!(observeHandler.mock.callCount() > 0));
     });
 
-    it("does not fire the callback for a similarly named keyPath", () => {
-      const bazCatHandler = jasmine.createSpy("bazCatHandler");
+    it("does not fire the callback for a similarly named keyPath", (testContext) => {
+      const bazCatHandler = testContext.mock.fn();
       observeSubscription = lumine.config.observe("foo.bar.bazCat", bazCatHandler);
 
-      bazCatHandler.calls.reset();
+      bazCatHandler.mock.resetCalls();
       lumine.config.set("foo.bar.baz", "value 10");
-      expect(bazCatHandler).not.toHaveBeenCalled();
+      assert.ok(!(bazCatHandler.mock.callCount() > 0));
     });
 
     describe("when a 'scope' is given", () => {
       let otherHandler = null;
 
-      beforeEach(() => {
+      beforeEach((testContext) => {
         observeSubscription.dispose();
-        otherHandler = jasmine.createSpy("otherHandler");
+        otherHandler = testContext.mock.fn();
       });
 
       it("allows settings to be observed in a specific scope", () => {
@@ -1447,55 +1499,55 @@ describe("Config", () => {
         lumine.config.observe("foo.bar.baz", { scope: [".another.scope"] }, otherHandler);
 
         lumine.config.set("foo.bar.baz", "value 2", { scopeSelector: ".some" });
-        expect(observeHandler).toHaveBeenCalledWith("value 2");
-        expect(otherHandler).not.toHaveBeenCalledWith("value 2");
+        assert.ok(calledWith(observeHandler, "value 2"));
+        assert.ok(!calledWith(otherHandler, "value 2"));
       });
 
-      it("calls the callback when properties with more specific selectors are removed", () => {
-        const changeSpy = jasmine.createSpy();
+      it("calls the callback when properties with more specific selectors are removed", (testContext) => {
+        const changeSpy = testContext.mock.fn();
         lumine.config.observe(
           "foo.bar.baz",
           { scope: [".source.coffee", ".string.quoted.double.coffee"] },
           changeSpy,
         );
-        expect(changeSpy).toHaveBeenCalledWith("value 1");
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, "value 1"));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", 12);
-        expect(changeSpy).toHaveBeenCalledWith(12);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, 12));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", 22, {
           scopeSelector: ".source .string.quoted.double",
           source: "a",
         });
-        expect(changeSpy).toHaveBeenCalledWith(22);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, 22));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", 42, {
           scopeSelector: ".source.coffee .string.quoted.double.coffee",
           source: "b",
         });
-        expect(changeSpy).toHaveBeenCalledWith(42);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, 42));
+        changeSpy.mock.resetCalls();
 
         lumine.config.unset(null, {
           scopeSelector: ".source.coffee .string.quoted.double.coffee",
           source: "b",
         });
-        expect(changeSpy).toHaveBeenCalledWith(22);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, 22));
+        changeSpy.mock.resetCalls();
 
         lumine.config.unset(null, {
           scopeSelector: ".source .string.quoted.double",
           source: "a",
         });
-        expect(changeSpy).toHaveBeenCalledWith(12);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, 12));
+        changeSpy.mock.resetCalls();
 
         lumine.config.set("foo.bar.baz", undefined);
-        expect(changeSpy).toHaveBeenCalledWith(undefined);
-        changeSpy.calls.reset();
+        assert.ok(calledWith(changeSpy, undefined));
+        changeSpy.mock.resetCalls();
       });
     });
   });
@@ -1503,8 +1555,8 @@ describe("Config", () => {
   describe(".transact(callback)", () => {
     let changeSpy = null;
 
-    beforeEach(() => {
-      changeSpy = jasmine.createSpy("onDidChange callback");
+    beforeEach((testContext) => {
+      changeSpy = testContext.mock.fn();
       lumine.config.onDidChange("foo.bar.baz", changeSpy);
     });
 
@@ -1515,8 +1567,8 @@ describe("Config", () => {
         lumine.config.set("foo.bar.baz", 3);
       });
 
-      expect(changeSpy.calls.count()).toBe(1);
-      expect(changeSpy.calls.argsFor(0)[0]).toEqual({
+      assert.equal(changeSpy.mock.callCount(), 1);
+      assert.deepEqual(changeSpy.mock.calls[0].arguments[0], {
         newValue: 3,
         oldValue: undefined,
       });
@@ -1524,15 +1576,15 @@ describe("Config", () => {
 
     it("does not emit an event if no changes occur while paused", () => {
       lumine.config.transact(() => {});
-      expect(changeSpy).not.toHaveBeenCalled();
+      assert.ok(!(changeSpy.mock.callCount() > 0));
     });
   });
 
   describe(".transactAsync(callback)", () => {
     let changeSpy = null;
 
-    beforeEach(() => {
-      changeSpy = jasmine.createSpy("onDidChange callback");
+    beforeEach((testContext) => {
+      changeSpy = testContext.mock.fn();
       lumine.config.onDidChange("foo.bar.baz", changeSpy);
     });
 
@@ -1547,9 +1599,9 @@ describe("Config", () => {
 
       promiseResult = await transactionPromise;
 
-      expect(promiseResult).toBe("a result");
-      expect(changeSpy.calls.count()).toBe(1);
-      expect(changeSpy.calls.argsFor(0)[0]).toEqual({
+      assert.equal(promiseResult, "a result");
+      assert.equal(changeSpy.mock.callCount(), 1);
+      assert.deepEqual(changeSpy.mock.calls[0].arguments[0], {
         newValue: 3,
         oldValue: undefined,
       });
@@ -1568,9 +1620,9 @@ describe("Config", () => {
         promiseError = error;
       });
 
-      expect(promiseError.message).toBe("an error");
-      expect(changeSpy.calls.count()).toBe(1);
-      expect(changeSpy.calls.argsFor(0)[0]).toEqual({
+      assert.equal(promiseError.message, "an error");
+      assert.equal(changeSpy.mock.callCount(), 1);
+      assert.deepEqual(changeSpy.mock.calls[0].arguments[0], {
         newValue: 3,
         oldValue: undefined,
       });
@@ -1590,9 +1642,9 @@ describe("Config", () => {
         promiseError = e;
       });
 
-      expect(promiseError).toBe(error);
-      expect(changeSpy.calls.count()).toBe(1);
-      expect(changeSpy.calls.argsFor(0)[0]).toEqual({
+      assert.equal(promiseError, error);
+      assert.equal(changeSpy.mock.callCount(), 1);
+      assert.deepEqual(changeSpy.mock.calls[0].arguments[0], {
         newValue: 3,
         oldValue: undefined,
       });
@@ -1601,14 +1653,14 @@ describe("Config", () => {
 
   describe(".getSources()", () => {
     it("returns an array of all of the config's source names", () => {
-      expect(lumine.config.getSources()).toEqual([]);
+      assert.deepEqual(lumine.config.getSources(), []);
 
       lumine.config.set("a.b", 1, { scopeSelector: ".x1", source: "source-1" });
       lumine.config.set("a.c", 1, { scopeSelector: ".x1", source: "source-1" });
       lumine.config.set("a.b", 2, { scopeSelector: ".x2", source: "source-2" });
       lumine.config.set("a.b", 1, { scopeSelector: ".x3", source: "source-3" });
 
-      expect(lumine.config.getSources()).toEqual(["source-1", "source-2", "source-3"]);
+      assert.deepEqual(lumine.config.getSources(), ["source-1", "source-2", "source-3"]);
     });
   });
 
@@ -1620,7 +1672,7 @@ describe("Config", () => {
       lumine.config.setDefaults("a.b", { e: 4, f: 5 });
 
       lumine.config.save();
-      expect(savedSettings).toEqual([{ "*": lumine.config.settings }]);
+      assert.deepEqual(savedSettings, [{ "*": lumine.config.settings }]);
     });
 
     it("serializes properties in alphabetical order", () => {
@@ -1633,7 +1685,7 @@ describe("Config", () => {
       lumine.config.save();
 
       const writtenConfig = savedSettings[0];
-      expect(writtenConfig).toEqual({ "*": lumine.config.settings });
+      assert.deepEqual(writtenConfig, { "*": lumine.config.settings });
 
       let expectedKeys = ["bar", "baz", "foo"];
       let foundKeys = [];
@@ -1642,7 +1694,7 @@ describe("Config", () => {
           foundKeys.push(key);
         }
       }
-      expect(foundKeys).toEqual(expectedKeys);
+      assert.deepEqual(foundKeys, expectedKeys);
       expectedKeys = ["bar", "foo"];
       foundKeys = [];
       for (const key in writtenConfig["*"]["baz"]) {
@@ -1650,7 +1702,7 @@ describe("Config", () => {
           foundKeys.push(key);
         }
       }
-      expect(foundKeys).toEqual(expectedKeys);
+      assert.deepEqual(foundKeys, expectedKeys);
     });
 
     describe("when scoped settings are defined", () => {
@@ -1665,7 +1717,7 @@ describe("Config", () => {
         lumine.config.save();
 
         const writtenConfig = savedSettings[0];
-        expect(writtenConfig).toEqual({
+        assert.deepEqual(writtenConfig, {
           "*": lumine.config.settings,
           ".ruby.source": {
             foo: {
@@ -1715,8 +1767,8 @@ describe("Config", () => {
             },
           },
         });
-        expect(lumine.config.get("foo.bar")).toBe("baz");
-        expect(lumine.config.get("foo.bar", { scope: [".source.ruby"] })).toBe("more-specific");
+        assert.equal(lumine.config.get("foo.bar"), "baz");
+        assert.equal(lumine.config.get("foo.bar", { scope: [".source.ruby"] }), "more-specific");
       });
     });
 
@@ -1736,23 +1788,23 @@ describe("Config", () => {
             },
           },
         });
-        expect(lumine.config.get("foo.int")).toBe(12);
-        expect(lumine.config.get("foo.bar")).toBe("omg");
-        expect(lumine.config.get("foo.int", { scope: [".source.ruby"] })).toBe(12);
-        expect(lumine.config.get("foo.bar", { scope: [".source.ruby"] })).toBe("scoped");
+        assert.equal(lumine.config.get("foo.int"), 12);
+        assert.equal(lumine.config.get("foo.bar"), "omg");
+        assert.equal(lumine.config.get("foo.int", { scope: [".source.ruby"] }), 12);
+        assert.equal(lumine.config.get("foo.bar", { scope: [".source.ruby"] }), "scoped");
       });
     });
 
     it("updates the config data based on the file contents", () => {
       lumine.config.resetUserSettings({ foo: { bar: "baz" } });
-      expect(lumine.config.get("foo.bar")).toBe("baz");
+      assert.equal(lumine.config.get("foo.bar"), "baz");
     });
 
-    it("notifies observers for updated keypaths on load", () => {
-      const observeHandler = jasmine.createSpy("observeHandler");
+    it("notifies observers for updated keypaths on load", (testContext) => {
+      const observeHandler = testContext.mock.fn();
       lumine.config.observe("foo.bar", observeHandler);
       lumine.config.resetUserSettings({ foo: { bar: "baz" } });
-      expect(observeHandler).toHaveBeenCalledWith("baz");
+      assert.ok(calledWith(observeHandler, "baz"));
     });
 
     describe("when the config file contains values that do not adhere to the schema", () => {
@@ -1763,31 +1815,31 @@ describe("Config", () => {
             int: "bad value",
           },
         });
-        expect(lumine.config.get("foo.bar")).toBe("baz");
-        expect(lumine.config.get("foo.int")).toBe(12);
-        expect(console.warn).toHaveBeenCalled();
-        expect(console.warn.calls.mostRecent().args[0]).toContain("foo.int");
+        assert.equal(lumine.config.get("foo.bar"), "baz");
+        assert.equal(lumine.config.get("foo.int"), 12);
+        assert.ok(console.warn.mock.callCount() > 0);
+        assert.ok(console.warn.mock.calls.at(-1).arguments[0].includes("foo.int"));
       });
     });
 
-    it("does not fire a change event for paths that did not change", () => {
+    it("does not fire a change event for paths that did not change", (testContext) => {
       lumine.config.resetUserSettings({
         foo: { bar: "baz", int: 3 },
       });
 
-      const noChangeSpy = jasmine.createSpy("unchanged");
+      const noChangeSpy = testContext.mock.fn();
       lumine.config.onDidChange("foo.bar", noChangeSpy);
 
       lumine.config.resetUserSettings({
         foo: { bar: "baz", int: 4 },
       });
 
-      expect(noChangeSpy).not.toHaveBeenCalled();
-      expect(lumine.config.get("foo.bar")).toBe("baz");
-      expect(lumine.config.get("foo.int")).toBe(4);
+      assert.ok(!(noChangeSpy.mock.callCount() > 0));
+      assert.equal(lumine.config.get("foo.bar"), "baz");
+      assert.equal(lumine.config.get("foo.int"), 4);
     });
 
-    it("does not fire a change event for paths whose non-primitive values did not change", () => {
+    it("does not fire a change event for paths whose non-primitive values did not change", (testContext) => {
       lumine.config.setSchema("foo.bar", {
         type: "array",
         items: {
@@ -1799,15 +1851,15 @@ describe("Config", () => {
         foo: { bar: ["baz", "quux"], int: 2 },
       });
 
-      const noChangeSpy = jasmine.createSpy("unchanged");
+      const noChangeSpy = testContext.mock.fn();
       lumine.config.onDidChange("foo.bar", noChangeSpy);
 
       lumine.config.resetUserSettings({
         foo: { bar: ["baz", "quux"], int: 2 },
       });
 
-      expect(noChangeSpy).not.toHaveBeenCalled();
-      expect(lumine.config.get("foo.bar")).toEqual(["baz", "quux"]);
+      assert.ok(!(noChangeSpy.mock.callCount() > 0));
+      assert.deepEqual(lumine.config.get("foo.bar"), ["baz", "quux"]);
     });
 
     describe("when a setting with a default is removed", () => {
@@ -1823,12 +1875,12 @@ describe("Config", () => {
           foo: { bar: ["baz", "quux"] },
         });
 
-        expect(events.length).toBe(1);
-        expect(events[0]).toEqual({ oldValue: 2, newValue: 12 });
+        assert.equal(events.length, 1);
+        assert.deepEqual(events[0], { oldValue: 2, newValue: 12 });
       });
     });
 
-    it("keeps all the global scope settings after overriding one", () => {
+    it("keeps all the global scope settings after overriding one", async () => {
       lumine.config.resetUserSettings({
         "*": {
           foo: {
@@ -1840,54 +1892,54 @@ describe("Config", () => {
 
       lumine.config.set("foo.int", 50, { scopeSelector: "*" });
 
-      advanceClock(100);
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
 
-      expect(savedSettings[0]["*"].foo).toEqual({
+      assert.deepEqual(savedSettings[0]["*"].foo, {
         bar: "baz",
         int: 50,
       });
-      expect(lumine.config.get("foo.int", { scope: ["*"] })).toEqual(50);
-      expect(lumine.config.get("foo.bar", { scope: ["*"] })).toEqual("baz");
-      expect(lumine.config.get("foo.int")).toEqual(50);
+      assert.deepEqual(lumine.config.get("foo.int", { scope: ["*"] }), 50);
+      assert.deepEqual(lumine.config.get("foo.bar", { scope: ["*"] }), "baz");
+      assert.deepEqual(lumine.config.get("foo.int"), 50);
     });
   });
 
   describe(".pushAtKeyPath(keyPath, value)", () => {
-    it("pushes the given value to the array at the key path and updates observers", () => {
+    it("pushes the given value to the array at the key path and updates observers", (testContext) => {
       lumine.config.set("foo.bar.baz", ["a"]);
-      const observeHandler = jasmine.createSpy("observeHandler");
+      const observeHandler = testContext.mock.fn();
       lumine.config.observe("foo.bar.baz", observeHandler);
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
 
-      expect(lumine.config.pushAtKeyPath("foo.bar.baz", "b")).toBe(2);
-      expect(lumine.config.get("foo.bar.baz")).toEqual(["a", "b"]);
-      expect(observeHandler).toHaveBeenCalledWith(lumine.config.get("foo.bar.baz"));
+      assert.equal(lumine.config.pushAtKeyPath("foo.bar.baz", "b"), 2);
+      assert.deepEqual(lumine.config.get("foo.bar.baz"), ["a", "b"]);
+      assert.ok(calledWith(observeHandler, lumine.config.get("foo.bar.baz")));
     });
   });
 
   describe(".unshiftAtKeyPath(keyPath, value)", () => {
-    it("unshifts the given value to the array at the key path and updates observers", () => {
+    it("unshifts the given value to the array at the key path and updates observers", (testContext) => {
       lumine.config.set("foo.bar.baz", ["b"]);
-      const observeHandler = jasmine.createSpy("observeHandler");
+      const observeHandler = testContext.mock.fn();
       lumine.config.observe("foo.bar.baz", observeHandler);
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
 
-      expect(lumine.config.unshiftAtKeyPath("foo.bar.baz", "a")).toBe(2);
-      expect(lumine.config.get("foo.bar.baz")).toEqual(["a", "b"]);
-      expect(observeHandler).toHaveBeenCalledWith(lumine.config.get("foo.bar.baz"));
+      assert.equal(lumine.config.unshiftAtKeyPath("foo.bar.baz", "a"), 2);
+      assert.deepEqual(lumine.config.get("foo.bar.baz"), ["a", "b"]);
+      assert.ok(calledWith(observeHandler, lumine.config.get("foo.bar.baz")));
     });
   });
 
   describe(".removeAtKeyPath(keyPath, value)", () => {
-    it("removes the given value from the array at the key path and updates observers", () => {
+    it("removes the given value from the array at the key path and updates observers", (testContext) => {
       lumine.config.set("foo.bar.baz", ["a", "b", "c"]);
-      const observeHandler = jasmine.createSpy("observeHandler");
+      const observeHandler = testContext.mock.fn();
       lumine.config.observe("foo.bar.baz", observeHandler);
-      observeHandler.calls.reset();
+      observeHandler.mock.resetCalls();
 
-      expect(lumine.config.removeAtKeyPath("foo.bar.baz", "b")).toEqual(["a", "c"]);
-      expect(lumine.config.get("foo.bar.baz")).toEqual(["a", "c"]);
-      expect(observeHandler).toHaveBeenCalledWith(lumine.config.get("foo.bar.baz"));
+      assert.deepEqual(lumine.config.removeAtKeyPath("foo.bar.baz", "b"), ["a", "c"]);
+      assert.deepEqual(lumine.config.get("foo.bar.baz"), ["a", "c"]);
+      assert.ok(calledWith(observeHandler, lumine.config.get("foo.bar.baz")));
     });
   });
 
@@ -1895,21 +1947,21 @@ describe("Config", () => {
     it("assigns any previously-unassigned keys to the object at the key path", () => {
       lumine.config.set("foo.bar.baz", { a: 1 });
       lumine.config.setDefaults("foo.bar.baz", { a: 2, b: 3, c: 4 });
-      expect(lumine.config.get("foo.bar.baz.a")).toBe(1);
-      expect(lumine.config.get("foo.bar.baz.b")).toBe(3);
-      expect(lumine.config.get("foo.bar.baz.c")).toBe(4);
+      assert.equal(lumine.config.get("foo.bar.baz.a"), 1);
+      assert.equal(lumine.config.get("foo.bar.baz.b"), 3);
+      assert.equal(lumine.config.get("foo.bar.baz.c"), 4);
 
       lumine.config.setDefaults("foo.quux", { x: 0, y: 1 });
-      expect(lumine.config.get("foo.quux.x")).toBe(0);
-      expect(lumine.config.get("foo.quux.y")).toBe(1);
+      assert.ok(lumine.config.get("foo.quux.x") === 0);
+      assert.equal(lumine.config.get("foo.quux.y"), 1);
     });
 
-    it("emits an updated event", () => {
-      const updatedCallback = jasmine.createSpy("updated");
+    it("emits an updated event", (testContext) => {
+      const updatedCallback = testContext.mock.fn();
       lumine.config.onDidChange("foo.bar.baz.a", updatedCallback);
-      expect(updatedCallback.calls.count()).toBe(0);
+      assert.ok(updatedCallback.mock.callCount() === 0);
       lumine.config.setDefaults("foo.bar.baz", { a: 2 });
-      expect(updatedCallback.calls.count()).toBe(1);
+      assert.equal(updatedCallback.mock.callCount(), 1);
     });
   });
 
@@ -1927,7 +1979,7 @@ describe("Config", () => {
 
       lumine.config.setSchema("foo.bar", schema);
 
-      expect(lumine.config.getSchema("foo")).toEqual({
+      assert.deepEqual(lumine.config.getSchema("foo"), {
         type: "object",
         properties: {
           bar: {
@@ -1951,17 +2003,19 @@ describe("Config", () => {
           contextual: { type: "boolean", scopeResolution: "grammar" },
         },
       });
-      expect(lumine.config.getSchema("foo.bar").scopeResolution).toBeUndefined();
-      expect(lumine.config.getSchema("foo.bar.explicitBase").scopeResolution).toBe("base");
-      expect(lumine.config.getSchema("foo.bar.contextual").scopeResolution).toBe("grammar");
-      expect(() =>
-        lumine.config.setSchema("foo.invalid", {
-          type: "object",
-          properties: {
-            setting: { type: "boolean", scopeResolution: "sometimes" },
-          },
-        }),
-      ).toThrowError(/scopeResolution must be/);
+      assert.equal(lumine.config.getSchema("foo.bar").scopeResolution, undefined);
+      assert.equal(lumine.config.getSchema("foo.bar.explicitBase").scopeResolution, "base");
+      assert.equal(lumine.config.getSchema("foo.bar.contextual").scopeResolution, "grammar");
+      assert.throws(
+        () =>
+          lumine.config.setSchema("foo.invalid", {
+            type: "object",
+            properties: {
+              setting: { type: "boolean", scopeResolution: "sometimes" },
+            },
+          }),
+        (error) => error instanceof Error && /scopeResolution must be/.test(error.message),
+      );
     });
 
     it("sets defaults specified by the schema", () => {
@@ -1994,15 +2048,15 @@ describe("Config", () => {
       };
 
       lumine.config.setSchema("foo.bar", schema);
-      expect(lumine.config.get("foo.bar.anInt")).toBe(12);
-      expect(lumine.config.get("foo.bar.anObject")).toEqual({
+      assert.equal(lumine.config.get("foo.bar.anInt"), 12);
+      assert.deepEqual(lumine.config.get("foo.bar.anObject"), {
         nestedInt: 24,
         nestedObject: {
           superNestedInt: 36,
         },
       });
 
-      expect(lumine.config.get("foo")).toEqual({
+      assert.deepEqual(lumine.config.get("foo"), {
         bar: {
           anInt: 12,
           anObject: {
@@ -2014,7 +2068,7 @@ describe("Config", () => {
         },
       });
       lumine.config.set("foo.bar.anObject.nestedObject.superNestedInt", 37);
-      expect(lumine.config.get("foo")).toEqual({
+      assert.deepEqual(lumine.config.get("foo"), {
         bar: {
           anInt: 12,
           anObject: {
@@ -2034,8 +2088,8 @@ describe("Config", () => {
       };
 
       lumine.config.setSchema("foo.bar.anInt", schema);
-      expect(lumine.config.get("foo.bar.anInt")).toBe(12);
-      expect(lumine.config.getSchema("foo.bar.anInt")).toEqual({
+      assert.equal(lumine.config.get("foo.bar.anInt"), 12);
+      assert.deepEqual(lumine.config.getSchema("foo.bar.anInt"), {
         type: "integer",
         default: 12,
       });
@@ -2054,7 +2108,7 @@ describe("Config", () => {
 
       lumine.config.setSchema("foo.bar", schema);
 
-      expect(lumine.config.getSchema("foo.bar")).toEqual({
+      assert.deepEqual(lumine.config.getSchema("foo.bar"), {
         type: "object",
         properties: {
           anInt: {
@@ -2064,13 +2118,13 @@ describe("Config", () => {
         },
       });
 
-      expect(lumine.config.getSchema("foo.bar.anInt")).toEqual({
+      assert.deepEqual(lumine.config.getSchema("foo.bar.anInt"), {
         type: "integer",
         default: 12,
       });
 
-      expect(lumine.config.getSchema("foo.baz")).toEqual({ type: "any" });
-      expect(lumine.config.getSchema("foo.bar.anInt.baz")).toBe(null);
+      assert.deepEqual(lumine.config.getSchema("foo.baz"), { type: "any" });
+      assert.equal(lumine.config.getSchema("foo.bar.anInt.baz"), null);
     });
 
     it("respects the schema for scoped settings", () => {
@@ -2085,9 +2139,9 @@ describe("Config", () => {
       };
       lumine.config.setSchema("foo.bar.str", schema);
 
-      expect(lumine.config.get("foo.bar.str")).toBe("ok");
-      expect(lumine.config.get("foo.bar.str", { scope: [".source.js"] })).toBe("omg");
-      expect(lumine.config.get("foo.bar.str", { scope: [".source.coffee"] })).toBe("ok");
+      assert.equal(lumine.config.get("foo.bar.str"), "ok");
+      assert.equal(lumine.config.get("foo.bar.str", { scope: [".source.js"] }), "omg");
+      assert.equal(lumine.config.get("foo.bar.str", { scope: [".source.coffee"] }), "ok");
     });
 
     describe("when a schema is added after config values have been set", () => {
@@ -2109,68 +2163,73 @@ describe("Config", () => {
       });
 
       it("respects the new schema when values are set", () => {
-        expect(lumine.config.set("foo.bar.str", "global")).toBe(true);
-        expect(
+        assert.equal(lumine.config.set("foo.bar.str", "global"), true);
+        assert.equal(
           lumine.config.set("foo.bar.str", "scoped", {
             scopeSelector: ".source.js",
           }),
-        ).toBe(true);
-        expect(lumine.config.get("foo.bar.str")).toBe("global");
-        expect(lumine.config.get("foo.bar.str", { scope: [".source.js"] })).toBe("scoped");
+          true,
+        );
+        assert.equal(lumine.config.get("foo.bar.str"), "global");
+        assert.equal(lumine.config.get("foo.bar.str", { scope: [".source.js"] }), "scoped");
 
-        expect(lumine.config.set("foo.bar.noschema", "nsGlobal")).toBe(true);
-        expect(
+        assert.equal(lumine.config.set("foo.bar.noschema", "nsGlobal"), true);
+        assert.equal(
           lumine.config.set("foo.bar.noschema", "nsScoped", {
             scopeSelector: ".source.js",
           }),
-        ).toBe(true);
-        expect(lumine.config.get("foo.bar.noschema")).toBe("nsGlobal");
-        expect(lumine.config.get("foo.bar.noschema", { scope: [".source.js"] })).toBe("nsScoped");
+          true,
+        );
+        assert.equal(lumine.config.get("foo.bar.noschema"), "nsGlobal");
+        assert.equal(lumine.config.get("foo.bar.noschema", { scope: [".source.js"] }), "nsScoped");
 
-        expect(lumine.config.set("foo.bar.int", "nope")).toBe(true);
-        expect(
+        assert.equal(lumine.config.set("foo.bar.int", "nope"), true);
+        assert.equal(
           lumine.config.set("foo.bar.int", "notanint", {
             scopeSelector: ".source.js",
           }),
-        ).toBe(true);
-        expect(
+          true,
+        );
+        assert.equal(
           lumine.config.set("foo.bar.int", 23, {
             scopeSelector: ".source.coffee",
           }),
-        ).toBe(true);
-        expect(lumine.config.get("foo.bar.int")).toBe("nope");
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.js"] })).toBe("notanint");
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] })).toBe(23);
+          true,
+        );
+        assert.equal(lumine.config.get("foo.bar.int"), "nope");
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.js"] }), "notanint");
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] }), 23);
 
         lumine.config.setSchema("foo.bar", schema);
 
-        expect(lumine.config.get("foo.bar.str")).toBe("global");
-        expect(lumine.config.get("foo.bar.str", { scope: [".source.js"] })).toBe("scoped");
-        expect(lumine.config.get("foo.bar.noschema")).toBe("nsGlobal");
-        expect(lumine.config.get("foo.bar.noschema", { scope: [".source.js"] })).toBe("nsScoped");
+        assert.equal(lumine.config.get("foo.bar.str"), "global");
+        assert.equal(lumine.config.get("foo.bar.str", { scope: [".source.js"] }), "scoped");
+        assert.equal(lumine.config.get("foo.bar.noschema"), "nsGlobal");
+        assert.equal(lumine.config.get("foo.bar.noschema", { scope: [".source.js"] }), "nsScoped");
 
-        expect(lumine.config.get("foo.bar.int")).toBe(2);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.js"] })).toBe(2);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] })).toBe(23);
+        assert.equal(lumine.config.get("foo.bar.int"), 2);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.js"] }), 2);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] }), 23);
       });
 
       it("sets all values that adhere to the schema", () => {
-        expect(lumine.config.set("foo.bar.int", 10)).toBe(true);
-        expect(lumine.config.set("foo.bar.int", 15, { scopeSelector: ".source.js" })).toBe(true);
-        expect(
+        assert.equal(lumine.config.set("foo.bar.int", 10), true);
+        assert.equal(lumine.config.set("foo.bar.int", 15, { scopeSelector: ".source.js" }), true);
+        assert.equal(
           lumine.config.set("foo.bar.int", 23, {
             scopeSelector: ".source.coffee",
           }),
-        ).toBe(true);
-        expect(lumine.config.get("foo.bar.int")).toBe(10);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.js"] })).toBe(15);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] })).toBe(23);
+          true,
+        );
+        assert.equal(lumine.config.get("foo.bar.int"), 10);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.js"] }), 15);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] }), 23);
 
         lumine.config.setSchema("foo.bar", schema);
 
-        expect(lumine.config.get("foo.bar.int")).toBe(10);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.js"] })).toBe(15);
-        expect(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] })).toBe(23);
+        assert.equal(lumine.config.get("foo.bar.int"), 10);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.js"] }), 15);
+        assert.equal(lumine.config.get("foo.bar.int", { scope: [".source.coffee"] }), 23);
       });
     });
 
@@ -2185,25 +2244,25 @@ describe("Config", () => {
 
       it("coerces a string to an int", () => {
         lumine.config.set("foo.bar.anInt", "123");
-        expect(lumine.config.get("foo.bar.anInt")).toBe(123);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 123);
       });
 
       it("does not allow infinity", () => {
         lumine.config.set("foo.bar.anInt", Infinity);
-        expect(lumine.config.get("foo.bar.anInt")).toBe(12);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 12);
       });
 
       it("coerces a float to an int", () => {
         lumine.config.set("foo.bar.anInt", 12.3);
-        expect(lumine.config.get("foo.bar.anInt")).toBe(12);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 12);
       });
 
       it("will not set non-integers", () => {
         lumine.config.set("foo.bar.anInt", null);
-        expect(lumine.config.get("foo.bar.anInt")).toBe(12);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 12);
 
         lumine.config.set("foo.bar.anInt", "nope");
-        expect(lumine.config.get("foo.bar.anInt")).toBe(12);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 12);
       });
 
       describe("when the minimum and maximum keys are used", () => {
@@ -2219,10 +2278,10 @@ describe("Config", () => {
 
         it("keeps the specified value within the specified range", () => {
           lumine.config.set("foo.bar.anInt", "123");
-          expect(lumine.config.get("foo.bar.anInt")).toBe(20);
+          assert.equal(lumine.config.get("foo.bar.anInt"), 20);
 
           lumine.config.set("foo.bar.anInt", "1");
-          expect(lumine.config.get("foo.bar.anInt")).toBe(10);
+          assert.equal(lumine.config.get("foo.bar.anInt"), 10);
         });
       });
     });
@@ -2238,10 +2297,10 @@ describe("Config", () => {
 
       it("can coerce an int, and fallback to a string", () => {
         lumine.config.set("foo.bar.anInt", "123");
-        expect(lumine.config.get("foo.bar.anInt")).toBe(123);
+        assert.equal(lumine.config.get("foo.bar.anInt"), 123);
 
         lumine.config.set("foo.bar.anInt", "cats");
-        expect(lumine.config.get("foo.bar.anInt")).toBe("cats");
+        assert.equal(lumine.config.get("foo.bar.anInt"), "cats");
       });
     });
 
@@ -2256,13 +2315,13 @@ describe("Config", () => {
 
       it("can set a string, a boolean, and revert back to the default", () => {
         lumine.config.set("foo.bar", "ok");
-        expect(lumine.config.get("foo.bar")).toBe("ok");
+        assert.equal(lumine.config.get("foo.bar"), "ok");
 
         lumine.config.set("foo.bar", false);
-        expect(lumine.config.get("foo.bar")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar"), false);
 
         lumine.config.set("foo.bar", undefined);
-        expect(lumine.config.get("foo.bar")).toBe("def");
+        assert.equal(lumine.config.get("foo.bar"), "def");
       });
     });
 
@@ -2277,15 +2336,15 @@ describe("Config", () => {
 
       it("coerces a string to a float", () => {
         lumine.config.set("foo.bar.aFloat", "12.23");
-        expect(lumine.config.get("foo.bar.aFloat")).toBe(12.23);
+        assert.equal(lumine.config.get("foo.bar.aFloat"), 12.23);
       });
 
       it("will not set non-numbers", () => {
         lumine.config.set("foo.bar.aFloat", null);
-        expect(lumine.config.get("foo.bar.aFloat")).toBe(12.1);
+        assert.equal(lumine.config.get("foo.bar.aFloat"), 12.1);
 
         lumine.config.set("foo.bar.aFloat", "nope");
-        expect(lumine.config.get("foo.bar.aFloat")).toBe(12.1);
+        assert.equal(lumine.config.get("foo.bar.aFloat"), 12.1);
       });
 
       describe("when the minimum and maximum keys are used", () => {
@@ -2301,10 +2360,10 @@ describe("Config", () => {
 
         it("keeps the specified value within the specified range", () => {
           lumine.config.set("foo.bar.aFloat", "123.2");
-          expect(lumine.config.get("foo.bar.aFloat")).toBe(25.4);
+          assert.equal(lumine.config.get("foo.bar.aFloat"), 25.4);
 
           lumine.config.set("foo.bar.aFloat", "1.0");
-          expect(lumine.config.get("foo.bar.aFloat")).toBe(11.2);
+          assert.equal(lumine.config.get("foo.bar.aFloat"), 11.2);
         });
       });
     });
@@ -2320,29 +2379,29 @@ describe("Config", () => {
 
       it("coerces various types to a boolean", () => {
         lumine.config.set("foo.bar.aBool", "true");
-        expect(lumine.config.get("foo.bar.aBool")).toBe(true);
+        assert.equal(lumine.config.get("foo.bar.aBool"), true);
         lumine.config.set("foo.bar.aBool", "false");
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
         lumine.config.set("foo.bar.aBool", "TRUE");
-        expect(lumine.config.get("foo.bar.aBool")).toBe(true);
+        assert.equal(lumine.config.get("foo.bar.aBool"), true);
         lumine.config.set("foo.bar.aBool", "FALSE");
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
         lumine.config.set("foo.bar.aBool", 1);
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
         lumine.config.set("foo.bar.aBool", 0);
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
         lumine.config.set("foo.bar.aBool", {});
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
         lumine.config.set("foo.bar.aBool", null);
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
       });
 
       it("reverts back to the default value when undefined is passed to set", () => {
         lumine.config.set("foo.bar.aBool", "false");
-        expect(lumine.config.get("foo.bar.aBool")).toBe(false);
+        assert.equal(lumine.config.get("foo.bar.aBool"), false);
 
         lumine.config.set("foo.bar.aBool", undefined);
-        expect(lumine.config.get("foo.bar.aBool")).toBe(true);
+        assert.equal(lumine.config.get("foo.bar.aBool"), true);
       });
     });
 
@@ -2357,29 +2416,29 @@ describe("Config", () => {
 
       it("allows strings", () => {
         lumine.config.set("foo.bar.aString", "yep");
-        expect(lumine.config.get("foo.bar.aString")).toBe("yep");
+        assert.equal(lumine.config.get("foo.bar.aString"), "yep");
       });
 
       it("will only set strings", () => {
-        expect(lumine.config.set("foo.bar.aString", 123)).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString", 123), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
 
-        expect(lumine.config.set("foo.bar.aString", true)).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString", true), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
 
-        expect(lumine.config.set("foo.bar.aString", null)).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString", null), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
 
-        expect(lumine.config.set("foo.bar.aString", [])).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString", []), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
 
-        expect(lumine.config.set("foo.bar.aString", { nope: "nope" })).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString", { nope: "nope" }), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
       });
 
       it("does not allow setting children of that key-path", () => {
-        expect(lumine.config.set("foo.bar.aString.something", 123)).toBe(false);
-        expect(lumine.config.get("foo.bar.aString")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.aString.something", 123), false);
+        assert.equal(lumine.config.get("foo.bar.aString"), "ok");
       });
 
       describe('when the schema has a "maximumLength" key', () =>
@@ -2391,7 +2450,7 @@ describe("Config", () => {
           };
           lumine.config.setSchema("foo.bar.aString", schema);
           lumine.config.set("foo.bar.aString", "abcdefg");
-          expect(lumine.config.get("foo.bar.aString")).toBe("abc");
+          assert.equal(lumine.config.get("foo.bar.aString"), "abc");
         }));
     });
 
@@ -2425,7 +2484,7 @@ describe("Config", () => {
             nestedBool: "true",
           },
         });
-        expect(lumine.config.get("foo.bar")).toEqual({
+        assert.deepEqual(lumine.config.get("foo.bar"), {
           anInt: 23,
           nestedObject: {
             nestedBool: true,
@@ -2434,16 +2493,17 @@ describe("Config", () => {
       });
 
       it("will set only the values that adhere to the schema", () => {
-        expect(
+        assert.equal(
           lumine.config.set("foo.bar", {
             anInt: "nope",
             nestedObject: {
               nestedBool: true,
             },
           }),
-        ).toBe(true);
-        expect(lumine.config.get("foo.bar.anInt")).toEqual(12);
-        expect(lumine.config.get("foo.bar.nestedObject.nestedBool")).toEqual(true);
+          true,
+        );
+        assert.deepEqual(lumine.config.get("foo.bar.anInt"), 12);
+        assert.deepEqual(lumine.config.get("foo.bar.nestedObject.nestedBool"), true);
       });
 
       describe("when the value has additionalProperties set to false", () =>
@@ -2459,12 +2519,12 @@ describe("Config", () => {
             additionalProperties: false,
           });
 
-          expect(lumine.config.set("foo.bar", { anInt: 5, somethingElse: "ok" })).toBe(true);
-          expect(lumine.config.get("foo.bar.anInt")).toBe(5);
-          expect(lumine.config.get("foo.bar.somethingElse")).toBeUndefined();
+          assert.equal(lumine.config.set("foo.bar", { anInt: 5, somethingElse: "ok" }), true);
+          assert.equal(lumine.config.get("foo.bar.anInt"), 5);
+          assert.equal(lumine.config.get("foo.bar.somethingElse"), undefined);
 
-          expect(lumine.config.set("foo.bar.somethingElse", { anInt: 5 })).toBe(false);
-          expect(lumine.config.get("foo.bar.somethingElse")).toBeUndefined();
+          assert.equal(lumine.config.set("foo.bar.somethingElse", { anInt: 5 }), false);
+          assert.equal(lumine.config.get("foo.bar.somethingElse"), undefined);
         }));
 
       describe("when the value has an additionalProperties schema", () =>
@@ -2482,16 +2542,16 @@ describe("Config", () => {
             },
           });
 
-          expect(lumine.config.set("foo.bar", { anInt: 5, somethingElse: "ok" })).toBe(true);
-          expect(lumine.config.get("foo.bar.anInt")).toBe(5);
-          expect(lumine.config.get("foo.bar.somethingElse")).toBe("ok");
+          assert.equal(lumine.config.set("foo.bar", { anInt: 5, somethingElse: "ok" }), true);
+          assert.equal(lumine.config.get("foo.bar.anInt"), 5);
+          assert.equal(lumine.config.get("foo.bar.somethingElse"), "ok");
 
-          expect(lumine.config.set("foo.bar.somethingElse", 7)).toBe(false);
-          expect(lumine.config.get("foo.bar.somethingElse")).toBe("ok");
+          assert.equal(lumine.config.set("foo.bar.somethingElse", 7), false);
+          assert.equal(lumine.config.get("foo.bar.somethingElse"), "ok");
 
-          expect(lumine.config.set("foo.bar", { anInt: 6, somethingElse: 7 })).toBe(true);
-          expect(lumine.config.get("foo.bar.anInt")).toBe(6);
-          expect(lumine.config.get("foo.bar.somethingElse")).toBe(undefined);
+          assert.equal(lumine.config.set("foo.bar", { anInt: 6, somethingElse: 7 }), true);
+          assert.equal(lumine.config.get("foo.bar.anInt"), 6);
+          assert.equal(lumine.config.get("foo.bar.somethingElse"), undefined);
         }));
     });
 
@@ -2509,13 +2569,13 @@ describe("Config", () => {
 
       it("converts an array of strings to an array of ints", () => {
         lumine.config.set("foo.bar", ["2", "3", "4"]);
-        expect(lumine.config.get("foo.bar")).toEqual([2, 3, 4]);
+        assert.deepEqual(lumine.config.get("foo.bar"), [2, 3, 4]);
       });
 
       it("does not allow setting children of that key-path", () => {
-        expect(lumine.config.set("foo.bar.child", 123)).toBe(false);
-        expect(lumine.config.set("foo.bar.child.grandchild", 123)).toBe(false);
-        expect(lumine.config.get("foo.bar")).toEqual([1, 2, 3]);
+        assert.equal(lumine.config.set("foo.bar.child", 123), false);
+        assert.equal(lumine.config.set("foo.bar.child.grandchild", 123), false);
+        assert.deepEqual(lumine.config.get("foo.bar"), [1, 2, 3]);
       });
     });
 
@@ -2535,37 +2595,41 @@ describe("Config", () => {
       });
 
       it("accepts an array whose length is within the bounds", () => {
-        expect(lumine.config.set("foo.bar", [25])).toBe(true);
-        expect(lumine.config.get("foo.bar")).toEqual([25]);
+        assert.equal(lumine.config.set("foo.bar", [25]), true);
+        assert.deepEqual(lumine.config.get("foo.bar"), [25]);
 
-        expect(lumine.config.set("foo.bar", [10, 75])).toBe(true);
-        expect(lumine.config.get("foo.bar")).toEqual([10, 75]);
+        assert.equal(lumine.config.set("foo.bar", [10, 75]), true);
+        assert.deepEqual(lumine.config.get("foo.bar"), [10, 75]);
       });
 
       it("rejects an array with too few or too many items, leaving the value alone", () => {
         lumine.config.set("foo.bar", [10, 75]);
 
-        expect(lumine.config.set("foo.bar", [])).toBe(false);
-        expect(lumine.config.get("foo.bar")).toEqual([10, 75]);
+        assert.equal(lumine.config.set("foo.bar", []), false);
+        assert.deepEqual(lumine.config.get("foo.bar"), [10, 75]);
 
-        expect(lumine.config.set("foo.bar", [1, 2, 3])).toBe(false);
-        expect(lumine.config.get("foo.bar")).toEqual([10, 75]);
+        assert.equal(lumine.config.set("foo.bar", [1, 2, 3]), false);
+        assert.deepEqual(lumine.config.get("foo.bar"), [10, 75]);
       });
 
       it("bounds the length that survives item coercion rather than the length given", () => {
         // Both items fail the item schema and are dropped, so what would have
         // been set is the empty array rather than the pair that was passed.
-        expect(lumine.config.set("foo.bar", ["nope", "also nope"])).toBe(false);
-        expect(lumine.config.get("foo.bar")).toEqual([0, 50]);
+        assert.equal(lumine.config.set("foo.bar", ["nope", "also nope"]), false);
+        assert.deepEqual(lumine.config.get("foo.bar"), [0, 50]);
       });
 
       it("still clamps each item to the item schema's minimum and maximum", () => {
-        expect(lumine.config.set("foo.bar", [-20, 400])).toBe(true);
-        expect(lumine.config.get("foo.bar")).toEqual([0, 100]);
+        assert.equal(lumine.config.set("foo.bar", [-20, 400]), true);
+        assert.deepEqual(lumine.config.get("foo.bar"), [0, 100]);
       });
     });
 
     describe('when the value has a "color" type', () => {
+      function rgba() {
+        const { red, green, blue, alpha } = lumine.config.get("foo.bar.aColor");
+        return { red, green, blue, alpha };
+      }
       beforeEach(() => {
         const schema = {
           type: "color",
@@ -2576,8 +2640,8 @@ describe("Config", () => {
 
       it("returns a Color object", () => {
         let color = lumine.config.get("foo.bar.aColor");
-        expect(color.toHexString()).toBe("#ffffff");
-        expect(color.toRGBAString()).toBe("rgba(255, 255, 255, 1)");
+        assert.equal(color.toHexString(), "#ffffff");
+        assert.equal(color.toRGBAString(), "rgba(255, 255, 255, 1)");
 
         color.red = 0;
         color.green = 0;
@@ -2586,8 +2650,8 @@ describe("Config", () => {
         lumine.config.set("foo.bar.aColor", color);
 
         color = lumine.config.get("foo.bar.aColor");
-        expect(color.toHexString()).toBe("#000000");
-        expect(color.toRGBAString()).toBe("rgba(0, 0, 0, 0)");
+        assert.equal(color.toHexString(), "#000000");
+        assert.equal(color.toRGBAString(), "rgba(0, 0, 0, 0)");
 
         color.red = 300;
         color.green = -200;
@@ -2596,8 +2660,8 @@ describe("Config", () => {
         lumine.config.set("foo.bar.aColor", color);
 
         color = lumine.config.get("foo.bar.aColor");
-        expect(color.toHexString()).toBe("#ff0000");
-        expect(color.toRGBAString()).toBe("rgba(255, 0, 0, 1)");
+        assert.equal(color.toHexString(), "#ff0000");
+        assert.equal(color.toRGBAString(), "rgba(255, 0, 0, 1)");
 
         color.red = 11;
         color.green = 11;
@@ -2606,55 +2670,55 @@ describe("Config", () => {
         lumine.config.set("foo.bar.aColor", color);
 
         color = lumine.config.get("foo.bar.aColor");
-        expect(color.toHexString()).toBe("#0b0b7c");
-        expect(color.toRGBAString()).toBe("rgba(11, 11, 124, 1)");
+        assert.equal(color.toHexString(), "#0b0b7c");
+        assert.equal(color.toRGBAString(), "rgba(11, 11, 124, 1)");
       });
 
       it("coerces various types to a color object", () => {
         lumine.config.set("foo.bar.aColor", "red");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 0,
           blue: 0,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", "#020");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 0,
           green: 34,
           blue: 0,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", "#abcdef");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 171,
           green: 205,
           blue: 239,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", "rgb(1,2,3)");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 1,
           green: 2,
           blue: 3,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", "rgba(4,5,6,.7)");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 4,
           green: 5,
           blue: 6,
           alpha: 0.7,
         });
         lumine.config.set("foo.bar.aColor", "hsl(120,100%,50%)");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 0,
           green: 255,
           blue: 0,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", "hsla(120,100%,50%,0.3)");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 0,
           green: 255,
           blue: 0,
@@ -2666,28 +2730,28 @@ describe("Config", () => {
           blue: 2,
           alpha: 0.5,
         });
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 100,
           green: 255,
           blue: 2,
           alpha: 0.5,
         });
         lumine.config.set("foo.bar.aColor", { red: 255 });
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 0,
           blue: 0,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", { red: 1000 });
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 0,
           blue: 0,
           alpha: 1,
         });
         lumine.config.set("foo.bar.aColor", { red: "dark" });
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 0,
           green: 0,
           blue: 0,
@@ -2697,7 +2761,7 @@ describe("Config", () => {
 
       it("reverts back to the default value when undefined is passed to set", () => {
         lumine.config.set("foo.bar.aColor", undefined);
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 255,
           blue: 255,
@@ -2707,7 +2771,7 @@ describe("Config", () => {
 
       it("will not set non-colors", () => {
         lumine.config.set("foo.bar.aColor", null);
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 255,
           blue: 255,
@@ -2715,7 +2779,7 @@ describe("Config", () => {
         });
 
         lumine.config.set("foo.bar.aColor", "nope");
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 255,
           blue: 255,
@@ -2723,7 +2787,7 @@ describe("Config", () => {
         });
 
         lumine.config.set("foo.bar.aColor", 30);
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 255,
           blue: 255,
@@ -2731,7 +2795,7 @@ describe("Config", () => {
         });
 
         lumine.config.set("foo.bar.aColor", false);
-        expect(lumine.config.get("foo.bar.aColor")).toEqual({
+        assert.deepEqual(rgba(), {
           red: 255,
           green: 255,
           blue: 255,
@@ -2742,10 +2806,10 @@ describe("Config", () => {
       it("returns a clone of the Color when returned in a parent object", () => {
         const color1 = lumine.config.get("foo.bar").aColor;
         const color2 = lumine.config.get("foo.bar").aColor;
-        expect(color1.toRGBAString()).toBe("rgba(255, 255, 255, 1)");
-        expect(color2.toRGBAString()).toBe("rgba(255, 255, 255, 1)");
-        expect(color1).not.toBe(color2);
-        expect(color1).toEqual(color2);
+        assert.equal(color1.toRGBAString(), "rgba(255, 255, 255, 1)");
+        assert.equal(color2.toRGBAString(), "rgba(255, 255, 255, 1)");
+        assert.notEqual(color1, color2);
+        assert.deepEqual(color1, color2);
       });
     });
 
@@ -2788,38 +2852,38 @@ describe("Config", () => {
       });
 
       it("will only set a string when the string is in the enum values", () => {
-        expect(lumine.config.set("foo.bar.str", "nope")).toBe(false);
-        expect(lumine.config.get("foo.bar.str")).toBe("ok");
+        assert.equal(lumine.config.set("foo.bar.str", "nope"), false);
+        assert.equal(lumine.config.get("foo.bar.str"), "ok");
 
-        expect(lumine.config.set("foo.bar.str", "one")).toBe(true);
-        expect(lumine.config.get("foo.bar.str")).toBe("one");
+        assert.equal(lumine.config.set("foo.bar.str", "one"), true);
+        assert.equal(lumine.config.get("foo.bar.str"), "one");
       });
 
       it("will only set an integer when the integer is in the enum values", () => {
-        expect(lumine.config.set("foo.bar.int", "400")).toBe(false);
-        expect(lumine.config.get("foo.bar.int")).toBe(2);
+        assert.equal(lumine.config.set("foo.bar.int", "400"), false);
+        assert.equal(lumine.config.get("foo.bar.int"), 2);
 
-        expect(lumine.config.set("foo.bar.int", "3")).toBe(true);
-        expect(lumine.config.get("foo.bar.int")).toBe(3);
+        assert.equal(lumine.config.set("foo.bar.int", "3"), true);
+        assert.equal(lumine.config.get("foo.bar.int"), 3);
       });
 
       it("will only set an array when the array values are in the enum values", () => {
-        expect(lumine.config.set("foo.bar.arr", ["one", "five"])).toBe(true);
-        expect(lumine.config.get("foo.bar.arr")).toEqual(["one"]);
+        assert.equal(lumine.config.set("foo.bar.arr", ["one", "five"]), true);
+        assert.deepEqual(lumine.config.get("foo.bar.arr"), ["one"]);
 
-        expect(lumine.config.set("foo.bar.arr", ["two", "three"])).toBe(true);
-        expect(lumine.config.get("foo.bar.arr")).toEqual(["two", "three"]);
+        assert.equal(lumine.config.set("foo.bar.arr", ["two", "three"]), true);
+        assert.deepEqual(lumine.config.get("foo.bar.arr"), ["two", "three"]);
       });
 
       it("will honor the enum when specified as an array", () => {
-        expect(lumine.config.set("foo.bar.str_options", "one")).toBe(true);
-        expect(lumine.config.get("foo.bar.str_options")).toEqual("one");
+        assert.equal(lumine.config.set("foo.bar.str_options", "one"), true);
+        assert.deepEqual(lumine.config.get("foo.bar.str_options"), "one");
 
-        expect(lumine.config.set("foo.bar.str_options", "two")).toBe(true);
-        expect(lumine.config.get("foo.bar.str_options")).toEqual("two");
+        assert.equal(lumine.config.set("foo.bar.str_options", "two"), true);
+        assert.deepEqual(lumine.config.get("foo.bar.str_options"), "two");
 
-        expect(lumine.config.set("foo.bar.str_options", "One")).toBe(false);
-        expect(lumine.config.get("foo.bar.str_options")).toEqual("two");
+        assert.equal(lumine.config.set("foo.bar.str_options", "One"), false);
+        assert.deepEqual(lumine.config.get("foo.bar.str_options"), "two");
       });
     });
   });
@@ -2829,16 +2893,17 @@ describe("Config", () => {
       lumine.config.settingsLoaded = false;
     });
 
-    it("ensures that early set and unset calls are replayed after the config is loaded from disk", () => {
+    it("ensures that early set and unset calls are replayed after the config is loaded from disk", async (t) => {
+      const requestSave = t.mock.method(lumine.config, "requestSave");
       lumine.config.unset("foo.bar");
       lumine.config.set("foo.qux", "boo");
 
-      expect(lumine.config.get("foo.bar")).toBeUndefined();
-      expect(lumine.config.get("foo.qux")).toBe("boo");
-      expect(lumine.config.get("do.ray")).toBeUndefined();
+      assert.equal(lumine.config.get("foo.bar"), undefined);
+      assert.equal(lumine.config.get("foo.qux"), "boo");
+      assert.equal(lumine.config.get("do.ray"), undefined);
 
-      advanceClock(100);
-      expect(savedSettings.length).toBe(0);
+      assert.equal(requestSave.mock.callCount(), 0);
+      assert.ok(savedSettings.length === 0);
 
       lumine.config.resetUserSettings({
         "*": {
@@ -2851,11 +2916,11 @@ describe("Config", () => {
         },
       });
 
-      advanceClock(100);
-      expect(savedSettings.length).toBe(1);
-      expect(lumine.config.get("foo.bar")).toBeUndefined();
-      expect(lumine.config.get("foo.qux")).toBe("boo");
-      expect(lumine.config.get("do.ray")).toBe("me");
+      await conditionPromise(() => savedSettings.length >= 1, "the pending settings write");
+      assert.equal(savedSettings.length, 1);
+      assert.equal(lumine.config.get("foo.bar"), undefined);
+      assert.equal(lumine.config.get("foo.qux"), "boo");
+      assert.equal(lumine.config.get("do.ray"), "me");
     });
   });
 
@@ -2863,7 +2928,7 @@ describe("Config", () => {
     describe("config.resetProjectSettings", () => {
       it("gracefully handles invalid config objects", () => {
         lumine.config.resetProjectSettings({});
-        expect(lumine.config.get("foo.bar")).toBeUndefined();
+        assert.equal(lumine.config.get("foo.bar"), undefined);
       });
     });
 
@@ -2878,31 +2943,32 @@ describe("Config", () => {
           const retrievedValue = lumine.config.get("value");
           retrievedValue.array[0] = 4;
           retrievedValue.array[1].b = 2.1;
-          expect(lumine.config.get("value")).toEqual({ array: [1, { b: 2 }, 3] });
+          assert.deepEqual(lumine.config.get("value"), { array: [1, { b: 2 }, 3] });
         });
 
         it("properly gets project settings", () => {
           lumine.config.resetProjectSettings({ "*": { foo: "wei" } }, dummyPath);
-          expect(lumine.config.get("foo")).toBe("wei");
+          assert.equal(lumine.config.get("foo"), "wei");
           lumine.config.resetProjectSettings({ "*": { foo: { bar: "baz" } } }, dummyPath);
-          expect(lumine.config.get("foo.bar")).toBe("baz");
+          assert.equal(lumine.config.get("foo.bar"), "baz");
         });
 
         it("gets project settings with higher priority than regular settings", () => {
           lumine.config.set("foo", "bar");
           lumine.config.resetProjectSettings({ "*": { foo: "baz" } }, dummyPath);
-          expect(lumine.config.get("foo")).toBe("baz");
+          assert.equal(lumine.config.get("foo"), "baz");
         });
 
         it("correctly gets nested and scoped properties for project settings", () => {
-          expect(lumine.config.set("foo.bar.str", "global")).toBe(true);
-          expect(
+          assert.equal(lumine.config.set("foo.bar.str", "global"), true);
+          assert.equal(
             lumine.config.set("foo.bar.str", "scoped", {
               scopeSelector: ".source.js",
             }),
-          ).toBe(true);
-          expect(lumine.config.get("foo.bar.str")).toBe("global");
-          expect(lumine.config.get("foo.bar.str", { scope: [".source.js"] })).toBe("scoped");
+            true,
+          );
+          assert.equal(lumine.config.get("foo.bar.str"), "global");
+          assert.equal(lumine.config.get("foo.bar.str", { scope: [".source.js"] }), "scoped");
         });
 
         it("returns a deep clone of a regular property value", () => {
@@ -2910,33 +2976,33 @@ describe("Config", () => {
           const retrievedValue = lumine.config.get("value");
           retrievedValue.array[0] = 4;
           retrievedValue.array[1].b = 2.1;
-          expect(lumine.config.get("value")).toEqual({ array: [1, { b: 2 }, 3] });
+          assert.deepEqual(lumine.config.get("value"), { array: [1, { b: 2 }, 3] });
         });
 
         it("gets scoped values correctly", () => {
           lumine.config.set("foo", "bam", { scopeSelector: "second" });
-          expect(lumine.config.get("foo", { scope: ["second"] })).toBe("bam");
+          assert.equal(lumine.config.get("foo", { scope: ["second"] }), "bam");
           lumine.config.resetProjectSettings(
             { "*": { foo: "baz" }, second: { foo: "bar" } },
             dummyPath,
           );
-          expect(lumine.config.get("foo", { scope: ["second"] })).toBe("bar");
+          assert.equal(lumine.config.get("foo", { scope: ["second"] }), "bar");
           lumine.config.clearProjectSettings();
-          expect(lumine.config.get("foo", { scope: ["second"] })).toBe("bam");
+          assert.equal(lumine.config.get("foo", { scope: ["second"] }), "bam");
         });
 
         it("clears project settings correctly", () => {
           lumine.config.set("foo", "bar");
-          expect(lumine.config.get("foo")).toBe("bar");
+          assert.equal(lumine.config.get("foo"), "bar");
           lumine.config.resetProjectSettings(
             { "*": { foo: "baz" }, second: { foo: "bar" } },
             dummyPath,
           );
-          expect(lumine.config.get("foo")).toBe("baz");
-          expect(lumine.config.getSources().length).toBe(1);
+          assert.equal(lumine.config.get("foo"), "baz");
+          assert.equal(lumine.config.getSources().length, 1);
           lumine.config.clearProjectSettings();
-          expect(lumine.config.get("foo")).toBe("bar");
-          expect(lumine.config.getSources().length).toBe(0);
+          assert.equal(lumine.config.get("foo"), "bar");
+          assert.ok(lumine.config.getSources().length === 0);
         });
       });
     });
@@ -2946,7 +3012,7 @@ describe("Config", () => {
       it("gets settings in the same way .get would return them", () => {
         lumine.config.resetProjectSettings({ "*": { a: "b" } }, dummyPath);
         lumine.config.set("a", "f");
-        expect(lumine.config.getAll("a")).toEqual([
+        assert.deepEqual(lumine.config.getAll("a"), [
           {
             scopeSelector: "*",
             value: "b",
@@ -2956,7 +3022,7 @@ describe("Config", () => {
 
       it("keeps falsy base values", () => {
         lumine.config.set("a", false);
-        expect(lumine.config.getAll("a", { scope: ["source.js"] })).toEqual([
+        assert.deepEqual(lumine.config.getAll("a", { scope: ["source.js"] }), [
           { scopeSelector: "*", value: false },
         ]);
       });
@@ -2967,32 +3033,31 @@ describe("Config", () => {
         lumine.config.set("foo.bar.int", 10);
         lumine.config.set("foo.bar.int", 20, { scopeSelector: ".source" });
         lumine.config.set("foo.bar.int", 30, { scopeSelector: ".source.js" });
-        expect(lumine.config.inspect("foo.bar.int", { scopeSelector: ".source.js" })).toEqual(
-          jasmine.objectContaining({
+        assert.partialDeepStrictEqual(
+          lumine.config.inspect("foo.bar.int", { scopeSelector: ".source.js" }),
+          {
             baseValue: 10,
             overrideValue: 30,
             inheritedValue: 20,
             effectiveValue: 30,
             hasOverride: true,
             variableByMatch: false,
-          }),
+          },
         );
       });
 
-      it("reports scoped-only mutations", () => {
-        const spy = jasmine.createSpy("onDidChangeConfiguration");
+      it("reports scoped-only mutations", (testContext) => {
+        const spy = testContext.mock.fn();
         const subscription = lumine.config.onDidChangeConfiguration(spy);
         lumine.config.set("foo.bar.int", 20, { scopeSelector: ".source.js" });
-        expect(spy).toHaveBeenCalled();
-        expect(spy.calls.mostRecent().args[0].affectsConfiguration("foo.bar.int")).toBe(true);
+        assert.ok(spy.mock.callCount() > 0);
+        assert.equal(spy.mock.calls.at(-1).arguments[0].affectsConfiguration("foo.bar.int"), true);
         subscription.dispose();
       });
 
       it("rejects read and write option names used on the wrong operation", () => {
-        expect(() => lumine.config.get("foo", { scopeSelector: ".source.js" })).toThrowError(
-          TypeError,
-        );
-        expect(() => lumine.config.set("foo", 1, { scope: ["source.js"] })).toThrowError(TypeError);
+        assert.throws(() => lumine.config.get("foo", { scopeSelector: ".source.js" }), TypeError);
+        assert.throws(() => lumine.config.set("foo", 1, { scope: ["source.js"] }), TypeError);
       });
     });
   });
