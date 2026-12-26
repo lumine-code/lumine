@@ -6,8 +6,8 @@ const path = require("path");
 const CoreGitRepository = require("../../src/git/git-repository");
 const { parseStatusSnapshot } = require("../../src/git/status-snapshot");
 
-async function flushMicrotasks() {
-  for (let index = 0; index < 16; index++) await Promise.resolve();
+function nextTurn() {
+  return new Promise((resolve) => setImmediate(resolve));
 }
 
 function snapshotResponse(request, suffix = "current") {
@@ -73,11 +73,11 @@ describe("debounced repository snapshot requests", () => {
       repository.scheduleStatusSnapshotRefresh();
       repository.scheduleRefsSnapshotRefresh();
     }
-    await flushMicrotasks();
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    await nextTurn();
+    assert.equal(getSnapshot.mock.callCount(), 0);
     clock.tick(149);
-    await flushMicrotasks();
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    await nextTurn();
+    assert.equal(getSnapshot.mock.callCount(), 0);
 
     clock.tick(1);
     const snapshots = await Promise.all(pending);
@@ -98,8 +98,8 @@ describe("debounced repository snapshot requests", () => {
 
     it(`awaits a debounced ${kind.toLowerCase()} refresh without subscribers`, async () => {
       const pending = repository[refresh]({ debounce: true });
-      await flushMicrotasks();
-      assert.ok(!(getSnapshot.mock.callCount() > 0));
+      await nextTurn();
+      assert.equal(getSnapshot.mock.callCount(), 0);
       clock.tick(150);
 
       const snapshot = await pending;
@@ -115,7 +115,7 @@ describe("debounced repository snapshot requests", () => {
       assert.equal(deferredSnapshot, immediateSnapshot);
       assert.equal(getSnapshot.mock.callCount(), 1);
       clock.tick(300);
-      await flushMicrotasks();
+      await nextTurn();
       assert.equal(getSnapshot.mock.callCount(), 1);
     });
 
@@ -143,8 +143,8 @@ describe("debounced repository snapshot requests", () => {
     const kept = repository.refreshStatusSnapshot({ debounce: true });
     controller.abort();
     await rejected;
-    await flushMicrotasks();
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    await nextTurn();
+    assert.equal(getSnapshot.mock.callCount(), 0);
     clock.tick(150);
 
     assert.equal((await kept).initialized, true);
@@ -152,7 +152,19 @@ describe("debounced repository snapshot requests", () => {
   });
 
   it("preserves background interest when the only deferred caller aborts", async (t) => {
-    const changed = t.mock.fn();
+    // Publishing a large index yields to the renderer even if the host
+    // returns immediately. The observer still owns that work after abort.
+    const files = Array.from({ length: 3000 }, (_, i) => `? item-${i}.txt\0`).join("");
+    getSnapshot.mock.mockImplementation((_descriptor, request) => {
+      const result = snapshotResponse(request);
+      result.status.value = parseStatusSnapshot(files, {
+        generation: request.generations.status,
+        includesIgnored: request.includeIgnored,
+      });
+      return result;
+    });
+    const delivered = Promise.withResolvers();
+    const changed = t.mock.fn(delivered.resolve);
     repository.onDidChangeStatusSnapshot(changed);
     const controller = new AbortController();
     const pending = repository.refreshStatusSnapshot({ debounce: true, signal: controller.signal });
@@ -163,10 +175,12 @@ describe("debounced repository snapshot requests", () => {
     controller.abort();
     await rejected;
     clock.tick(150);
-    await flushMicrotasks();
+    await nextTurn();
 
     assert.equal(getSnapshot.mock.callCount(), 1);
+    await delivered.promise;
     assert.equal(changed.mock.callCount(), 1);
+    assert.equal(repository.getStatusSnapshot().files.length, 3000);
   });
 
   it("does not start work after its only deferred caller aborts", async () => {
@@ -179,9 +193,9 @@ describe("debounced repository snapshot requests", () => {
     controller.abort();
     await rejected;
     clock.tick(300);
-    await flushMicrotasks();
+    await nextTurn();
 
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    assert.equal(getSnapshot.mock.callCount(), 0);
   });
 
   it("merges ignored-file and priority options from deferred callers", async () => {
@@ -208,8 +222,8 @@ describe("debounced repository snapshot requests", () => {
       clock.tick(30);
       pending.push(repository.refreshStatusSnapshot({ debounce: true }));
     }
-    await flushMicrotasks();
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    await nextTurn();
+    assert.equal(getSnapshot.mock.callCount(), 0);
     clock.tick(30);
     await Promise.all(pending);
 
@@ -236,7 +250,7 @@ describe("debounced repository snapshot requests", () => {
       (error) => error instanceof Error && /aborted/.test(error.message),
     );
     clock.tick(150);
-    await flushMicrotasks();
+    await nextTurn();
     assert.equal(getSnapshot.mock.callCount(), 1);
     controller.abort();
     await rejected;
@@ -261,7 +275,7 @@ describe("debounced repository snapshot requests", () => {
       immediate,
       (error) => error instanceof Error && /aborted/.test(error.message),
     );
-    await flushMicrotasks();
+    await nextTurn();
     controller.abort();
     await rejected;
     assert.equal(ownedSignal.aborted, false);
@@ -269,7 +283,7 @@ describe("debounced repository snapshot requests", () => {
 
     assert.equal((await deferred).initialized, true);
     clock.tick(300);
-    await flushMicrotasks();
+    await nextTurn();
     assert.equal(getSnapshot.mock.callCount(), 1);
   });
 
@@ -287,9 +301,9 @@ describe("debounced repository snapshot requests", () => {
     repository.destroy();
     await Promise.all([rejectedStatus, rejectedRefs]);
     clock.tick(300);
-    await flushMicrotasks();
+    await nextTurn();
 
-    assert.ok(!(getSnapshot.mock.callCount() > 0));
+    assert.equal(getSnapshot.mock.callCount(), 0);
   });
 
   it("queues a fresh trailing read for events arriving while a snapshot is in flight", async () => {
@@ -301,17 +315,17 @@ describe("debounced repository snapshot requests", () => {
         }),
     );
     const first = repository.refreshStatusSnapshot();
-    await flushMicrotasks();
+    await nextTurn();
     assert.equal(reads.length, 1);
     const deferredA = repository.refreshStatusSnapshot({ debounce: true });
     const deferredB = repository.refreshStatusSnapshot({ debounce: true });
     clock.tick(150);
-    await flushMicrotasks();
+    await nextTurn();
     assert.equal(reads.length, 1);
 
     reads[0].resolve(snapshotResponse(reads[0].request, "older"));
     assert.equal((await first).files[0].path, "older.txt");
-    await flushMicrotasks();
+    await nextTurn();
     assert.equal(reads.length, 2);
     reads[1].resolve(snapshotResponse(reads[1].request, "newer"));
     const [snapshotA, snapshotB] = await Promise.all([deferredA, deferredB]);
