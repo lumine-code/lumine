@@ -993,7 +993,7 @@ describe("GrammarRegistry", () => {
         ["unmatched.unknown", ""],
       ];
       for (const [filePath, contents] of cases) {
-        read.mock.mockImplementation(mockResults.returns(Promise.resolve(contents)));
+        read.mock.mockImplementation(mockResults.resolves(contents));
         assert.equal(
           await grammarRegistry.selectGrammarAsync(filePath),
           grammarRegistry.selectGrammar(filePath, contents),
@@ -1055,7 +1055,7 @@ describe("GrammarRegistry", () => {
 
     it("propagates read errors other than missing or non-file paths", async (testContext) => {
       const error = Object.assign(new Error("Access denied"), { code: "EACCES" });
-      testContext.mock.method(fs.promises, "readFile", mockResults.returns(Promise.reject(error)));
+      testContext.mock.method(fs.promises, "readFile", mockResults.rejects(error));
       await assert.rejects(grammarRegistry.selectGrammarAsync("restricted.py"), (thrown) =>
         require("node:util").isDeepStrictEqual(thrown, error),
       );
@@ -1110,7 +1110,7 @@ describe("GrammarRegistry", () => {
         "getGrammars",
         mockResults.returns(new Array(20).fill(grammar)),
       );
-      testContext.mock.method(fs.promises, "readFile", mockResults.returns(Promise.resolve("")));
+      testContext.mock.method(fs.promises, "readFile", mockResults.resolves(""));
       const controller = new AbortController();
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,
@@ -1146,11 +1146,7 @@ describe("GrammarRegistry", () => {
       const plainText = grammarRegistry.loadGrammarSync(
         require.resolve("../../spec/fixtures/grammars/plain-text.json"),
       );
-      const read = testContext.mock.method(
-        fs.promises,
-        "readFile",
-        mockResults.returns(Promise.resolve("")),
-      );
+      const read = testContext.mock.method(fs.promises, "readFile", mockResults.resolves(""));
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,
       );
@@ -1186,11 +1182,7 @@ describe("GrammarRegistry", () => {
         require.resolve("language-javascript/grammars/javascript.json"),
       );
       lumine.config.set("core.customFileTypes", { "source.python": ["custom-change"] });
-      const read = testContext.mock.method(
-        fs.promises,
-        "readFile",
-        mockResults.returns(Promise.resolve("")),
-      );
+      const read = testContext.mock.method(fs.promises, "readFile", mockResults.resolves(""));
       const originalScore = grammarRegistry.grammarSelection.scoreGrammarWithContents.bind(
         grammarRegistry.grammarSelection,
       );

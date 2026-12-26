@@ -1,19 +1,23 @@
-const _ = require("@lumine-code/underscore-plus");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("@lumine-code/fs-plus");
 const NullGrammar = require("./null-grammar");
 
-const PATH_SPLIT_REGEX = new RegExp("[/.]");
+// The size thresholds only choose the I/O strategy, never a matching limit.
+const PREFIX_BYTES = 16 * 1024;
+const LARGE_FILE_BYTES = 256 * 1024;
 const GRAMMAR_SELECTION_SLICE_MS = 5;
 const MISSING_FILE_ERRORS = new Set(["ENOENT", "ENOTDIR", "EISDIR"]);
 
-function grammarPathComponents(filePath) {
+// A slash and a dot are equivalent component boundaries. Keep empty
+// components (notably the one before a dotfile) and compare in place.
+function grammarPath(filePath) {
   if (!filePath) return null;
-  if (process.platform === "win32") filePath = filePath.replace(/\\/g, "/");
-  return filePath.toLowerCase().split(PATH_SPLIT_REGEX);
+  if (process.platform === "win32") filePath = filePath.replaceAll("\\", "/");
+  return filePath.toLowerCase().replaceAll("/", ".");
 }
 
-function scoreGrammarPath(grammar, pathComponents, customFileTypes) {
-  if (!pathComponents) return -1;
+function scoreGrammarPath(grammar, path, customFileTypes) {
+  if (path == null) return -1;
   let pathScore = 0;
 
   const grammarCustomFileTypes = customFileTypes?.[grammar.scopeName];
@@ -25,9 +29,10 @@ function scoreGrammarPath(grammar, pathComponents, customFileTypes) {
 
   for (let i = 0; i < fileTypes.length; i++) {
     const fileType = fileTypes[i];
-    const fileTypeComponents = fileType.toLowerCase().split(PATH_SPLIT_REGEX);
-    const pathSuffix = pathComponents.slice(-fileTypeComponents.length);
-    if (_.isEqual(pathSuffix, fileTypeComponents)) {
+    const lower = fileType.toLowerCase();
+    const suffix = lower.includes("/") ? lower.replaceAll("/", ".") : lower;
+    const offset = path.length - suffix.length;
+    if ((offset === 0 || (offset > 0 && path[offset - 1] === ".")) && path.endsWith(suffix)) {
       pathScore = Math.max(pathScore, fileType.length);
       if (i >= grammar.fileTypes.length) {
         pathScore += 0.5;
@@ -53,34 +58,28 @@ module.exports = class GrammarSelection {
 
   async selectGrammarAsync(filePath, { signal } = {}) {
     signal?.throwIfAborted();
-    let fileContents;
-    if (filePath) {
-      try {
-        fileContents = await fs.promises.readFile(filePath, { encoding: "utf8", signal });
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (!MISSING_FILE_ERRORS.has(error.code)) throw error;
-      }
-    }
-
+    let input = filePath ? await readSelectionFile(filePath, signal, true) : {};
     let sliceStart = performance.now();
-    let revision = this.#getRevision();
-    let customFileTypes = this.#getCustomFileTypes() ?? null;
-    let selection = this.selectGrammarWithScoreFromContents(
-      filePath,
-      fileContents,
-      customFileTypes,
-    );
+    let revision, customFileTypes, selection;
     for (;;) {
       signal?.throwIfAborted();
       const currentRevision = this.#getRevision();
-      if (revision !== currentRevision) {
-        // A package can reload during a scoring slice. Reuse the single read
-        // but start over, so a discarded grammar generation cannot escape.
+      if (!selection || revision !== currentRevision) {
+        // A new grammar or file-type override can require more of the file.
+        // Recheck the same prefix before scoring a different generation.
         revision = currentRevision;
+        customFileTypes = this.#getCustomFileTypes() ?? null;
+        if (
+          input.partial &&
+          !this.#coversScoring(filePath, input.contents, this.#getGrammars(), customFileTypes)
+        ) {
+          input = await readSelectionFile(filePath, signal, false);
+          selection = null;
+          continue;
+        }
         selection = this.selectGrammarWithScoreFromContents(
           filePath,
-          fileContents,
+          input.contents,
           customFileTypes,
         );
       }
@@ -89,16 +88,9 @@ module.exports = class GrammarSelection {
       if (performance.now() - sliceStart >= GRAMMAR_SELECTION_SLICE_MS) {
         await new Promise((resolve) => setImmediate(resolve));
         sliceStart = performance.now();
-        const currentFileTypes = this.#getCustomFileTypes() ?? null;
-        if (!_.isEqual(customFileTypes, currentFileTypes)) {
-          // Config returns a copy, so compare values rather than identities.
-          customFileTypes = currentFileTypes;
-          selection = this.selectGrammarWithScoreFromContents(
-            filePath,
-            fileContents,
-            customFileTypes,
-          );
-        }
+        // Config returns a copy, so compare values rather than identities.
+        if (!isDeepStrictEqual(customFileTypes, this.#getCustomFileTypes() ?? null))
+          selection = null;
       }
     }
   }
@@ -117,14 +109,14 @@ module.exports = class GrammarSelection {
     fileContents,
     customFileTypes = this.#getCustomFileTypes() ?? null,
   ) {
-    const pathComponents = grammarPathComponents(filePath);
+    const normalizedPath = grammarPath(filePath);
     let bestMatch = NullGrammar;
     let highestScore = this.scoreGrammarWithContents(
       NullGrammar,
       filePath,
       fileContents,
       customFileTypes,
-      pathComponents,
+      normalizedPath,
     );
     let plainTextGrammar = null;
     let plainTextScore = -Infinity;
@@ -134,7 +126,7 @@ module.exports = class GrammarSelection {
         filePath,
         fileContents,
         customFileTypes,
-        pathComponents,
+        normalizedPath,
       );
       if (grammar.scopeName === "text.plain") {
         plainTextGrammar = grammar;
@@ -154,9 +146,47 @@ module.exports = class GrammarSelection {
     return { grammar: bestMatch, score: highestScore };
   }
 
-  readGrammarSelectionContentsSync(filePath, contents) {
+  // A content regex only participates for a matching path or prefix.
+  // Never run it against truncated text, even when it could only affect the
+  // numeric score. A line crossing the probe boundary needs the full read too.
+  #coversScoring(filePath, contents, grammars, customFileTypes) {
+    const normalizedPath = grammarPath(filePath);
+    for (const grammar of grammars) {
+      if (grammar.firstLineRegex && prefixEnd(grammar.firstLineRegex, contents) < 0) return false;
+      if (
+        grammar.contentRegex &&
+        (scoreGrammarPath(grammar, normalizedPath, customFileTypes) > 0 ||
+          this.grammarMatchesPrefix(grammar, contents))
+      )
+        return false;
+    }
+    return true;
+  }
+
+  readGrammarSelectionContentsSync(filePath, contents, grammar) {
     if (contents != null || !fs.isFileSync(filePath)) return contents;
     try {
+      if (fs.getSizeSync(filePath) > LARGE_FILE_BYTES) {
+        const fd = fs.openSync(filePath, "r");
+        try {
+          const buffer = Buffer.allocUnsafe(PREFIX_BYTES);
+          const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
+          const prefix = buffer.toString("utf8", 0, length);
+          if (
+            length &&
+            this.#coversScoring(
+              filePath,
+              prefix,
+              grammar ? [grammar] : this.#getGrammars(),
+              this.#getCustomFileTypes(),
+            )
+          )
+            return prefix;
+          return fs.readFileSync(fd, "utf8");
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
       return fs.readFileSync(filePath, "utf8");
     } catch (error) {
       // A watcher can remove or replace the file between the stat and read.
@@ -167,7 +197,7 @@ module.exports = class GrammarSelection {
 
   getGrammarScore(grammar, filePath, contents) {
     if (grammar !== NullGrammar) {
-      contents = this.readGrammarSelectionContentsSync(filePath, contents);
+      contents = this.readGrammarSelectionContentsSync(filePath, contents, grammar);
     }
     return this.scoreGrammarWithContents(grammar, filePath, contents);
   }
@@ -177,9 +207,9 @@ module.exports = class GrammarSelection {
     filePath,
     contents,
     customFileTypes = this.#getCustomFileTypes(),
-    pathComponents = grammarPathComponents(filePath),
+    normalizedPath = grammarPath(filePath),
   ) {
-    let score = scoreGrammarPath(grammar, pathComponents, customFileTypes);
+    let score = scoreGrammarPath(grammar, normalizedPath, customFileTypes);
     // None remains the unmatched baseline unless the user explicitly maps a
     // file type to it, in which case it competes like any other chosen grammar.
     if (grammar === NullGrammar && score <= 0) return filePath ? 0 : -1;
@@ -221,36 +251,12 @@ module.exports = class GrammarSelection {
   }
 
   getGrammarPathScore(grammar, filePath, customFileTypes = this.#getCustomFileTypes()) {
-    return scoreGrammarPath(grammar, grammarPathComponents(filePath), customFileTypes);
+    return scoreGrammarPath(grammar, grammarPath(filePath), customFileTypes);
   }
 
   grammarMatchesPrefix(grammar, contents) {
     if (contents && grammar.firstLineRegex) {
-      let escaped = false;
-      let numberOfNewlinesInRegex = 0;
-      for (let character of grammar.firstLineRegex.source) {
-        switch (character) {
-          case "\\":
-            escaped = !escaped;
-            break;
-          case "n":
-            if (escaped) {
-              numberOfNewlinesInRegex++;
-            }
-            escaped = false;
-            break;
-          default:
-            escaped = false;
-        }
-      }
-
-      // Only inspect the needed prefix. Splitting the whole document for every
-      // first-line pattern makes large files expensive even after one read.
-      let end = -1;
-      for (let i = 0; i <= numberOfNewlinesInRegex; i++) {
-        end = contents.indexOf("\n", end + 1);
-        if (end === -1) break;
-      }
+      const end = prefixEnd(grammar.firstLineRegex, contents);
       const prefix = end === -1 ? contents : contents.slice(0, end);
       grammar.firstLineRegex.lastIndex = 0;
       const matches = grammar.firstLineRegex.test(prefix);
@@ -261,3 +267,48 @@ module.exports = class GrammarSelection {
     }
   }
 };
+
+// Count unescaped \n tokens just as the grammar matcher does. A prefix is
+// complete only after the newline terminating the last requested line.
+function prefixEnd(regex, contents) {
+  let end = contents.indexOf("\n");
+  if (end === -1 || !regex.source.includes("\\n")) return end;
+
+  let escaped = false;
+  for (const character of regex.source) {
+    if (character === "n" && escaped) {
+      end = contents.indexOf("\n", end + 1);
+      if (end === -1) break;
+    }
+    escaped = character === "\\" && !escaped;
+  }
+  return end;
+}
+
+// The size is only a hint. Preserve readFile semantics for virtual paths,
+// directories and failures, and close a probe before yielding to the scorer.
+async function readSelectionFile(filePath, signal, probe) {
+  try {
+    if (probe) {
+      const stats = await fs.promises.stat(filePath).catch(() => null);
+      signal?.throwIfAborted();
+      if (stats?.isFile() && stats.size > LARGE_FILE_BYTES) {
+        const file = await fs.promises.open(filePath, "r");
+        try {
+          signal?.throwIfAborted();
+          const buffer = Buffer.allocUnsafe(PREFIX_BYTES);
+          const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+          if (bytesRead) return { contents: buffer.toString("utf8", 0, bytesRead), partial: true };
+        } finally {
+          await file.close();
+        }
+      }
+    }
+    signal?.throwIfAborted();
+    return { contents: await fs.promises.readFile(filePath, { encoding: "utf8", signal }) };
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!MISSING_FILE_ERRORS.has(error.code)) throw error;
+    return {};
+  }
+}
