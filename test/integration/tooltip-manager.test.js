@@ -190,6 +190,45 @@ describe("TooltipManager", () => {
         );
       });
 
+      it("requires the full show delay on one target before the first tooltip appears", () => {
+        const { show, hide } = manager.hoverDefaults.delay;
+        const second = createElement("bar");
+        const third = createElement("baz");
+        manager.add(element, { title: "First" });
+        manager.add(second, { title: "Second" });
+        manager.add(third, { title: "Third" });
+
+        mouseEnter(element);
+        specClock.tick(hide);
+        mouseLeave(element);
+        mouseEnter(second);
+        specClock.tick(hide);
+        mouseLeave(second);
+        mouseEnter(third);
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        specClock.tick(show - 1);
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        specClock.tick(1);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Third");
+
+        mouseLeave(third);
+        mouseEnter(second);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Second");
+      });
+
+      it("keeps the show delay when an undisplayed tooltip is disposed", () => {
+        const disposable = manager.add(element, { title: "First" });
+        const second = createElement("bar");
+        manager.add(second, { title: "Second" });
+
+        mouseEnter(element);
+        disposable.dispose();
+        mouseEnter(second);
+        assert.equal(document.body.querySelector(".tooltip"), null);
+        specClock.tick(manager.hoverDefaults.delay.show);
+        assert.equal(document.body.querySelector(".tooltip").textContent, "Second");
+      });
+
       it("displays tooltips immediately when hovering over new elements once a tooltip has been displayed once", () => {
         const disposables = new CompositeDisposable();
         const element1 = createElement("foo");

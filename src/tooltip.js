@@ -217,6 +217,10 @@ Tooltip.prototype.getDelegateOptions = function () {
   return options;
 };
 
+Tooltip.prototype.isVisible = function () {
+  return Boolean(this.tip?.isConnected && this.tip.classList.contains("in"));
+};
+
 Tooltip.prototype.enter = function (event) {
   if (this.options.isSuppressed?.()) return this.cancel();
   const document =
@@ -232,7 +236,7 @@ Tooltip.prototype.enter = function (event) {
     this.inState[event.type === "focusin" ? "focus" : "hover"] = true;
   }
 
-  if (this.getTooltipElement().classList.contains("in") || this.hoverState === "in") {
+  if (this.isVisible() || this.hoverState === "in") {
     this.hoverState = "in";
     return;
   }
@@ -263,8 +267,6 @@ Tooltip.prototype.isInStateTrue = function () {
 
 Tooltip.prototype.leave = function (event) {
   if (this.options.isSuppressed?.()) return this.cancel();
-  const document = this.element?.ownerDocument ?? globalThis.document;
-  const follow = followState(document);
   if (event) {
     if (event.currentTarget !== this.element) {
       this.getDelegateComponent(event.currentTarget).leave(event);
@@ -278,15 +280,20 @@ Tooltip.prototype.leave = function (event) {
 
   clearTimeout(this.timeout);
 
+  // Leaving before the show delay expires only cancels this target's wait.
+  if (!this.isVisible()) {
+    this.hoverState = null;
+    return;
+  }
+
   this.hoverState = "out";
 
   // Start the follow-through window as soon as a visible tooltip is left so
   // entering another tooltip before this one finishes its hide delay does
   // not wait for the normal show delay.
-  if (this.getTooltipElement().classList.contains("in")) {
-    startFollowThroughTimer(document);
-    follow.departing = this;
-  }
+  const document = this.element?.ownerDocument ?? globalThis.document;
+  startFollowThroughTimer(document);
+  followState(document).departing = this;
 
   if (!this.options.delay || !this.options.delay.hide) return this.hide();
 
@@ -519,6 +526,7 @@ Tooltip.prototype.removeWindowListeners = function () {
 };
 
 Tooltip.prototype.hide = function (callback, { followThrough = true } = {}) {
+  const wasVisible = this.isVisible();
   const document =
     (this.element?.nodeType === 9 ? this.element : this.element?.ownerDocument) ??
     globalThis.document;
@@ -541,12 +549,12 @@ Tooltip.prototype.hide = function (callback, { followThrough = true } = {}) {
 
   this.hoverState = null;
 
-  if (followThrough && !this.options.isSuppressed?.()) {
-    startFollowThroughTimer(document);
-  } else {
+  if (!followThrough || this.options.isSuppressed?.()) {
     clearTimeout(follow.timer);
     follow.timer = null;
     follow.departing = null;
+  } else if (wasVisible) {
+    startFollowThroughTimer(document);
   }
 
   return this;
@@ -687,7 +695,7 @@ Tooltip.prototype.toggle = function (event) {
     if (this.isInStateTrue()) this.enter();
     else this.leave();
   } else {
-    this.getTooltipElement().classList.contains("in") ? this.leave() : this.enter();
+    this.isVisible() ? this.leave() : this.enter();
   }
 };
 
