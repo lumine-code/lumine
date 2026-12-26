@@ -1,4 +1,3 @@
-const _ = require("@lumine-code/underscore-plus");
 const Grim = require("@lumine-code/grim");
 
 exports.warnIfLeakingPathSubscriptions = async function (specName = "") {
@@ -18,30 +17,23 @@ exports.warnIfLeakingPathSubscriptions = async function (specName = "") {
 };
 
 exports.ensureNoDeprecatedFunctionCalls = function () {
-  const deprecations = _.clone(Grim.getDeprecations());
+  const deprecations = Grim.getDeprecations();
   Grim.clearDeprecations();
-  if (deprecations.length > 0) {
-    const originalPrepareStackTrace = Error.prepareStackTrace;
-    Error.prepareStackTrace = function (error, stack) {
-      const output = [];
-      for (let deprecation of Array.from(deprecations)) {
-        output.push(`${deprecation.originName} is deprecated. ${deprecation.message}`);
-        output.push(_.multiplyString("-", output[output.length - 1].length));
-        for (stack of Array.from(deprecation.getStacks())) {
-          for (let { functionName, location } of Array.from(stack)) {
-            output.push(`${functionName} -- ${location}`);
-          }
-        }
-        output.push("");
-      }
-      return output.join("\n");
-    };
+  if (!deprecations.length) return;
 
-    const error = new Error(
-      `Deprecated function(s) ${deprecations.map(({ originName }) => originName).join(", ")}) were called.`,
-    );
-    error.stack;
-    Error.prepareStackTrace = originalPrepareStackTrace;
-    throw error;
+  const output = [];
+  for (const deprecation of deprecations) {
+    const title = `${deprecation.originName} is deprecated. ${deprecation.message}`;
+    output.push(title, "-".repeat(title.length));
+    for (const stack of deprecation.getStacks()) {
+      for (const { functionName, location } of stack) {
+        output.push(`${functionName} -- ${location}`);
+      }
+    }
+    output.push("");
   }
+  const names = deprecations.map(({ originName }) => originName).join(", ");
+  const error = new Error(`Deprecated function(s) ${names} were called.`);
+  error.stack = output.join("\n");
+  throw error;
 };

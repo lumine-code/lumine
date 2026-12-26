@@ -1,9 +1,5 @@
 const { beforeEach, describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const {
-  snapshotDeprecations,
-  restoreDeprecationsSnapshot,
-} = require("../../spec/helpers/deprecation-snapshots");
 let testMocks;
 beforeEach((t) => {
   testMocks = t.mock;
@@ -113,15 +109,19 @@ describe("Task", function () {
   });
 
   it("reports deprecations in tasks", async function () {
-    snapshotDeprecations();
-    const handlerPath = require.resolve("../../spec/fixtures/task-handler-with-deprecations");
-    const task = new Task(handlerPath);
-    await new Promise((resolve) => task.start(resolve));
+    const previous = Grim.deprecations;
+    Grim.clearDeprecations();
+    try {
+      const handlerPath = require.resolve("../../spec/fixtures/task-handler-with-deprecations");
+      const task = new Task(handlerPath);
+      await new Promise((resolve) => task.start(resolve));
 
-    const deprecations = Grim.getDeprecations();
-    assert.equal(deprecations.length, 1);
-    assert.equal(deprecations[0].getStacks()[0][1].fileName, handlerPath);
-    restoreDeprecationsSnapshot();
+      const deprecations = Grim.getDeprecations();
+      assert.equal(deprecations.length, 1);
+      assert.equal(deprecations[0].getStacks()[0][1].fileName, handlerPath);
+    } finally {
+      Grim.deprecations = previous;
+    }
   });
 
   it("adds data listeners to standard out and error to report output", function () {

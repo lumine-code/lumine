@@ -1,10 +1,6 @@
 const { describe, beforeEach, afterEach, after, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const {
-  snapshotDeprecations,
-  restoreDeprecationsSnapshot,
-} = require("../../spec/helpers/deprecation-snapshots");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 
@@ -36,12 +32,7 @@ describe("lumine.themes", () => {
 
   describe("theme getters and setters", () => {
     beforeEach(() => {
-      snapshotDeprecations();
       lumine.packages.loadPackages();
-    });
-
-    afterEach(() => {
-      return restoreDeprecationsSnapshot();
     });
 
     describe("getLoadedThemes", () => {
@@ -379,14 +370,6 @@ describe("lumine.themes", () => {
   });
 
   describe("::requireStylesheet(path)", () => {
-    beforeEach(() => {
-      return snapshotDeprecations();
-    });
-
-    afterEach(() => {
-      return restoreDeprecationsSnapshot();
-    });
-
     it("synchronously loads css at the given path and installs a style tag for it in the head", (t) => {
       let styleElementAddedHandler;
       lumine.styles.onDidAddStyleElement((styleElementAddedHandler = t.mock.fn()));
@@ -492,14 +475,6 @@ describe("lumine.themes", () => {
     });
 
     describe("when the user stylesheet changes", () => {
-      beforeEach(() => {
-        return snapshotDeprecations();
-      });
-
-      afterEach(() => {
-        return restoreDeprecationsSnapshot();
-      });
-
       it("reloads it", async (t) => {
         await lumine.themes.activateThemes();
         let styleElementRemovedHandler = t.mock.fn();
