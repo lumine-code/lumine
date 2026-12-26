@@ -2,6 +2,17 @@ const TextEditor = require("./text-editor");
 const LineComponent = require("./line-component");
 const { arraysEqual, textDecorationsEqual } = require("./text-editor-component-helpers");
 
+// Decoration arrays can be sparse or stop before the last mounted row.
+function matchesSlice(previous, source, start, end) {
+  if (start < 0 || end < start) return false;
+  const length = Math.max(0, Math.min(end, source.length) - start);
+  if (previous.length !== length) return false;
+  for (let i = 0; i < length; i++) {
+    if (previous[i] !== source[start + i]) return false;
+  }
+  return true;
+}
+
 module.exports = class LinesTileComponent {
   constructor(props) {
     this.props = props;
@@ -455,7 +466,19 @@ module.exports = class LinesTileComponent {
     }
   }
 
-  shouldUpdate(newProps) {
+  canReuseRows(newProps, lines, decorations, start, end) {
+    return (
+      !this.updating &&
+      !this.props.blockDecorations &&
+      !newProps.blockDecorations &&
+      !this.geometryChanged(newProps) &&
+      matchesSlice(this.props.screenLines, lines, start, end) &&
+      matchesSlice(this.props.lineDecorations, decorations.lines, start, end) &&
+      matchesSlice(this.props.textDecorations, decorations.text, start, end)
+    );
+  }
+
+  geometryChanged(newProps) {
     if (
       newProps.renderOriginLeft !== this.props.renderOriginLeft ||
       newProps.baseCharacterWidth !== this.props.baseCharacterWidth
@@ -467,7 +490,12 @@ module.exports = class LinesTileComponent {
     if (oldProps.width !== newProps.width) return true;
     if (oldProps.lineHeight !== newProps.lineHeight) return true;
     if (oldProps.tileStartRow !== newProps.tileStartRow) return true;
-    if (oldProps.tileEndRow !== newProps.tileEndRow) return true;
+    return oldProps.tileEndRow !== newProps.tileEndRow;
+  }
+
+  shouldUpdate(newProps) {
+    if (this.geometryChanged(newProps)) return true;
+    const oldProps = this.props;
     if (!arraysEqual(oldProps.screenLines, newProps.screenLines)) return true;
     if (!arraysEqual(oldProps.lineDecorations, newProps.lineDecorations)) return true;
 

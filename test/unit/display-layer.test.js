@@ -68,6 +68,111 @@ describe("DisplayLayer", () => {
   });
 
   describe("destroy", function () {
+    for (const softWrapColumn of [8, Infinity]) {
+      it(`releases standalone and copied layers when the buffer closes (wrap ${softWrapColumn})`, () => {
+        const buffer = new TextBuffer("abc\ndef\nabc");
+        const first = buffer.addDisplayLayer({ softWrapColumn });
+        first.foldBufferRange([
+          [0, 1],
+          [1, 2],
+        ]);
+        const second = first.copy();
+        const shared = first.layoutState;
+        const markers = first.addMarkerLayer();
+        const marker = markers.markBufferRange([
+          [0, 0],
+          [1, 0],
+        ]);
+        const events = [];
+        buffer.onDidDestroy(() => events.push(["buffer", first.isDestroyed()]));
+        marker.onDidDestroy(() => events.push(["marker", markers.isDestroyed()]));
+        markers.onDidDestroy(() => events.push(["markers", marker.isDestroyed()]));
+
+        assert.equal(first.getText(), "a⋯f\nabc");
+        assert.equal(second.getText(), first.getText());
+        buffer.destroy();
+        buffer.destroy();
+
+        assert.deepEqual(events, [
+          ["buffer", false],
+          ["marker", false],
+          ["markers", true],
+        ]);
+        for (const layer of [first, second]) {
+          assert.equal(layer.isDestroyed(), true);
+          assert.equal(buffer.getDisplayLayer(layer.id), undefined);
+          assert.notEqual(layer.layoutState, shared);
+          assert.equal(layer.cachedScreenLines.length, 0);
+          assert.equal(layer.getText(), "");
+          assert.equal(layer.getScreenLineCount(), 1);
+        }
+      });
+    }
+
+    it("does not destroy editor-owned layers twice when the last editor releases its buffer", (t) => {
+      const TextEditor = require("../../src/text-editor");
+      const clipboard = TextEditor.clipboard;
+      TextEditor.setClipboard({});
+      t.after(() => TextEditor.setClipboard(clipboard));
+      const buffer = new TextBuffer("shared");
+      const left = new TextEditor({ buffer });
+      const right = new TextEditor({ buffer });
+      t.after(() => buffer.destroy());
+      const destroyLeft = t.mock.method(left.displayLayer, "destroy");
+      const destroyRight = t.mock.method(right.displayLayer, "destroy");
+      left.destroy();
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(right.displayLayer.getText(), "shared");
+      assert.equal(destroyRight.mock.callCount(), 0);
+      right.destroy();
+      assert.equal(buffer.isDestroyed(), true);
+      assert.equal(destroyLeft.mock.callCount(), 1);
+      assert.equal(destroyRight.mock.callCount(), 1);
+    });
+
+    for (const outcome of ["success", "failure"]) {
+      it(`drops cached rows read while the destroyed buffer finishes saving (${outcome})`, async () => {
+        const { Writable } = require("node:stream");
+        const chunks = [];
+        const buffer = new TextBuffer("first\nsecond");
+        const layer = buffer.addDisplayLayer();
+        buffer.setFile({
+          getPath: () => "sample.txt",
+          existsSync: () => false,
+          onDidChange: () => ({ dispose() {} }),
+          createWriteStream: () =>
+            new Writable({
+              write(chunk, _encoding, done) {
+                chunks.push(chunk);
+                done();
+              },
+            }),
+        });
+        const hook = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        buffer.onWillSave(() => {
+          started.resolve();
+          return hook.promise;
+        });
+        const saving = buffer.save();
+        await started.promise;
+        buffer.destroy();
+        assert.equal(layer.getText(), "first\nsecond");
+        if (outcome === "success") {
+          hook.resolve();
+          await saving;
+          assert.equal(Buffer.concat(chunks).toString(), "first\nsecond");
+        } else {
+          hook.reject(new Error("save vetoed"));
+          await assert.rejects(saving, /save vetoed/);
+          assert.deepEqual(chunks, []);
+        }
+        assert.equal(buffer.getText(), "");
+        assert.equal(layer.getText(), "");
+        assert.equal(layer.isDestroyed(), true);
+      });
+    }
+
     it("releases geometry even when destroyed views remain reachable", () => {
       const { spawnSync } = require("node:child_process");
       const path = require("node:path");

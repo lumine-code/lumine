@@ -232,6 +232,117 @@ describe("TextEditorComponent", () => {
       return a.top < b.bottom && b.top < a.bottom && a.left < b.right && b.left < a.right;
     }
 
+    function mountOverlay(item = buildOverlayItem()) {
+      const { component, element, editor } = buildComponent({
+        width: 200,
+        height: 300,
+        updatedSynchronously: true,
+      });
+      const decoration = editor.decorateMarker(editor.markScreenPosition([4, 5]), {
+        type: "overlay",
+        item,
+      });
+      const overlay = component.overlayComponentsByElement.get(item);
+      return { component, element, editor, item, decoration, overlay };
+    }
+
+    it("leaves a stationary overlay untouched across editor updates", (t) => {
+      const { component, item, overlay } = mountOverlay();
+      component.updateSync();
+      const observer = new MutationObserver(() => {});
+      t.after(() => observer.disconnect());
+      observer.observe(overlay.element, { attributes: true });
+      for (let i = 0; i < 10; i++) component.updateSync();
+      assert.equal(item.parentElement, overlay.element);
+      assert.deepEqual(
+        observer.takeRecords().map((record) => record.attributeName),
+        [],
+      );
+    });
+
+    for (const action of ["remove decoration", "close editor", "close detached editor"]) {
+      it(`releases overlay content and settles a pending update on ${action}`, async () => {
+        const { component, element, editor, item, decoration, overlay } = mountOverlay();
+        if (action === "close detached editor") element.remove();
+        let settled = false;
+        overlay.getNextUpdatePromise().then(() => {
+          settled = true;
+        });
+        if (action === "remove decoration") decoration.destroy();
+        else editor.destroy();
+        await Promise.resolve();
+        assert.equal(settled, true);
+        assert.equal(overlay.destroyed, true);
+        assert.equal(overlay.nextUpdatePromise, null);
+        assert.equal(component.overlayComponents.size, 0);
+        assert.equal(component.overlayComponentsByElement.size, 0);
+        assert.equal(component.decorationsToRender.overlays.length, 0);
+        assert.equal(element.contains(item), false);
+      });
+    }
+
+    it("keeps live overlay ownership and resumes observation after reattachment", async () => {
+      const { component, element, item, overlay } = mountOverlay();
+      const initialObserver = overlay.resizeObserver;
+      let settled = false;
+      overlay.getNextUpdatePromise().then(() => {
+        settled = true;
+      });
+      element.remove();
+      await Promise.resolve();
+      assert.equal(settled, true);
+      assert.equal(overlay.attached, false);
+      assert.equal(item.parentElement, overlay.element);
+      globalThis.attachToDOM(element);
+      assert.equal(component.overlayComponentsByElement.get(item), overlay);
+      assert.equal(overlay.attached, true);
+      assert.notEqual(overlay.resizeObserver, initialObserver);
+      item.style.height = "40px";
+      await waitForFrames(() => overlay.currentContentRect?.height === 40, {
+        frames: 60,
+        description: "the reattached overlay to observe its current size",
+      });
+    });
+
+    for (const phase of ["overlay disconnection", "editor destruction"]) {
+      it(`allows a replacement model to reuse the overlay item during ${phase}`, (t) => {
+        const tag = "test-overlay-content";
+        if (!customElements.get(tag)) {
+          customElements.define(
+            tag,
+            class extends HTMLElement {
+              disconnectedCallback() {
+                this.onDisconnect?.();
+              }
+            },
+          );
+        }
+        const { component, element, editor, item, overlay } = mountOverlay(
+          document.createElement(tag),
+        );
+        const replacement = lumine.workspace.buildTextEditor();
+        t.after(() => replacement.destroy());
+        replacement.decorateMarker(replacement.markScreenPosition([0, 0]), {
+          type: "overlay",
+          item,
+        });
+        const replace = () => {
+          item.onDisconnect = null;
+          element.setModel(replacement);
+        };
+        if (phase === "overlay disconnection") item.onDisconnect = replace;
+        else editor.onDidDestroy(replace);
+        editor.destroy();
+        const current = component.overlayComponentsByElement.get(item);
+        assert.equal(element.getModel(), replacement);
+        assert.equal(overlay.destroyed, true);
+        assert.notEqual(current, overlay);
+        assert.equal(current.attached, true);
+        assert.equal(item.parentElement, current.element);
+        assert.equal(item.isConnected, true);
+      });
+    }
+
     it("places an overlay above the line when the decoration asks for that side", async (t) => {
       const { component, editor } = buildOverlayEditor(t);
 

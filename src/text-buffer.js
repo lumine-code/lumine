@@ -4974,6 +4974,10 @@ class TextBuffer {
     this.buffer.reset("");
     this.cachedText = null;
     this._textRevision++;
+    // Editors detach their own layers during destruction. Standalone layers
+    // and copies may still cache rows until the last pending save releases
+    // the text, including rows read while that save was in progress.
+    for (const id in this.displayLayers) this.displayLayers[id].destroy();
   }
 
   isAlive() {

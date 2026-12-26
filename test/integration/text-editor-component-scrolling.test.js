@@ -19,6 +19,43 @@ const {
 describe("TextEditorComponent", () => {
   const { buildComponent } = useEditorComponents();
 
+  it("reuses unchanged line tiles and refreshes a decorated row at a tile edge", (t) => {
+    const { component, editor } = buildComponent({
+      text: "example\n".repeat(200),
+      width: 400,
+      height: 300,
+      autoHeight: false,
+    });
+    component.updateSync();
+    const tiles = [...component.lineTileComponentsById.values()];
+    assert.ok(tiles.length > 1);
+    for (const tile of tiles) t.mock.method(tile, "update");
+    component.syncLineTiles();
+    for (const tile of tiles) assert.equal(tile.update.mock.callCount(), 0);
+
+    const first = tiles[0];
+    const row = first.props.tileEndRow - 1;
+    const marker = editor.markScreenPosition([row, 0]);
+    const decoration = editor.decorateMarker(marker, { type: "line", class: "tile-edge" });
+    component.updateSync();
+    assert.ok(first.update.mock.callCount() > 0);
+    assert.ok(first.element.querySelector(".tile-edge"));
+    decoration.destroy();
+    marker.destroy();
+    component.updateSync();
+    assert.equal(first.element.querySelector(".tile-edge"), null);
+
+    editor.setTextInBufferRange(
+      [
+        [row, 0],
+        [row, 7],
+      ],
+      "changed",
+    );
+    component.updateSync();
+    assert.ok(first.element.textContent.includes("changed"));
+  });
+
   describe("autoscroll", () => {
     it("automatically scrolls vertically when the requested range is within the vertical scroll margin of the top or bottom", async () => {
       // Size the editor in line-height units so the visible row count does not

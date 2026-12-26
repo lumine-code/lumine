@@ -1484,18 +1484,9 @@ module.exports = class TextEditorComponent {
           renderedStartRow: startRow,
           tileStartRow,
           tileEndRow,
-          screenLines: this.renderedScreenLines.slice(
-            tileStartRow - startRow,
-            tileEndRow - startRow,
-          ),
-          lineDecorations: this.decorationsToRender.lines.slice(
-            tileStartRow - startRow,
-            tileEndRow - startRow,
-          ),
-          textDecorations: this.decorationsToRender.text.slice(
-            tileStartRow - startRow,
-            tileEndRow - startRow,
-          ),
+          screenLines: null,
+          lineDecorations: null,
+          textDecorations: null,
           blockDecorations: this.decorationsToRender.blocks.get(tileStartRow),
           displayLayer: this.props.model.displayLayer,
           nodePool: this.lineNodesPool,
@@ -1506,6 +1497,25 @@ module.exports = class TextEditorComponent {
         };
 
         let tileComponent = this.lineTileComponentsById.get(tileId);
+        const from = tileStartRow - startRow;
+        const to = tileEndRow - startRow;
+        // Most tiles survive a scroll or the second pass after measurements.
+        // Compare their rows in place before allocating three new arrays.
+        if (
+          tileComponent?.canReuseRows(
+            tileProps,
+            this.renderedScreenLines,
+            this.decorationsToRender,
+            from,
+            to,
+          )
+        ) {
+          orderedElements.push(tileComponent.element);
+          continue;
+        }
+        tileProps.screenLines = this.renderedScreenLines.slice(from, to);
+        tileProps.lineDecorations = this.decorationsToRender.lines.slice(from, to);
+        tileProps.textDecorations = this.decorationsToRender.text.slice(from, to);
         if (tileComponent) {
           tileComponent.update(tileProps);
         } else {
@@ -1694,6 +1704,16 @@ module.exports = class TextEditorComponent {
   // Reconciles overlay decoration components, keyed by their content element,
   // as children of the root element following the client container.
   syncOverlayDecorations() {
+    if (this.decorationsToRender.overlays.length === 0) {
+      if (!this.overlayComponentsByElement.size) return;
+      // Removing a custom element can synchronously rebind the editor and
+      // mount new overlays. Retire only the old owners before touching DOM.
+      const stale = [...this.overlayComponentsByElement.values()];
+      this.overlayComponentsByElement.clear();
+      for (const overlay of stale) overlay.destroy();
+      for (const overlay of stale) overlay.element.remove();
+      return;
+    }
     const seenOverlayElements = new Set();
     const orderedElements = [];
 
@@ -3258,8 +3278,9 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
+    const { model } = this.props;
     this.keyboardScroll.blur();
-    if (this.props.model.isDestroyed()) this.takeOverScroll();
+    if (model.isDestroyed()) this.takeOverScroll();
     this.disposeScrollbarActivity();
     if (this.attached) {
       this.scrollAnimator.cancel();
@@ -3288,6 +3309,12 @@ module.exports = class TextEditorComponent {
       this.didHide();
       this.attached = false;
       this.constructor.attachedComponents.delete(this);
+    }
+    // A live pane can reattach, but a destroyed editor never renders another
+    // frame to unlink its overlays, even if the pane was already detached.
+    if (this.props.model === model && model.isDestroyed()) {
+      this.decorationsToRender.overlays.length = 0;
+      this.syncOverlayDecorations();
     }
   }
 

@@ -57,6 +57,7 @@ module.exports = class OverlayComponent {
   }
 
   getNextUpdatePromise() {
+    if (this.destroyed) return Promise.resolve();
     if (!this.nextUpdatePromise) {
       this.nextUpdatePromise = new Promise((resolve) => {
         this.resolveNextUpdatePromise = () => {
@@ -72,13 +73,15 @@ module.exports = class OverlayComponent {
   update(newProps) {
     const oldProps = this.props;
     this.props = Object.assign({}, oldProps, newProps);
-    if (this.props.pixelTop != null) this.element.style.top = this.props.pixelTop + "px";
-    if (this.props.pixelLeft != null) this.element.style.left = this.props.pixelLeft + "px";
+    if (this.props.pixelTop != null && this.props.pixelTop !== oldProps.pixelTop)
+      this.element.style.top = this.props.pixelTop + "px";
+    if (this.props.pixelLeft != null && this.props.pixelLeft !== oldProps.pixelLeft)
+      this.element.style.left = this.props.pixelLeft + "px";
     if (newProps.className !== oldProps.className) {
       if (oldProps.className != null) this.element.classList.remove(oldProps.className);
       if (newProps.className != null) this.element.classList.add(newProps.className);
     }
-    this.applyAnchor();
+    this.applyAnchor(oldProps);
 
     if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
   }
@@ -91,15 +94,21 @@ module.exports = class OverlayComponent {
   // item clips its overflow. `displaced` says the overlay was pushed off its
   // line to clear another one, and so is not touching the position it
   // annotates any more: a pointer would aim at whatever sits in between.
-  applyAnchor() {
-    this.element.dataset.overlayPosition = this.props.flipped ? "above" : "below";
-    if (this.props.displaced) {
-      this.element.dataset.overlayDisplaced = "";
-    } else {
-      delete this.element.dataset.overlayDisplaced;
+  applyAnchor(previous) {
+    if (!previous || Boolean(previous.flipped) !== Boolean(this.props.flipped)) {
+      this.element.dataset.overlayPosition = this.props.flipped ? "above" : "below";
     }
-    this.element.style.setProperty("--overlay-anchor-offset", `${this.props.anchorOffset || 0}px`);
-    this.element.style.setProperty("--overlay-margin-left", `${this.props.marginLeft || 0}px`);
+    if (!previous || Boolean(previous.displaced) !== Boolean(this.props.displaced)) {
+      if (this.props.displaced) this.element.dataset.overlayDisplaced = "";
+      else delete this.element.dataset.overlayDisplaced;
+    }
+    if (!previous || previous.anchorOffset !== this.props.anchorOffset)
+      this.element.style.setProperty(
+        "--overlay-anchor-offset",
+        `${this.props.anchorOffset || 0}px`,
+      );
+    if (!previous || previous.marginLeft !== this.props.marginLeft)
+      this.element.style.setProperty("--overlay-margin-left", `${this.props.marginLeft || 0}px`);
   }
 
   didAttach() {
@@ -111,7 +120,9 @@ module.exports = class OverlayComponent {
   }
 
   didDetach() {
+    if (this.attached) this.resizeObserver.disconnect();
     this.attached = false;
-    this.resizeObserver.disconnect();
+    // The pending observation cannot deliver a frame after disconnection.
+    this.resolveNextUpdatePromise?.();
   }
 };

@@ -107,6 +107,12 @@ The combined release run followed the exploratory `combined-quick`, `splice-only
 
 The frozen Windows Release addon grew from 1144320 to 1146880 bytes, a 2560-byte increase, without new dependencies. Final integration pin `4d2b03f2b4dfd00d951de966293bc5b7599a556b` retains the measured production code and additionally pins git-diff `c7ae206c682a76f15f0969d823c7f0f6cb873219`. The first Windows CI run passed all editor/main-process specs but exposed a git-diff fixture cleanup race: an aborted promise could finish before its Git subprocess released the temporary working directory. The test-only correction drains owned work and awaits process `close`; deterministic string/Buffer-cwd regressions and all 40 installed package specs pass. The original failed run is retained, not retried or hidden. Separately, Superstring's pre-existing optional `test:threads` command references a missing file; native validation used the 122-spec Node suite and 53-case native suite, not that command.
 
+## Scroll frame diagnostics
+
+Run `node script/test-renderer.js benchmark/editor-scroll-frames.test.js` in the editor checkout. Set `LUMINE_SYNTAX_EXECUTION=worker` to include asynchronous syntax publication. The test drives 150 wheel events through a mounted 18,000-line JavaScript editor and reverses direction after 90 frames. It fails on missing viewport coverage or a missing direction change.
+
+`EDITOR_SCROLL_FRAMES` records animation callback intervals, synchronous wheel dispatch durations, intervals above 20 ms, movement and gaps. Compare samples with the same renderer, syntax mode, display refresh rate and machine load. The intervals measure scheduling in the renderer. Use the capture procedure below to inspect rendered frames.
+
 ## Captured-frame diagnostics
 
 `npm run benchmark:presentation` drives a real visible, focused editor window through main-process `sendInputEvent`. It covers typing, benchmark-payload paste, undo and scrolling, plus HTML, Vue and IPython injections. A rendered pixel marker identifies the input revision after the editor DOM acknowledges the expected change, rejecting unrelated cursor frames and stale captures. The default run collects one hundred interactions per case and keeps failures, warmups and raw samples in its output directory.
