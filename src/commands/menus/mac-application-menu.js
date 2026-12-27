@@ -29,20 +29,30 @@ module.exports = class MacApplicationMenu {
    * Replace the system menu template associated with a BrowserWindow.
    */
   update(window, template) {
-    this.translateTemplate(template, window);
-    this.substituteVersion(template);
-    this.windowTemplates.set(window, template);
-    if (window === this.lastFocusedWindow) this.setActiveTemplate(template);
+    // Keep the renderer data separate from the window-bound click handlers.
+    // Translating first would give every repeated publication new callbacks.
+    if (isDeepStrictEqual(template, this.windowTemplates.get(window))) return;
+    const snapshot = MenuHelpers.copyMenuData(template);
+    this.windowTemplates.set(window, snapshot);
+    if (window === this.lastFocusedWindow) this.setActiveTemplate(snapshot, window);
   }
 
-  setActiveTemplate(template) {
+  setActiveTemplate(template, window) {
     // Cocoa keeps the installed menu until its tracking session ends. Keep
     // observing that same menu and apply the newest template once it closes.
     if (this.menuOpen) {
-      this.pendingTemplate = template;
+      this.pendingTemplate = { template, window };
       return;
     }
-    if (isDeepStrictEqual(template, this.activeTemplate)) return;
+    // A queued update can return to the installed template before tracking
+    // ends. Identical menus from different windows still need their own owner.
+    if (window === this.activeWindow && isDeepStrictEqual(template, this.activeSource)) return;
+    this.activeWindow = window;
+    this.activeSource = template;
+    if (window) {
+      template = this.translateTemplate(MenuHelpers.copyMenuData(template), window);
+      this.substituteVersion(template);
+    }
 
     // Electron installs the replacement in the default Cocoa run loop mode.
     // Until then the previous menu can reopen while moving across the menu
@@ -79,9 +89,9 @@ module.exports = class MacApplicationMenu {
     }
     if (!open) this.menuPresentationId = null;
     if (!open && this.pendingTemplate) {
-      const template = this.pendingTemplate;
+      const { template, window } = this.pendingTemplate;
       this.pendingTemplate = null;
-      this.setActiveTemplate(template);
+      this.setActiveTemplate(template, window);
     }
   }
 
@@ -106,7 +116,7 @@ module.exports = class MacApplicationMenu {
           this.windows.values().next().value ||
           null;
         const template = this.windowTemplates.get(this.lastFocusedWindow);
-        if (template) this.setActiveTemplate(template);
+        if (template) this.setActiveTemplate(template, this.lastFocusedWindow);
       }
 
       if (this.windows.size === 0) this.enableWindowSpecificItems(false);
@@ -118,7 +128,7 @@ module.exports = class MacApplicationMenu {
   focusWindow(window) {
     this.lastFocusedWindow = window;
     const template = this.windowTemplates.get(window);
-    if (template) this.setActiveTemplate(template);
+    if (template) this.setActiveTemplate(template, window);
   }
 
   flattenMenuTemplate(template) {
