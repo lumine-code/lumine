@@ -68,7 +68,7 @@ Core caches nothing here. The same URI may be resolved repeatedly, so returning 
 
 ## Teardown
 
-Core returns a `Disposable` that removes the provider from the list. Directories you have already handed out are not reclaimed, so a provider that deactivates should make its `Directory` objects fail gracefully rather than assume they are gone.
+Each registration has its own lifetime, even when two registrations supply the same object. Withdrawing one preserves the order of the others. If a provider withdraws during `directoryForURISync`, core continues with the next live provider. Previously returned directories can still be in use, so make their methods fail gracefully after deactivation.
 
 ## Versioning
 

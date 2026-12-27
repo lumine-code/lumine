@@ -1,5 +1,5 @@
 const path = require("path");
-const { Disposable } = require("@lumine-code/event-kit");
+const ProviderRegistrations = require("../../base/provider-registrations");
 const GitRepositoryProvider = require("../providers/repository-provider");
 
 const MAX_REPOSITORY_PATH_CACHE = 4096;
@@ -12,6 +12,8 @@ function repositoryPathKey(filePath) {
 // Owns discovery candidates and their cache until the registry accepts or
 // abandons them. Project supplies roots and buffers; it holds no discovery state.
 module.exports = class RepositoryDiscovery {
+  #providers;
+
   constructor({ registry, isAvailable = () => true, providers } = {}) {
     this.repositoryRegistry = registry;
     this.isAvailable = isAvailable;
@@ -24,26 +26,29 @@ module.exports = class RepositoryDiscovery {
     this.repositoryProviderGeneration = 0;
     this.pendingRepositoryDiscoveryCount = 0;
     this.repositoryOrphanSweepScheduled = false;
-    this.repositoryProviders = providers || [
-      new GitRepositoryProvider({
-        isRegistered: (repository) => registry.hasRepository(repository),
-      }),
-    ];
+    this.#providers = new ProviderRegistrations(
+      providers || [
+        new GitRepositoryProvider({
+          isRegistered: (repository) => registry.hasRepository(repository),
+        }),
+      ],
+    );
   }
 
-  addProvider(provider) {
+  get repositoryProviders() {
+    return this.#providers.snapshot();
+  }
+
+  addProvider(provider, delivery) {
     if (typeof provider?.repositoryForPath !== "function") {
       throw new TypeError("Repository providers must implement repositoryForPath(path)");
     }
-    this.repositoryProviders.unshift(provider);
-    this.clearRepositoryPathCache({ invalidateProviders: true });
-    return new Disposable(() => {
-      const index = this.repositoryProviders.indexOf(provider);
-      if (index < 0) return;
-      this.repositoryProviders.splice(index, 1);
+    const registration = this.#providers.add(provider, delivery, (lastRegistration) => {
       this.clearRepositoryPathCache({ invalidateProviders: true });
-      provider.sweepUnregisteredRepositories?.();
+      if (lastRegistration) provider.sweepUnregisteredRepositories?.();
     });
+    this.clearRepositoryPathCache({ invalidateProviders: true });
+    return registration;
   }
 
   repositoryForPathFromProviders(filePath, { refresh = false, joinPending = false } = {}) {
@@ -82,8 +87,12 @@ module.exports = class RepositoryDiscovery {
         providerGeneration,
         discoveryRevision: this.repositoryRegistry?.repositoryDiscoveryRevision,
       };
-      const providers = this.repositoryProviders.slice();
-      const promises = providers.map(async (provider) => provider.repositoryForPath(filePath));
+      const providers = this.repositoryProviders;
+      const promises = providers.map(async (provider) => {
+        // A previous provider can synchronously retire this whole lookup.
+        if (providerGeneration !== this.repositoryProviderGeneration) return null;
+        return provider.repositoryForPath(filePath);
+      });
       let discoveryAccepted = false;
       let selectedProvider = -1;
       this.pendingRepositoryDiscoveryCount++;
@@ -175,7 +184,10 @@ module.exports = class RepositoryDiscovery {
           state.pending = false;
         });
       lookupState.set(promise, state);
-      this.repositoryPromisesByPath.set(pathKey, promise);
+      // A provider can retire and start a replacement lookup synchronously.
+      // Its stale request must never overwrite that newer cache entry.
+      if (providerGeneration === this.repositoryProviderGeneration)
+        this.repositoryPromisesByPath.set(pathKey, promise);
     } else {
       const state = lookupState.get(promise);
       if (state?.repository) this.retainRepositoryClaim(state.repository, filePath);
@@ -185,11 +197,7 @@ module.exports = class RepositoryDiscovery {
   }
 
   repositoryForPathFromProvidersCached(filePath) {
-    for (const provider of this.repositoryProviders) {
-      const repository = provider.getRepositoryForPath?.(filePath);
-      if (repository) return repository;
-    }
-    return null;
+    return this.#providers.first((provider) => provider.getRepositoryForPath?.(filePath));
   }
 
   commitRepositoryForPath(repository, filePath) {

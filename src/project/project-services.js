@@ -1,16 +1,29 @@
 "use strict";
 
-const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable } = require("@lumine-code/event-kit");
 const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
+const ProviderRegistrations = require("../base/provider-registrations");
 
 // A project can be reset independently of its package manager. Both consumers
 // and their current deliveries belong to the same project lifetime.
 module.exports = class ProjectServices {
   #subscriptions;
   #project;
+  #directories = new ProviderRegistrations();
 
   constructor(project) {
     this.#project = project;
+  }
+
+  get directoryProviders() {
+    return this.#directories.snapshot();
+  }
+
+  directoryForPath(projectPath) {
+    return this.#directories.first((provider) => {
+      if (typeof provider.directoryForURISync === "function")
+        return provider.directoryForURISync(projectPath);
+    });
   }
 
   connect({ serviceHub }) {
@@ -26,15 +39,11 @@ module.exports = class ProjectServices {
       else subscriptions.add(registration);
     };
     try {
-      consume("project.directory-provider", (provider) => {
-        project.directoryProviders.unshift(provider);
-        return new Disposable(() => {
-          const index = project.directoryProviders.indexOf(provider);
-          if (index >= 0) project.directoryProviders.splice(index, 1);
-        });
-      });
-      consume("project.repository-provider", (provider) => {
-        const registration = project.repositoryDiscovery.addProvider(provider);
+      consume("project.directory-provider", (provider, delivery) =>
+        this.#directories.add(provider, delivery),
+      );
+      consume("project.repository-provider", (provider, delivery) => {
+        const registration = project.repositoryDiscovery.addProvider(provider, delivery);
         try {
           const scan = project.repositoryRegistry.rescan();
           scan?.catch((error) => {

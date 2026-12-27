@@ -71,7 +71,7 @@ Registering a provider clears the cache and triggers a rescan, so repositories r
 
 ## Teardown
 
-Core returns a `Disposable` that removes the provider and clears the cached promises. Repositories you already handed out are not destroyed for you — fire their `onDidDestroy` so core drops them.
+Each registration has its own lifetime. Withdrawing one clears the lookup cache and preserves the order of the remaining registrations, even when several supply the same object. Results from a previous set of registrations cannot replace newer cached results. Fire `onDidDestroy` when you destroy a repository so core drops it.
 
 ## Versioning
 

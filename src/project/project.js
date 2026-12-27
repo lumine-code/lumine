@@ -65,7 +65,6 @@ module.exports = class Project extends Model {
     this.bufferIndex = new ProjectBufferIndex();
     this.writes = new ProjectWrites();
     this.rootDirectories = [];
-    this.directoryProviders = [];
     this.defaultDirectoryProvider = new DefaultDirectoryProvider();
     if (!repositoryRegistry) throw new Error("Project requires a RepositoryRegistry");
     this.repositoryRegistry = repositoryRegistry;
@@ -599,16 +598,12 @@ module.exports = class Project extends Model {
     }
   }
 
+  get directoryProviders() {
+    return this.#services.directoryProviders;
+  }
+
   getProvidedDirectoryForProjectPath(projectPath) {
-    for (let provider of this.directoryProviders) {
-      if (typeof provider.directoryForURISync === "function") {
-        const directory = provider.directoryForURISync(projectPath);
-        if (directory) {
-          return directory;
-        }
-      }
-    }
-    return null;
+    return this.#services.directoryForPath(projectPath);
   }
 
   getDirectoryForProjectPath(projectPath) {

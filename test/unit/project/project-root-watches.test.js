@@ -4,12 +4,15 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
+const ServiceHub = require("../../../src/packages/service-hub");
 const Project = require("../../../src/project/project");
 const ProjectDirectory = require("../../../src/project/directories/project-directory");
 
 function makeProject(t, makeDirectory, options = {}) {
+  const serviceHub = new ServiceHub();
+  serviceHub.provide("project.directory-provider", "1.0.0", { directoryForURISync: makeDirectory });
   const project = new Project({
-    packageManager: { serviceHub: { consume: () => new Disposable() } },
+    packageManager: { serviceHub },
     repositoryRegistry: {
       createDiscovery: () => ({ clearRepositoryPathCache() {} }),
       attachProject() {},
@@ -18,8 +21,10 @@ function makeProject(t, makeDirectory, options = {}) {
     },
     ...options,
   });
-  t.after(() => project.destroy());
-  project.directoryProviders.push({ directoryForURISync: makeDirectory });
+  t.after(() => {
+    project.destroy();
+    serviceHub.clear();
+  });
   return project;
 }
 
