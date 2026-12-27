@@ -1,0 +1,248 @@
+{
+  "date": "2026-12-27",
+  "platform": "Windows x64",
+  "electron": "45.8.2",
+  "sources": {
+    "baseline": "8b0b10f38b7d395ad6d1d8cd4ad84d7f3ff7bdfb",
+    "revised": "ae44bda0f266a187cba45c50fa600191f5c37921",
+    "files": "8d04aed8b14d82e5c779d77ab4ba50e81948713e",
+    "explorer": "8734539",
+    "matcher": "a3118528f8c31d083cebd465a60de5ecfb87f1aa"
+  },
+  "method": [
+    "Each case used four fresh Electron test renderers and a real picker with synthetic paths across 2500 folders. The baseline loaded the previous matching, upload and worker modules in the same host with speculative upload disabled. Both versions use the same matcher dependency.",
+    "Fuzzy Files received pre-enumerated absolute paths. Fuzzy Explorer received its immutable path array. File crawling and package activation are excluded. Opening ends at forced layout. The first query was se, followed by clearing the field and waiting for worker preparation.",
+    "Three reopens per run each measured the full query sequence, including clearing, typing, refinement and backtracking. The median for subsequent queries includes empty queries. Sequence times are per run averages over the three sequences. All timings are in milliseconds.",
+    "The broad scan and rank request timings cover uncached all-hit queries in Fuzzy Files. They exclude the intervening score callback. Overlapping worker requests are not summed.",
+    "All ordered results were compared for the five validation queries. Each entry gives the result count and SHA-256 prefix of the ordered JSON array. Local measurements include system variation."
+  ],
+  "querySequence": [
+    "s",
+    "se",
+    "sea",
+    "sear",
+    "s",
+    "",
+    "r",
+    "rb",
+    "rbuf",
+    "r",
+    "",
+    "fi",
+    "filei",
+    ""
+  ],
+  "checks": ["s", "sear", "rbuf", "filei", ""],
+  "cases": {
+    "fuzzy-explorer-100000": {
+      "order": ["before", "after", "after", "before"],
+      "checks": [
+        [100000, "547c2a0e8166b653"],
+        [10000, "a3868882066caaac"],
+        [20000, "b11f1a52f53819be"],
+        [10000, "c9c35edb612d9a55"],
+        [100000, "dc1fbc21debbd9f0"]
+      ],
+      "samples": [
+        {
+          "version": "before",
+          "open": 154.5,
+          "first": 348.5,
+          "queries": [
+            153.9, 30.4, 72.1, 39.9, 20.5, 14.6, 134.9, 133.2, 50.4, 21.1, 12.4, 39.4, 31.1, 12.8,
+            32.1, 141.6, 58.2, 34.3, 32.9, 15.3, 18.5, 116.7, 48.9, 19.3, 13.3, 34.8, 34.7, 13.7,
+            33.2, 148.6, 66.5, 33.9, 17.8, 13.7, 19.1, 120.6, 61.9, 19.9, 12.4, 36.4, 30.5, 16
+          ]
+        },
+        {
+          "version": "after",
+          "open": 158.3,
+          "first": 264,
+          "queries": [
+            105.7, 22.6, 72.8, 38.4, 22.9, 14.4, 84.2, 74.1, 44.2, 18.6, 12.7, 39.2, 49.6, 14.1,
+            19.1, 93.3, 20.9, 17.2, 22.9, 12.5, 16.6, 31.4, 32.4, 17.4, 14.4, 18.9, 17, 14.5, 19.7,
+            30.3, 16.4, 16.4, 16.7, 16.1, 18, 34.5, 33.1, 17.8, 13.2, 18.2, 16.4, 16.3
+          ]
+        },
+        {
+          "version": "after",
+          "open": 139.3,
+          "first": 278.8,
+          "queries": [
+            108, 17.9, 62.2, 40.9, 20.1, 15.3, 81, 73.5, 44.8, 18.1, 16, 39.8, 30, 13.2, 31.6, 92.6,
+            24.6, 16.9, 23, 13.1, 29.6, 33.1, 17, 16.6, 16.3, 16.6, 17.3, 15.8, 28.3, 32.5, 16.6,
+            17.6, 17, 15.1, 18.8, 32.6, 16.6, 16.5, 14.7, 17.9, 16.9, 15.4
+          ]
+        },
+        {
+          "version": "before",
+          "open": 141.3,
+          "first": 346.1,
+          "queries": [
+            155.5, 27.5, 71.9, 38.5, 22.1, 15.7, 140.1, 123.7, 53.3, 19.8, 14.3, 38.2, 32.1, 13.2,
+            44.2, 149.1, 67.6, 40.5, 25.6, 14.6, 18.7, 117.9, 48.2, 18.8, 14.6, 33.6, 33.3, 15,
+            33.4, 144.6, 54.3, 34.8, 32, 15.9, 17.8, 122.2, 61.2, 33.1, 16.6, 33.5, 33.4, 14.6
+          ]
+        }
+      ],
+      "before": {
+        "open": 147.9,
+        "first": 347.3,
+        "total": 495.2,
+        "subsequent": 33.35,
+        "sequence": 677.75
+      },
+      "after": {
+        "open": 148.8,
+        "first": 271.4,
+        "total": 420.2,
+        "subsequent": 18.15,
+        "sequence": 411.08
+      }
+    },
+    "fuzzy-files-100000": {
+      "order": ["before", "after", "after", "before"],
+      "checks": [
+        [100000, "5322383beeedeb87"],
+        [10000, "76815b8d4dc34d45"],
+        [10000, "323c0cbb40ca7a70"],
+        [10000, "aa2532c3e928099a"],
+        [100000, "fb64d09752e264eb"]
+      ],
+      "samples": [
+        {
+          "version": "before",
+          "open": 349.5,
+          "first": 262.3,
+          "queries": [
+            99, 16.6, 49.2, 36.6, 31.1, 14.7, 76.3, 29.2, 31.4, 29.9, 16.4, 35.7, 32, 16.4, 29.6,
+            109.7, 23.6, 33.7, 15.6, 16.8, 16.8, 18.8, 31.9, 15.4, 17.4, 33.1, 18.8, 13.8, 17.9,
+            44.1, 21.8, 31.4, 18.8, 14.1, 18, 19.4, 32.1, 22.4, 13.1, 30.8, 32.5, 17.5
+          ]
+        },
+        {
+          "version": "after",
+          "open": 342.4,
+          "first": 209.6,
+          "queries": [
+            91.8, 17.8, 67.6, 35.5, 31.2, 17.1, 66.5, 30.8, 33.1, 17.2, 15.7, 36.4, 33.5, 14.2,
+            27.6, 85.9, 31.4, 17.5, 16.1, 16, 17.3, 17.9, 31.3, 19.1, 13, 18, 20.3, 14, 22.2, 43.7,
+            32.9, 18.9, 17.3, 13.7, 16.6, 18.3, 31.7, 19.2, 12.6, 18.6, 17.7, 15.4
+          ]
+        },
+        {
+          "version": "after",
+          "open": 342.8,
+          "first": 224.8,
+          "queries": [
+            96.1, 19.9, 48, 34.7, 17.9, 16, 68.7, 32.8, 32.5, 16.6, 15.1, 36.2, 33.1, 14.8, 18.4,
+            87.8, 26.9, 17.4, 15.6, 15.8, 18.2, 18, 31.6, 16.3, 17.5, 16.7, 17.4, 15.2, 28.8, 34.8,
+            33.4, 16.9, 15.5, 15.8, 17.2, 17.7, 18.6, 29.8, 17.6, 18.4, 32.3, 15.1
+          ]
+        },
+        {
+          "version": "before",
+          "open": 359.1,
+          "first": 279.7,
+          "queries": [
+            102.1, 23, 49.8, 48.8, 22.5, 14.1, 76.2, 28.5, 31.4, 27.2, 18.5, 32.2, 34.3, 14.4, 29.3,
+            101.9, 32.3, 33.3, 18, 14.7, 17.7, 34.3, 32.8, 18.7, 14, 32.6, 34.7, 14.4, 32, 41.6,
+            24.7, 32.9, 16.5, 15, 19, 32.6, 33, 15.8, 16.8, 18.9, 32.6, 15.7
+          ]
+        }
+      ],
+      "before": {
+        "open": 354.3,
+        "first": 271,
+        "total": 625.3,
+        "subsequent": 27.85,
+        "sequence": 423.7,
+        "broadScan": 36.65,
+        "broadRanking": 27.2,
+        "broadTotal": 87.65
+      },
+      "after": {
+        "open": 342.6,
+        "first": 217.2,
+        "total": 559.8,
+        "subsequent": 18.35,
+        "sequence": 379.95,
+        "broadScan": 37.15,
+        "broadRanking": 6.95,
+        "broadTotal": 77.3
+      }
+    },
+    "fuzzy-files-500000": {
+      "order": ["after", "before", "before", "after"],
+      "checks": [
+        [500000, "97dc0b1b4c97611f"],
+        [50000, "bb909148e5b3e1d3"],
+        [50000, "9b75a369c517fcaa"],
+        [50000, "9a263360e81c9529"],
+        [500000, "c3054f42c85b641e"]
+      ],
+      "samples": [
+        {
+          "version": "after",
+          "open": 1756.5,
+          "first": 780.7,
+          "queries": [
+            297.7, 32.9, 160.3, 105.6, 33.4, 15.3, 214.2, 73, 87.7, 26, 15.9, 60.2, 75.9, 13.6,
+            28.6, 381.4, 152.4, 97.4, 35.1, 15.3, 33.5, 72.2, 91.1, 28.5, 13, 62.1, 84.9, 14.4,
+            29.3, 378.5, 149, 95.1, 24.3, 13, 34.5, 71.2, 87.7, 26.2, 13, 67.8, 75.3, 12.5
+          ]
+        },
+        {
+          "version": "before",
+          "open": 1727.6,
+          "first": 1097.2,
+          "queries": [
+            385.7, 29.7, 172.7, 109.7, 35, 14, 335.3, 99, 103.8, 30.1, 15.6, 69.4, 87.5, 14.6, 29.7,
+            481.6, 185.2, 107.7, 25.9, 17, 32, 89, 109.6, 33.9, 14, 71.6, 88.9, 21.6, 32.2, 513.3,
+            163.4, 104.9, 30.1, 16.5, 33.6, 80.2, 96.6, 40.1, 15.4, 66.7, 82.4, 12.5
+          ]
+        },
+        {
+          "version": "before",
+          "open": 1728,
+          "first": 1076.8,
+          "queries": [
+            390.9, 32.2, 172.1, 112.1, 26.1, 13.4, 343.7, 87.3, 108.6, 28.7, 14.9, 75, 94.7, 14.5,
+            28.2, 478.7, 164.4, 110, 24.8, 17.2, 33.9, 79.2, 94, 26.5, 15.9, 68.4, 89.2, 12.6, 33.4,
+            504, 182, 116.3, 31, 16.6, 33.3, 81, 94.3, 24.6, 15.6, 67.4, 86.8, 12.5
+          ]
+        },
+        {
+          "version": "after",
+          "open": 1740.6,
+          "first": 667.7,
+          "queries": [
+            303.3, 32.5, 152.8, 99.4, 30.8, 15, 208.9, 75.2, 85.9, 33.2, 17.3, 71.2, 158, 15, 38,
+            382.7, 155.8, 99.3, 27.4, 15.7, 34, 70.7, 88.8, 27.2, 12.7, 66.6, 83.5, 15.9, 29.1,
+            379.7, 151.1, 98.1, 35.1, 15.3, 34.2, 69.4, 85.1, 29.5, 15.4, 68, 83.3, 15.4
+          ]
+        }
+      ],
+      "before": {
+        "open": 1727.8,
+        "first": 1087,
+        "total": 2814.8,
+        "subsequent": 67.9,
+        "sequence": 1358.95,
+        "broadScan": 237.85,
+        "broadRanking": 147.9,
+        "broadTotal": 434.8
+      },
+      "after": {
+        "open": 1748.55,
+        "first": 724.2,
+        "total": 2472.75,
+        "subsequent": 64.35,
+        "sequence": 1154.08,
+        "broadScan": 239.7,
+        "broadRanking": 31,
+        "broadTotal": 340.9
+      }
+    }
+  }
+}
