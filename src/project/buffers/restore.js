@@ -33,6 +33,9 @@ async function restoreBuffers(project, state, options, assertCurrent) {
   const cleanupFailures = [];
   const disposeOwnedBuffer = (buffer) => {
     ownedBuffers.delete(buffer);
+    // A listener can open a document while another grammar is still being
+    // registered. The editor now owns that draft, even if the batch fails.
+    if (buffer.isRetained?.()) return;
     try {
       buffer.destroy();
     } catch (error) {
@@ -96,17 +99,19 @@ async function restoreBuffers(project, state, options, assertCurrent) {
     const startup = ownedBuffers.size > 0 && project.packageManager.getPendingInitialActivation();
     if (startup) await startup;
     checkCurrent();
-    project.retiredBufferIDs = retiredBufferIDs;
-    project.retiredBufferPaths = retiredBufferPaths;
-    project.restoredBufferAliases = restoredBufferAliases;
     project.buffers = [...retainedBuffers, ...buffers];
-    adopted = true;
     for (const buffer of project.buffers) {
       if (retainedBuffers.has(buffer)) continue;
       checkCurrent();
       project.initializeBuffer(buffer, true, checkCurrent);
     }
     checkCurrent();
+    // Registration can fail after indexing all incoming documents. Own the
+    // entire batch until every grammar and path subscription is in place.
+    project.retiredBufferIDs = retiredBufferIDs;
+    project.retiredBufferPaths = retiredBufferPaths;
+    project.restoredBufferAliases = restoredBufferAliases;
+    adopted = true;
     project.setPaths(state.paths || [], { mustExist: true, exact: true });
     checkCurrent();
   } catch (error) {

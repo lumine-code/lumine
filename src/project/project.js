@@ -2,11 +2,15 @@ const path = require("path");
 
 const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
-const TextBuffer = require("../buffer/text-buffer");
 const ProjectBufferIndex = require("./buffers/buffer-index");
 const ProjectServices = require("./project-services");
 const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
-const { BufferLoad, BufferOpening, buildBuffer } = require("./buffers/buffer-load");
+const {
+  BufferLoad,
+  BufferOpening,
+  buildBuffer,
+  buildBufferSync,
+} = require("./buffers/buffer-load");
 const restoreBuffers = require("./buffers/restore");
 const ProjectWrites = require("./buffers/writes");
 const watchRoot = require("./directories/root-watch");
@@ -1152,14 +1156,7 @@ module.exports = class Project extends Model {
 
   // Still needed when synchronously deserializing an editor or in specs.
   buildBufferSync(absoluteFilePath) {
-    let buffer;
-    if (absoluteFilePath != null) {
-      buffer = TextBuffer.loadSync(absoluteFilePath, { fileWatchClient: this.fileWatchClient });
-    } else {
-      buffer = new TextBuffer({ fileWatchClient: this.fileWatchClient });
-    }
-    this.addBuffer(buffer);
-    return buffer;
+    return buildBufferSync(this, absoluteFilePath);
   }
 
   // Given a file path, this sets its {@link TextBuffer}.
@@ -1221,7 +1218,12 @@ module.exports = class Project extends Model {
   //
   // Returns the removed {@link TextBuffer}.
   removeBuffer(buffer) {
-    if (this.bufferIndex.remove(buffer)) return buffer.destroy();
+    if (!this.bufferIndex.entries.has(buffer)) return;
+    const failures = [];
+    captureLifecycleError(failures, () => this.bufferIndex.remove(buffer));
+    const result = captureLifecycleError(failures, () => buffer.destroy());
+    throwLifecycleErrors(failures, "Unable to remove the project buffer");
+    return result;
   }
 
   removeBufferAtIndex(index, _options = {}) {

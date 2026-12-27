@@ -407,7 +407,158 @@ test("a late restore cannot replace buffers added after project reset", async (t
   assert.deepEqual(project.getBuffers(), [current]);
 });
 
-test("a failed registration can be retried without duplicating live buffer ownership", (t) => {
+for (const sync of [false, true]) {
+  test(`a failed ${sync ? "synchronous" : "asynchronous"} registration releases a project-created buffer`, async (t) => {
+    const project = createProject(t);
+    const buffer = new TextBuffer();
+    buffer.setFile(fileAt(__filename));
+    const failure = new Error("Cannot assign grammar");
+    t.mock.method(TextBuffer, sync ? "loadSync" : "load", () => buffer);
+    const disposed = t.mock.fn();
+    buffer.onDidDestroy(disposed);
+    let joined;
+    project.grammarRegistry.maintainLanguageMode = () => {
+      if (!sync) joined = project.bufferForPath(__filename).catch((error) => error);
+      throw failure;
+    };
+    if (sync)
+      assert.throws(
+        () => project.buildBufferSync(__filename),
+        (error) => error === failure,
+      );
+    else await assert.rejects(project.bufferForPath(__filename), (error) => error === failure);
+    assert.equal(disposed.mock.callCount(), 1);
+    assert.equal(buffer.isDestroyed(), true);
+    assert.equal(project.findBufferForPath(__filename), undefined);
+    assert.equal(project.loadPromisesByPath[__filename], undefined);
+    if (!sync) assert.ok((await joined) === failure);
+  });
+}
+
+test("synchronous reads cannot return a destroyed buffer after registration resets the project", (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const read = t.mock.method(TextBuffer, "loadSync", () => buffer);
+  const disposed = t.mock.fn();
+  project.grammarRegistry.maintainLanguageMode = () => {
+    project.reset(project.packageManager);
+    return new Disposable(disposed);
+  };
+  assert.throws(() => project.buildBufferSync(__filename), { code: "ABORT_ERR" });
+  assert.equal(buffer.isDestroyed(), true);
+  assert.equal(disposed.mock.callCount(), 1);
+  assert.deepEqual(project.getBuffers(), []);
+  project.destroy();
+  assert.throws(() => project.buildBufferSync(__filename), { code: "ABORT_ERR" });
+  assert.equal(read.mock.callCount(), 1);
+});
+
+test("a failed buffer registration reports the cause before its cleanup failure", async (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  const cause = new Error("Cannot subscribe");
+  const cleanup = new Error("Cannot release");
+  t.mock.method(TextBuffer, "load", () => buffer);
+  t.mock.method(project, "subscribeToBuffer", () => {
+    throw cause;
+  });
+  buffer.onDidDestroy(() => {
+    throw cleanup;
+  });
+  await assert.rejects(project.bufferForPath(__filename), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.cause, cause);
+    assert.deepEqual(error.errors, [cause, cleanup]);
+    return true;
+  });
+  assert.equal(buffer.isDestroyed(), true);
+  assert.deepEqual(project.getBuffers(), []);
+});
+
+test("removing a buffer still destroys it after a grammar subscription fails to detach", (t) => {
+  const project = createProject(t);
+  const failure = new Error("Cannot unsubscribe");
+  project.grammarRegistry.maintainLanguageMode = () =>
+    new Disposable(() => {
+      throw failure;
+    });
+  const buffer = project.addBuffer(new TextBuffer());
+  assert.throws(
+    () => project.removeBuffer(buffer),
+    (error) => error === failure,
+  );
+  assert.equal(buffer.isDestroyed(), true);
+  assert.deepEqual(project.getBuffers(), []);
+});
+
+test("partial restore releases incoming buffers and preserves retained documents", async (t) => {
+  const project = createProject(t);
+  const dock = project.addBuffer(new TextBuffer("unsaved")).retain();
+  const previous = project.retiredBufferIDs;
+  const incoming = [new TextBuffer("first"), new TextBuffer("second"), new TextBuffer("third")];
+  const state = { paths: [], buffers: incoming.map((buffer) => ({ id: buffer.id })) };
+  const failed = new Error("Cannot restore grammar");
+  const released = t.mock.fn();
+  t.mock.method(TextBuffer, "deserialize", async ({ id }) =>
+    incoming.find((buffer) => buffer.id === id),
+  );
+  project.grammarRegistry.maintainRestoredLanguageMode = (buffer) => {
+    if (buffer === incoming[1]) throw failed;
+    return new Disposable(released);
+  };
+  await assert.rejects(
+    project.deserialize(state, null, { preserveRetainedBuffers: true }),
+    (error) => error === failed,
+  );
+  assert.equal(released.mock.callCount(), 1);
+  assert.ok(incoming.every((buffer) => buffer.isDestroyed()));
+  assert.ok(project.retiredBufferIDs === previous);
+  assert.equal(project.getBuffers().length, 1);
+  assert.ok(project.getBuffers()[0] === dock);
+  assert.equal(dock.getText(), "unsaved");
+  assert.equal(dock.isDestroyed(), false);
+});
+
+test("a draft retained during restore survives a later grammar failure", async (t) => {
+  const project = createProject(t);
+  const draft = new TextBuffer("incoming");
+  const other = new TextBuffer();
+  t.mock.method(TextBuffer, "deserialize", async ({ id }) => (id === draft.id ? draft : other));
+  project.grammarRegistry.maintainRestoredLanguageMode = (buffer) => {
+    if (buffer === other) throw new Error("Cannot finish restore");
+    buffer.retain();
+    buffer.setText("live draft");
+    return new Disposable();
+  };
+  await assert.rejects(
+    project.deserialize({ buffers: [{ id: draft.id }, { id: other.id }] }),
+    /Cannot finish restore/,
+  );
+  assert.equal(other.isDestroyed(), true);
+  assert.equal(draft.isDestroyed(), false);
+  assert.equal(draft.getText(), "live draft");
+  assert.ok(project.findBufferForId(draft.id) === draft);
+});
+
+test("an editor retaining a buffer during a failed registration keeps its draft", async (t) => {
+  const project = createProject(t);
+  const buffer = new TextBuffer();
+  t.mock.method(TextBuffer, "load", () => buffer);
+  project.grammarRegistry.maintainLanguageMode = (loaded) => {
+    loaded.retain();
+    loaded.setText("retained draft");
+    throw new Error("Cannot finish registration");
+  };
+  try {
+    await assert.rejects(project.bufferForPath(__filename), /Cannot finish registration/);
+    assert.equal(buffer.isDestroyed(), false);
+    assert.equal(buffer.getText(), "retained draft");
+  } finally {
+    buffer.release();
+  }
+});
+
+test("a caller-owned buffer survives a failed registration and can be registered again", (t) => {
   const project = createProject(t);
   const buffer = new TextBuffer();
   const published = t.mock.fn();
@@ -416,6 +567,7 @@ test("a failed registration can be retried without duplicating live buffer owner
     throw new Error("setup failed");
   });
   assert.throws(() => project.addBuffer(buffer), /setup failed/);
+  assert.equal(buffer.isDestroyed(), false);
   assert.equal(project.findBufferForId(buffer.id), undefined);
   initialize.mock.restore();
   project.addBuffer(buffer);
