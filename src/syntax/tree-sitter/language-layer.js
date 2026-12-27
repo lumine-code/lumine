@@ -21,6 +21,7 @@ const {
   QueryBudgetExceeded,
 } = require("./query/query-budget");
 const TreeSitterParser = require("./parser");
+const treeReuse = require("./tree-reuse");
 const {
   LayerHighlightIterator,
   NullLayerHighlightIterator,
@@ -556,56 +557,19 @@ class LanguageLayer {
   }
 
   canAdoptUnchangedTree(revision) {
-    return (
-      !this.destroyed &&
-      this.tree &&
-      this.tree.revision !== revision &&
-      this.backgroundTree &&
-      this.backgroundTree.language === this.language &&
-      !this.updating &&
-      !this.updateRequested &&
-      !this.injectionPopulationNeedsRetry &&
-      !this.injectionPopulationDrainPromise &&
-      !this.queryReloadPromise &&
-      this.marker?.parentLanguageLayer?.canHighlightRevision(revision)
-    );
+    return treeReuse.canAdoptUnchangedTree(this, revision);
   }
 
   currentParserRanges() {
-    return (this.getCurrentRanges() ?? []).map((range) =>
-      rangeToTreeSitterRangeSpec(range, this.buffer),
-    );
+    return treeReuse.currentParserRanges(this);
   }
 
   reuseUnchangedTree(ranges) {
-    const { previous, text, revision, edits } = this.languageMode.document.capture(
-      this.backgroundTree,
-    );
-    return (
-      previous &&
-      TreeSitterParser.reuseSnapshot(previous, text, {
-        edits,
-        revision,
-        includedRanges: ranges,
-      })
-    );
+    return treeReuse.reuseUnchangedTree(this, ranges);
   }
 
   adoptUnchangedTree(tree, ranges) {
-    this.languageMode.backgroundSnapshots.add(tree);
-    this.tree = this.lastSyntaxTree = tree;
-    this.setBackgroundTree(tree);
-    this.treeIsDirty = false;
-    this.includedRangesAreCurrent = true;
-    this.lastIncludedRanges = ranges;
-    this.nodesToInvalidateOnChange.rebase();
-    this.foldNodesToInvalidateOnChange.rebase();
-    this.scopeResolver.reset();
-    const editedRange = this.editedRange;
-    this.editedRange = null;
-    if (this.hasInjectionDescendants())
-      return this._populateInjections(editedRange ?? this.getExtent(), null);
-    this.markInjectionTopology();
+    return treeReuse.adoptUnchangedTree(this, tree, ranges);
   }
 
   markInjectionTopology(topologyChanged = false) {

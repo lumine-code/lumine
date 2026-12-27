@@ -2,6 +2,7 @@ const { Node } = require("web-tree-sitter");
 const runtime = require("./runtime");
 const { boundedQueryRange, QueryBudgetExceeded } = require("./query/query-budget");
 const TreeSitterParser = require("./parser");
+const treeReuse = require("./tree-reuse");
 const HighlightCache = require("./highlighting/highlight-cache");
 const {
   HighlightIterator,
@@ -1019,34 +1020,7 @@ class TreeSitterLanguageMode {
   }
 
   advanceUnchangedLayers() {
-    const revision = this.buffer.getTextRevision();
-    const layers = this.getAllInjectionLayers().sort((a, b) => a.depth - b.depth);
-    const advance = (index) => {
-      for (; index < layers.length; index++) {
-        if (this.destroyed || revision !== this.buffer.getTextRevision()) return;
-        const layer = layers[index];
-        if (layer.destroyed) continue;
-        const adoption = layer.highlightAdoption;
-        if (
-          adoption?.revision === revision &&
-          adoption.epoch === this.getSyntaxRequestEpoch() &&
-          adoption.pending
-        )
-          return adoption.pending.then(() => advance(index));
-        if (layer.tree?.revision === revision) continue;
-        if (layer.currentParsePromise) return layer.currentParsePromise.then(() => advance(index));
-        const ranges = layer.currentParserRanges();
-        const reused = layer.reuseUnchangedTree(ranges);
-        if (reused) {
-          const children = layer.adoptUnchangedTree(reused, ranges);
-          if (children?.then) return children.then(() => advance(index + 1));
-          continue;
-        }
-        const result = layer.update({ getRanges: () => ranges, rangesUnchanged: true });
-        if (result?.then) return result.then(() => advance(index + 1));
-      }
-    };
-    return advance(0);
+    return treeReuse.advanceUnchangedLayers(this);
   }
 
   configurationChanged(event) {
