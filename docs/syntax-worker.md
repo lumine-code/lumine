@@ -116,6 +116,8 @@ After an edit, each visible retained injection can advance independently once it
 
 When a large foreground file opens, Lumine can start the syntax worker during the file read. The file path supplies a hint for loading parser assets. The decoded buffer still determines the grammar and the syntax size policy. A cancelled read creates no worker document.
 
+Once the renderer has posted the initial environment, it can queue the opening packet and the first visible paint behind it. The worker waits for the environment before processing either message. The renderer waits for acknowledgement before streaming further text. Pending grammar or configuration changes and explicit root ranges keep the ordinary startup ordering.
+
 The opening message can carry the first 65,536 UTF-16 code units while the renderer streams the remaining text. Only a visible paint request for the same revision and session epoch can use this partial mirror. Semantic requests wait for the full transfer and ordinary syntax readiness. Documents with explicit root ranges use their owning parser.
 
 An opening preview parses at most 16,384 UTF-16 code units from the beginning of the file, with up to 16 complete lines of lookahead after the requested rows. It never begins at an arbitrary offset. If the first line is too long, the requested rows lie beyond the prefix, or parser recovery affects the requested text or its preceding context, the editor waits for the full parse. The preview is provisional because later text can change how a grammar interprets an earlier construct.

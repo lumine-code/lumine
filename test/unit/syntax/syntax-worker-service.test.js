@@ -483,6 +483,78 @@ test("a foreground file can warm the worker without opening a syntax document", 
   assert.deepEqual(client.operations, ["environment", "open", "append", "initialize"]);
 });
 
+test("the first paint can queue behind a posted warmup but appends and analysis wait for readiness", async (t) => {
+  const { service, clients } = setup();
+  const buffer = new TextBuffer("const a = 1;\n".repeat(9000));
+  const gate = Promise.withResolvers();
+  const posted = Promise.withResolvers();
+  t.after(() => {
+    gate.resolve();
+    service.dispose();
+    buffer.destroy();
+  });
+  service.warmUp("large.js");
+  const client = clients[0];
+  client.request = async (operation, data) => {
+    client.operations.push(operation);
+    if (operation === "environment") {
+      posted.resolve();
+      await gate.promise;
+    }
+    if (operation === "view") await gate.promise;
+    return { revision: data.revision, generation: 0, value: operation };
+  };
+  await posted.promise;
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  const paint = service.request(session, "view", {
+    allowPreview: true,
+    stream: true,
+    ranges: [[0, 15]],
+  });
+  const analysis = service.request(session, "analyze");
+  await nextTurn();
+  assert.deepEqual(client.operations, ["environment", "open", "view"]);
+  gate.resolve();
+  assert.deepEqual(await Promise.all([paint, analysis]), ["view", "analyze"]);
+  assert.deepEqual(client.operations.slice(3), ["append", "initialize", "analyze"]);
+});
+
+for (const reason of ["grammar change", "configuration change", "root ranges"]) {
+  test(`opening waits for the full environment after a warmup with ${reason}`, async (t) => {
+    const { service, clients } = setup();
+    const buffer = new TextBuffer("line\n".repeat(15000));
+    const gate = Promise.withResolvers();
+    const posted = Promise.withResolvers();
+    t.after(() => {
+      gate.resolve();
+      service.dispose();
+      buffer.destroy();
+    });
+    service.warmUp("large.js");
+    const client = clients[0];
+    client.request = async (operation) => {
+      client.operations.push(operation);
+      if (operation === "environment") {
+        posted.resolve();
+        await gate.promise;
+      }
+    };
+    await posted.promise;
+    if (reason === "grammar change") service.invalidateEnvironment();
+    if (reason === "configuration change")
+      service.invalidateConfiguration([{ keyPath: "editor.tabLength" }]);
+    if (reason === "root ranges")
+      service.grammars.rootLanguageRangesByBuffer.set(buffer, { descriptor: { module: "test" } });
+    const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+    await nextTurn();
+    assert.deepEqual(client.operations, ["environment"]);
+    gate.resolve();
+    await session.chain;
+    assert.equal(client.operations.at(-1), "initialize");
+    assert.equal(client.operations.filter((op) => op === "open").length, 1);
+  });
+}
+
 test("startup fills bounded packets while preserving split surrogate pairs and CRLF", async (t) => {
   const { service } = setup();
   const packetSize = 64 * 1024;

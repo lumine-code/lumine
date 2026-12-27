@@ -448,7 +448,13 @@ class SyntaxWorkerService {
     const epoch = session.epoch;
     session.opening = null;
     session.chain = (async () => {
-      await this.ensureEnvironment();
+      const environment = this.ensureEnvironment();
+      // Do not wait for a renderer round trip if the host can already
+      // queue the first packet. Still capture after the current edit.
+      const pipeline =
+        this.#connection.warming && !rootRanges && buffer.getLength() > SNAPSHOT_PACKET_UNITS;
+      if (pipeline) await Promise.resolve();
+      else await environment;
       const options = { signal: controller.signal };
       options.signal.throwIfAborted();
       if (session.client !== client) throw Client.abortError("Syntax worker was replaced");
@@ -475,7 +481,8 @@ class SyntaxWorkerService {
         options,
       );
       if (initialText) session.opening = { revision, epoch };
-      await opened;
+      if (pipeline) await Promise.all([environment, opened]);
+      else await opened;
       // Only bounded strings cross the boundary. Capturing this immutable root
       // does not flatten the document. Fill each packet across piece boundaries.
       for (let offset = initialText.length; offset < snapshot.length; offset += packetSize) {
@@ -748,7 +755,9 @@ class SyntaxWorkerService {
     if (this.terminalError) throw this.terminalError;
     const syntaxEpoch = this.syntaxEpoch,
       sessionEpoch = session.epoch;
-    await waitForReadiness(this.ensureEnvironment(), combined);
+    if (!this.#connection.warming || !isOpeningPaint(operation, data))
+      await waitForReadiness(this.ensureEnvironment(), combined);
+    else await Promise.resolve();
     // Nothing except a cold paint can observe an in-progress transfer.
     // A queued edit, path change or root policy must use the full barrier.
     const early =

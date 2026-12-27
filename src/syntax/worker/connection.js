@@ -17,6 +17,7 @@ module.exports = class SyntaxWorkerConnection {
   #configurationChanges = [];
   #configuring;
   #syncing;
+  #warming;
 
   constructor(service, onWatchChange) {
     this.#service = service;
@@ -29,6 +30,17 @@ module.exports = class SyntaxWorkerConnection {
 
   get configurationPending() {
     return this.#configurationChanges.length > 0 || Boolean(this.#configuring);
+  }
+
+  // The host queues document messages behind its environment promise.
+  // Only a cold, already posted environment can use that ordering.
+  get warming() {
+    return (
+      this.#warming === this.#service.client &&
+      !!this.#warming &&
+      !this.#environmentDirty &&
+      !this.configurationPending
+    );
   }
 
   invalidateEnvironment() {
@@ -83,7 +95,13 @@ module.exports = class SyntaxWorkerConnection {
                   specMode: service.grammars.isSpecMode?.() ?? false,
                 });
                 if (warmPath) data.warmPath = warmPath;
-                await client.request("environment", data);
+                const ready = client.request("environment", data);
+                if (warmPath) this.#warming = client;
+                try {
+                  await ready;
+                } finally {
+                  if (this.#warming === client) this.#warming = null;
+                }
               } else
                 await client.request("configure", {
                   version,
@@ -133,6 +151,7 @@ module.exports = class SyntaxWorkerConnection {
   }
 
   disconnect() {
+    this.#warming = null;
     this.#eventSubscription?.dispose();
     this.#eventSubscription = null;
     this.#closeSubscription?.dispose();
