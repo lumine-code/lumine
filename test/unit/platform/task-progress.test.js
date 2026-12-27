@@ -33,6 +33,112 @@ function update(manager, owner, id, status) {
   return manager.update(owner, id, status, manager.generations.get(owner)?.token);
 }
 
+function prepareClose(owner) {
+  const { promise, resolve } = Promise.withResolvers();
+  const request = { promise, committed: false, completed: false };
+  owner.unloadRequest = request;
+  owner.lastPrepareToUnloadPromise = promise;
+  owner.unloading = true;
+  return (approved) => {
+    request.completed = true;
+    if (!approved) {
+      owner.unloading = false;
+      owner.unloadRequest = null;
+    }
+    resolve(approved);
+    return promise;
+  };
+}
+
+test("a declined close publishes only the latest valid task counts in one refresh", async () => {
+  const { manager, owner, badges } = setup();
+  update(manager, owner, "build", { count: 1, progress: 0.1 });
+  const finish = prepareClose(owner);
+  update(manager, owner, "build", { count: 2 });
+  const latest = { count: 3, progress: 0.5 };
+  update(manager, owner, "build", latest);
+  latest.count = 200;
+  update(manager, owner, "scan", { count: 1, progress: 1 });
+  assert.throws(() => update(manager, owner, "build", { count: 4, progress: 2 }), TypeError);
+  assert.deepEqual(badges, [1]);
+  assert.deepEqual(owner.browserWindow.calls, [0.1]);
+  await finish(false);
+  assert.deepEqual(badges, [1, 4]);
+  assert.deepEqual(owner.browserWindow.calls, [0.1, 0.625]);
+  manager.dispose();
+});
+
+test("zero counts and reporter disposal cancel deferred progress independently", async () => {
+  const { manager, owner, badges } = setup();
+  const token = manager.generations.get(owner).token;
+  update(manager, owner, "first", { count: 1 });
+  const finish = prepareClose(owner);
+  for (const id of ["first", "second", "third"]) update(manager, owner, id, { count: 2 });
+  update(manager, owner, "first", { count: 0 });
+  manager.remove(owner, "second", token);
+  assert.deepEqual(badges, [1, 0]);
+  await finish(false);
+  assert.deepEqual(badges, [1, 0, 2]);
+  assert.deepEqual([...manager.owners.get(owner).reporters.keys()], ["third"]);
+  manager.dispose();
+});
+
+test("a second close owns the pending reports when the first reply resumes", async () => {
+  const { manager, owner, badges } = setup();
+  const first = prepareClose(owner);
+  update(manager, owner, "task", { count: 1 });
+  const reply = first(false);
+  const second = prepareClose(owner);
+  update(manager, owner, "task", { count: 2 });
+  await reply;
+  assert.deepEqual(badges, []);
+  await second(false);
+  assert.deepEqual(badges, [2]);
+  manager.dispose();
+});
+
+test("closing and committed windows cannot publish new progress", async () => {
+  const { manager, owner, badges } = setup();
+  const finish = prepareClose(owner);
+  update(manager, owner, "scan", { count: 1 });
+  owner.unloadRequest.committed = true;
+  update(manager, owner, "scan", { count: 3 });
+  await finish(true);
+  update(manager, owner, "scan", { count: 7 });
+  assert.deepEqual(owner.browserWindow.calls, []);
+  assert.deepEqual(badges, []);
+  assert.equal(manager.owners.size, 0);
+  manager.dispose();
+});
+
+for (const action of ["update", "dispose", "navigation", "close again", "teardown"]) {
+  test(`deferred progress cannot outlive a newer ${action} before the close reply settles`, async () => {
+    const { manager, owner, badges } = setup();
+    const token = manager.generations.get(owner).token;
+    const finish = prepareClose(owner);
+    update(manager, owner, "work", { count: 3 });
+    const reply = finish(false);
+    let expected = [];
+    if (action === "update") {
+      update(manager, owner, "work", { count: 4 });
+      expected = [4];
+    } else if (action === "dispose") {
+      manager.remove(owner, "work", token);
+    } else if (action === "navigation") {
+      manager.beginGeneration(owner);
+      update(manager, owner, "work", { count: 5 });
+      assert.throws(() => manager.update(owner, "work", { count: 1 }, token), /generation/);
+      expected = [5];
+    } else if (action === "close again") {
+      const next = prepareClose(owner);
+      next(false);
+    } else manager.dispose();
+    await reply;
+    assert.deepEqual(badges, expected);
+    manager.dispose();
+  });
+}
+
 test("aggregates owned reporters without letting one workspace clear another", () => {
   const { manager, owner, badges } = setup();
   const second = { browserWindow: createWindow() };

@@ -416,6 +416,42 @@ describe("LumineApplication", function () {
       w1.unloading = false;
     });
 
+    it("keeps a late task report off the desktop until a real close request is declined", async function (t) {
+      const contents = w1.browserWindow.webContents;
+      const event = { sender: contents, senderFrame: contents.mainFrame };
+      w1.browserWindow.setProgressBar = t.mock.fn();
+      app.taskProgress.setBadgeCount = t.mock.fn();
+      const token = app.taskProgress.beginGeneration(w1);
+      w1.sendToRenderer.mock.mockImplementation(() => true);
+      t.after(() => w1.unloadRequest?.dispose());
+      const prepare = () => {
+        w1.unloading = true;
+        return LumineWindow.prototype.prepareToUnload.call(w1, { reason: "close" });
+      };
+      const send = (count) =>
+        LumineApplication.handleAppAction(event, "setTaskProgress", "build", { count }, token);
+      const reply = (approved) =>
+        electron.ipcMain.emit("did-prepare-to-unload", event, {
+          id: w1.unloadRequest.id,
+          approved,
+        });
+      const first = prepare();
+      await send(2);
+      await send(3);
+      assert.equal(w1.browserWindow.setProgressBar.mock.callCount(), 0);
+      reply(false);
+      assert.equal(await first, false);
+      assert.deepEqual(
+        app.taskProgress.setBadgeCount.mock.calls.map((call) => call.arguments),
+        [[3]],
+      );
+      const second = prepare();
+      await send(8);
+      reply(true);
+      assert.equal(await second, true);
+      assert.equal(app.taskProgress.setBadgeCount.mock.callCount(), 1);
+    });
+
     it("refuses a new-window transfer claiming another source window", async function () {
       app.openPaths.mock.resetCalls();
       await assert.rejects(

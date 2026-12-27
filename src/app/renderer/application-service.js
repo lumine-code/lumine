@@ -153,6 +153,9 @@ class ApplicationService {
    *
    * Both `update()` and `dispose()` return promises. Dispose the reporter when
    * its owner unloads. A renderer reload or crash also clears its reports.
+   * While a window is closing, new progress stays off the desktop. Cancelling
+   * the close restores the latest count from each active reporter. Clearing a
+   * report or disposing its owner takes effect immediately.
    * After disposal, updates reject; a failed disposal can be retried.
    *
    * @returns {Object} An owned reporter with `update(status)` and `dispose()` methods.

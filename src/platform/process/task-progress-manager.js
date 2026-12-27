@@ -51,7 +51,7 @@ module.exports = class TaskProgressManager {
     const navigate = (_event, _url, inPlace, isMainFrame) => {
       if (isMainFrame && !inPlace) end();
     };
-    this.generations.set(owner, { token, contents, end, navigate });
+    this.generations.set(owner, { token, contents, end, navigate, pending: null });
     contents.on("did-start-navigation", navigate);
     contents.on("render-process-gone", end);
     contents.on("destroyed", end);
@@ -64,6 +64,7 @@ module.exports = class TaskProgressManager {
     // Invalidate before clearing native state, so queued outgoing IPC cannot
     // recreate a report while the same BrowserWindow starts its next document.
     this.generations.delete(owner);
+    record.pending = null;
     record.contents.removeListener("did-start-navigation", record.navigate);
     record.contents.removeListener("render-process-gone", record.end);
     record.contents.removeListener("destroyed", record.end);
@@ -75,26 +76,68 @@ module.exports = class TaskProgressManager {
     status = normalizeStatus(status);
     if (this.disposed) throw new Error("Task progress is unavailable after application teardown");
     if (owner.isSpec || owner.offscreen || owner.headless) return;
-    if (!generation || this.generations.get(owner)?.token !== generation)
+    const current = this.generations.get(owner);
+    if (!generation || current?.token !== generation)
       throw new Error("The task progress renderer generation has ended");
     // Completing a task during close has the same effect as disposing its
     // reporter. Only the current generation can clear its existing work.
     if (status.count === 0) return this.remove(owner, id, generation);
     if (owner.unloading || owner.isClosing?.())
-      throw new Error("The task progress renderer is unloading");
+      return this.#duringUnload(owner, current, id, status);
 
+    current.pending?.reporters.delete(id);
+    this.#reporters(owner).set(id, status);
+    this.refresh(owner);
+  }
+
+  #reporters(owner) {
     let record = this.owners.get(owner);
     if (!record) {
       record = { reporters: new Map() };
       this.owners.set(owner, record);
     }
-    record.reporters.set(id, status);
-    this.refresh(owner);
+    return record.reporters;
+  }
+
+  #duringUnload(owner, current, id, status) {
+    // Close can race with IPC sent before the renderer receives the request.
+    // Never paint a positive update during close or wait for a decision in
+    // the IPC handler: package cleanup may itself be waiting on this reply.
+    const request = owner.unloadRequest;
+    if (!request?.promise) throw new Error("The task progress renderer is unloading");
+    if (request.committed || request.completed) return;
+    if (current.pending?.request !== request) {
+      const pending = { request, reporters: new Map() };
+      current.pending = pending;
+      void request.promise
+        .then((approved) => {
+          if (current.pending !== pending) return;
+          current.pending = null;
+          if (
+            approved !== false ||
+            request.committed ||
+            this.generations.get(owner) !== current ||
+            owner.lastPrepareToUnloadPromise !== request.promise ||
+            owner.unloadRequest ||
+            owner.unloading ||
+            owner.isClosing?.() ||
+            !pending.reporters.size
+          )
+            return;
+          const reporters = this.#reporters(owner);
+          for (const [key, value] of pending.reporters) reporters.set(key, value);
+          this.refresh(owner);
+        })
+        .catch((error) => console.error("Unable to resume native task progress", error));
+    }
+    current.pending.reporters.set(id, status);
   }
 
   remove(owner, id, generation) {
     assertId(id);
-    if (!generation || this.generations.get(owner)?.token !== generation) return;
+    const current = this.generations.get(owner);
+    if (!generation || current?.token !== generation) return;
+    current.pending?.reporters.delete(id);
     const record = this.owners.get(owner);
     if (!record?.reporters.delete(id)) return;
     if (record.reporters.size === 0) return this.clear(owner);
