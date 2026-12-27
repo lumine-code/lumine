@@ -3,7 +3,7 @@
 const path = require("node:path");
 const { isDeepStrictEqual } = require("node:util");
 
-const metrics = [
+const startupMetrics = [
   "windowLoadTime",
   "coreLoad",
   "packageLoad",
@@ -25,13 +25,19 @@ function validateScenario(scenario, label) {
     !["paths", "linked"].every(
       (key) => Array.isArray(scenario[key]) && scenario[key].every(absolute),
     ) ||
+    (scenario.fixture !== undefined &&
+      (!["empty", "file", "project"].includes(scenario.fixture) ||
+        scenario.paths.length > 0 ||
+        (scenario.fixture === "project" && scenario.fresh) ||
+        !Array.isArray(scenario.disabledPackages) ||
+        !scenario.disabledPackages.every(named))) ||
     !(scenario.packagesDev === null || absolute(scenario.packagesDev))
   ) {
     throw new Error(`${label} is missing a valid startup scenario`);
   }
 }
 
-function validateSamples(samples, label) {
+function validateSamples(samples, label, metrics) {
   if (!Array.isArray(samples) || samples.length < 4) {
     throw new Error(`${label} needs one cold and at least three warm startup samples`);
   }
@@ -40,7 +46,7 @@ function validateSamples(samples, label) {
     const run = `${label} sample ${index + 1}`;
     const kind = index === 0 ? "cold" : "warm";
     if (sample?.kind !== kind) throw new Error(`${run} must be ${kind}`);
-    for (const metric of metrics) {
+    for (const metric of index ? metrics : startupMetrics) {
       if (!nonnegative(sample[metric])) throw new Error(`${run} has no valid ${metric}`);
     }
     if (!Array.isArray(sample.packages) || !sample.packages.length) {
@@ -77,8 +83,11 @@ function compareStartup(baseline, candidate, { percent = 10, milliseconds = 20 }
   if (!isDeepStrictEqual(baseline.scenario, candidate.scenario)) {
     throw new Error("Startup scenarios differ between baseline and candidate");
   }
-  const before = validateSamples(baseline.samples, "Baseline");
-  const after = validateSamples(candidate.samples, "Candidate");
+  const metrics = ["file", "project"].includes(candidate.scenario.fixture)
+    ? [...startupMetrics, "firstEditWall", "firstEditLatency"]
+    : startupMetrics;
+  const before = validateSamples(baseline.samples, "Baseline", metrics);
+  const after = validateSamples(candidate.samples, "Candidate", metrics);
   if (!isDeepStrictEqual(before, after)) {
     throw new Error("Loaded packages differ between baseline and candidate");
   }

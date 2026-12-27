@@ -6,7 +6,12 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { readStartupSnapshot, summarizeStartup, linkDevelopmentPackages } = require("./drive");
+const {
+  readStartupSnapshot,
+  summarizeStartup,
+  summarizePackages,
+  linkDevelopmentPackages,
+} = require("./drive");
 
 test("the benchmark mirrors development links individually without touching their targets", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "startup-links-"));
@@ -141,9 +146,60 @@ test("startup summaries preserve zeros and omit unavailable durations from media
     { packageDiscovery: null, packageActivationSync: 2, packageActivation: 10, coreLoad: 12 },
     { packageDiscovery: 0, packageActivationSync: 3, packageActivation: 20, coreLoad: 10 },
   ]);
-  assert.deepEqual(summary.packageDiscovery, { min: 0, median: 0, max: 0 });
+  assert.deepEqual(summary.packageDiscovery, { min: 0, median: 0, p95: 0, max: 0 });
   assert.equal(summary.packageActivationSync.median, 2.5);
   assert.equal(summary.packageActivation.median, 15);
   assert.equal(summary.coreLoad.median, 11);
   assert.equal(summary.restore, null);
+});
+
+test("percentiles include occasional stalls and the limit is strictly greater than five", () => {
+  const samples = Array.from({ length: 20 }, (_, i) => ({
+    run: i + 2,
+    firstEditWall: i + 1,
+    packages: [
+      { name: "light", activateTime: i === 4 ? 8 : i === 19 ? 12 : 5 },
+      { name: "some", activateTime: i === 0 ? 0 : i === 9 ? 7 : null },
+      { name: "unknown" },
+    ],
+  }));
+  const [light, some] = summarizePackages(samples, "activateTime", 5);
+  assert.deepEqual(light, {
+    name: "light",
+    measured: 20,
+    min: 5,
+    median: 5,
+    p95: 8,
+    max: 12,
+    overThreshold: 2,
+    overThresholdPercent: 10,
+    breaches: [
+      { run: 6, time: 8 },
+      { run: 21, time: 12 },
+    ],
+  });
+  assert.equal(some.measured, 2);
+  assert.equal(some.overThresholdPercent, 50);
+  assert.equal(some.median, 3.5);
+  assert.equal(summarizeStartup(samples).firstEditWall.p95, 19);
+  assert.equal(summarizePackages(samples, "activateTime", 12)[0].overThreshold, 0);
+});
+
+test("activation matches Timecop and skips themes and inactive packages", async () => {
+  const active = { name: "active", getType: () => "lumine", activateTime: 7 };
+  const theme = { name: "theme", getType: () => "theme", activateTime: 8 };
+  const inactive = { name: "inactive", getType: () => "lumine", activateTime: 9 };
+  const sample = await readStartupSnapshot(
+    renderer({
+      window: { getLoadTime: () => 10 },
+      packages: {
+        getActivePackages: () => [active, theme],
+        getLoadedPackages: () => [active, theme, inactive],
+      },
+    }),
+  );
+  assert.deepEqual(
+    sample.packages.map((p) => p.activateTime),
+    [7, null, null],
+  );
 });

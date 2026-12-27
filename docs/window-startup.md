@@ -33,3 +33,16 @@ npm run benchmark:startup -- --runs 8 --baseline /path/to/reference.json
 For development runs add `--dev --packages-dev /path/to/packages-dev` to both commands. Each link is recreated directly in the isolated profile. To measure a built application use `--executable /path/to/Lumine` instead. A run against a fresh profile warms its caches and is recorded separately. It does not imply a cold operating system cache.
 
 The check requires at least three subsequent launches. It verifies the launch scenario and the loaded package names, then compares warm medians for window load, renderer core, package load, full activation, display request and editor readiness. It returns a nonzero exit status if a measurement is missing, the scenarios differ or any median exceeds its reference by more than both 10% and 20 ms. Use `--regression-percent` and `--regression-ms` to adjust the two allowances. A reference is never overwritten. Use `--json` for the individual samples and comparison rows. Keep reports local because they contain absolute paths.
+
+## Reproducible editing workloads
+
+Use `--scenario empty` for an empty window, `--scenario file` to open a single text document or `--scenario project` to restore a folder with text, Markdown, JSON and JavaScript tabs. The project fixture opens the four files on its first launch. Each later launch receives only the folder and must restore all four tabs with the same active document. The project scenario requires at least two runs and cannot use `--fresh`. A generated scenario cannot take launch paths. Repeat `--disable-package <id>` to reproduce a particular disabled list. The scenario and disabled list must match between the reference and candidate.
+
+```sh
+npm run benchmark:startup -- --scenario project --dev --packages-dev /path/to/packages-dev --runs 21 --record /path/to/project.json
+npm run benchmark:startup -- --scenario project --dev --packages-dev /path/to/packages-dev --runs 21 --baseline /path/to/project.json
+```
+
+In the file and restored project scenarios the driver waits for the window and the expected active document, focuses its editor, inserts a character through Chromium and verifies the resulting text. It then undoes the edit and verifies both the original text and the unmodified state. `firstEditWall` measures process launch through confirmation of that edit. `firstEditLatency` measures the input request through confirmation. Both include driver communication and give upper bounds for accepting input. Neither measures pixels reaching the display. They are compared on warm runs. No probe runs on user-supplied paths, in the empty window or while seeding a project.
+
+The summary reports the median, nearest-rank P95, minimum and maximum. With 21 launches it includes 20 warm samples. Package rows also report the number and percentage of measured runs strictly over the limit (5 ms by default), with the original run numbers and times. Missing values are excluded from the denominator. `slowPackages` includes even a single overrun. Use `packageBootstrap` and `packageActivation` for Timecop comparisons. The individual load, main module and initialization rows break down the same bootstrap work.

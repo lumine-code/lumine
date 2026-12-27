@@ -79,6 +79,23 @@ test("zero tolerances are valid, invalid or unbounded thresholds fail", () => {
   }
 });
 
+test("generated workloads compare verified edits and reject different disabled packages", () => {
+  const reference = report();
+  Object.assign(reference.scenario, { fixture: "project", paths: [], disabledPackages: ["extra"] });
+  for (const sample of reference.samples.slice(1))
+    Object.assign(sample, { firstEditWall: 610, firstEditLatency: 15 });
+  const candidate = structuredClone(reference);
+  for (const sample of candidate.samples.slice(1)) sample.firstEditWall = 800;
+  assert.equal(
+    compareStartup(reference, candidate).find((r) => r.metric === "firstEditWall").regressed,
+    true,
+  );
+  candidate.samples[2].firstEditLatency = null;
+  assert.throws(() => compareStartup(reference, candidate), /firstEditLatency/);
+  candidate.scenario.disabledPackages = [];
+  assert.throws(() => compareStartup(reference, candidate), /scenarios differ/);
+});
+
 test("requires complete matching scenarios and a stable loaded package set", () => {
   for (const scenario of [undefined, {}, { ...report().scenario, paths: ["relative"] }]) {
     assert.throws(() => compareStartup({ ...report(), scenario }, report()), /scenario/);

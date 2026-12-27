@@ -81,6 +81,8 @@ Options:
   --no-dev               launch: omit --dev
   --dev                  benchmark: run the source checkout in dev mode (default: normal mode)
   --packages-dev <dir>   benchmark: mirror this directory's package links in the isolated dev profile
+  --scenario <name>      benchmark: empty, file or project (restore four tabs after seeding)
+  --disable-package <id> benchmark: disable a package in a generated scenario, repeatable
   --record <file>        benchmark: write a new JSON reference (at least four runs)
   --baseline <file>      benchmark: compare warm medians and fail on regressions
   --regression-percent <n>  relative allowance for each median (default 10)
@@ -294,11 +296,11 @@ async function clientFor(options, extra = {}) {
   return client;
 }
 
-async function waitForReady(client, timeout = 60000, ready = READY, signal) {
+async function waitForReady(client, timeout = 60000, ready = READY, signal, interval = 400) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (await client.evaluate(ready).catch(() => false)) return;
-    await delay(400, undefined, { signal });
+    await delay(interval, undefined, { signal });
   }
   throw new Error("the window came up but its packages never activated");
 }
@@ -408,6 +410,8 @@ const STARTUP_STAGES = [
 
 const STARTUP_METRICS = [
   "wall",
+  "firstEditWall",
+  "firstEditLatency",
   "windowLoadTime",
   "shellLoadTime",
   ...STARTUP_STAGES.map(({ name }) => name),
@@ -428,40 +432,48 @@ function startupDurations(markers) {
   );
 }
 
-function median(values) {
+function distribution(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle];
+  return {
+    min: sorted[0],
+    median: sorted.length % 2 === 0 ? (sorted[middle - 1] + sorted[middle]) / 2 : sorted[middle],
+    p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+    max: sorted.at(-1),
+  };
 }
 
 function summarizeStartup(samples) {
   return Object.fromEntries(
     STARTUP_METRICS.map((name) => {
       const values = samples.map((sample) => sample[name]).filter(Number.isFinite);
-      if (values.length === 0) return [name, null];
-      return [
-        name,
-        {
-          median: median(values),
-          min: Math.min(...values),
-          max: Math.max(...values),
-        },
-      ];
+      return [name, values.length ? distribution(values) : null];
     }),
   );
 }
 
-function summarizePackages(samples, timeKey) {
+function summarizePackages(samples, timeKey, threshold) {
   const timesByPackage = new Map();
-  for (const sample of samples) {
+  for (const [index, sample] of samples.entries()) {
     for (const pack of sample.packages) {
-      if (!Number.isFinite(pack[timeKey])) continue;
-      if (!timesByPackage.has(pack.name)) timesByPackage.set(pack.name, []);
-      timesByPackage.get(pack.name).push(pack[timeKey]);
+      const time = pack[timeKey];
+      if (!Number.isFinite(time)) continue;
+      if (!timesByPackage.has(pack.name))
+        timesByPackage.set(pack.name, { values: [], breaches: [] });
+      const { values, breaches } = timesByPackage.get(pack.name);
+      values.push(time);
+      if (time > threshold) breaches.push({ run: sample.run ?? index + 1, time });
     }
   }
   return [...timesByPackage]
-    .map(([name, values]) => ({ name, median: median(values), max: Math.max(...values) }))
+    .map(([name, { values, breaches }]) => ({
+      name,
+      ...distribution(values),
+      measured: values.length,
+      overThreshold: breaches.length,
+      overThresholdPercent: (100 * breaches.length) / values.length,
+      breaches,
+    }))
     .sort((a, b) => b.median - a.median || b.max - a.max || a.name.localeCompare(b.name));
 }
 
@@ -471,6 +483,7 @@ async function rendererStartupSnapshot() {
   await lumine.window.whenLoaded();
   await lumine.packages.getPendingInitialActivation?.();
   const duration = (value) => (Number.isFinite(value) ? value : 0);
+  const active = new Set(lumine.packages.getActivePackages());
   return {
     timings: lumine.window.getStartupTimings?.() ?? {
       windowLoadTime: lumine.window.getLoadTime(),
@@ -492,25 +505,33 @@ async function rendererStartupSnapshot() {
       loadTime: pack.loadTime,
       mainModuleLoadTime: pack.mainModuleLoadTime,
       initializeTime: pack.initializeTime,
-      activateTime: pack.activateTime,
+      activateTime: active.has(pack) && pack.getType() !== "theme" ? pack.activateTime : null,
       settingsLoadTime: pack.settingsLoadTime,
       grammarLoadTime: pack.grammarLoadTime,
     })),
   };
 }
 
-async function readStartupSnapshot(client, signal) {
-  await waitForReady(client, 60000, READY, signal);
+async function readStartupSnapshot(client, signal, probe) {
+  await waitForReady(client, 60000, READY, signal, probe ? 25 : 400);
+  const edit = probe ? await probe() : null;
   const { markers, timings, moduleCache, packages } = await client.evaluate(
     `(${rendererStartupSnapshot})()`,
   );
   // Keep the legacy milestones for older executables. Where they overlap,
   // use the same public measurements as Timecop.
   const packageBootstrap = packages.reduce((sum, pack) => sum + (pack.bootstrapTime ?? 0), 0);
-  return { ...startupDurations(markers), ...timings, packageBootstrap, moduleCache, packages };
+  return {
+    ...startupDurations(markers),
+    ...timings,
+    ...edit,
+    packageBootstrap,
+    moduleCache,
+    packages,
+  };
 }
 
-async function sampleStartup(executable, argv, env, logPath, port) {
+async function sampleStartup(executable, argv, env, logPath, port, fixture, run) {
   const log = fs.openSync(logPath, "a");
   const started = performance.now();
   let child;
@@ -543,7 +564,16 @@ async function sampleStartup(executable, argv, env, logPath, port) {
     const aborted = new Promise((_, reject) => {
       cancelWait = addAbortListener(signal, () => reject(signal.reason));
     });
-    const snapshot = await Promise.race([readStartupSnapshot(client, signal), aborted]);
+    const probe = fixture
+      ? () =>
+          require("./startup-scenarios").probeFirstEdit(
+            client,
+            fixture,
+            fixture.name === "project" && run === 1,
+            started,
+          )
+      : null;
+    const snapshot = await Promise.race([readStartupSnapshot(client, signal, probe), aborted]);
     signal.throwIfAborted();
     const sample = { wall: performance.now() - started, ...snapshot };
 
@@ -621,6 +651,19 @@ async function benchmark({ positional, options }) {
       fail(`--${key} requires a path`);
   }
   if (options["packages-dev"] && !devMode) fail("--packages-dev requires --dev");
+  if (options.scenario !== undefined)
+    require("./startup-scenarios").validateFixture(
+      options.scenario,
+      positional,
+      options.fresh,
+      runs,
+    );
+  const disabledPackages = [...new Set([].concat(options["disable-package"] ?? []))].sort();
+  if (
+    disabledPackages.length &&
+    (!options.scenario || disabledPackages.some((name) => typeof name !== "string" || !name.trim()))
+  )
+    fail("--disable-package requires --scenario and a package name");
   if (options.record && options.baseline) fail("use --record or --baseline separately");
   if ((options.record || options.baseline) && runs < 4)
     fail("startup comparison requires at least four runs");
@@ -654,6 +697,7 @@ async function benchmark({ positional, options }) {
     paths: positional.map((item) => path.resolve(item)),
     packagesDev: options["packages-dev"] ? path.resolve(options["packages-dev"]) : null,
     linked: [].concat(options.link || []).map((item) => path.resolve(item)),
+    ...(options.scenario && { fixture: options.scenario, disabledPackages }),
   };
   const executable = options.executable ? path.resolve(options.executable) : require("electron");
   if (!fs.existsSync(executable)) fail(`executable does not exist: ${executable}`);
@@ -670,6 +714,9 @@ async function benchmark({ positional, options }) {
     home = fs.mkdtempSync(path.join(SCRATCH, `benchmark-${port}-`));
   }
   prepareIsolatedHome(home);
+  const fixture = options.scenario
+    ? require("./startup-scenarios").prepareFixture(home, options.scenario, disabledPackages)
+    : null;
   if (scenario.packagesDev) linkDevelopmentPackages(home, scenario.packagesDev);
   const linked = scenario.linked.map((source) => linkPackage(home, source));
   const logPath = path.join(home, "benchmark.log");
@@ -678,7 +725,7 @@ async function benchmark({ positional, options }) {
   if (!options.executable) argv.push(ROOT);
   if (devMode) argv.push("--dev");
   if (options.fresh) argv.push("--clear-window-state");
-  argv.push(...scenario.paths);
+  argv.push(...(fixture?.paths ?? scenario.paths));
   const env = {
     ...process.env,
     LUMINE_HOME: home,
@@ -696,7 +743,7 @@ async function benchmark({ positional, options }) {
       samples.push({
         run,
         kind: run === 1 ? "cold" : "warm",
-        ...(await sampleStartup(executable, argv, env, logPath, port)),
+        ...(await sampleStartup(executable, argv, env, logPath, port, fixture, run)),
       });
     } catch (error) {
       throw new Error(`Lumine benchmark run ${run} failed. ${error.message}\nLog: ${logPath}`, {
@@ -706,6 +753,7 @@ async function benchmark({ positional, options }) {
   }
 
   const summarySamples = samples.length > 1 ? samples.slice(1) : samples;
+  const summarize = (key) => summarizePackages(summarySamples, key, packageThreshold);
   const result = {
     scenario,
     home,
@@ -715,13 +763,13 @@ async function benchmark({ positional, options }) {
     linked,
     samples,
     summary: summarizeStartup(summarySamples),
-    packageBootstrap: summarizePackages(summarySamples, "bootstrapTime"),
-    packageLoad: summarizePackages(summarySamples, "loadTime"),
-    packageMainModuleLoad: summarizePackages(summarySamples, "mainModuleLoadTime"),
-    packageInitialization: summarizePackages(summarySamples, "initializeTime"),
-    packageActivation: summarizePackages(summarySamples, "activateTime"),
-    packageSettings: summarizePackages(summarySamples, "settingsLoadTime"),
-    packageGrammars: summarizePackages(summarySamples, "grammarLoadTime"),
+    packageBootstrap: summarize("bootstrapTime"),
+    packageLoad: summarize("loadTime"),
+    packageMainModuleLoad: summarize("mainModuleLoadTime"),
+    packageInitialization: summarize("initializeTime"),
+    packageActivation: summarize("activateTime"),
+    packageSettings: summarize("settingsLoadTime"),
+    packageGrammars: summarize("grammarLoadTime"),
   };
   result.slowPackages = Object.fromEntries(
     [
@@ -730,7 +778,12 @@ async function benchmark({ positional, options }) {
       "packageMainModuleLoad",
       "packageInitialization",
       "packageActivation",
-    ].map((stage) => [stage, result[stage].filter((pack) => pack.median > packageThreshold)]),
+    ].map((stage) => [
+      stage,
+      result[stage]
+        .filter((pack) => pack.overThreshold > 0)
+        .sort((a, b) => b.overThreshold - a.overThreshold || b.p95 - a.p95 || b.max - a.max),
+    ]),
   );
   result.packageThreshold = packageThreshold;
   if (options.record || options.baseline) {
@@ -784,20 +837,22 @@ async function benchmark({ positional, options }) {
     }
   }
   const summaryKind = summarySamples[0].kind;
-  console.log(`${summaryKind} median/min/max (ms)`);
+  console.log(`${summaryKind} median/p95/min/max (ms)`);
   for (const [name, values] of Object.entries(result.summary)) {
     const stats = values
-      ? `${formatTime(values.median)} / ${formatTime(values.min)} / ${formatTime(values.max)}`
+      ? `${formatTime(values.median)} / ${formatTime(values.p95)} / ${formatTime(values.min)} / ${formatTime(values.max)}`
       : "n/a";
     console.log(`  ${name.padEnd(31)} ${stats}`);
   }
   for (const [stage, packages] of Object.entries(result.slowPackages)) {
     console.log(
-      `${stage} ${summaryKind} medians above ${packageThreshold} ms (${packages.length})`,
+      `${stage} ${summaryKind} samples above ${packageThreshold} ms (${packages.length} packages)`,
     );
     for (const pack of packages) {
       console.log(
-        `  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`,
+        `  ${pack.name.padEnd(28)} ${pack.overThreshold}/${pack.measured} (${pack.overThresholdPercent.toFixed(1)}%)  ` +
+          `median ${pack.median.toFixed(1)} p95 ${pack.p95.toFixed(1)} max ${pack.max.toFixed(1)}  ` +
+          pack.breaches.map(({ run, time }) => `#${run}=${time}ms`).join(" "),
       );
     }
   }
@@ -1183,5 +1238,6 @@ module.exports = {
   prepareIsolatedHome,
   readStartupSnapshot,
   summarizeStartup,
+  summarizePackages,
   linkDevelopmentPackages,
 };
