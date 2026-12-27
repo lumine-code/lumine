@@ -4,11 +4,21 @@
 const scopes = new WeakMap();
 
 function begin(buffer) {
-  if (scopes.has(buffer)) throw new Error("Marker event publication cannot be nested");
+  return beginBatch([buffer]);
+}
+
+// A coordinated replacement publishes markers, layers and buffers in a single
+// queue. Check all participants before entering any of their scopes.
+function beginBatch(buffers) {
+  for (const buffer of buffers)
+    if (scopes.has(buffer)) throw new Error("Marker event publication cannot be nested");
   const state = { queue: [], changes: new Map(), cursor: 0 };
-  scopes.set(buffer, state);
+  for (const buffer of buffers) scopes.set(buffer, state);
   let disposed = false;
   return {
+    enqueue(callback) {
+      state.queue.push(callback);
+    },
     flush(errors) {
       if (disposed) return;
       while (state.cursor < state.queue.length) {
@@ -25,7 +35,7 @@ function begin(buffer) {
     dispose() {
       if (disposed) return;
       disposed = true;
-      scopes.delete(buffer);
+      for (const buffer of buffers) scopes.delete(buffer);
       state.queue.length = 0;
       state.changes.clear();
     },
@@ -37,6 +47,11 @@ function defer(buffer, callback) {
   if (!state) return false;
   state.queue.push(callback);
   return true;
+}
+
+function hasPendingChange(buffer, marker, displayMarker) {
+  const changes = scopes.get(buffer)?.changes;
+  return changes && (changes.has(marker) || changes.has(displayMarker));
 }
 
 function change(buffer, target, metadata, callback) {
@@ -58,4 +73,4 @@ function change(buffer, target, metadata, callback) {
   return true;
 }
 
-module.exports = { begin, defer, change };
+module.exports = { begin, beginBatch, defer, change, hasPendingChange };

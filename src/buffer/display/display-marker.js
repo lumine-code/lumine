@@ -758,11 +758,15 @@ class DisplayMarker {
   }
 
   refreshBufferPositionCacheIfNeeded() {
+    // The cache also supplies the previous positions for change observers.
+    // Earlier callbacks in a coordinated edit can read the live range before
+    // either this marker or its backing marker has published that change.
     if (
       !this.hasChangeObservers ||
       this.hasCurrentBufferPositionCache() ||
       this.layer.bufferMarkerPositionsDirty ||
-      this.bufferMarker.changeEventDepth > 0
+      this.bufferMarker.changeEventDepth > 0 ||
+      markerEvents.hasPendingChange(this.bufferMarker.layer.delegate, this.bufferMarker, this)
     ) {
       return;
     }
@@ -784,7 +788,8 @@ class DisplayMarker {
     if (
       !this.hasCurrentBufferPositionCache() ||
       this.layer.screenPositionsDirty ||
-      this.bufferMarker.changeEventDepth > 0
+      this.bufferMarker.changeEventDepth > 0 ||
+      markerEvents.hasPendingChange(this.bufferMarker.layer.delegate, this.bufferMarker, this)
     ) {
       return;
     }

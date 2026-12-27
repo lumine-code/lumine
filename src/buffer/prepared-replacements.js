@@ -1,4 +1,5 @@
 const DefaultHistoryProvider = require("./history-provider");
+const markerEvents = require("./markers/marker-events");
 const Range = require("../text/range");
 const plans = new WeakMap();
 
@@ -124,7 +125,6 @@ function createPlan(data) {
 
 function publicationQueue(buffers) {
   const emitters = new Set(),
-    queue = [],
     restorations = [];
   const add = (owner) => {
     if (owner?.emitter) emitters.add(owner.emitter);
@@ -134,13 +134,13 @@ function publicationQueue(buffers) {
     for (const display of Object.values(buffer.displayLayers)) add(display);
     for (const layer of Object.values(buffer.markerLayers)) {
       add(layer);
-      for (const marker of layer.markersById.values()) add(marker);
-      for (const displayLayer of layer.displayMarkerLayers) {
-        add(displayLayer);
-        for (const marker of displayLayer.markersById.values()) add(marker);
-      }
+      for (const displayLayer of layer.displayMarkerLayers) add(displayLayer);
     }
   }
+  // Buffer and display markers already defer change and destruction through
+  // their buffer's scope. Reading each marker's emitter here would allocate it
+  // even for unobserved annotations far from the replacement.
+  const events = markerEvents.beginBatch(buffers);
   try {
     for (const emitter of emitters)
       for (const name of ["emit", "clear", "dispose"]) {
@@ -151,7 +151,7 @@ function publicationQueue(buffers) {
           configurable: true,
           writable: true,
           value: function (...args) {
-            queue.push(() => original.apply(emitter, args));
+            events.enqueue(() => original.apply(emitter, args));
           },
         });
         restorations.push(() => {
@@ -160,22 +160,15 @@ function publicationQueue(buffers) {
         });
       }
   } catch (error) {
+    events.dispose();
     for (const restore of restorations) restore();
     throw error;
   }
   return {
-    flush(errors) {
-      for (let index = 0; index < queue.length; index++) {
-        try {
-          queue[index]();
-        } catch (error) {
-          errors.push(error);
-        }
-      }
-    },
+    flush: events.flush,
     dispose() {
+      events.dispose();
       for (const restore of restorations) restore();
-      queue.length = 0;
       restorations.length = 0;
       emitters.clear();
     },
