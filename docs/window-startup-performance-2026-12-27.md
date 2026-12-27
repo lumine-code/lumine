@@ -82,3 +82,21 @@ The first window in a profile, file cache state, concurrent builds and parallel 
 The harness saw a native window cleanup warning after one step 2 sample and one step 5 profile warmup. The latter exceeded the diagnostic launcher's ten-second shutdown timeout. These happened after the window measurements. The profile warmup was excluded like the other warmups. No shutdown deadline in the application was changed.
 
 See [Window startup](window-startup.md) for phase semantics and the commands for recording and checking a new baseline.
+
+## Follow-up on the 5 ms package threshold
+
+Seven pairs of warmed development launches alternated which version ran first. Both versions used the same 251 development links by name and 250 loaded non-theme packages. The reference used `d8c48b764b`. The candidate applied the startup changes from `5ae47cf4d7` to that reference and used GitHub Panel `dff7af8`, Tasks `1ad4c86`, IDE `d5a83df`, Git Panel `57eea18` and Jupyter View `32af2ad`. Each version had its own profile. The launcher excluded one initial warmup per profile. Both profiles used the same disabled-package list and Timecop kept its strict greater-than-5-ms rule.
+
+| Median across launches                      | Reference | Candidate |
+| ------------------------------------------- | --------: | --------: |
+| Packages over 5 ms during loading           |        33 |         4 |
+| Packages over 5 ms during activation        |         4 |         4 |
+| Window load (ms)                            |      2166 |      1842 |
+| Full package load including discovery (ms)  |      1060 |       744 |
+| Discovery including prepared resources (ms) |       138 |       209 |
+| Sum of per-package loading times (ms)       |       841 |       405 |
+| Initial activation batch (ms)               |       588 |       551 |
+
+GitHub Panel loading fell from 58 to 3 ms, Tasks from 11 to 5 ms and Git Panel from 8 to 4 ms. CSS adapter activation fell from 21 to 1 ms. The package totals include service callbacks invoked by other packages. For CSS the expensive operation was loading another copy of semver inside IDE. Activation still exceeded the threshold in some launches. IDE and Jupyter View both had a 6 ms activation median.
+
+The package counts varied with machine load. In two separate groups of twelve launches from the shared working checkouts, median loading violations fell from 15.5 to 2.5 and median activation violations rose from 2 to 5. The corresponding window medians were 1776 and 1898.5 ms. Other editor changes and concurrent workloads varied between those groups. The paired comparison isolates the source changes more closely. Neither comparison establishes a hard per-launch time bound.
