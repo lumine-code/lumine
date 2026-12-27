@@ -98,6 +98,55 @@ describe("TextBuffer.setTextViaDiff batches", () => {
     assert.ok(buffer.getTextSnapshot().equals(before));
   });
 
+  it("uses the supplied immutable target for a complete row diff and preserves the saved base", async (t) => {
+    const TextStore = require("../../../src/buffer/text-store");
+    const original = document(128, "red");
+    const first = TextBuffer.createTextSnapshot(document(128, "cyan"));
+    const next = TextBuffer.createTextSnapshot(document(128, "blue"));
+    const buffer = createBuffer(t, original);
+    const store = buffer.buffer;
+    async function check(text) {
+      assert.equal(buffer.getText(), text);
+      assert.equal(store.isModified(), text !== original);
+      const restored = new TextStore(original);
+      restored.deserializeChanges(store.serializeChanges());
+      assert.equal(restored.getText(), text);
+      const scan = new TextStore(text, { wordIndex: false });
+      for (const word of ["red", "cyan", "blue"]) {
+        assert.deepEqual(await store.findWordCandidates(word), await scan.findWordCandidates(word));
+      }
+    }
+    await check(original);
+    buffer.setTextViaDiff(first);
+    assert.ok(buffer.getTextSnapshot() === first, "A complete validated target was rebuilt");
+    await check(first.toString());
+    buffer.setTextViaDiff(next);
+    assert.ok(buffer.getTextSnapshot() === next, "A dirty buffer rebuilt the target");
+    await check(next.toString());
+    assert.ok(buffer.undo());
+    await check(first.toString());
+    assert.ok(buffer.undo());
+    await check(original);
+    assert.ok(buffer.redo());
+    await check(first.toString());
+    assert.ok(buffer.redo());
+    await check(next.toString());
+  });
+
+  it("restores a pre-existing edit independently from a later diff", (t) => {
+    const original = document(100, "red");
+    const buffer = createBuffer(t, original);
+    buffer.append("unsaved tail\n", { normalizeLineEndings: false });
+    const target = document(100, "cyan") + "unsaved tail\n";
+    buffer.setTextViaDiff(target);
+    assert.equal(buffer.getText(), target);
+    assert.ok(buffer.undo());
+    assert.equal(buffer.getText(), original + "unsaved tail\n");
+    assert.ok(buffer.undo());
+    assert.equal(buffer.getText(), original);
+    assert.ok(!buffer.buffer.isModified());
+  });
+
   it("honors intermediate text observers installed during will-change", (t) => {
     const buffer = createBuffer(t, document(65, "x"));
     const seen = [];

@@ -143,7 +143,8 @@ function tryApplyIndependentEdits(
   {
     validated,
     selectionEdit,
-    reverseDiff,
+    preparedDiff,
+    reverseDiff = preparedDiff?.changes,
     orderedSplices,
     replayMap,
     minimum = MIN_INDEPENDENT_EDITS,
@@ -189,7 +190,7 @@ function tryApplyIndependentEdits(
       change.oldStart.row === change.newEnd.row &&
       (!i || changes[i - 1].oldStart.row < change.oldStart.row),
   );
-  const edit = owner.buffer.prepareEdits(storageEdits, column ? changes : null);
+  const edit = owner.buffer.prepareEdits(storageEdits, column ? changes : null, preparedDiff);
   const wasApplying = owner.applyingEdit;
   try {
     owner.applyingEdit = true;
@@ -210,7 +211,7 @@ function tryApplyIndependentEdits(
     };
     owner.prepareDisplayLayersForChange(displayChange, edit.snapshot);
     const patch = recordHistory
-      ? (edit.columnPatch ??
+      ? (edit.historyPatch ??
         TextPatch.fromIndependentChanges(canonicalChanges) ??
         patchFromChanges(changes))
       : null;

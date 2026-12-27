@@ -658,16 +658,28 @@ class TextStore {
 
   // Offsets address one source snapshot. The facade validates the independent-edit
   // contract; storage shares untouched pieces and publishes only one root.
-  prepareEdits(edits, column = null) {
+  prepareEdits(edits, column = null, preparedDiff = null) {
     const revision = this.#revision;
-    let snapshot, deltas, draft, columnPatch;
-    if (column) {
+    let snapshot, deltas, draft, historyPatch;
+    if (preparedDiff) {
+      // The facade accepted all changes of this exact diff on independent
+      // rows. Its target is already the complete immutable document. Keep
+      // the descending deltas for dirty tracking and the word index.
+      snapshot = preparedDiff.target;
+      historyPatch = preparedDiff.patch.copy({ discardIdentityChanges: false });
+      deltas = preparedDiff.changes.toReversed().map((change) => ({
+        oldRange: { start: change.oldStart, end: change.oldEnd },
+        newRange: { start: change.newStart, end: change.newEnd },
+        removed: change.oldTextSource,
+        inserted: change.newTextSource,
+      }));
+    } else if (column) {
       // Offsets and row coordinates have already been paired by TextBuffer.
       // Keep just the reverse journal needed for dirty tracking and the word
       // index. Like preparePublication, install the completed root at commit.
       const inserted = asText(column[0].newText);
       const removed = asText("");
-      columnPatch = Patch.fromColumnInsertions(column, inserted, removed);
+      historyPatch = Patch.fromColumnInsertions(column, inserted, removed);
       const replacements = [];
       deltas = new Array(edits.length);
       for (let i = 0; i < edits.length; i++) {
@@ -696,7 +708,7 @@ class TextStore {
     let active = true;
     return {
       snapshot,
-      columnPatch,
+      historyPatch,
       commit: () => {
         if (!active) throw new Error("Prepared edit is closed");
         active = false;
@@ -708,11 +720,10 @@ class TextStore {
           newEnd = zero;
         let changes;
         if (!this.#changes.getChangeCount()) {
-          // A column only inserts nonempty strings, so no change is an
-          // identity. Reuse history's persistent root with the saved-state
-          // identity policy for future splices.
-          changes = columnPatch
-            ? columnPatch.copy({ discardIdentityChanges: true })
+          // Column insertions and computed diffs have no identities. Reuse
+          // the persistent root with the saved-state identity policy.
+          changes = historyPatch
+            ? historyPatch.copy({ discardIdentityChanges: true })
             : Patch.fromIndependentChanges(
                 deltas
                   .slice()

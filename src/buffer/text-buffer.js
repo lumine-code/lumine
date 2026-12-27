@@ -1579,7 +1579,8 @@ class TextBuffer {
    */
   setTextViaDiff(text) {
     this.assertCanEdit();
-    const patch = this.buffer.diff(text);
+    const target = text instanceof PieceTree ? text : new PieceTree(text);
+    const patch = this.buffer.diff(target);
     const changes = patch.getChanges();
     if (changes.length === 0) return;
 
@@ -1593,7 +1594,7 @@ class TextBuffer {
     // such boundaries without clipping them or flattening shared snapshots.
     const options = {};
     this.transact(options, () => {
-      if (this.#tryApplyDiffBatch(changes)) {
+      if (this.#tryApplyDiffBatch(changes, target, patch)) {
         // Only this transaction's successful publication can reuse the
         // ordered patch. Single-row changes already have a cheap composer.
         if (this.transactCallDepth === 1 && changes.some((c) => c.oldStart.row !== c.oldEnd.row))
@@ -1617,7 +1618,7 @@ class TextBuffer {
     });
   }
 
-  #tryApplyDiffBatch(changes) {
+  #tryApplyDiffBatch(changes, target, patch) {
     if (changes.length < MIN_INDEPENDENT_EDITS) return false;
     // On separate rows with no row shifts, every splice has the same
     // points in either order. The physical indices can still differ.
@@ -1633,14 +1634,15 @@ class TextBuffer {
       previousEndRow = change.oldEnd.row;
     }
 
-    return this.tryApplyIndependentEdits(
+    return tryApplyIndependentEdits(
+      this,
       changes.map((change) => ({
         range: new Range(change.oldStart, change.oldEnd),
         text: change.newText,
       })),
       true,
       "edit",
-      { reverseDiff: changes },
+      { preparedDiff: { target, patch, changes } },
     );
   }
 
