@@ -246,6 +246,26 @@ describe("Workspace", () => {
   });
 
   describe("the grammar-used hook", () => {
+    it("reconnects a surviving viewer once after reset and releases it on destroy", (t) => {
+      const env = new Environment({ applicationDelegate: lumine.applicationDelegate });
+      t.after(() => env.destroy());
+      const editor = workspace.buildTextEditor();
+      t.after(() => editor.destroy());
+      const observe = t.mock.method(editor, "observeGrammar");
+      const options = { configDirPath: lumine.getConfigDirPath() };
+      const registration = env.textEditors.add(editor, { role: "viewer" });
+      env.workspace.initialize(options);
+      assert.equal(observe.mock.callCount(), 1);
+      env.workspace.reset(env.packages);
+      assert.equal(observe.mock.calls[0].result.disposed, true);
+      env.workspace.initialize(options);
+      assert.equal(observe.mock.callCount(), 2);
+      assert.equal(observe.mock.calls[1].result.disposed, false);
+      env.workspace.destroy();
+      assert.equal(observe.mock.calls[1].result.disposed, true);
+      registration.dispose();
+    });
+
     it("honors unregistration during the initial replay of registered editors", async (t) => {
       await lumine.packages.activatePackage("language-javascript");
       const env = new Environment({ applicationDelegate: lumine.applicationDelegate });

@@ -656,16 +656,39 @@ describe("Workspace", () => {
       assert.equal(changeCallbacks.length, 0);
     });
 
-    it("does not restore a notebook grammar lease after a file observer switches views", () => {
+    it("does not restore a notebook grammar lease after a file observer switches views", (t) => {
       const next = copyableElement("div");
+      const file = t.mock.method(fileEditor, "observeGrammar");
+      const cell = t.mock.method(cellEditorA, "observeGrammar");
       workspace.onDidChangeActiveFileTextEditor((editor) => {
         if (editor === fileEditor) pane.activateItem(next);
       });
       pane.activateItem(item);
       assert.equal(pane.getActiveItem(), next);
       assert.equal(workspace.getActiveFileTextEditor(), undefined);
-      assert.equal(workspace.activeItemGrammarUsageLeases.size, 0);
+      assert.equal(file.mock.callCount(), 0);
+      assert.equal(cell.mock.callCount(), 0);
       assert.equal(changeCallbacks.length, 0);
+    });
+
+    it("shares one grammar observer between a registered fragment and the active cell", (t) => {
+      const observe = t.mock.method(cellEditorA, "observeGrammar");
+      const next = copyableElement("div");
+      const first = lumine.textEditors.add(cellEditorA, { role: "fragment" });
+      pane.activateItem(item);
+      assert.equal(observe.mock.callCount(), 1);
+      first.dispose();
+      assert.equal(observe.mock.calls[0].result.disposed, false);
+      pane.activateItem(next);
+      assert.equal(observe.mock.calls[0].result.disposed, true);
+
+      pane.activateItem(item);
+      const second = lumine.textEditors.add(cellEditorA, { role: "fragment" });
+      assert.equal(observe.mock.callCount(), 2);
+      pane.activateItem(next);
+      assert.equal(observe.mock.calls[1].result.disposed, false);
+      second.dispose();
+      assert.equal(observe.mock.calls[1].result.disposed, true);
     });
 
     it("stops observing both notebook editors if a text editor hook switches views", async (t) => {
