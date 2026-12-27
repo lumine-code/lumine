@@ -72,6 +72,8 @@ function settlesWithin(promise, ms) {
  * settings and also by calling `enablePackage()/disablePackage()`.
  */
 module.exports = class PackageManager {
+  #initialDiscovery;
+
   constructor(params) {
     ({
       config: this.config,
@@ -146,6 +148,7 @@ module.exports = class PackageManager {
   }
 
   async reset() {
+    this.cancelInitialDiscovery();
     const failures = [];
     captureLifecycleError(failures, () => this.serviceHub.clear());
     await awaitLifecycleCleanup(failures, () => this.unloadPackages({ serialize: false }));
@@ -821,10 +824,25 @@ module.exports = class PackageManager {
   // Only startup can await discovery. Keep the bootstrap and all explicit
   // loadPackages() calls synchronous, including registration of providers.
   async loadInitialPackages() {
+    this.cancelInitialDiscovery();
+    const discovery = (this.#initialDiscovery = new AbortController());
     const start = performance.now();
-    const index = await this.inventory.loadAvailablePackageIndex({ startup: true });
-    this.initialPackageDiscoveryTime = Math.round(performance.now() - start);
-    this.loadPackages({ initialize: true, index });
+    try {
+      const index = await this.inventory.loadAvailablePackageIndex({
+        startup: true,
+        disabled: new Set(this.config.get("core.disabledPackages")),
+        signal: discovery.signal,
+      });
+      discovery.signal.throwIfAborted();
+      this.initialPackageDiscoveryTime = Math.round(performance.now() - start);
+      this.loadPackages({ initialize: true, index });
+    } finally {
+      if (this.#initialDiscovery === discovery) this.#initialDiscovery = null;
+    }
+  }
+
+  cancelInitialDiscovery() {
+    this.#initialDiscovery?.abort();
   }
 
   loadPackages({ initialize = false, index } = {}) {

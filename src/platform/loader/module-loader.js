@@ -71,6 +71,9 @@ function hasModuleSyntax(source) {
 // On failure keep the full parser for ESM, shebangs and real syntax errors.
 const wrapperParameters = ["exports", "require", "module", "__filename", "__dirname"];
 function acceptsCommonJSWrapper(source) {
+  // A top-level using declaration is valid inside a function but the
+  // unwrapped parser selects ESM. Use the same analysis as later generations.
+  if (source.includes("using")) return false;
   try {
     require("node:vm").compileFunction(source, wrapperParameters);
     return true;

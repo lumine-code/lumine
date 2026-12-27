@@ -46,6 +46,17 @@ test("startup reads linked manifests and winning resource directories off the sy
   );
 });
 
+test("disabled packages discover newly added resources on first use", async (t) => {
+  const { inventory, write } = fixture(t);
+  write('{"name":"disabled"}');
+  const index = await inventory.loadAvailablePackageIndex({
+    startup: true,
+    disabled: new Set(["disabled"]),
+  });
+  write("module.exports = {};", "index.js");
+  assert.ok(index.get("disabled").packageRootEntries.has("index.js"));
+});
+
 test("a refreshed startup inventory discards stale asynchronous reads", async (t) => {
   const { inventory, link, write } = fixture(t);
   write('{"name":"outdated"}');

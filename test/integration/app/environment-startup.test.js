@@ -97,6 +97,37 @@ describe("Environment startup", () => {
       assert.equal(env.hooks.hasOccurred("core:window-idle"), false);
     });
 
+    it("does not publish packages from discovery that outlived its environment", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      const discovery = Promise.withResolvers();
+      t.mock.method(env.packages.inventory, "loadAvailablePackageIndex", () => discovery.promise);
+      const pending = env.packages.loadInitialPackages();
+      env.destroy();
+      discovery.resolve({ winners: [] });
+      await assert.rejects(pending, { name: "AbortError" });
+      assert.equal(env.packages.loadPackages.mock.callCount(), 0);
+    });
+
+    it("resumes pending idle work after a rejected close without replaying the old turn", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      t.mock.method(env.packages, "activate", async () => {});
+      await env.startEditorWindow();
+      const turns = [];
+      t.mock.method(env.domWindow, "requestIdleCallback", (callback) => turns.push(callback));
+      t.mock.method(env.domWindow, "cancelIdleCallback", () => {});
+      t.mock.method(env, "saveState", async () => {});
+      t.mock.method(env.workspace, "confirmClose", async () => true);
+      t.mock.method(env.applicationDelegate, "commitWindowUnload", async () => {
+        throw new Error("refused");
+      });
+      env.setWindowLoadTime(12);
+      await assert.rejects(env.prepareToUnloadEditorWindow({ id: "close" }), /refused/);
+      turns[0]();
+      assert.equal(env.window.getStartupPhase(), "restored");
+      turns[1]();
+      assert.equal(env.window.getStartupPhase(), "idle");
+    });
+
     it("does not announce a failed restore", async (t) => {
       const env = buildEnvironment({ initialProjectRoots: [] });
       t.mock.method(env.packages, "activate", async () => {});

@@ -158,16 +158,20 @@ module.exports = class PackageInventory {
     });
   }
 
-  async loadAvailablePackageIndex({ startup = false } = {}) {
+  async loadAvailablePackageIndex({ startup = false, disabled, signal } = {}) {
     const current = this.availablePackageIndex;
     if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
     for (;;) {
       const revision = this.#packageIndexRevision;
       const directories = this.packageDirPaths.slice();
-      const currentScan = () =>
-        revision === this.#packageIndexRevision &&
-        sameDirectories(directories, this.packageDirPaths);
+      const currentScan = () => {
+        signal?.throwIfAborted();
+        return (
+          revision === this.#packageIndexRevision &&
+          sameDirectories(directories, this.packageDirPaths)
+        );
+      };
       const directoryCandidates = await Promise.all(
         directories.map(async (directory) => {
           let entries;
@@ -231,6 +235,7 @@ module.exports = class PackageInventory {
           async (pack) => {
             if (
               pack.tier === "bundled" ||
+              disabled?.has(pack.name) ||
               pack.error ||
               this.#packageRootEntriesCache.has(pack.path)
             )

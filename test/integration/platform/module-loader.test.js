@@ -723,6 +723,15 @@ describe("native package module loading", () => {
     assert.ok(ModuleLoader.getSourceMap(main).map.sourcesContent.join("\n").includes(marker));
   });
 
+  it("selects the same format for top-level using on either side of an update", () => {
+    write("package.json", '{"name":"ambiguous-using"}');
+    const main = write("using.js", "using resource = null;");
+    const first = require(main);
+    ModuleLoader.invalidatePackage(directory);
+    assert.ok(require("node:util").types.isModuleNamespaceObject(first));
+    assert.ok(require("node:util").types.isModuleNamespaceObject(require(main)));
+  });
+
   it("binds import.meta.require even when a comment separates the tokens", () => {
     write("package.json", '{"name":"commented-meta"}');
     write("helper.cjs", "module.exports = { version: 1 };");

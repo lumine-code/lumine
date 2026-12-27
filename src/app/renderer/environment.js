@@ -1014,6 +1014,7 @@ class Environment {
     this.#resetting++;
     this.#initialSession = "ready";
     try {
+      capture(() => this.packages.cancelInitialDiscovery());
       capture(() => this.#cancelStartupIdle());
       capture(() => this.paneItemTransfers.cancelAll());
       // Window recovery may still own the main container after its lost native
@@ -1116,6 +1117,7 @@ class Environment {
     // need other disposing objects to be able to check it. We won't need to
     // reset it because another environment will be created.
     this.isDestroying = true;
+    capture(() => this.packages.cancelInitialDiscovery());
     capture(() => this.#cancelStartupIdle());
     capture(() => this.#projectStateController.destroy());
     capture(() => this.emitter.emit("will-destroy"));
@@ -1664,6 +1666,8 @@ class Environment {
         // The native window remains visible until it acknowledges the close.
         // Keep the durable checkpoint ahead of any further interactive input.
         const suspension = new CompositeDisposable();
+        const resumeIdle = this.#startupIdle != null;
+        this.#cancelStartupIdle();
         this.unloading = true;
         try {
           this.#suspendInputForNativeUnload(suspension);
@@ -1676,6 +1680,8 @@ class Environment {
           this.unloading = false;
           const failures = [error];
           captureLifecycleError(failures, () => suspension.dispose());
+          if (resumeIdle && current())
+            captureLifecycleError(failures, () => this.#scheduleStartupIdle());
           throwLifecycleErrors(failures, "Unable to commit window unload");
         }
         const failures = [];
