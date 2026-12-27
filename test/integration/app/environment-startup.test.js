@@ -49,6 +49,64 @@ describe("Environment startup", () => {
       environment = undefined;
     });
 
+    it("announces restoration before idle and waits for both window and package readiness", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      assert.equal(env.window.getStartupPhase(), "bootstrap");
+      const order = [];
+      const activation = Promise.withResolvers();
+      const record = () => order.push(env.window.getStartupPhase());
+      env.hooks.on("core:window-restoring", record);
+      env.hooks.on("core:window-restored", record);
+      env.hooks.on("core:window-idle", record);
+      t.mock.method(env.packages, "activate", () => activation.promise);
+      t.mock.method(env.packages, "getInitialShellReadiness", () => Promise.resolve());
+      await env.startEditorWindow();
+      t.mock.method(env.packages, "getPendingInitialActivation", () => activation.promise);
+      assert.deepEqual(order, ["restoring", "restored"]);
+      let runIdle;
+      t.mock.method(env.domWindow, "requestIdleCallback", (callback) => {
+        runIdle = callback;
+        return 12;
+      });
+      env.setWindowLoadTime(42);
+      assert.equal(runIdle, undefined);
+      activation.resolve();
+      await activation.promise;
+      assert.deepEqual(order, ["restoring", "restored"]);
+      runIdle();
+      assert.deepEqual(order, ["restoring", "restored", "idle"]);
+      env.hooks.on("core:window-idle", record);
+      await Promise.resolve();
+      assert.deepEqual(order, ["restoring", "restored", "idle", "idle"]);
+    });
+
+    it("cancels the scheduled idle turn on destruction and ignores a retired callback", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      t.mock.method(env.packages, "activate", async () => {});
+      await env.startEditorWindow();
+      let runIdle;
+      t.mock.method(env.domWindow, "requestIdleCallback", (callback) => {
+        runIdle = callback;
+        return 17;
+      });
+      const cancel = t.mock.method(env.domWindow, "cancelIdleCallback", () => {});
+      env.setWindowLoadTime(12);
+      env.destroy();
+      assert.ok(cancel.mock.calls.some(({ arguments: args }) => args[0] === 17));
+      runIdle();
+      assert.equal(env.hooks.hasOccurred("core:window-idle"), false);
+    });
+
+    it("does not announce a failed restore", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      t.mock.method(env.packages, "activate", async () => {});
+      t.mock.method(env, "deserialize", async () => {
+        throw new Error("broken restore");
+      });
+      await assert.rejects(env.startEditorWindow(), /broken restore/);
+      assert.equal(env.hooks.hasOccurred("core:window-restored"), false);
+    });
+
     it("hands off the splash at the first shell layout while documents are still restoring", async (t) => {
       const env = buildEnvironment({ initialProjectRoots: [] });
       const doc = env.document;

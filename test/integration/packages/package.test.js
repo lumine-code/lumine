@@ -64,6 +64,19 @@ describe("Package", function () {
     assert.equal(measured.failureTime, 7);
   });
 
+  it("returns an isolated snapshot of loaded stylesheets without resolving them again", (t) => {
+    const pack = buildPackage(
+      lumine.project.getDirectories()[0].resolve("packages/package-with-main"),
+    );
+    pack.stylesheets = [
+      ["first.css", ""],
+      ["second.css", ""],
+    ];
+    t.mock.method(pack, "getStylesheetPaths", () => assert.fail("unexpected scan"));
+    pack.getLoadedStylesheetPaths().pop();
+    assert.deepEqual(pack.getLoadedStylesheetPaths(), ["first.css", "second.css"]);
+  });
+
   it("refreshes menu bindings only when package keymaps change", (t) => {
     const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-main");
     const pack = buildPackage(packagePath);

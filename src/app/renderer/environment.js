@@ -117,6 +117,7 @@ class Environment {
   #initialSession = "ready";
   #destroyed = false;
   #storageReady = Promise.resolve();
+  #startupIdle;
 
   #getLoadSettings() {
     return this.applicationDelegate.getWindowLoadSettings();
@@ -965,6 +966,8 @@ class Environment {
   scheduleGitHostWarmup() {
     if (
       this.unloading ||
+      this.#destroyed ||
+      this.window.getStartupPhase() !== "idle" ||
       this.window.isSpecMode() ||
       this.gitHostWarmupComplete ||
       this.gitHostWarmupPending ||
@@ -1011,6 +1014,7 @@ class Environment {
     this.#resetting++;
     this.#initialSession = "ready";
     try {
+      capture(() => this.#cancelStartupIdle());
       capture(() => this.paneItemTransfers.cancelAll());
       // Window recovery may still own the main container after its lost native
       // source has disappeared. Finish it before destroying package/view state.
@@ -1112,6 +1116,7 @@ class Environment {
     // need other disposing objects to be able to check it. We won't need to
     // reset it because another environment will be created.
     this.isDestroying = true;
+    capture(() => this.#cancelStartupIdle());
     capture(() => this.#projectStateController.destroy());
     capture(() => this.emitter.emit("will-destroy"));
     capture(() => this.hooks.clear());
@@ -1167,6 +1172,46 @@ class Environment {
   setWindowLoadTime(loadTime) {
     this.loadTime = loadTime;
     this.emitter.emit("window-loaded", loadTime);
+    if (this.window.getStartupPhase() === "restored" && !this.#startupIdle) {
+      this.#scheduleStartupIdle();
+    }
+  }
+
+  // Observers may start optional work, but cannot delay or reject the window
+  // handoff. ActivationHooks also replays these milestones to late packages.
+  #announceStartupPhase(name) {
+    void this.hooks.trigger(name).catch((error) => {
+      if (!this.#destroyed && !this.#resetting) console.error("Startup hook failed", name, error);
+    });
+  }
+
+  #cancelStartupIdle() {
+    const pending = this.#startupIdle;
+    this.#startupIdle = null;
+    if (pending?.id != null) this.domWindow.cancelIdleCallback(pending.id);
+  }
+
+  #scheduleStartupIdle() {
+    const pending = (this.#startupIdle = {});
+    const current = () => this.#startupIdle === pending && !this.#destroyed && !this.unloading;
+    // Both the window and package activation can finish first. A failed
+    // resource batch is already reported during restore and is also settled.
+    const schedule = () => {
+      if (!current()) return;
+      pending.id = this.domWindow.requestIdleCallback(
+        () => {
+          if (!current()) return;
+          this.#startupIdle = null;
+          StartupTime.addMarker("window:idle");
+          this.#announceStartupPhase("core:window-idle");
+          this.scheduleGitHostWarmup();
+        },
+        { timeout: 1000 },
+      );
+    };
+    const activation = this.packages.getPendingInitialActivation();
+    if (activation) void activation.then(schedule, schedule);
+    else schedule();
   }
 
   // Geometry and display mode are restored by the native window before loading.
@@ -1267,6 +1312,9 @@ class Environment {
     ]);
 
     StartupTime.addMarker("window:environment:start-editor-window:end");
+    if (scheduler === this.#sessionSaves && !this.#destroyed && !this.#resetting) {
+      this.#announceStartupPhase("core:window-restored");
+    }
 
     return output;
   }
@@ -1357,6 +1405,7 @@ class Environment {
     else this.packages.documentStates = {};
     await this.packages.loadInitialPackages();
     StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
+    this.#announceStartupPhase("core:window-restoring");
 
     // The main process already classified the folders supplied at launch,
     // but open-locations is delivered only after the renderer reports that

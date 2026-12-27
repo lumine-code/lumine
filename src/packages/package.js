@@ -855,6 +855,19 @@ module.exports = class Package {
     ]);
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Read the paths from the most recent stylesheet load without scanning
+   * the package again. Includes styles prepared for a theme switch.
+   *
+   * @returns {Array<String>} A snapshot of the loaded stylesheet paths.
+   */
+  getLoadedStylesheetPaths() {
+    return this.stylesheets.map(([sourcePath]) => sourcePath);
+  }
+
   registerDeserializerMethods() {
     if (this.metadata.deserializers) {
       if (!this.deserializerDisposables) this.deserializerDisposables = new CompositeDisposable();

@@ -50,6 +50,24 @@ class WindowService {
    * @public
    * @status extended
    *
+   * Get the current window's startup phase. The corresponding one-shot
+   * hooks are core:window-restoring, core:window-restored and core:window-idle.
+   * The idle phase waits for initial package resources and a browser idle turn.
+   *
+   * @returns {String} One of bootstrap, restoring, restored or idle.
+   */
+  getStartupPhase() {
+    const { hooks } = this.lumineEnvironment;
+    if (hooks.hasOccurred("core:window-idle")) return "idle";
+    if (hooks.hasOccurred("core:window-restored")) return "restored";
+    if (hooks.hasOccurred("core:window-restoring")) return "restoring";
+    return "bootstrap";
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Wait until the current editor window has finished loading.
    *
    * @returns {Promise<Number>} resolving to the load time in milliseconds.
