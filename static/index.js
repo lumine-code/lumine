@@ -35,7 +35,6 @@
     removeWindowSplash,
   } = require("../src/app/renderer/window-splash");
   const StartupTime = require("../src/app/startup-time");
-  const entryPointDirPath = __dirname;
   let blobStore = null;
 
   // Configuration may be reconciled while the renderer is still booting.
@@ -114,19 +113,23 @@
     console.error(error.stack || error);
   }
 
-  function setupWindow() {
+  function installPackageLoader() {
     const CompileCache = require("../src/platform/loader/compile-cache");
     CompileCache.setLumineHomeDirectory(process.env.LUMINE_HOME);
     CompileCache.install(process.resourcesPath, require);
 
     const ModuleCache = require("../src/platform/loader/module-cache");
     ModuleCache.register(getWindowLoadSettings());
+  }
 
-    const initScriptPath = path.relative(
-      entryPointDirPath,
-      getWindowLoadSettings().windowInitializationScript,
+  function setupWindow() {
+    const settings = getWindowLoadSettings();
+    const loadWindowEntry = require("../src/app/renderer/load-window-entry");
+    const initialize = loadWindowEntry(
+      settings,
+      () => require(settings.windowInitializationScript),
+      installPackageLoader,
     );
-    const initialize = require(initScriptPath);
 
     StartupTime.addMarker("window:initialize:start");
     // The delegate takes over synchronously when the editor initializes.
