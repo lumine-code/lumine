@@ -18,184 +18,162 @@ function textChangesOnlyPatch(patch) {
   return textChanges.length === changes.length ? patch : patchFromChanges(textChanges);
 }
 
-function loadSync(owner, options) {
-  const operationGeneration = ++owner.fileOperationGeneration;
-  owner.updateDidHaveFileOnDisk();
+// Both readers call prepare immediately before replacing the store and publish
+// immediately afterwards. No await can expose a new store with old markers.
+function createLoad(owner, options) {
+  const file = owner.file;
+  const filePath = file.getPath();
+  const pathRevision = owner.getPathRevision();
+  const encoding = options.encoding ?? owner.getEncoding();
+  const generation = ++owner.fileOperationGeneration;
+  const loadCount = ++owner.loadCount;
+  const isCurrent = () =>
+    owner.fileOperationGeneration === generation &&
+    owner.file === file &&
+    owner.getPath() === filePath &&
+    owner.getPathRevision() === pathRevision &&
+    !owner.isDestroyed() &&
+    !options.signal?.aborted &&
+    (options.textRevision == null || owner.getTextRevision() === options.textRevision);
+
   let patch;
   let checkpoint = null;
   let changesText = false;
-  try {
+  let reading = true;
+  let committed = false;
+
+  function prepare(_percent, candidate) {
+    if (candidate === undefined) return isCurrent();
+    reading = false;
+    if (!isCurrent()) return false;
+    patch = textChangesOnlyPatch(candidate);
+    changesText = patch === null || patch.getChangeCount() > 0;
+    if (!owner.loaded || (!changesText && !options.discardChanges)) return true;
+
+    const revision = owner.getTextRevision();
+    owner.emitter.emit("will-reload");
+    // A listener can replace the file, edit the document, destroy the buffer
+    // or start another load. The patch still describes the original text.
+    if (!isCurrent() || revision !== owner.getTextRevision()) return false;
+    if (!changesText) return true;
+    const previouslyEmitted = owner._emittedWillChangeEvent;
     try {
-      const encoding = owner.getEncoding();
-      const filePath = owner.getPath();
-      patch = owner.buffer.loadSync(
-        filePath,
-        encoding,
-        (_percent, patch) => {
-          if (textChangesOnlyPatch(patch)?.getChangeCount() > 0) {
-            changesText = true;
-            checkpoint = owner.historyProvider.createCheckpoint({
-              markers: owner.createMarkerSnapshot(),
-              isBarrier: true,
-            });
-            owner.emitter.emit("will-reload");
-            owner.emitWillChangeEvent();
-          }
-          return owner.fileOperationGeneration === operationGeneration && !owner.isDestroyed();
-        },
-        (decodingErrors) => {
-          if (changesText) owner._textRevision++;
-          owner.recordLoadedDecoding(filePath, encoding, decodingErrors);
-        },
-      );
-    } finally {
-      owner.cachedText = null;
-    }
-    patch = textChangesOnlyPatch(patch);
-    owner.finishLoading(checkpoint, patch, options);
-  } catch (error) {
-    if ((!options || !options.mustExist) && error.code === "ENOENT") {
-      owner.loaded = true;
-      owner.emitter.emit("will-reload");
-      if (options && options.discardChanges) clearTextForReload(owner);
-      if (owner.didHaveFileOnDisk) owner.setFileState("removed");
-      owner.emitter.emit("did-reload");
-    } else {
+      owner.emitWillChangeEvent();
+      if (!isCurrent() || revision !== owner.getTextRevision()) {
+        owner._emittedWillChangeEvent = previouslyEmitted;
+        return false;
+      }
+      if (!options.clearHistory) {
+        checkpoint = owner.historyProvider.createCheckpoint({
+          markers: owner.createMarkerSnapshot(),
+          isBarrier: true,
+        });
+      }
+      return true;
+    } catch (error) {
+      owner._emittedWillChangeEvent = previouslyEmitted;
       throw error;
     }
   }
 
-  return owner;
-}
-
-async function load(owner, options) {
-  const file = owner.file;
-  const filePath = file.getPath();
-  if (!options?.observed) owner.updateDidHaveFileOnDisk();
-  owner.pendingFileLoads++;
-  const loadCount = ++owner.loadCount;
-  const operationGeneration = ++owner.fileOperationGeneration;
-  const encoding = options?.encoding ?? owner.getEncoding();
-  const isCurrent = () =>
-    owner.loadCount === loadCount &&
-    owner.fileOperationGeneration === operationGeneration &&
-    owner.file === file &&
-    owner.getPath() === filePath &&
-    !owner.isDestroyed() &&
-    (committed ||
-      options?.textRevision == null ||
-      owner.getTextRevision() === options.textRevision);
-
-  let checkpoint = null;
-  let patch;
-  let guardedPatch;
-  let changesText = false;
-  let committed = false;
-  let encodingChanged = false;
-  try {
-    const source = file instanceof File ? filePath : () => file.createReadStream();
-    patch = await owner.buffer.load(
-      source,
-      {
-        encoding,
-        force: options && options.discardChanges,
-        patch: owner.loaded,
-        digestOnLoad: !owner.loaded,
-        readAhead: options?.readAhead,
-        signal: options?.signal,
-        didLoad: (decodingErrors) => {
-          if (file instanceof File) owner.didHaveFileOnDisk = true;
-          if (changesText) owner._textRevision++;
-          owner.recordLoadedDecoding(filePath, encoding, decodingErrors);
-          encodingChanged = options?.encoding != null && encoding !== owner.getEncoding();
-          if (encodingChanged) owner.encoding = encoding;
-          committed = true;
-        },
-      },
-      // The text loader calls this once more before applying its patch.
-      // Ignoring an obsolete result only after it resolves is too late: it
-      // would already have changed the base text and invalidated undo and
-      // the diff returned by the next load.
-      (_percentDone, patch) => {
-        const current = isCurrent() && !options?.signal?.aborted;
-        // The final guard receives the patch and returns straight into the
-        // text reset; progress-only callbacks do not change the text.
-        if (current && patch !== undefined) {
-          guardedPatch = textChangesOnlyPatch(patch);
-          changesText = patch === null || guardedPatch.getChangeCount() > 0;
-        }
-        return current;
-      },
-    );
-
-    // If this is not the most recent load of this file, then we should bow
-    // out and let the newer call to `load` handle the tasks below.
-    if (!isCurrent() || (options?.encoding != null && !committed)) {
-      return;
-    }
-
-    patch = guardedPatch ?? textChangesOnlyPatch(patch);
-
-    // A non-forced reload can begin while the buffer is clean, then finish
-    // after the user has edited it. The text store returns `null` in that
-    // case so it does not overwrite the edit. Every caller, including an
-    // encoding change, must compare the unchanged base text with the file
-    // instead of treating the cancelled load as a successful reload.
-    if (patch == null && owner.loaded && !options?.discardChanges) {
-      await owner.reconcileFileChangeAfterCancelledLoad(
-        loadCount,
-        operationGeneration,
-        file,
-        file instanceof File ? (owner.baseEncoding ?? encoding) : encoding,
-      );
-      return owner;
-    }
-
-    if (options?.encoding != null) {
+  function publish(decodingErrors) {
+    committed = true;
+    if (file instanceof File) owner.didHaveFileOnDisk = true;
+    if (changesText) owner._textRevision++;
+    owner.recordLoadedDecoding(filePath, encoding, decodingErrors);
+    const encodingChanged = options.encoding != null && encoding !== owner.getEncoding();
+    if (encodingChanged) owner.encoding = encoding;
+    if (options.encoding != null) {
       owner.historyProvider.clearUndoStack();
       owner.historyProvider.clearRedoStack();
     }
-
     try {
-      if (patch) {
-        if (patch.getChangeCount() > 0) {
-          checkpoint = owner.historyProvider.createCheckpoint({
-            markers: owner.createMarkerSnapshot(),
-            isBarrier: true,
-          });
-          owner.emitter.emit("will-reload");
-          owner.emitWillChangeEvent();
-        } else if (options && options.discardChanges) {
-          owner.emitter.emit("will-reload");
-        }
-      }
-      owner.finishLoading(checkpoint, patch, options);
+      finishLoading(owner, checkpoint, patch, options);
     } finally {
       if (encodingChanged && owner.file === file && owner.getEncoding() === encoding) {
         file.setEncoding?.(encoding);
         owner.emitter.emit("did-change-encoding", encoding);
       }
     }
-  } catch (error) {
-    if (options?.encoding != null && !committed && (!isCurrent() || options.signal?.aborted)) {
-      return;
-    }
+  }
+
+  function handleError(error) {
+    // An observer can also throw ENOENT. Only a failed read means the file
+    // vanished, and a superseded read no longer owns the file state.
+    if (!reading) throw error;
+    if (options.encoding != null && !isCurrent()) return;
     if (
-      !options?.mustExist &&
-      (error.code === "ENOENT" || (owner.loaded && options?.observed && error.code === "ENOTDIR"))
-    ) {
-      if (!isCurrent()) return owner;
-      // An automatic read can race with deletion. It leaves the text intact,
-      // so only initial loads and explicit reloads publish reload events.
-      const notifyReload = !owner.loaded || Boolean(options?.discardChanges);
-      owner.loaded = true;
-      if (notifyReload) owner.emitter.emit("will-reload");
-      if (options && options.discardChanges) clearTextForReload(owner);
-      if (owner.didHaveFileOnDisk) owner.setFileState("removed");
-      if (notifyReload) owner.emitter.emit("did-reload");
-    } else {
+      options.mustExist ||
+      !(error.code === "ENOENT" || (owner.loaded && options.observed && error.code === "ENOTDIR"))
+    )
       throw error;
+    if (!isCurrent()) return;
+    // A watch event may race with deletion. Keep the text until an explicit
+    // discard and only publish reload events for that discard or initial load.
+    const notify = !owner.loaded || options.discardChanges;
+    const revision = owner.getTextRevision();
+    if (notify) owner.emitter.emit("will-reload");
+    if (!isCurrent() || revision !== owner.getTextRevision()) return;
+    owner.loaded = true;
+    if (options.discardChanges) clearTextForReload(owner);
+    if (owner.didHaveFileOnDisk) owner.setFileState("removed");
+    if (notify) owner.emitter.emit("did-reload");
+    return owner;
+  }
+
+  async function complete() {
+    if (committed) return owner;
+    if (!reading || !isCurrent() || options.discardChanges || options.encoding != null) return;
+    // A non-forced read can lose a race to a local edit. Compare the
+    // unchanged base against the backing file to detect a genuine conflict.
+    if (owner.loaded) {
+      await owner.reconcileFileChangeAfterCancelledLoad(
+        loadCount,
+        generation,
+        file,
+        file instanceof File ? (owner.baseEncoding ?? encoding) : encoding,
+      );
     }
+    return owner;
+  }
+
+  return { file, filePath, encoding, prepare, publish, handleError, complete };
+}
+
+function loadSync(owner, options = {}) {
+  owner.updateDidHaveFileOnDisk();
+  const read = createLoad(owner, options);
+  try {
+    owner.buffer.loadSync(read.filePath, read.encoding, read.prepare, read.publish);
+  } catch (error) {
+    return read.handleError(error);
+  }
+  return owner;
+}
+
+async function load(owner, options = {}) {
+  if (!options.observed) owner.updateDidHaveFileOnDisk();
+  const read = createLoad(owner, options);
+  owner.pendingFileLoads++;
+  try {
+    try {
+      await owner.buffer.load(
+        read.file instanceof File ? read.filePath : () => read.file.createReadStream(),
+        {
+          encoding: read.encoding,
+          force: options.discardChanges,
+          patch: owner.loaded,
+          digestOnLoad: !owner.loaded,
+          readAhead: options.readAhead,
+          signal: options.signal,
+          didLoad: read.publish,
+        },
+        read.prepare,
+      );
+    } catch (error) {
+      return read.handleError(error);
+    }
+    return await read.complete();
   } finally {
     owner.pendingFileLoads--;
     if (owner.pendingFileLoads === 0) {
@@ -203,8 +181,6 @@ async function load(owner, options) {
     }
     if (owner.pendingFileReconcile) queueMicrotask(() => void owner.reconcileWatchedFile?.());
   }
-
-  return owner;
 }
 
 function clearTextForReload(owner) {
@@ -226,7 +202,7 @@ function finishLoading(owner, checkpoint, patch, options) {
     return;
   }
 
-  if (owner.loaded && checkpoint == null && patch != null) {
+  if (owner.loaded && patch?.getChangeCount() === 0) {
     // The file was read successfully, but its contents were already equal
     // to the buffer's base text, so there is no patch or reload event.
     owner.digestWhenLastPersisted = owner.buffer.captureBaseDigest();
@@ -306,11 +282,12 @@ function finishLoading(owner, checkpoint, patch, options) {
 
       attempt(() => require("./markers/marker-finalizers").run(owner));
       const markersSnapshot = owner.createMarkerSnapshot();
-      owner.historyProvider.groupChangesSinceCheckpoint(checkpoint, {
-        markers: markersSnapshot,
-        deleteCheckpoint: true,
-        returnChanges: false,
-      });
+      if (checkpoint != null)
+        owner.historyProvider.groupChangesSinceCheckpoint(checkpoint, {
+          markers: markersSnapshot,
+          deleteCheckpoint: true,
+          returnChanges: false,
+        });
 
       attempt(() => owner.emitDidChangeEvent(new ChangeEvent(owner, changes, "reload")));
       attempt(() => owner.updateFileStateFromBuffer({ resolveStickyState: true }));
@@ -327,4 +304,4 @@ function finishLoading(owner, checkpoint, patch, options) {
   return owner;
 }
 
-module.exports = { loadSync, load, finishLoading };
+module.exports = { loadSync, load };

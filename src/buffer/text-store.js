@@ -898,33 +898,23 @@ class TextStore {
     const { text, hasDecodingErrors } = await readSource(source, this.#base, options, digest);
     if (!options.force && (this.isModified() || !this.#text.equals(before))) return null;
     const patch = options.patch === false ? null : diff(this.#text, text);
-    let error;
-    try {
-      if (progress?.(100, patch) === false) return null;
-    } catch (caught) {
-      error = caught;
-    }
+    // The final callback is the publication gate. An exception there must
+    // leave both the live document and its saved baseline untouched.
+    if (progress?.(100, patch) === false) return null;
     if (!options.force && !this.#text.equals(before)) return null;
     this.reset(text);
     if (digest)
       this.#replaceDigest(digest instanceof PendingDigest ? digest : digest.digest("hex"));
     options.didLoad?.(hasDecodingErrors);
-    if (error) throw error;
     return patch;
   }
   loadSync(filePath, encoding = "utf8", progress, didLoad) {
     if (this.isModified()) return undefined;
     const { text, hasDecodingErrors } = readSourceSync(filePath, encoding, this.#base);
     const patch = diff(this.#text, text);
-    let error;
-    try {
-      if (progress?.(100, patch) === false) return null;
-    } catch (caught) {
-      error = caught;
-    }
+    if (progress?.(100, patch) === false) return null;
     this.reset(text);
     didLoad?.(hasDecodingErrors);
-    if (error) throw error;
     return patch;
   }
   async baseTextMatchesFile(source, encoding, onDecodingErrors) {

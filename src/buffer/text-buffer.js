@@ -3990,10 +3990,6 @@ class TextBuffer {
     return require("./file-load").load(this, options);
   }
 
-  finishLoading(checkpoint, patch, options) {
-    return require("./file-load").finishLoading(this, checkpoint, patch, options);
-  }
-
   async reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file, encoding) {
     const source = file instanceof File ? file.getPath() : () => file.createReadStream();
     let comparison;
