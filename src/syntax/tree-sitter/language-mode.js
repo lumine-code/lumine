@@ -217,6 +217,7 @@ class TreeSitterLanguageMode {
     this.subscriptions.add(
       buffer.onDidApplyChanges(() => {
         if (this.destroyed) return;
+        this.wakeLayerReuse?.();
         for (const layer of this.getAllLanguageLayers()) {
           layer?.parseAbort?.abort();
         }
@@ -321,6 +322,7 @@ class TreeSitterLanguageMode {
     if (this.destroyed) return;
     // Invalidate queued and running parses before releasing any owner.
     this.destroyed = true;
+    this.wakeLayerReuse?.();
     const failures = [];
     const release = (callback) => captureLifecycleError(failures, callback);
     for (const waiter of this.highlightRangeWaiters ?? []) release(() => waiter.cancel());

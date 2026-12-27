@@ -231,9 +231,39 @@ test("closing the document interrupts a paused walk before another tree is touch
   const [, next] = layers("source.js");
   const reuse = t.mock.method(next, "reuseUnchangedTree");
   host.closeSession(data.session);
-  resume();
   await pending;
+  assert.ok(!mode.wakeLayerReuse);
+  resume();
   assert.equal(reuse.mock.callCount(), 0);
   assert.equal(mode.destroyed, true);
   assert.equal(host.sessions.size, 0);
+});
+
+test("an edit overtaking a paused walk makes its fresh root available to the next input", async (t) => {
+  const { host, mode, buffer, data, text, resume } = await pauseAdoption(t);
+  const position = text.indexOf("suffix");
+  for (const word of ["a", "b", "c"]) {
+    await host.dispatch("edit", {
+      ...data,
+      beforeRevision: data.revision,
+      revision: ++data.revision,
+      changes: [{ startIndex: position, oldEndIndex: position, text: word }],
+    });
+    // The next worker message arrives in a new turn, while the simulated
+    // background task is still suspended. Only the new root is needed.
+    await new Promise(setImmediate);
+    await host.dispatch("fork", { ...data, target: 2, purpose: "input" });
+    const baseline = host.sessions.get(2).inputBaseline;
+    assert.ok(baseline, "The next input would have to parse the entire source again");
+    assert.equal(baseline.complete, false);
+    assert.equal(baseline.layers[0].tree.revision, buffer.getTextRevision());
+    assert.equal(baseline.layers[0].tree.rootNode.text, buffer.getText());
+    assert.equal(mode.publicationPending, true);
+    host.closeSession(2);
+  }
+  resume();
+  assert.equal((await host.dispatch("settle", data)).syntaxReady, true);
+  assert.equal(mode.publicationPending, false);
+  const fresh = await setup(t, buffer.getText());
+  assert.deepEqual(forest(mode), forest(fresh.mode));
 });
