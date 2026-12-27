@@ -32,7 +32,7 @@ function parseCallbacks() {
   let state = null;
   return {
     input: (index, position) => state?.input(index, position) ?? "",
-    progress: () => state?.progress() ?? true,
+    progress: (info) => state?.progress(info) ?? true,
     log: (...args) => state?.logger(...args),
     attach(next) {
       state = next;
@@ -56,6 +56,28 @@ function positionAt(text, index) {
     start = next + 1;
   }
   return { row, column: index - start };
+}
+
+// A progress offset is in bytes, unlike the UTF-16 indices in the journal.
+// Trace the prefix of this line back through sequential edits. A change can
+// affect recovery in the original suffix beyond the end of the inserted text.
+function interruptedEditedLine(text, edits, byteOffset) {
+  let index = byteOffset / 2;
+  if (!Number.isSafeInteger(index) || index < 0 || index > text.length) return false;
+  let start =
+    typeof text === "string" && index > 0
+      ? text.lastIndexOf("\n", index - 1) + 1
+      : index - positionAt(text, index).column;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const edit = edits[i];
+    if (edit.startIndex > index) continue;
+    const end = edit.newEndIndex ?? edit.startIndex + edit.newText.length;
+    if (end >= start) return true;
+    const delta = edit.oldEndIndex - end;
+    start += delta;
+    index += delta;
+  }
+  return false;
 }
 
 function isBulkChange(previous, edits) {
@@ -451,6 +473,7 @@ class TreeSitterParser {
       if (performance.now() >= deadline) return null;
     }
     const confirming = job.confirmRecovery;
+    let pauseOffset;
     let tree = confirming ? null : job.parsedTree;
     if (!tree) {
       // Resumption keeps the same input callback, but it owns the source only
@@ -459,11 +482,12 @@ class TreeSitterParser {
       const slice = runtime.beginParseSlice(job.runtimeContext);
       callbacks.attach({
         input: job.input,
-        progress: () =>
-          this.closed ||
-          signal?.aborted ||
-          runtime.shouldStopParse(slice) ||
-          performance.now() >= deadline,
+        progress: (info) => {
+          if (this.closed || signal?.aborted || runtime.shouldStopParse(slice)) return true;
+          if (performance.now() < deadline) return false;
+          pauseOffset = info?.currentOffset;
+          return true;
+        },
         logger: this.logger,
       });
       this.executing = true;
@@ -559,6 +583,19 @@ class TreeSitterParser {
           job.oldTree = null;
           job.incremental = false;
         }
+      }
+      if (
+        job.oldTree &&
+        job.comparison &&
+        !job.retriedCheckpoint &&
+        interruptedEditedLine(job.text, job.edits, pauseOffset)
+      ) {
+        // Even a clean checkpoint can enter ambiguous recovery on the edited
+        // line. Restart once from the same private seed in the next slice.
+        // Other suspensions resume normally, including on the second attempt.
+        this.parser.reset();
+        job.retriedCheckpoint = true;
+        job.suspended = false;
       }
       return null;
     }

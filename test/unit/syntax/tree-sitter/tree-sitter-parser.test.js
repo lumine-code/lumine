@@ -1083,6 +1083,115 @@ test("resumed leading edits preserve Python external-scanner state", async () =>
   }
 });
 
+test("a deadline inside checkpoint error recovery preserves the uninterrupted tree", (t) => {
+  const { Tree } = require("web-tree-sitter");
+  const parser = new DocumentParser(language),
+    reference = new DocumentParser(language),
+    source = new PieceTree("export function value() { return 1; }\n".repeat(190)),
+    start = source.lineStart(5),
+    typed = "a" + ("a".repeat(11) + " ").repeat(16) + "a".repeat(8),
+    text = source.replace(start, start, typed);
+  try {
+    const healthy = parser.parseSync(source, { revision: 1 }),
+      displayed = parser.parseSync(source.replace(start, start, "a"), { revision: 2 }),
+      expected = reference.parseSync(text);
+    assert.equal(displayed.rootNode.hasError, true);
+    assert.equal(expected.rootNode.hasError, true);
+    const options = {
+      previous: healthy,
+      edits: [{ startIndex: start, oldEndIndex: start, newText: typed }],
+      comparison: {
+        previous: displayed,
+        edits: [{ startIndex: start + 1, oldEndIndex: start + 1, newText: typed.slice(1) }],
+      },
+      revision: 3,
+      deadline: 4,
+    };
+    const parse = parser.parser.parse.bind(parser.parser);
+    const compare = t.mock.method(Tree.prototype, "getChangedRanges");
+    let now = 0,
+      interrupted = false;
+    t.mock.method(performance, "now", () => now);
+    t.mock.method(parser.parser, "parse", (input, old, config) =>
+      parse(input, old, {
+        ...config,
+        progressCallback(state) {
+          // With this prefix the first native progress check lands in the
+          // ambiguous statement following the inserted identifiers.
+          if (!interrupted && state.currentOffset >= start * 2) {
+            interrupted = true;
+            now = options.deadline;
+          }
+          return config.progressCallback(state);
+        },
+      }),
+    );
+    assert.equal(parser.tryParseSync(text, options), null);
+    assert.equal(interrupted, true);
+    assert.equal(compare.mock.callCount(), 0);
+    const result = parser.parseSync(text, options);
+    assert.ok(result.rootNode.toString() === expected.rootNode.toString(), "checkpoint AST");
+    assert.equal(result.incremental, true);
+    assert.equal(result.changedRangesBaseRevision, displayed.revision);
+    assert.equal(compare.mock.callCount(), 1);
+    assert.equal(parser.pending, null);
+  } finally {
+    parser.close();
+    reference.close();
+  }
+});
+
+test("checkpoint replay restarts at most once and only on a changed line", (t) => {
+  const parser = new DocumentParser(language);
+  try {
+    const source = new PieceTree("const x = 1;\n".repeat(90)),
+      start = source.lineStart(45),
+      prefix = "// opening comment\n",
+      typed = "q",
+      text = source.replace(start, start, typed).replace(0, 0, prefix);
+    const options = {
+      previous: parser.parseSync(source),
+      edits: [
+        { startIndex: start, oldEndIndex: start, newText: typed },
+        { startIndex: 0, oldEndIndex: 0, newText: prefix },
+      ],
+      comparison: {
+        previous: parser.parseSync(source.replace(start, start, typed)),
+        edits: [{ startIndex: 0, oldEndIndex: 0, newText: prefix }],
+      },
+      deadline: 4,
+    };
+    const reset = t.mock.method(parser.parser, "reset");
+    let now = 0,
+      offset;
+    t.mock.method(performance, "now", () => now);
+    const parse = t.mock.method(parser.parser, "parse", (_input, _seed, config) => {
+      now = options.deadline;
+      assert.equal(config.progressCallback({ currentOffset: offset * 2 }), true);
+      return null;
+    });
+    const pauseAt = (index) => {
+      now = 0;
+      offset = index;
+      assert.equal(parser.tryParseSync(text, options), null);
+    };
+    pauseAt(text.lineStart(45));
+    const seed = parser.pending.oldTree;
+    assert.ok(seed);
+    assert.equal(reset.mock.callCount(), 0);
+    pauseAt(text.lineStart(46) + 4);
+    assert.equal(reset.mock.callCount(), 1);
+    pauseAt(text.lineStart(46) + 5);
+    assert.equal(reset.mock.callCount(), 1);
+    assert.ok(parser.pending.oldTree === seed);
+    parse.mock.restore();
+    assert.equal(parser.parseSync(text, options).incremental, true);
+    assert.equal(parser.pending, null);
+  } finally {
+    parser.close();
+  }
+});
+
 test("cancelled checkpoint replay preserves the latest source and repaired valid AST", async (t) => {
   const parser = new DocumentParser(language),
     reference = new DocumentParser(language),
