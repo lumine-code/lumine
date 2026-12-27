@@ -100,3 +100,54 @@ Seven pairs of warmed development launches alternated which version ran first. B
 GitHub Panel loading fell from 58 to 3 ms, Tasks from 11 to 5 ms and Git Panel from 8 to 4 ms. CSS adapter activation fell from 21 to 1 ms. The package totals include service callbacks invoked by other packages. For CSS the expensive operation was loading another copy of semver inside IDE. Activation still exceeded the threshold in some launches. IDE and Jupyter View both had a 6 ms activation median.
 
 The package counts varied with machine load. In two separate groups of twelve launches from the shared working checkouts, median loading violations fell from 15.5 to 2.5 and median activation violations rose from 2 to 5. The corresponding window medians were 1776 and 1898.5 ms. Other editor changes and concurrent workloads varied between those groups. The paired comparison isolates the source changes more closely. Neither comparison establishes a hard per-launch time bound.
+
+## Follow-up with editing and project restoration
+
+The [per-launch measurements](../benchmark/results/window-startup-2026-12-27.csv) cover the incremental experiments and the final comparison. Windows x64, Electron 45.8.2 and the same 251 development links were used throughout. The test froze each package's runtime sources and used the same installed dependencies. Each launch verified the same 250 non-theme package names, 252 active entries including themes, the expected text editor paths, one column-selection control, one diagnostics control and no error notifications. Startup pages, update checks, native geometry persistence and URI association changes were disabled. The disabled packages were ide-texlab, ide-tailwindcss and ide-cmake.
+
+The reference was core `65a7def188`, IDE `4607836` and Autocomplete `59104a5`. The candidate used a copy of that core with only `abf5605900`, `2842c8b302`, `8f1d5cbdcb` and `4f52357e95` applied, plus IDE `449b008` and Autocomplete `81dc911`. Both sides used the same measurement code. The [startup benchmark](window-startup.md#reproducible-editing-workloads) provides the generated workloads and Chromium input probe. The comparison driver alternated the launch order in successive pairs per workload, reused a separate warmed profile for each version and workload, and opened the four project files only to seed the session. For project samples it launched the folder and verified that the text, Markdown, JSON and active JavaScript tabs came back. A single file was passed on the command line. The empty window had no active document.
+
+### Combined comparison
+
+The final series ran in a reserved interval after the concurrent full test run. Each row gives the two medians in milliseconds. The final column is the median of the individual after-minus-before differences in matched pairs. It can differ from subtracting the two medians.
+
+| Workload | Measurement              | Pairs |  Before |   After | Paired change |
+| -------- | ------------------------ | ----: | ------: | ------: | ------------: |
+| Empty    | Window load              |    10 |  1576.5 |    1439 |          -155 |
+| Empty    | Package loading          |    10 |     633 |     551 |           -97 |
+| Empty    | Restore                  |    10 |   325.5 |   290.5 |           -52 |
+| File     | Window load              |    10 |  1519.5 |    1341 |        -137.5 |
+| File     | Package loading          |    10 |     629 |     556 |         -79.5 |
+| File     | Launch to confirmed edit |    10 | 2468.58 | 2337.10 |       -136.32 |
+| File     | Input to confirmation    |    10 |   46.87 |   48.23 |         +0.92 |
+| Project  | Window load              |    11 |    1952 |    1791 |          -161 |
+| Project  | Discovery                |    11 |     179 |     183 |           +10 |
+| Project  | Package loading          |    11 |     622 |     551 |           -78 |
+| Project  | Synchronous activation   |    11 |     156 |     152 |            -4 |
+| Project  | Full activation          |    11 |     510 |     461 |           -76 |
+| Project  | Restore                  |    11 |     613 |     586 |           -59 |
+| Project  | Launch to confirmed edit |    11 | 2470.18 | 2387.19 |       -123.12 |
+| Project  | Input to confirmation    |    11 |   40.37 |   45.60 |         +6.55 |
+
+Window load improved in 30 of 31 pairs, and the first edit was confirmed sooner in 20 of 21 pairs with a document. Input to confirmation includes protocol and scheduling latency. Its median increased in both workloads. The project window P95 fell from 2150 to 1936 ms. At these sample sizes the nearest-rank P95 is the maximum. These samples do not demonstrate a consistent improvement in input latency or physical paint time.
+
+Across 31 launches per version, package loading overruns dropped from 14 to 1 and activation overruns increased from 11 to 13. The number of launches with no overruns rose from 19 to 22. IDE went from four launches over 5 ms in either phase to zero. The project scenario still had one loading overrun (Git Center) and seven activation overruns (Status Bar three times, Git Panel, Jupyter REPL, Jupyter View and Tasks once each). Four activation overruns occurred together in project pair 8. The stylesheet count, order, scope and source lengths matched across all 31 pairs.
+
+### Incremental experiments
+
+The benchmark commits were `6118cc2c27` and `d497072587`. A separate eight-pair project probe timed the first `beforeinput` event through the buffer change. Its median was 10.15 ms before and 9.15 ms after. The confirmation request alone took 31.02 and 31.10 ms respectively. The diagnostic series ran under variable load, with median host CPU utilization of 71% before and 61.5% after. One earlier attempt timed out at full CPU before any sample completed. This probe cannot establish a one-millisecond speedup. It illustrates why driver confirmation latency should be interpreted separately from buffer work.
+
+The CSV keeps the original launch order. Pair zero identifies profile preparation and is excluded from all medians. Match records by stage, scenario and positive pair number. The CPU column is approximate host utilization during startup. The individual experiments ran alongside varying workloads and their deltas cannot be summed. Only the combined comparison used the reserved time interval.
+
+The final `input-probe` rows contain the two extra renderer and driver intervals. Empty CSV fields indicate unavailable measurements. The original profiles, absolute paths and application logs are omitted.
+
+| Stage                       | Change and observation                                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| providers                   | Enabled per-feature IDE startup and delayed the inline edit runtime. IDE activation exceeded 5 ms in eight of 18 launches before and five after.                                                |
+| routes-disturbed            | A concurrent test formatted a large object graph during the series. All eight pairs are retained for diagnosis and excluded from the reported route comparison.                                 |
+| routes                      | Repeated all eight pairs with one validated initial publication. Paired median package loading fell by 56 ms for an empty window and 60 ms for the project.                                     |
+| bootstrap, bootstrap-repeat | Shared the discovery index during bootstrap, refilled bounded read slots and reused positive CommonJS wrapper checks. Loading improved in 16 of 22 pairs with a paired median change of -55 ms. |
+| contents-experiment         | Reading full grammar and settings definitions during discovery increased project launch-to-edit time in the paired comparison. This variant was discarded.                                      |
+| resource-paths              | Enumerated only definition paths so reads could overlap bootstrap. Project restore fell by 11.5 ms in the median pair, with a small sample of four pairs.                                       |
+| styles                      | Reused fresh package CSS at the first theme switch, preserving cascade order. Project restore fell by 45 ms in the median pair. Later theme changes still reread package CSS.                   |
+| combined                    | Compared the reference and the retained changes directly. All 31 warm pairs are included above.                                                                                                 |
