@@ -40,7 +40,9 @@ Interactive whitespace input captures an already-current forest immediately when
 
 ## Scheduling and resource budgets
 
-The worker also yields between batches of unchanged embedded trees after a 4 ms allowance. It advances parents before children and checks the document revision before resuming. Visible layers can advance early while the complete document still awaits settlement. A contiguous embedded tree can retain child ownership after a disjoint edit when its text, ranges, grammar and registrations are verified. A callback that can inspect surrounding text still runs unless a complete scan excluded all its candidate nodes. Combined and externally sourced inputs keep their ordinary ownership checks.
+The worker also yields between batches of unchanged embedded trees after a 1 ms allowance. It advances parents before children and checks the document revision before resuming. A newer edit or document closure wakes a suspended walk so the next input can borrow the latest available root. Visible layers can advance early while the complete document still awaits settlement. A contiguous embedded tree can retain child ownership after a disjoint edit when its text, ranges, grammar and registrations are verified. A callback that can inspect surrounding text still runs unless a complete scan excluded all its candidate nodes. Combined and externally sourced inputs keep their ordinary ownership checks.
+
+An edited-row indentation plan can start one newly discovered child with the remaining shared parser budget. A microtask gives sibling requests and cancellation a chance to arrive first. Groups of children and exhausted budgets wait for the next task.
 
 Parsing resumes in slices under one shared 4 ms allowance per worker turn. A suspended parse occupies no concurrency slot. The scheduler rechecks the active document between slices, preserves FIFO ordering at equal priority and gives waiting work a turn after 100 ms. Injection layers share the same scheduler and revision budget as their root. These are cooperative allowances: Tree-sitter must reach a progress callback before yielding, so they are not a hard upper bound on one native call.
 
@@ -171,6 +173,8 @@ A complementary normal-window probe avoids relying solely on the spec runner. La
 Set `LUMINE_SYNTAX_EXECUTION=worker`, `LUMINE_EMBEDDED_INPUT_BENCH_CONFIG` to `{"sizes":[300],"cases":["html","markdown"],"modes":["paced-input","queued-input","single"],"intervalMs":16,"samples":5,"warmups":1}` and `LUMINE_EMBEDDED_INPUT_BENCH_OUTPUT` to a new JSON path. Run `node script/test-renderer.js benchmark/embedded-input-benchmark.test.js` in an isolated profile. In paced mode the editor receives Enter and twelve individual characters without waiting for earlier commands. The report separates scheduling, queueing, publication and visible text. `visibleText` includes keys that first appear together in one layout. `visibleLayout` covers only edits that received their own layout. A matching DOM line establishes renderer state and cannot establish physical display latency.
 
 Run `node --expose-gc benchmark/syntax-input-lifetime.js 1000` to exercise one syntax host across repeated edits, completed indentation requests, cancellation and parent closure. Each JSON line reports sampled objects still reachable through weak references after explicit garbage collection, process memory and WASM capacity. The [continuous input report](continuous-input-performance-2026-12-27.md) describes the workloads, results and limits of both probes.
+
+The [typing queue follow-up](typing-queue-performance-2026-12-27.md) compares scheduling policies at 100 and 300 blocks and records their effects on visible text, individual commands and full syntax settlement.
 
 ## Multicursor input benchmark
 
