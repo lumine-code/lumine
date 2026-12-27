@@ -151,3 +151,27 @@ The final `input-probe` rows contain the two extra renderer and driver intervals
 | resource-paths              | Enumerated only definition paths so reads could overlap bootstrap. Project restore fell by 11.5 ms in the median pair, with a small sample of four pairs.                                       |
 | styles                      | Reused fresh package CSS at the first theme switch, preserving cascade order. Project restore fell by 45 ms in the median pair. Later theme changes still reread package CSS.                   |
 | combined                    | Compared the reference and the retained changes directly. All 31 warm pairs are included above.                                                                                                 |
+
+## Repeated module scans and development links
+
+The [next series of paired measurements](../benchmark/results/startup-discovery-2026-12-27.csv) covers two additional optimizations. During initial registration, `5b1e98bc7c` indexes the directories of modules in the CommonJS cache. A root that could own a preload still runs the full adoption logic. Modules loaded during registration update the index, and the index is discarded on exit, including a failed startup. During discovery, `7017c4aaf4` uses native path resolution for an unchanged path or an exact direct link. Ambiguous spellings and indirect links fall back to the CommonJS path walk.
+
+The first four stages used isolated copies of core `861189b789` and package runtime sources while the shared dependencies were being updated. Each pair used the same copies of its dependencies. The preload index reduced the loading interval in 17 of 18 pairs, by 48.5 ms in the median pair. Two experiments against that version were discarded. Reusing an individual CommonJS resolution during the next loader call reached only two matches per launch, and starting resource reads before the full set of manifests was known did not consistently improve startup. Adding the direct-link lookup to the index reduced discovery in 12 of 12 pairs, by 23 ms in the median pair.
+
+### Results after updating dependencies
+
+The combined series used core `e3dbe711ab` before and `7017c4aaf4` after, with the same rebuilt dependencies and actual development links. Do not compare the absolute times with the earlier series, which used a different dependency snapshot and different machine loads. The same Windows machine and Electron 45.8.2 ran both sides. The benchmark used separate isolated profiles, alternated order on each successive pair per scenario and took an exclusive measurement slot. Pair zero prepared each profile. The reported medians below use nine warm pairs per scenario.
+
+| Median time in ms                   | Empty before | Empty after | File before | File after | Project before | Project after |
+| ----------------------------------- | -----------: | ----------: | ----------: | ---------: | -------------: | ------------: |
+| Discovery                           |          180 |         160 |         179 |        166 |            184 |           161 |
+| Package loading including discovery |          509 |         463 |         508 |        472 |            521 |           462 |
+| Synchronous activation              |          143 |         143 |         142 |        140 |            142 |           141 |
+| Restore                             |          249 |         249 |         171 |        168 |            530 |           535 |
+| Window load                         |         1288 |        1263 |        1257 |       1201 |           1665 |          1596 |
+| Launch to confirmed edit            |            — |           — |     2112.31 |    2052.40 |        2136.71 |       2075.81 |
+| Browser input to buffer change      |            — |           — |         9.0 |        7.8 |            7.5 |           7.2 |
+
+Loading improved in 26 of 27 pairs and window load in 21. Their median paired reductions were 45 and 46 ms respectively. The first edit was confirmed sooner in 14 of 18 pairs with a document. The median paired change in restore time was zero. In the first warm project pair the new version took 21.4 ms from browser input to buffer change, the largest value in that series. A sample of nine gives a nearest-rank P95 equal to the maximum.
+
+Each combined run verified the same 250 non-theme package names, 252 active entries including themes, expected document paths and both status controls. Stylesheet order, scope and lengths matched within every pair. Both versions recorded three overruns across 27 launches and 24 launches with none. The new version had zero loading overruns and three 6 ms activations, Jupyter View during file pair 5 and empty pair 6, and Status Bar during empty pair 9. Both versions had zero overruns in all nine restored project pairs.
