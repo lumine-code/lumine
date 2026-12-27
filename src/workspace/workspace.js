@@ -33,6 +33,7 @@ const ItemOpenRequestManager = require("./items/item-open-request-manager");
 const TextFileProbe = require("./items/text-file-probe");
 const { PathOpenerRegistry, normalizePathOpening } = require("./items/path-opener-registry");
 const ItemRegistry = require("./items/item-registry");
+const observeDockItemVisibility = require("./items/dock-item-visibility");
 const EditorBufferObservers = require("./items/editor-buffer-observers");
 const WorkspaceItemIndex = require("./items/item-index");
 const CommandAvailabilityObserver = require("../commands/availability-observer");
@@ -2524,6 +2525,24 @@ module.exports = class Workspace extends Model {
     const singleton = this.#paneItemRegistry.getItemForSingletonKey(item.getSingletonKey?.());
     const uri = this.getItemURI(item);
     return singleton ?? this.getPaneItemForURI(uri) ?? item;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Observe whether a dock item is selected in a visible pane. The callback
+   * runs immediately and on changes. Each split has its own selection.
+   * Hidden windows and docks still restoring their contents report false.
+   * Dispose the subscription when retiring the item.
+   *
+   * @param {Object} item - The dock item to follow, even before its first open.
+   * @param {Function} callback - Receives a boolean.
+   * @returns {Disposable} Stops observing the item.
+   * @category Dock Items
+   */
+  observeDockItemVisibility(item, callback) {
+    return observeDockItemVisibility(this, item, callback);
   }
 
   /**

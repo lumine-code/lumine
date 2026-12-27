@@ -18,7 +18,7 @@ Use `workspace.showDockItem(item, { focus })` to select and reveal a dock item s
 
 If the initial content needs asynchronous work, show `views.createDockLoadingView({ icon, message })` inside the item and update the same root when the first complete result arrives. Schedule expensive synchronous renderer setup with `views.afterNextPaint(callback)` so the first loading frame can paint. Render cached content immediately when it is valid for the current context. Show loading, content, empty, error and user actions such as sign-in when their corresponding state is known. Keep post-load updates from taking focus, and reject results that arrive after the item closes or changes context.
 
-A dock may reserve its saved layout while restoring. Check `dock.isContentVisible()` and use `dock.onDidChangeContentVisibility(callback)` when work should start only once the dock's content is revealed. Check the pane's active item separately when the work belongs to the selected card.
+A dock may reserve its saved layout while restoring. Check `dock.isContentVisible()` and use `dock.onDidChangeContentVisibility(callback)` when work should start only once the dock's content is revealed. For work owned by one item, subscribe to `workspace.observeDockItemVisibility(item, callback)`. It immediately reports whether the item is visible, then follows its selected tab, split, dock and document visibility. A split can stay visible when focus moves to another pane. Subscribe before opening, pause background refreshes when hidden and dispose the subscription with the item.
 
 ### Refreshing visible content
 
@@ -27,6 +27,8 @@ Keep the last complete view in place while preparing a replacement. Commit the n
 If the active document or repository changes, deactivate the old controls immediately. Mark retained content inert and guard command handlers, including keyboard actions and programmatic dispatch. Keep focus in the active pane. An inert previous frame is safe only when showing it cannot reveal information from a different access context.
 
 The shared loading styles reserve space immediately, wait 200 ms, then ease in over 140 ms. Keep a single wait across replacements in one continuous operation. If the owner already waited before mounting the status, set `data-loading-ready` on the indicator to skip the second delay. Publish ready data immediately, even during the fade. A loading timer must never postpone a completed result.
+
+When an operation keeps its last complete view on screen, give the positioned container an `aria-busy` attribute and keep an empty `<span class="dock-refresh-progress" aria-hidden="true"></span>` as its direct child. Set the attribute to `"true"` while loading and `"false"` when the replacement is usable. This indicator sits outside layout. It stays hidden for the first 200 ms. On completion the mark holds its current opacity for 160 ms and fades over 100 ms while the content is already available. Use a single indicator per operation.
 
 ## Tab connection
 
