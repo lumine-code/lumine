@@ -99,6 +99,70 @@ describe("SelectList source progress", () => {
     assert.deepEqual(fixture.listTexts(), [...items, "new branch"]);
   });
 
+  it("keeps mounted rows through progress alone and publishes a changed snapshot", async (t) => {
+    let next;
+    const rendered = t.mock.fn((item) => ({ primary: item }));
+    const view = fixture.textItems({
+      items,
+      renderItem: rendered,
+      source: { mode: "snapshot", loadingMessage: message, load: () => next?.promise ?? items },
+    });
+    await fixture.addHost().show();
+    await conditionPromise(() => !view.isLoading());
+    await view.updateComponent();
+    const first = fixture.find("ol.list-group li");
+    const count = rendered.mock.callCount();
+    next = Promise.withResolvers();
+    const reload = view.reload();
+    try {
+      await conditionPromise(() => !!fixture.find(".source-progress"));
+      assert.ok(fixture.find("ol.list-group li") === first);
+      assert.equal(rendered.mock.callCount(), count);
+    } finally {
+      next.resolve();
+      await reload;
+    }
+    await conditionPromise(() => !fixture.find(".source-progress"));
+    assert.ok(fixture.find("ol.list-group li") === first);
+    assert.equal(rendered.mock.callCount(), count);
+    next = Promise.withResolvers();
+    const changed = view.reload();
+    next.resolve(["different"]);
+    await changed;
+    await conditionPromise(() => fixture.listTexts()[0] === "different");
+    assert.deepEqual(fixture.listTexts(), ["different"]);
+    assert.ok(!first.isConnected);
+  });
+
+  it("does not suppress an explicit row update in the same frame as progress", async () => {
+    const finish = Promise.withResolvers();
+    let first = true;
+    const view = fixture.textItems({
+      items,
+      source: {
+        mode: "snapshot",
+        load() {
+          if (!first) return finish.promise;
+          first = false;
+          return items;
+        },
+      },
+    });
+    await fixture.addHost().show();
+    await conditionPromise(() => !view.isLoading());
+    const reload = view.reload();
+    try {
+      await view.update({ renderItem: (item) => ({ primary: "New " + item }) });
+      assert.deepEqual(
+        fixture.listTexts(),
+        items.map((item) => "New " + item),
+      );
+    } finally {
+      finish.resolve();
+      await reload;
+    }
+  });
+
   it("keeps explicitly supplied loading messages and their badges in the message line", async () => {
     const view = fixture.textItems();
     await view.setLoadingState({ message, badge: 3 });

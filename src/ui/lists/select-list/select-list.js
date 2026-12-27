@@ -1225,6 +1225,9 @@ class SelectList extends InputDialog {
   }
 
   updateProps(props) {
+    // An explicit update may replace renderItem even if the records stay
+    // the same. Never skip it when it shares a frame with source progress.
+    this.renderedSnapshotLoading = undefined;
     const previousSelection = this.selectionSnapshot();
     const update = this.#prepareModelUpdate(props);
     const { itemsChanged, recentItemIdsChanged, identityChanged, searchChanged } = update;
@@ -1287,6 +1290,13 @@ class SelectList extends InputDialog {
   renderBody() {
     if (!this.getQueryStatus().available) return "";
     if (this.isFiltering()) return this.renderedItemsTree ?? "";
+    // A snapshot reload changes the query-row indicator, not the retained
+    // results. New data and query changes invalidate listItems before paint.
+    const loading = this.props.source?.mode === "snapshot" && this.isLoading();
+    const previous = this.renderedSnapshotLoading;
+    this.renderedSnapshotLoading = loading;
+    if (this.listItems && previous !== undefined && previous !== loading)
+      return this.renderedItemsTree;
     return (this.renderedItemsTree = this.renderItems());
   }
 
