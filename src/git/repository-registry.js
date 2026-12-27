@@ -187,27 +187,36 @@ module.exports = class RepositoryRegistry {
     this.fileMoves.clear();
     this.#discoveryChanges.invalidate();
     this.#selection.invalidateDiscovery();
-    this.projectSubscriptions.dispose();
+    const subscriptions = this.projectSubscriptions;
     this.projectSubscriptions = new CompositeDisposable();
 
-    for (const [buffer, owner] of this.bufferOwners) {
-      owner.subscriptions.dispose();
+    const owners = [...this.bufferOwners];
+    for (const [buffer, owner] of owners) {
       if (owner.entry) owner.entry.bufferOwners.delete(buffer);
     }
     this.bufferOwners.clear();
     this.rootPaths = [];
     this.#rootIndex = new ProjectPathIndex([]);
-
-    // Release the active repository before pruning so its keep-alive pin
-    // cannot hold a repository across a project detach.
-    this.#selection.clear();
-
-    for (const entry of Array.from(this.entriesById.values())) {
+    const entries = [...this.entriesById.values()];
+    for (const entry of entries) {
       entry.rootOwned = false;
       entry.pendingRootReconciliation = false;
-      this.prune(entry);
     }
     this.project = null;
+    completeCleanup(
+      [
+        () => subscriptions.dispose(),
+        ...owners.map(
+          ([, owner]) =>
+            () =>
+              owner.subscriptions.dispose(),
+        ),
+        // Release the selection pin before pruning unowned repositories.
+        () => this.#selection.clear(),
+        ...entries.map((entry) => () => this.prune(entry)),
+      ],
+      "Unable to detach all project repository resources",
+    );
   }
 
   attachWorkspace(workspace) {

@@ -287,11 +287,14 @@ module.exports = class GitRepository {
    * This method is idempotent.
    */
   destroy() {
+    if (this.isDestroyed()) return;
+    // Aborting a read can synchronously re-enter the repository. Refuse new
+    // work before calling the first abort listener.
+    this.descriptor = null;
     const pendingError = this.repositoryUnavailableError || snapshotAbortError();
     for (const controller of this.repositoryReadControllers) controller.abort(pendingError);
     this.repositoryReadControllers.clear();
     this.#refreshes.close(pendingError);
-    this.descriptor = null;
     this.operations = null;
     this.gitHostClient = null;
     this.statusEntriesByPath.clear();
@@ -299,19 +302,12 @@ module.exports = class GitRepository {
     this.ignoredFileKeys.clear();
     this.ignoredDirKeys.clear();
     this.submodulePathKeys.clear();
-    if (this.emitter) {
-      const emitter = this.emitter;
-      this.emitter = null;
-      let listenerError = null;
-      try {
-        emitter.emit("did-destroy");
-      } catch (error) {
-        listenerError = error;
-      } finally {
-        emitter.dispose();
-      }
-      if (listenerError) throw listenerError;
-    }
+    const emitter = this.emitter;
+    this.emitter = null;
+    completeCleanup(
+      [(collect) => emitter.emit("did-destroy", collect), () => emitter.dispose()],
+      "Unable to release all repository observers",
+    );
   }
 
   /**
@@ -355,25 +351,36 @@ module.exports = class GitRepository {
    * @category Event Subscription
    */
   onDidDestroy(callback) {
-    return this.emitter.once("did-destroy", callback);
+    if (typeof callback !== "function") throw new Error("Handler must be a function");
+    // A package can subscribe before the registry. Preserve the normal
+    // renderer exception handler without skipping later owners on failure.
+    return this.emitter.once("did-destroy", (collect) => {
+      try {
+        Emitter.dispatch(callback);
+      } catch (error) {
+        collect(error);
+      }
+    });
   }
 
   // Internal lifecycle event consumed by RepositoryRegistry. A missing working
   // directory means the checkout was moved, renamed, or deleted; it is not a
   // Git failure and must remove the stale routing entry without notifying.
   onDidBecomeUnavailable(callback) {
-    return this.emitter.on("did-become-unavailable", callback);
+    if (typeof callback !== "function") throw new Error("Handler must be a function");
+    return this.emitter.on("did-become-unavailable", (event) => {
+      try {
+        Emitter.dispatch(callback, event);
+      } catch {
+        // Continue through every owner. The host error remains authoritative.
+      }
+    });
   }
 
   signalRepositoryUnavailable(error) {
     if (this.isDestroyed() || this.repositoryUnavailableError) return;
     this.repositoryUnavailableError = error;
-    try {
-      this.emitter.emit("did-become-unavailable", Object.freeze({ repository: this, error }));
-    } catch {
-      // Repository unavailability is the operation's canonical failure. A
-      // lifecycle observer must not replace it with its own exception.
-    }
+    this.emitter.emit("did-become-unavailable", Object.freeze({ repository: this, error }));
   }
 
   async repositoryHostRequest(callback, { signal = null } = {}) {

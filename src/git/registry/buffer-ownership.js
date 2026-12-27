@@ -1,7 +1,8 @@
-const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable } = require("@lumine-code/event-kit");
+const completeCleanup = require("../../base/complete-cleanup");
 
 function trackBuffer(registry, buffer) {
-  if (!buffer || registry.bufferOwners.has(buffer)) return;
+  if (!buffer || registry.destroyed || registry.bufferOwners.has(buffer)) return;
 
   const owner = {
     entry: null,
@@ -103,25 +104,34 @@ function trackBuffer(registry, buffer) {
   };
   owner.update = update;
 
-  owner.subscriptions.add(
-    buffer.onDidSave?.(() => scheduleOwnerStatusRefresh()) || new Disposable(),
-    buffer.onDidReload?.(() => scheduleOwnerStatusRefresh()) || new Disposable(),
-    buffer.onDidChangePath?.(() => update({ refreshStatus: true })) || new Disposable(),
-    buffer.onDidDestroy?.(() => {
-      owner.generation++;
-      owner.resolvingGeneration = null;
-      owner.refreshGeneration = null;
-      const entry = owner.entry;
-      if (entry) entry.bufferOwners.delete(buffer);
-      owner.subscriptions.dispose();
-      registry.bufferOwners.delete(buffer);
-
-      // Other buffer-destroy listeners must finish before releasing the
-      // repository lease.
-      if (entry) queueMicrotask(() => registry.prune(entry));
-    }) || new Disposable(),
-  );
-  update();
+  const release = () => {
+    if (registry.bufferOwners.get(buffer) !== owner) return;
+    registry.bufferOwners.delete(buffer);
+    owner.generation++;
+    const entry = owner.entry;
+    if (entry) {
+      entry.bufferOwners.delete(buffer);
+      // Other buffer-destroy listeners must finish before the last release.
+      queueMicrotask(() => registry.prune(entry));
+    }
+    owner.subscriptions.dispose();
+  };
+  const subscribe = (method, callback) => {
+    if (owner.subscriptions.disposed) return;
+    const lease = buffer[method]?.(callback);
+    if (!lease) return;
+    if (owner.subscriptions.disposed) lease.dispose();
+    else owner.subscriptions.add(lease);
+  };
+  try {
+    subscribe("onDidSave", () => scheduleOwnerStatusRefresh());
+    subscribe("onDidReload", () => scheduleOwnerStatusRefresh());
+    subscribe("onDidChangePath", () => update({ refreshStatus: true }));
+    subscribe("onDidDestroy", release);
+    if (!owner.subscriptions.disposed) update();
+  } catch (error) {
+    completeCleanup([release], "Unable to register the repository buffer", [error]);
+  }
 }
 
 module.exports = { trackBuffer };
