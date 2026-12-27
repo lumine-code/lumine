@@ -129,11 +129,23 @@ module.exports = async function pacedInput(editor, input, { samples, warmups, in
   }
   const actions = results.flatMap((sample) => sample.actions);
   const visible = actions.filter((action) => action.layout != null);
+  // Every edit appends to the same line. When the renderer combines edits,
+  // its next verified line contains all preceding prefixes in that trial.
+  const visibleText = [];
+  for (const sample of results) {
+    let layout;
+    for (const action of sample.actions.toReversed()) {
+      layout = action.layout ?? layout;
+      assert.ok(layout >= action.published, "No rendered line included a published edit");
+      visibleText.push(layout - action.arrival);
+    }
+  }
   return {
     intervalMs,
     schedulingDelay: distribution(actions.map((a) => a.arrival - a.due)),
     queue: distribution(actions.map((a) => a.invoked - a.arrival)),
     publication: distribution(actions.map((a) => a.published - a.arrival)),
+    visibleText: distribution(visibleText),
     visibleLayout: distribution(visible.map((a) => a.layout - a.arrival)),
     withoutSeparateLayout: actions.length - visible.length,
     results,
