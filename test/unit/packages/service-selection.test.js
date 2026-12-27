@@ -49,6 +49,83 @@ describe("ServiceSelection", () => {
     assert.equal(selection.current, undefined);
   });
 
+  it("announces changes of the selected value, not duplicate or inactive registrations", () => {
+    const seen = [];
+    const current = new ServiceSelection({ onDidChange: (value) => seen.push(value) });
+    const first = current.add("first");
+    const middle = current.add("middle");
+    const latest = current.add("first");
+    const duplicate = current.add("first");
+    latest.dispose();
+    middle.dispose();
+    duplicate.dispose();
+    first.dispose();
+    assert.deepEqual(seen, ["first", "middle", "first", undefined]);
+  });
+
+  it("rolls back a failed selection without retaining the rejected provider", () => {
+    const failure = new Error("Cannot refresh commands");
+    const current = new ServiceSelection({
+      onDidChange(value) {
+        assert.equal(current.current, value);
+        if (value === "rejected") throw failure;
+      },
+    });
+    const earlier = current.add("earlier");
+    assert.throws(
+      () => current.add("rejected"),
+      (error) => error === failure,
+    );
+    assert.equal(current.current, "earlier");
+    earlier.dispose();
+    assert.equal(current.current, undefined);
+  });
+
+  it("keeps a nested replacement when the outer notification fails", () => {
+    let nested;
+    const current = new ServiceSelection({
+      onDidChange(value) {
+        if (value !== "outer") return;
+        nested = current.add("nested");
+        throw new Error("outer failed");
+      },
+    });
+    current.add("original");
+    assert.throws(() => current.add("outer"), /outer failed/);
+    assert.equal(current.current, "nested");
+    nested.dispose();
+    assert.equal(current.current, "original");
+  });
+
+  it("announces the surviving selection when a delivery is already inactive at cleanup", () => {
+    const seen = [];
+    const current = new ServiceSelection({ onDidChange: (value) => seen.push(value) });
+    const consumer = hub.consume("spec.changes", "^1", (service, delivery) =>
+      current.add(service, delivery),
+    );
+    hub.provide("spec.changes", "1.0.0", "previous");
+    const latest = hub.provide("spec.changes", "1.0.0", "current");
+    latest.dispose();
+    assert.deepEqual(seen, ["previous", "current", "previous"]);
+    current.dispose();
+    consumer.dispose();
+    current.add("late").dispose();
+    assert.equal(current.current, undefined);
+    assert.equal(seen.length, 3);
+  });
+
+  it("finishes withdrawal even if the notification throws", () => {
+    const current = new ServiceSelection({
+      onDidChange(value) {
+        if (value === undefined) throw new Error("withdrawal failed");
+      },
+    });
+    const edge = current.add("live");
+    assert.throws(() => edge.dispose(), /withdrawal failed/);
+    assert.equal(current.current, undefined);
+    assert.doesNotThrow(() => edge.dispose());
+  });
+
   it("falls back inside cleanup of an earlier publication from the retiring activation", () => {
     const older = {};
     const current = {};

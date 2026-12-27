@@ -12,6 +12,22 @@ const { Disposable } = require("@lumine-code/event-kit");
 module.exports = class ServiceSelection {
   #entries = [];
   #disposed = false;
+  #onDidChange;
+  #announced;
+
+  /**
+   * @public
+   * @status public
+   *
+   * Create a selection for one consumer lifetime.
+   * @param {Object} [options] - Selection options.
+   * @param {Function} [options.onDidChange] - Called synchronously with the new service or `undefined` when the selected value changes. Repeated registrations of the same value are silent. Throwing during addition rolls back that registration. Disposing the selection stops notifications.
+   */
+  constructor({ onDidChange } = {}) {
+    if (onDidChange !== undefined && typeof onDidChange !== "function")
+      throw new TypeError("onDidChange must be a function");
+    this.#onDidChange = onDidChange;
+  }
 
   /**
    * @public
@@ -38,12 +54,39 @@ module.exports = class ServiceSelection {
    */
   add(service, delivery) {
     if (this.#disposed || (delivery && !delivery.live)) return new Disposable();
-    const entry = { service, delivery };
-    this.#entries.push(entry);
+    // Keep only an identity in the returned lease. A lease held beyond the
+    // selection's lifetime must not retain its service or delivery.
+    const token = Symbol();
+    this.#entries.push({ token, service, delivery });
+    try {
+      this.#notify();
+    } catch (error) {
+      // The callback may itself have installed a newer registration.
+      this.#remove(token);
+      this.#announced = this.current;
+      throw error;
+    }
     return new Disposable(() => {
-      const index = this.#entries.indexOf(entry);
-      if (index !== -1) this.#entries.splice(index, 1);
+      if (this.#remove(token)) this.#notify();
     });
+  }
+
+  #remove(token) {
+    const index = this.#entries.findIndex((entry) => entry.token === token);
+    if (index === -1) return false;
+    this.#entries.splice(index, 1);
+    return true;
+  }
+
+  #notify() {
+    const notify = this.#onDidChange;
+    if (!notify) return;
+    // ServiceHub retires a delivery before calling its cleanup, so reading
+    // current twice around removal would miss the transition to the fallback.
+    const value = this.current;
+    if (Object.is(value, this.#announced)) return;
+    this.#announced = value;
+    notify(value);
   }
 
   /**
@@ -54,6 +97,8 @@ module.exports = class ServiceSelection {
    */
   dispose() {
     this.#disposed = true;
+    this.#onDidChange = undefined;
+    this.#announced = undefined;
     this.#entries.length = 0;
   }
 };
