@@ -233,19 +233,24 @@ class DisplayLayer {
     this.destroyed = true;
     this.singleLineHighlightingOwner.destroyed = true;
     this.cachedScreenLines.length = 0;
-    this.foldsMarkerLayer.destroy();
-    this.displayMarkerLayersById.forEach((layer) => layer.destroy());
-    if (this.languageModeDisposable) this.languageModeDisposable.dispose();
-    this.languageModeDisposable = null;
-    delete this.buffer.displayLayers[this.id];
-
-    // Error stacks and other consumers can retain a destroyed view. Detach
-    // its geometry instead of clearing arrays shared with a surviving split.
-    this.clearSpatialIndex();
-    this.screenLineBuilder = new ScreenLineBuilder(this);
-    this.changesSinceLastEvent = new Patch();
-    this.changeOriginsSinceLastEvent.clear();
-    this.emitter.dispose();
+    completeCleanup(
+      [
+        () => this.foldsMarkerLayer.destroy(),
+        ...Array.from(this.displayMarkerLayersById.values(), (layer) => () => layer.destroy()),
+        () => this.languageModeDisposable?.dispose(),
+        () => {
+          this.languageModeDisposable = null;
+          delete this.buffer.displayLayers[this.id];
+          // A retained view must not clear geometry shared with a surviving split.
+          this.clearSpatialIndex();
+          this.screenLineBuilder = new ScreenLineBuilder(this);
+          this.changesSinceLastEvent = new Patch();
+          this.changeOriginsSinceLastEvent.clear();
+        },
+        () => this.emitter.dispose(),
+      ],
+      "Display layer destruction failed",
+    );
   }
 
   isDestroyed() {

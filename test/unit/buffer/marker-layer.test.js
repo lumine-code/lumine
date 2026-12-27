@@ -778,6 +778,78 @@ describe("MarkerLayer", function () {
   });
 
   describe("::clear()", () => {
+    for (const operation of ["clear", "destroy"]) {
+      it(`continues to retire markers in every view when a ${operation} observer throws`, () => {
+        const firstView = buffer.addDisplayLayer().getMarkerLayer(layer1.id);
+        const secondView = buffer.addDisplayLayer().getMarkerLayer(layer1.id);
+        const markers = [1, 2, 3].map((column) => layer1.markPosition([0, column]));
+        const views = [firstView, secondView];
+        const shown = views.flatMap((layer) => markers.map((marker) => layer.getMarker(marker.id)));
+        const events = [];
+        const onDestroy = (name) => {
+          events.push(name);
+          if (name === "source" || name === "view 1") throw new Error(name);
+        };
+        markers[0].onDidDestroy(() => onDestroy("source"));
+        for (const [i, marker] of shown.entries())
+          marker.onDidDestroy(() => onDestroy("view " + i));
+        assert.throws(() => layer1[operation](), AggregateError);
+        assert.equal(events.length, shown.length + 1);
+        assert.equal(new Set(events).size, events.length);
+        for (const layer of [layer1, ...views]) {
+          assert.equal(layer.isDestroyed(), operation === "destroy");
+          assert.deepEqual(layer.getMarkers(), []);
+        }
+        if (operation === "clear") {
+          const fresh = layer1.markPosition([0, 0]);
+          for (const view of views) assert.ok(view.getMarker(fresh.id));
+        }
+      });
+    }
+
+    it("finishes disposing an owned view layer after its marker observer throws", () => {
+      const display = buffer.addDisplayLayer();
+      const layer = display.addMarkerLayer();
+      const failure = new Error("observer");
+      layer.markBufferPosition([0, 0]).onDidDestroy(() => {
+        throw failure;
+      });
+      assert.throws(
+        () => layer.destroy(),
+        (error) => error === failure,
+      );
+      assert.equal(layer.isDestroyed(), true);
+      assert.equal(layer.bufferMarkerLayer.isDestroyed(), true);
+      assert.equal(buffer.getMarkerLayer(layer.id), undefined);
+      assert.equal(display.getMarkerLayer(layer.id), undefined);
+    });
+
+    for (const removal of ["clear", "destroy"]) {
+      it(`starts fresh change subscriptions when undo restores a marker after ${removal}`, () => {
+        const layer = buffer.addMarkerLayer({ maintainHistory: true });
+        const marker = layer.markPosition([0, 3]);
+        const retired = [];
+        const old = marker.onDidChange((event) => retired.push(event));
+
+        buffer.transact(() => {
+          buffer.append("!");
+          if (removal === "clear") layer.clear();
+          else marker.destroy();
+        });
+        assert.ok(marker.isDestroyed());
+        assert.equal(layer.markersWithChangeListeners.size, 0);
+        assert.equal(buffer.undo(), true);
+        assert.equal(layer.getMarker(marker.id), marker);
+
+        const positions = [];
+        marker.onDidChange(({ newHeadPosition }) => positions.push(newHeadPosition.column));
+        old.dispose();
+        buffer.insert([0, 0], "x");
+        assert.deepEqual(retired, []);
+        assert.deepEqual(positions, [4]);
+      });
+    }
+
     it("destroys all of the layer's markers", async function (t) {
       const { promise, resolve: done } = Promise.withResolvers();
       buffer = createBuffer(t, "abc");

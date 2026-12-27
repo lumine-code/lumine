@@ -1,3 +1,4 @@
+const completeCleanup = require("../../base/complete-cleanup");
 const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const DisplayMarker = require("./display-marker");
 const Range = require("../../text/range");
@@ -44,23 +45,25 @@ class DisplayMarkerLayer {
    * @returns {void}
    */
   destroy() {
-    if (this.destroyed) {
-      return;
-    }
+    if (this.destroyed) return;
     this.destroyed = true;
-
-    if (this.ownsBufferMarkerLayer) {
-      this.clear();
-    }
-    this.subscriptions.dispose();
-    this.bufferMarkerLayer.displayMarkerLayers.delete(this);
-    if (this.ownsBufferMarkerLayer) {
-      this.bufferMarkerLayer.destroy();
-    }
-    this.displayLayer.didDestroyMarkerLayer(this.id);
-
-    this.emitter.emit("did-destroy");
-    this.emitter.clear();
+    completeCleanup(
+      [
+        () => {
+          if (this.ownsBufferMarkerLayer) this.bufferMarkerLayer.clear();
+          else this.didClearBufferMarkerLayer();
+        },
+        () => this.subscriptions.dispose(),
+        () => this.bufferMarkerLayer.displayMarkerLayers.delete(this),
+        () => {
+          if (this.ownsBufferMarkerLayer) this.bufferMarkerLayer.destroy();
+        },
+        () => this.displayLayer.didDestroyMarkerLayer(this.id),
+        () => this.emitter.emit("did-destroy"),
+        () => this.emitter.clear(),
+      ],
+      "Display marker layer destruction failed",
+    );
   }
 
   /**
@@ -71,14 +74,24 @@ class DisplayMarkerLayer {
    * @returns {void}
    */
   clear() {
-    this.bufferMarkerLayer.clear();
+    if (!this.destroyed) this.bufferMarkerLayer.clear();
   }
 
   didClearBufferMarkerLayer() {
-    for (let marker of this.markersWithDestroyListeners) {
-      marker.didDestroyBufferMarker();
-    }
+    const failures = [];
+    // Closing one split leaves its buffer layer alive. Retire that view's
+    // change subscriptions too, without touching another split's markers.
+    const retired = this.markersById;
     this.markersById = new Map();
+    for (const marker of retired.values()) {
+      if (!marker.hasChangeObservers && !this.markersWithDestroyListeners.has(marker)) continue;
+      try {
+        marker.didDestroyBufferMarker();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) completeCleanup([], "Display marker layer clearing failed", failures);
   }
 
   /**
@@ -180,6 +193,7 @@ class DisplayMarkerLayer {
    * @returns {Disposable} Dispose to unsubscribe.
    */
   onDidCreateMarker(callback) {
+    if (this.destroyed) return new Disposable();
     const subscription = this.bufferMarkerLayer.onDidCreateMarker((bufferMarker) => {
       return callback(this.getMarker(bufferMarker.id));
     });
@@ -211,6 +225,7 @@ class DisplayMarkerLayer {
    * @returns {DisplayMarker} The new marker.
    */
   markScreenRange(screenRange, options) {
+    if (this.destroyed) return;
     screenRange = Range.fromObject(screenRange);
     const bufferRange = this.displayLayer.translateScreenRange(screenRange, options);
     return this.getMarker(this.bufferMarkerLayer.markRange(bufferRange, options).id);
@@ -230,6 +245,7 @@ class DisplayMarkerLayer {
    * @returns {DisplayMarker} The new marker.
    */
   markScreenPosition(screenPosition, options) {
+    if (this.destroyed) return;
     screenPosition = Point.fromObject(screenPosition);
     const bufferPosition = this.displayLayer.translateScreenPosition(screenPosition, options);
     return this.getMarker(this.bufferMarkerLayer.markPosition(bufferPosition, options).id);
@@ -249,6 +265,7 @@ class DisplayMarkerLayer {
    * @returns {DisplayMarker} The new marker.
    */
   markBufferRange(bufferRange, options) {
+    if (this.destroyed) return;
     bufferRange = Range.fromObject(bufferRange);
     return this.getMarker(this.bufferMarkerLayer.markRange(bufferRange, options).id);
   }
@@ -266,6 +283,7 @@ class DisplayMarkerLayer {
    * @returns {DisplayMarker} The new marker.
    */
   markBufferPosition(bufferPosition, options) {
+    if (this.destroyed) return;
     return this.getMarker(
       this.bufferMarkerLayer.markPosition(Point.fromObject(bufferPosition), options).id,
     );
@@ -285,6 +303,7 @@ class DisplayMarkerLayer {
    * @returns {DisplayMarker|undefined} The marker, or `undefined` when no marker with that id exists.
    */
   getMarker(id) {
+    if (this.destroyed) return;
     id = parseInt(id);
     const displayMarker = this.markersById.get(id);
     if (displayMarker) {
@@ -307,6 +326,7 @@ class DisplayMarkerLayer {
    * @returns {Array<DisplayMarker>} All markers in the layer.
    */
   getMarkers() {
+    if (this.destroyed) return [];
     return this.bufferMarkerLayer.getMarkers().map(({ id }) => this.getMarker(id));
   }
 
@@ -319,7 +339,7 @@ class DisplayMarkerLayer {
    * @returns {Number} The number of markers in this layer.
    */
   getMarkerCount() {
-    return this.bufferMarkerLayer.getMarkerCount();
+    return this.destroyed ? 0 : this.bufferMarkerLayer.getMarkerCount();
   }
 
   /**
@@ -359,6 +379,7 @@ class DisplayMarkerLayer {
    * @returns {Array<DisplayMarker>} Matching markers ordered by start position, then descending end position and id.
    */
   findMarkers(params) {
+    if (this.destroyed) return [];
     params = this.translateToBufferMarkerLayerFindParams(params);
     return this.bufferMarkerLayer
       .findMarkers(params)

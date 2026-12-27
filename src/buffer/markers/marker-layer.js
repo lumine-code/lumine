@@ -1,3 +1,4 @@
+const completeCleanup = require("../../base/complete-cleanup");
 const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
@@ -120,21 +121,28 @@ class MarkerLayer {
    * @returns {void}
    */
   destroy() {
-    if (this.destroyed) {
-      return;
+    if (this.destroyed || this.destroying) return;
+    this.destroying = true;
+    const failures = [];
+    try {
+      this.clear();
+    } catch (error) {
+      failures.push(error);
     }
-    this.clear();
-    // Mark the layer destroyed before notifying the display marker layers; a
-    // display layer that owns this layer calls back into this method.
+    // An owning display layer calls back into destroy().
     this.destroyed = true;
     this.trackRanges = null;
-    this.delegate.markerLayerDestroyed(this);
-    this.displayMarkerLayers.forEach(function (displayMarkerLayer) {
-      return displayMarkerLayer.destroy();
-    });
-    this.displayMarkerLayers.clear();
-    this.emitter.emit("did-destroy");
-    return this.emitter.clear();
+    completeCleanup(
+      [
+        () => this.delegate.markerLayerDestroyed(this),
+        ...Array.from(this.displayMarkerLayers, (layer) => () => layer.destroy()),
+        () => this.displayMarkerLayers.clear(),
+        () => this.emitter.emit("did-destroy"),
+        () => this.emitter.clear(),
+      ],
+      "Marker layer destruction failed",
+      failures,
+    );
   }
 
   /**
@@ -145,21 +153,33 @@ class MarkerLayer {
    * @returns {void}
    */
   clear() {
-    this.markersWithDestroyListeners.forEach(function (marker) {
-      // Suppress the per-marker update events; a single one is emitted below.
-      return marker.destroy(true);
-    });
+    // Destruction observers see their marker removed before notification.
+    // Change-only observers need no individual index edit before the reset.
+    const failures = [];
+    for (const marker of this.markersWithDestroyListeners) {
+      try {
+        marker.destroy(true);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
     this.markersWithDestroyListeners.clear();
+    for (const marker of this.markersWithChangeListeners) marker.retireChangeObservers();
+    this.markersWithChangeListeners.clear();
     this.markersById = new Map();
     this.index = new MarkerIndex();
     if (this.historyShadow) {
       this.historyShadow = new MarkerHistoryMap();
       this.historyProperties = new MarkerHistoryMap();
     }
-    this.displayMarkerLayers.forEach(function (layer) {
-      return layer.didClearBufferMarkerLayer();
-    });
-    return this.delegate.markersUpdated(this);
+    completeCleanup(
+      [
+        ...Array.from(this.displayMarkerLayers, (layer) => () => layer.didClearBufferMarkerLayer()),
+        () => this.delegate.markersUpdated(this),
+      ],
+      "Marker layer clearing failed",
+      failures,
+    );
   }
 
   /**
@@ -971,7 +991,7 @@ class MarkerLayer {
       this.historyProperties?.delete(marker.id);
       this.markersWithChangeListeners.delete(marker);
       this.markersWithDestroyListeners.delete(marker);
-      require("../../base/complete-cleanup")(
+      completeCleanup(
         [
           ...Array.from(
             this.displayMarkerLayers,

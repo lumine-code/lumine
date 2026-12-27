@@ -1,3 +1,4 @@
+const completeCleanup = require("../../base/complete-cleanup");
 const valuesEqual = require("../../base/values-equal");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const Point = require("../../text/point");
@@ -70,7 +71,7 @@ class Marker {
       exclusive: this.exclusive,
       properties: this.properties,
     } = params);
-    this.emitter = new Emitter();
+    this._emitter = null;
     this.positionGeneration = 0;
     this.changeEventDepth = 0;
     if (this.tailed == null) {
@@ -96,6 +97,12 @@ class Marker {
     this.refreshHistoryProps();
   }
 
+  // Large patches and syntax results can have thousands of ranges that are
+  // only ever queried through their layer.
+  get emitter() {
+    return (this._emitter ??= new Emitter());
+  }
+
   /**
    * @category Event Subscription
    */
@@ -110,6 +117,7 @@ class Marker {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidDestroy(callback) {
+    if (this.isDestroyed()) return new Disposable();
     this.layer.markersWithDestroyListeners.add(this);
     const subscription = this.emitter.on("did-destroy", callback);
     return new Disposable(() => {
@@ -143,6 +151,7 @@ class Marker {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChange(callback) {
+    if (this.isDestroyed()) return new Disposable();
     if (!this.hasChangeObservers) {
       this.previousEventState = this.getSnapshot(this.getRange());
       this.hasChangeObservers = true;
@@ -542,13 +551,15 @@ class Marker {
       this.destroyStackTrace = new Error().stack;
     }
 
-    return require("../../base/complete-cleanup")(
+    if (!this._emitter) return this.layer.destroyMarker(this, suppressMarkerLayerUpdateEvents);
+
+    return completeCleanup(
       [
         () => this.layer.destroyMarker(this, suppressMarkerLayerUpdateEvents),
         () => {
           const notify = () =>
-            require("../../base/complete-cleanup")(
-              [() => this.emitter.emit("did-destroy"), () => this.emitter.clear()],
+            completeCleanup(
+              [() => this.emitter.emit("did-destroy"), () => this.clearObservers()],
               "Marker destruction observers failed",
             );
           if (!markerEvents.defer(this.layer.delegate, notify)) notify();
@@ -799,6 +810,20 @@ class Marker {
 
   inspect() {
     return this.toString();
+  }
+
+  // A prepared edit may still roll back, keeping these subscriptions live.
+  retireChangeObservers() {
+    if (!markerEvents.defer(this.layer.delegate, () => this.clearObservers()))
+      this.clearObservers();
+  }
+
+  // History can reuse this object. A new observer needs a fresh snapshot
+  // and a new registration in its layer.
+  clearObservers() {
+    this.emitter.clear();
+    this.hasChangeObservers = false;
+    this.previousEventState = null;
   }
 
   matchesEventState(sr, sc, er, ec) {

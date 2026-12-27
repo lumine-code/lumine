@@ -159,6 +159,7 @@ class DisplayMarker {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidChange(callback, { deferScreenPositionsWhenHidden, needsScreenPositions } = {}) {
+    if (this.isDestroyed()) return new Disposable();
     const policy =
       needsScreenPositions || (deferScreenPositionsWhenHidden ? allowHiddenScreenDeferral : null);
     if (!this.hasChangeObservers) {
@@ -224,6 +225,7 @@ class DisplayMarker {
    * @returns {Disposable}
    */
   onDidChangeBufferRange(callback) {
+    if (this.isDestroyed()) return new Disposable();
     const change = this.bufferMarker.onDidChange((event) => {
       const {
         oldHeadPosition: oldHeadBufferPosition,
@@ -262,6 +264,7 @@ class DisplayMarker {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidDestroy(callback) {
+    if (this.isDestroyed()) return new Disposable();
     this.layer.markersWithDestroyListeners.add(this);
     const subscription = this.emitter.on("did-destroy", callback);
     return new Disposable(() => {
@@ -845,7 +848,7 @@ class DisplayMarker {
   }
 
   notifyObserversNow(change, origin = "edit") {
-    if (!this.hasChangeObservers) {
+    if (!this.hasChangeObservers || this.layer.isDestroyed()) {
       return;
     }
 

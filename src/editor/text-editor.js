@@ -1,3 +1,4 @@
+const completeCleanup = require("../base/complete-cleanup");
 const insertText = require("./operations/insert-text");
 const valuesEqual = require("../base/values-equal");
 const path = require("path");
@@ -1121,7 +1122,7 @@ module.exports = class TextEditor {
     if (!this.alive) return;
     this.alive = false;
     if (this.columnSelection) {
-      return require("../base/complete-cleanup")(
+      return completeCleanup(
         [() => this.columnSelection.cancel(), () => this.#disposeEditor()],
         "Editor and column selection cleanup failed",
       );
@@ -1130,22 +1131,31 @@ module.exports = class TextEditor {
   }
 
   #disposeEditor() {
-    this.takeInitialScrollAnchor()?.dispose();
-    // Release the attached component while it is still reachable from the
-    // element. DOM removal may happen later, after these references are cleared.
-    this.component?.didDetach();
-    this.disposables.dispose();
-    this.displayLayer.destroy();
-    for (let selection of this.selections.slice()) {
-      selection.destroy();
-    }
-    this.buffer.release();
-    this.gutterContainer.destroy();
-    this.emitter.emit("did-destroy");
-    this.emitter.clear();
-    if (this.component) this.component.element.component = null;
-    this.component = null;
-    this.lineNumberGutter.element = null;
+    completeCleanup(
+      [
+        () => this.takeInitialScrollAnchor()?.dispose(),
+        // Detach while the component is still reachable from the element.
+        () => this.component?.didDetach(),
+        () => this.disposables.dispose(),
+        () => this.displayLayer.destroy(),
+        () =>
+          completeCleanup(
+            this.selections.map((selection) => () => selection.destroy()),
+            "Selection destruction failed",
+          ),
+        () => this.buffer.release(),
+        () => this.gutterContainer.destroy(),
+        () => this.emitter.emit("did-destroy"),
+        () => this.emitter.clear(),
+        () => {
+          const element = this.component?.element;
+          this.component = null;
+          this.lineNumberGutter.element = null;
+          if (element) element.component = null;
+        },
+      ],
+      "Text editor destruction failed",
+    );
   }
 
   isAlive() {
@@ -5796,7 +5806,7 @@ module.exports = class TextEditor {
     this.batchDecorations(() => {
       this.batchedSelectionRemovals = doomedSelections;
       try {
-        require("../base/complete-cleanup")(
+        completeCleanup(
           doomed.map((selection) => () => selection.destroy()),
           "Selection destruction failed",
         );
@@ -6003,7 +6013,7 @@ module.exports = class TextEditor {
       this.selectionListGeneration++;
       this.cursorsByMarkerId.delete(selection.cursor.marker.id);
     }
-    return require("../base/complete-cleanup")(
+    return completeCleanup(
       [
         () => this.emitter.emit("did-remove-cursor", selection.cursor),
         () => this.emitter.emit("did-remove-selection", selection),
