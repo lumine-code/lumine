@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const FileWatchSourcePlanner = require("./source-planner");
+const FileWatchSourceRoutes = require("./source-routes");
 const {
   absolutePath,
   containsPath,
@@ -93,6 +94,7 @@ class FileWatchWorker {
   }
 
   refreshMember(logical, source) {
+    source.routes = null;
     const committed = logical.bindings.get(source);
     const pending = logical.acquiring?.bindings.get(source);
     const descriptors =
@@ -299,6 +301,7 @@ class FileWatchWorker {
         this.refreshMember(logical, parent);
       }
       source.members.clear();
+      source.routes = null;
       // Pending descendants can become ready through this armed parent even
       // when cancellation rejects their original native readiness promise.
       source.handle.dispose();
@@ -314,6 +317,7 @@ class FileWatchWorker {
 
   async release(logical, source) {
     source.members.delete(logical);
+    source.routes = null;
     if (source.members.size) return;
     this.trace?.("source-close-start", {
       id: logical.id,
@@ -385,61 +389,22 @@ class FileWatchWorker {
     }
     if (message.type !== "changes" || source.invalid) return;
     let fileStatReads;
-    const directoryActions = new Map();
-    if (message.events.some((event) => event.action === "created")) {
-      // FSEvents can retain ItemCreated on a later write after a recursive
-      // source replaces a missing-path guard. Fixed-file baselines already
-      // establish that those paths are present; use that knowledge without
-      // inventorying the subtree. Capture it before processing any member so
-      // classification does not depend on subscription order.
-      const presentFiles = new Set(
-        [...source.members.keys()]
-          .filter(
-            (logical) =>
-              logical.kind === "file" &&
-              !logical.cancelled &&
-              logical.plan?.stat &&
-              logical.fingerprint !== null &&
-              logical.nativePresence !== false,
-          )
-          .map((logical) => logical.plan?.canonicalTarget)
-          .filter(Boolean),
-      );
-      for (const event of message.events) {
-        if (event.action === "deleted") {
-          // Directory backends can condense a subtree removal to its root.
-          // Every observed descendant then loses its known-presence baseline.
-          for (const presentPath of presentFiles) {
-            if (containsPath(event.path, presentPath, true)) presentFiles.delete(presentPath);
-          }
-        } else if (event.action === "created" && presentFiles.has(event.path)) {
-          directoryActions.set(event, "updated");
-        }
-      }
-    }
-    for (const [logical, bindings] of source.members) {
-      if (logical.cancelled) continue;
-      const descriptors = [...bindings.values()];
-      const main = descriptors.filter((descriptor) => descriptor.main);
-      const guardPaths = descriptors.flatMap((descriptor) => [...descriptor.guardPaths]);
-      for (const event of message.events) {
-        if (
-          event.action !== "updated" &&
-          guardPaths.some(
-            (guardPath) =>
-              guardPath === event.path || guardPath.toLowerCase() === event.path.toLowerCase(),
-          )
-        ) {
+    const routes = (source.routes ??= new FileWatchSourceRoutes(source));
+    const knownCreations = routes.knownCreations(message.events);
+    const touched = new Set();
+    for (const event of message.events) {
+      const { members, guards, removals } = routes.matches(event);
+      for (const route of members) {
+        const { logical, main } = route;
+        if (logical.cancelled) continue;
+        touched.add(logical);
+        const guarded = guards?.has(route);
+        if (guarded) {
           logical.rebind = true;
           logical.checkFile = true;
         }
         if (logical.kind === "file") {
-          if (
-            event.action === "deleted" &&
-            [logical.plan?.canonicalTarget, logical.acquiring?.plan?.canonicalTarget].some(
-              (target) => target && containsPath(event.path, target, true),
-            )
-          ) {
+          if (removals?.has(route)) {
             logical.nativePresence = false;
             logical.presenceVersion = (logical.presenceVersion || 0) + 1;
             logical.rebind = true;
@@ -467,15 +432,11 @@ class FileWatchWorker {
                 : null;
           }
         } else {
-          const descriptor = main.find((binding) =>
-            containsPath(binding.directory, event.path, logical.recursive),
-          );
-          if (!descriptor) continue;
-          const relative = relativePath(descriptor.directory, event.path);
-          const eventPath = relative ? path.join(logical.path, relative) : logical.path;
+          const eventPath = routes.directoryPath(route, event.path, guarded);
+          if (eventPath === null) continue;
           this.queueDirectoryChange(
             logical,
-            { action: directoryActions.get(event) || event.action, path: eventPath },
+            { action: knownCreations.has(event) ? "updated" : event.action, path: eventPath },
             event.action,
           );
           if (logical.events.size > MAX_QUEUED_EVENTS) {
@@ -488,6 +449,8 @@ class FileWatchWorker {
           if (eventPath === logical.path) logical.rebind = true;
         }
       }
+    }
+    for (const logical of touched) {
       if (logical.rebind || logical.checkFile || logical.events.size || logical.invalidation)
         this.schedule(logical);
     }
@@ -643,6 +606,10 @@ class FileWatchWorker {
         // can never hide a topology change in the observation gap.
         next = await this.waitFor(logical, this.plan(logical, true));
         attempt.plan = next;
+        // A deletion on an existing source can reach the new target even
+        // before acquisition of its first binding.
+        if (logical.kind === "file" && logical.plan?.canonicalTarget !== next.canonicalTarget)
+          for (const source of logical.sources.values()) source.routes = null;
         this.trace?.("rebind-plan", {
           id: logical.id,
           path: logical.path,
@@ -734,6 +701,8 @@ class FileWatchWorker {
         return;
       } catch (error) {
         if (logical.acquiring === attempt) logical.acquiring = null;
+        if (logical.kind === "file" && logical.plan?.canonicalTarget !== next?.canonicalTarget)
+          for (const source of logical.sources.values()) source.routes = null;
         this.trace?.("rebind-error", {
           id: logical.id,
           path: logical.path,
