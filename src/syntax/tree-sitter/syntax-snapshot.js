@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const Parser = require("./parser");
+const snapshotRangeMapper = require("./snapshot-ranges");
 
 // Reusable baselines, not a promise that every next-revision language has
 // been discovered. Fresh parent reconciliation remains authoritative.
@@ -131,9 +132,10 @@ class SyntaxSnapshotRestore {
     const capture = mode.document.capture({ revision: this.revision });
     if (!capture.previous) return null;
     const owner = layer.marker && extent(layer.marker.getRange(), capture.text);
-    if (this.indexRevision !== capture.revision) {
+    if (!this.mapRange || this.indexRevision !== capture.revision) {
       this.indexRevision = capture.revision;
       this.indexes.clear();
+      this.mapRange = snapshotRangeMapper(capture.edits);
     }
     let index = this.indexes.get(previousParent);
     if (!index) {
@@ -141,9 +143,9 @@ class SyntaxSnapshotRestore {
       for (const entry of this.children.get(previousParent) ?? []) {
         const mapped = {
           entry,
-          ranges: entry.ranges && entry.ranges.map((range) => mapRange(range, capture.edits)),
+          ranges: entry.ranges && entry.ranges.map(this.mapRange),
         };
-        const owners = entry.owner ? mapRange(entry.owner, capture.edits) : [null];
+        const owners = entry.owner ? this.mapRange(entry.owner) : [null];
         for (const savedOwner of owners) {
           const key = rangeKey(savedOwner);
           let bucket = index.get(key);
@@ -189,6 +191,7 @@ class SyntaxSnapshotRestore {
 
   close() {
     this.snapshot = null;
+    this.mapRange = null;
     this.children.clear();
     this.indexes.clear();
     this.used.clear();
@@ -197,40 +200,5 @@ class SyntaxSnapshotRestore {
 }
 
 const rangeKey = (range) => (range ? `${range.startIndex}:${range.endIndex}` : "root");
-
-function mapRange(saved, edits) {
-  if (saved.endIndex <= saved.startIndex) return [];
-  let starts = [saved.startIndex, saved.startIndex];
-  let ends = [saved.endIndex, saved.endIndex];
-  for (const edit of edits) {
-    // Replacing the entire old owner does not establish the new owner's
-    // identity, even if its grammar and extent happen to be identical.
-    if (
-      edit.oldEndIndex > edit.startIndex &&
-      edit.startIndex <= Math.min(...starts) &&
-      edit.oldEndIndex >= Math.max(...ends)
-    )
-      return [];
-    starts = starts.map((offset, i) => mapOffset(offset, edit, Boolean(i)));
-    ends = ends.map((offset, i) => mapOffset(offset, edit, Boolean(i)));
-  }
-  const variants = new Map();
-  for (const startIndex of starts)
-    for (const endIndex of ends) {
-      if (endIndex <= startIndex) continue;
-      const range = { startIndex, endIndex };
-      variants.set(rangeKey(range), range);
-    }
-  return [...variants.values()];
-}
-
-function mapOffset(offset, edit, right) {
-  const { startIndex, oldEndIndex, newEndIndex } = edit;
-  if (oldEndIndex > startIndex && offset === startIndex) return startIndex;
-  if (offset < startIndex || (offset === startIndex && !right)) return offset;
-  if (oldEndIndex > startIndex && offset === oldEndIndex) return newEndIndex;
-  if (offset <= oldEndIndex) return right ? newEndIndex : startIndex;
-  return offset + newEndIndex - oldEndIndex;
-}
 
 module.exports = SyntaxSnapshot;
