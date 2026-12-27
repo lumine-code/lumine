@@ -11,6 +11,7 @@ const { highlightMatches } = require("./select-list-helpers");
 const ListItemView = require("./list-item-view");
 const SelectListMatching = require("./select-list-matching");
 const SelectListQueryController = require("./select-list-query-controller");
+const SourceSelection = require("./source-selection");
 const $ = etch.dom;
 
 // Rendering hundreds of rows costs real time and nobody scans them; the list
@@ -128,8 +129,7 @@ class SelectList extends InputDialog {
             when: () => this.host != null && this.supportsKeepOpen(),
           },
         ];
-    this.sessionSelectionGeneration = 0;
-    this.pendingSourceSelectionGeneration = null;
+    this.sourceSelection = new SourceSelection();
     this.showMoreSelected = false;
     this.overflowSectionsActive = false;
     this.overflowUpdatePromise = null;
@@ -621,8 +621,7 @@ class SelectList extends InputDialog {
   /** @private */
   resetForNewSession(options) {
     this.changeKeepOpenState(false);
-    const generation = ++this.sessionSelectionGeneration;
-    this.pendingSourceSelectionGeneration = this.getSource() ? generation : null;
+    this.sourceSelection.reset(this.getSource());
     super.resetForNewSession(options);
     const previousSelection = this.selectionSnapshot();
     const initialSelection = this.initialSelectionForSession();
@@ -655,68 +654,22 @@ class SelectList extends InputDialog {
   }
 
   applySourcePublication(publication) {
-    const generation = this.pendingSourceSelectionGeneration;
-    if (generation == null) return super.applySourcePublication(publication);
-
-    if (Array.isArray(publication)) {
-      if (publication.length === 0) return super.applySourcePublication(publication);
-      this.pendingSourceSelectionGeneration = null;
-      return this.setItems(publication, { selection: this.initialSelectionForSession() });
-    }
-
-    const hasItems = Array.isArray(publication?.items);
-    const hasSections = Array.isArray(publication?.sections);
-    const hasExplicitSelection =
-      Object.prototype.hasOwnProperty.call(publication ?? {}, "selection") ||
-      publication?.itemUpdateOptions?.selection != null;
-    const hasNonEmptyItems =
-      (hasItems && publication.items.length > 0) ||
-      (hasSections && publication.sections.some((section) => section?.items?.length > 0));
-    if ((!hasItems && !hasSections) || (!hasExplicitSelection && !hasNonEmptyItems)) {
+    if (!this.sourceSelection.takeInitial(publication))
       return super.applySourcePublication(publication);
-    }
-
-    this.pendingSourceSelectionGeneration = null;
-    if (hasExplicitSelection) return super.applySourcePublication(publication);
+    const selection = this.initialSelectionForSession();
+    if (Array.isArray(publication)) return this.setItems(publication, { selection });
     return super.applySourcePublication({
       ...publication,
-      itemUpdateOptions: {
-        ...(publication.itemUpdateOptions ?? {}),
-        selection: this.initialSelectionForSession(),
-      },
+      itemUpdateOptions: { ...publication.itemUpdateOptions, selection },
     });
   }
 
   openSource() {
-    const generation = this.pendingSourceSelectionGeneration;
-    let operation;
-    try {
-      operation = super.openSource();
-    } catch (error) {
-      if (this.pendingSourceSelectionGeneration === generation) {
-        this.pendingSourceSelectionGeneration = null;
-      }
-      throw error;
-    }
-    const finish = () => {
-      if (this.pendingSourceSelectionGeneration === generation) {
-        this.pendingSourceSelectionGeneration = null;
-      }
-    };
-    return Promise.resolve(operation).then(
-      (value) => {
-        finish();
-        return value;
-      },
-      (error) => {
-        finish();
-        throw error;
-      },
-    );
+    return this.sourceSelection.open(() => super.openSource());
   }
 
   cancelSource(reason) {
-    this.pendingSourceSelectionGeneration = null;
+    this.sourceSelection.cancel();
     return super.cancelSource(reason);
   }
 
