@@ -241,6 +241,43 @@ describe("KeymapManager", () => {
         });
       });
       describe("when a subsequent keystroke begins a new match of an already pending binding", () => {
+        it("can finish a shorter binding and immediately restart the same prefix during replay", (t) => {
+          t.mock.timers.enable({ apis: ["setTimeout"] });
+          keymapManager.add("overlap", {
+            ".workspace": {
+              a: "first",
+              "a b": "second",
+              "a b c": "long",
+              "b c": "other",
+              "b c d": "last",
+            },
+          });
+          keymapManager.onDidMatchBinding(({ binding }) => events.push(binding.command));
+          for (const key of ["a", "b", "a", "c"]) {
+            keymapManager.handleKeyboardEvent(buildKeydownEvent({ key, target: editor }));
+          }
+          t.mock.timers.tick(keymapManager.getPartialMatchTimeout());
+          assert.deepEqual(events, ["second", "first"]);
+          assert.equal(keymapManager.pendingPartialMatches, null);
+          assert.equal(keymapManager.queuedKeyboardEvents.length, 0);
+        });
+
+        it("keeps the next chord available after a press and its release finish during replay", (t) => {
+          t.mock.timers.enable({ apis: ["setTimeout"] });
+          keymapManager.add("release-and-restart", {
+            ".editor": { a: "press", "a b": "short" },
+            ".workspace": { "a b c": "long", "a ^a": "release" },
+          });
+          keymapManager.onDidMatchBinding(({ binding }) => events.push(binding.command));
+          keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "a", target: editor }));
+          keymapManager.handleKeyboardEvent(buildKeyupEvent({ key: "a", target: editor }));
+          keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "a", target: editor }));
+          assert.deepEqual(events, ["press", "release"]);
+          keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "b", target: editor }));
+          t.mock.timers.tick(keymapManager.getPartialMatchTimeout());
+          assert.deepEqual(events, ["press", "release", "short"]);
+        });
+
         it("recognizes the match", () => {
           keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "d", target: editor }));
           keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "o", target: editor }));
