@@ -506,7 +506,7 @@ module.exports = class FileIndex {
 
   bindLinks(entry, links, scopes) {
     for (const [link, kind] of links) {
-      // The walker encounters a failed follow before applying its overrides.
+      // Broken links can be reported before a target can be classified.
       if (kind === "missing" && this.isIgnoredRelativePath(path.relative(entry.rootPath, link)))
         links.delete(link);
     }
@@ -527,16 +527,8 @@ module.exports = class FileIndex {
     entry.linkRefresh = new Promise((resolve) => setImmediate(resolve))
       .then(async () => {
         while (entry.linkChanges.size && !entry.crawl && entry.links) {
-          // Share one walker across a burst, leaving command-line space for
-          // the project exclusions on Windows.
-          const batch = [];
-          let length = 0;
-          for (const link of entry.linkChanges) {
-            if (batch.length && length + link.length > 8192) break;
-            entry.linkChanges.delete(link);
-            batch.push(link);
-            length += link.length + 12;
-          }
+          const batch = Array.from(entry.linkChanges);
+          entry.linkChanges.clear();
           const generation = entry.generation;
           try {
             await this.refreshLinks(entry, batch, generation);

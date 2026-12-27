@@ -1387,7 +1387,7 @@ describe("FileIndex with a real crawl and watcher", () => {
     },
   );
 
-  it("retains the last good listing if the walker cannot start and allows another refresh", async (t) => {
+  it("keeps the previous index if the Node worker fails and allows a retry", async (t) => {
     clock.useRealClock();
     lumine.config.set("core.followSymlinks", true);
     await indexOnce();
@@ -1397,16 +1397,17 @@ describe("FileIndex with a real crawl and watcher", () => {
     assert.ok(original.length);
     const warning = t.mock.method(lumine.notifications, "addWarning", () => {});
     const crawler = lumine.project.fileCrawler;
-    const executable = crawler.walkerPath;
+    const listing = t.mock.method(crawler, "startListing", () => {
+      throw new Error("Cannot start file index worker");
+    });
     try {
-      crawler.walkerPath = path.join(dir, "missing-walker");
       await lumine.project.refreshFilePaths();
       assert.equal(lumine.project.isIndexing(), false);
       assert.deepEqual(lumine.project.getFilePaths(), original);
       assert.equal(warning.mock.callCount(), 1);
-      assert.match(warning.mock.calls[0].arguments[1].detail, /missing-walker/);
+      assert.match(warning.mock.calls[0].arguments[1].detail, /Cannot start file index worker/);
     } finally {
-      crawler.walkerPath = executable;
+      listing.mock.restore();
     }
     await lumine.project.refreshFilePaths();
     assert.deepEqual(new Set(lumine.project.getFilePaths()), new Set(original));

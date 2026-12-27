@@ -143,18 +143,6 @@ function validateNativeFiles(file, entries, platform, expect) {
     true,
   );
   const architectures = layoutArchitectures ?? executableArchitectures ?? [];
-  const walker = platform === "win32" ? "lumine-file-walker.exe" : "lumine-file-walker";
-  const walkerPath = path.join(path.dirname(file), walker);
-  if (
-    inspect(walker, walkerPath, architectures) &&
-    platform !== "win32" &&
-    process.platform !== "win32"
-  ) {
-    expect(
-      (fs.statSync(walkerPath).mode & 0o111) !== 0,
-      `Missing executable permission for ${walker}`,
-    );
-  }
   const ripgrepBinaries = new Map();
   if (entries.has(`${RIPGREP_PACKAGE}/package.json`)) {
     for (const arch of architectures) {

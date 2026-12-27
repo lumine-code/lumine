@@ -14,7 +14,6 @@ const {
   verifyBundleInputs,
   verifyPackagedFiles,
   verifyCoreSources,
-  verifyWindowsDeliveries,
 } = require("./check-build-provenance");
 
 const NAME = "fixture-package";
@@ -211,22 +210,4 @@ test("checks archived Core source against the selected Git tree", async (t) => {
   write(packaged, "src/main.js", "module.exports = 'wrong Core source';\n");
   await asar.createPackage(packaged, archive);
   assert.throws(() => verifyCoreSources(archive, repository, tree), /Packaged Core source differs/);
-});
-
-test("checks the portable file walker against the unpacked application", (t) => {
-  const root = tempDirectory(t);
-  const source = path.join(root, "unpacked");
-  const archive = write(source, "resources/app.asar", SOURCE);
-  const walker = write(source, "resources/lumine-file-walker.exe", "built walker");
-  write(source, ".lumine-portable", "");
-  const manifest = { productName: "Lumine", version: "1.0.0" };
-  const zip = path.join(root, "Lumine-1.0.0-win.zip");
-  write(root, "Lumine Setup 1.0.0.exe", "installer");
-  // Both production and test extraction go through tar. Keep the fixture
-  // portable even on systems whose tar implementation cannot write ZIP.
-  execFileSync("tar", ["-cf", zip, "-C", source, "resources", ".lumine-portable"]);
-  const verify = () => verifyWindowsDeliveries(archive, root, manifest, tempDirectory(t));
-  assert.equal(verify().fileWalker, createHash("sha256").update("built walker").digest("hex"));
-  fs.writeFileSync(walker, "different walker");
-  assert.throws(verify, /ZIP has different lumine-file-walker\.exe bytes/);
 });

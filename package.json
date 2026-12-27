@@ -62,6 +62,7 @@
     "go-to-line": "github:lumine-code/go-to-line#a3bf04a6790cd109eb42a160c89794c4102f6b11",
     "grammar-selector": "github:lumine-code/grammar-selector#3881eb77671bcf10c1c91a9c27bc2304c2524647",
     "iconv-lite": "^0.7.3",
+    "ignore": "^7.0.18",
     "incompatible-packages": "github:lumine-code/incompatible-packages#10bf4357f70714cec2c5f7b6ab30a7f4d04ce2d9",
     "keybinding-resolver": "github:lumine-code/keybinding-resolver#090f710a773629f9d65110d3115ae2e1ce02af9e",
     "language-c": "github:lumine-code/language-c#31a053d506d2c2c8a58ecdb1a1d40d16d402c844",
@@ -140,8 +141,7 @@
     "symbol-tree-sitter"
   ],
   "scripts": {
-    "build": "npm run build:file-walker && electron-rebuild",
-    "build:file-walker": "cargo build --release --locked --manifest-path native/file-walker/Cargo.toml --target-dir out/file-walker",
+    "build": "electron-rebuild",
     "benchmark:display": "node script/benchmark-display.js",
     "benchmark:startup": "node script/drive.js benchmark",
     "benchmark:multicursor-input": "node script/benchmark-multicursor-input.js",
@@ -157,7 +157,7 @@
     "benchmark:grammar-query-locality": "node script/test-renderer.js benchmark/tree-sitter-query-locality.test.js",
     "benchmark:tree-sitter": "node script/test-renderer.js benchmark/tree-sitter.test.js",
     "start": "electron --no-sandbox --enable-logging . -f --dev",
-    "dist": "npm run build:file-walker && node script/electron-builder.js",
+    "dist": "node script/electron-builder.js",
     "full": "npm install && npm run build && npm run dist",
     "install:silent": "node script/install-silent.js",
     "lint": "eslint . --max-warnings 0",

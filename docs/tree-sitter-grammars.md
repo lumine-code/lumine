@@ -222,7 +222,7 @@ Repeated edits can create short fragments between surviving boundaries. The edit
 
 The editor loads portable grammar `.wasm` files through `web-tree-sitter`. Grammar packages remain platform-independent. The native Node-API and Wasmtime experiment is archived; it is not an editor dependency.
 
-To build the editor from source, install the stable Rust toolchain with Cargo, install dependencies with `npm ci --ignore-scripts` and download Electron with `node script/install-electron.js`. Run `npm run build` to compile the project file walker and rebuild the native modules for Electron.
+To build the editor from source, install dependencies with `npm ci --ignore-scripts`, download Electron with `node script/install-electron.js`, then run `npm run build` to rebuild the editor's remaining native modules for Electron.
 
 The [worker backend](syntax-worker.md) owns parsing, query compilation, injections and package syntax analyses outside the renderer. Its mirror consumes exact revisioned buffer changes, and only data returns to the UI. Parser jobs still yield between bounded WASM slices so edits, cancellation and other documents can make progress. The inline backend used by parser tests and performance comparisons retains its 5 ms initial allowance and adaptive large-buffer policy described in [text snapshots and web-tree-sitter](text-buffer-tree-sitter.md). Neither backend can interrupt an individual query compilation or changed-range comparison. Renderer packages use `analyzeSyntax` for current semantic results and await `editor.whenGrammarSettled()` when an operation also needs completed automatic indentation.
 

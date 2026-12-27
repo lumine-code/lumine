@@ -1,4 +1,4 @@
-const { spawn } = require("child_process");
+const { spawn, fork } = require("child_process");
 const { lstat, stat } = require("node:fs/promises");
 const path = require("path");
 const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("../ignored-names");
@@ -9,13 +9,6 @@ const RipgrepProcessQueue = require("./ripgrep-process-queue");
 // per file while still letting consumers render results before the crawl ends.
 const PathsChunkSize = 100;
 const DiagnosticLimit = 1024 * 1024;
-
-function fileWalkerPath() {
-  const name = process.platform === "win32" ? "lumine-file-walker.exe" : "lumine-file-walker";
-  return /[\\/]app\.asar[\\/]/.test(__dirname)
-    ? path.join(process.resourcesPath, name)
-    : path.resolve(__dirname, "../../../out/file-walker/release", name);
-}
 
 // Unlike --json, --files has no final summary. Exit 2 also covers invalid
 // arguments and inaccessible directories, so accept only link diagnostics
@@ -48,8 +41,8 @@ async function skippedLinks(root, diagnostics, cancelled) {
  *
  * This is the file-listing counterpart to `RipgrepDirectorySearcher`, which
  * searches file *contents*. Ordinary listings use ripgrep. When the live index
- * follows links, the file walker uses ripgrep's ignore library and reports the
- * link kind in the same NUL-delimited stream as the file paths.
+ * follows links, a Node worker reads directory entries and reports link kinds
+ * in the same NUL-delimited stream as the file paths.
  *
  * It exists so that the ripgrep invocation lives in exactly one place. Every
  * consumer that rolled its own got some of these details right and some wrong:
@@ -94,19 +87,32 @@ module.exports = class RipgrepFileCrawler {
     );
   }
 
-  crawlDirectory(directoryPath, options, emittedPaths) {
-    // Both executables are resolved lazily, outside snapshot creation.
-    const scan = options.linkScan;
-    const executable = scan
-      ? (this.walkerPath ??= fileWalkerPath())
-      : (this.rgPath ??= require("./ripgrep").rgPath);
+  startListing(directoryPath, options) {
+    const ignoredNames = merge(options.ignoredNames, AlwaysIgnoredNames);
+    if (options.linkScan) {
+      const child = fork(require.resolve("./file-index-worker"), [], {
+        cwd: directoryPath,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1" },
+        execArgv: [],
+        silent: true,
+        windowsHide: true,
+      });
+      child.once("spawn", () => {
+        if (!child.killed && child.connected)
+          child.send({
+            ignoredNames,
+            excludeVcsIgnoredPaths: options.excludeVcsIgnoredPaths,
+            scopes: options.linkScan.scopes,
+          });
+      });
+      return child;
+    }
 
-    const didFindPaths = options.didFindPaths || (() => {});
+    this.rgPath ??= require("./ripgrep").rgPath;
     // `--null` terminates each path with NUL instead of a newline. A newline is
     // a legal character in a POSIX filename, so splitting on one would break
     // such a path into two that do not exist.
-    const args = scan ? [] : ["--files", "--hidden", "--null"];
-    for (const scope of scan?.scopes ?? []) args.push("--scope", scope);
+    const args = ["--files", "--hidden", "--null"];
 
     if (options.sort) {
       args.push("--sort", "path");
@@ -118,7 +124,7 @@ module.exports = class RipgrepFileCrawler {
       args.push("--glob", options.inclusion);
     }
 
-    if (!scan && options.followSymlinks) {
+    if (options.followSymlinks) {
       args.push("--follow");
     }
 
@@ -128,18 +134,19 @@ module.exports = class RipgrepFileCrawler {
       args.push("--no-ignore-vcs");
     }
 
-    args.push(
-      ...toRipgrepGlobArgs(merge(options.ignoredNames, AlwaysIgnoredNames), { exclude: true }),
-    );
+    args.push(...toRipgrepGlobArgs(ignoredNames, { exclude: true }));
+    return spawn(this.rgPath, args, { cwd: directoryPath, windowsHide: true });
+  }
 
-    // VCS metadata stays excluded through `AlwaysIgnoredNames`, regardless of
-    // the VCS-ignore setting: `--hidden` would list its internals otherwise.
+  crawlDirectory(directoryPath, options, emittedPaths) {
+    const scan = options.linkScan;
+    const didFindPaths = options.didFindPaths || (() => {});
 
     // Normalize the common root once. A large walk can produce hundreds of
     // thousands of short names below a long root.
     const prefix = path.join(directoryPath, path.sep);
     let cancelled = false;
-    const child = spawn(executable, args, { cwd: directoryPath, windowsHide: true });
+    const child = this.startListing(directoryPath, options);
     let processError;
     let diagnostics = "";
     const exited = new Promise((resolve) => child.once("close", resolve));
@@ -162,7 +169,7 @@ module.exports = class RipgrepFileCrawler {
         if (!record) return;
         let absolutePath;
         if (scan) {
-          // The walker emits native relative components without a ./ prefix.
+          // The worker emits native relative components without a ./ prefix.
           // Keep the regular file fast path free of normalization and stats.
           absolutePath = prefix + record.slice(1);
           if (record[0] !== "f") {

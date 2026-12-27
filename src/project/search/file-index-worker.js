@@ -1,0 +1,234 @@
+"use strict";
+
+// Run in a short-lived Node child. Directory entries already contain their
+// type, so collecting link hints never needs a second walk or a stat per file.
+const fs = require("node:fs/promises");
+const { once } = require("node:events");
+const path = require("node:path");
+const os = require("node:os");
+const ignore = require("ignore");
+const { compile } = require("../ignored-names");
+
+const parallelism = 12;
+const posix = (name) => name.split(path.sep).join("/");
+
+async function entryInfo(file) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  }
+}
+
+async function readOptional(file) {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "EISDIR", "EACCES", "EPERM"].includes(error.code)) return "";
+    throw error;
+  }
+}
+
+async function globalExcludeFile() {
+  const home = os.homedir();
+  const config = path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "git");
+  for (const file of [path.join(home, ".gitconfig"), path.join(config, "config")]) {
+    const text = await readOptional(file);
+    const value = /^\s*excludesfile\s*=\s*(.+)$/im.exec(text)?.[1].trim().replace(/^"|"$/g, "");
+    if (value) return value.replace(/^~(?=[/\\])/, home);
+  }
+  return path.join(config, "ignore");
+}
+
+async function repositoryExcludeFile(marker, type) {
+  let base = marker;
+  if (type.isFile()) {
+    const target = /^gitdir: (.+)/.exec(await readOptional(marker))?.[1].trim();
+    if (!target) return;
+    base = path.resolve(path.dirname(marker), target);
+    const common = (await readOptional(path.join(base, "commondir"))).trim();
+    if (common) base = path.resolve(base, common);
+  }
+  return path.join(base, "info", "exclude");
+}
+
+// Higher-priority ignore sources win even over lower-priority rules in a
+// deeper directory. Within each family test the nearest directory first.
+async function extendRules(parent, directory, entries, vcs, project) {
+  const files = [".rgignore", ".ignore", ".gitignore"];
+  const present = entries && new Map();
+  if (entries) {
+    for (const item of entries) {
+      if (item.name[0] === "." && (files.includes(item.name) || item.name === ".git"))
+        present.set(item.name, item);
+    }
+    if (!present.size) return parent;
+  }
+  const marker = path.join(directory, ".git");
+  const git = vcs && (present ? present.get(".git") : await entryInfo(marker));
+  const inRepo = Boolean(git || parent.inRepo);
+  const rules = git ? parent.rules.filter((rule) => rule.priority < 2) : parent.rules.slice();
+  if (git) {
+    files.push(await repositoryExcludeFile(marker, git), await globalExcludeFile());
+  }
+  for (const [priority, name] of files.entries()) {
+    if (!name || (priority >= 2 && !inRepo)) continue;
+    const file = priority < 3 ? path.join(directory, name) : name;
+    const info = priority < 3 && present ? present.get(name) : await entryInfo(file);
+    if (!info?.isFile()) continue;
+    let text = await readOptional(file);
+    if (project && text) {
+      // Discard literal, rooted rules for sibling trees above the project.
+      const branch = path.relative(directory, project).split(path.sep)[0];
+      text = text
+        .split(/\r?\n/)
+        .filter((line) => {
+          const anchored = /^!?\/([\w.-]+)\//.exec(line);
+          return !anchored || anchored[1] === branch;
+        })
+        .join("\n");
+    }
+    if (text && text.split(/\r?\n/).some((line) => line && !line.startsWith("#")))
+      rules.unshift({ priority, directory, matcher: ignore({ ignorecase: false }).add(text) });
+  }
+  rules.sort((a, b) => a.priority - b.priority);
+  return { inRepo, rules };
+}
+
+function excluded(rules, name, isDirectory) {
+  for (const { prefix, matcher } of rules) {
+    const relative = prefix + name + (isDirectory ? "/" : "");
+    const result = matcher.test(relative);
+    if (result.ignored || result.unignored) return result.ignored;
+  }
+  return false;
+}
+
+// A scope is literal. Read only the requested names at each ancestor, while
+// still loading ignore files along that path. An empty map means a full walk.
+function scopeTree(scopes) {
+  const root = new Map();
+  for (const scope of scopes ?? []) {
+    let node = root;
+    const parts = scope.split(path.sep);
+    for (const [i, part] of parts.entries()) {
+      if (!part || part === "." || part === ".." || path.isAbsolute(scope))
+        throw new Error("Expected a project-relative scope");
+      if (i === parts.length - 1) node.set(part, null);
+      else if (!node.has(part)) node.set(part, new Map());
+      node = node.get(part);
+      if (!node) break;
+    }
+  }
+  return root;
+}
+
+async function scopedEntries(directory, scope) {
+  const entries = [];
+  for (const name of scope.keys()) {
+    const info = await entryInfo(path.join(directory, name));
+    if (info) entries.push({ name, info });
+  }
+  return entries;
+}
+
+async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
+  const root = process.cwd();
+  const vcs = excludeVcsIgnoredPaths !== false;
+  const { rules: core, caseInsensitive } = compile(ignoredNames);
+  const key = caseInsensitive ? (file) => file.toLowerCase() : (file) => file;
+  const parents = [];
+  for (let dir = path.dirname(root); dir !== root; dir = path.dirname(dir)) {
+    parents.push(dir);
+    if (dir === path.dirname(dir)) break;
+  }
+  let inherited = { inRepo: false, rules: [] };
+  for (const dir of parents.reverse())
+    inherited = await extendRules(inherited, dir, null, vcs, root);
+
+  const queue = [
+    {
+      directory: root,
+      prefix: "",
+      inherited,
+      scope: scopeTree(scopes),
+      real: await fs.realpath(root),
+      parent: null,
+    },
+  ];
+  let buffer = "";
+  const emit = (kind, relative) => {
+    buffer += kind + relative + "\0";
+    if (buffer.length < 32768) return false;
+    const ready = process.stdout.write(buffer);
+    buffer = "";
+    return !ready;
+  };
+  async function visit(item) {
+    const { directory, prefix, scope } = item;
+    const entries = scope?.size
+      ? await scopedEntries(directory, scope)
+      : await fs.readdir(directory, { withFileTypes: true });
+    const policy = await extendRules(item.inherited, directory, scope?.size ? null : entries, vcs);
+    const rules = policy.rules.map(({ directory: base, matcher }) => ({
+      prefix: base === directory ? "" : posix(path.relative(base, directory)) + "/",
+      matcher,
+    }));
+    for (const entry of entries) {
+      const { name } = entry;
+      const relative = prefix + name;
+      if (core.some(({ anchored, regex }) => regex.test(anchored ? posix(relative) : name)))
+        continue;
+      const next = scope?.get(name);
+      const publish = !next?.size;
+      let info = entry.info ?? entry;
+      const linked = info.isSymbolicLink();
+      const file = linked || info.isDirectory() ? path.join(directory, name) : null;
+      if (linked) {
+        try {
+          info = await fs.stat(file);
+        } catch (error) {
+          if (error.code === "ELOOP") continue;
+          if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+          if (publish && emit("m", relative)) await once(process.stdout, "drain");
+          continue;
+        }
+      }
+      const folder = info.isDirectory();
+      if (rules.length && excluded(rules, name, folder)) continue;
+      if (folder) {
+        const real = linked ? await fs.realpath(file) : path.join(item.real, name);
+        if (linked) {
+          let ancestor = item;
+          while (ancestor && key(ancestor.real) !== key(real)) ancestor = ancestor.parent;
+          if (ancestor) continue;
+          if (publish && emit("d", relative)) await once(process.stdout, "drain");
+        }
+        queue.push({
+          directory: file,
+          prefix: relative + path.sep,
+          scope: next,
+          inherited: policy,
+          real,
+          parent: item,
+        });
+      } else if (publish && info.isFile() && emit(linked ? "l" : "f", relative)) {
+        await once(process.stdout, "drain");
+      }
+    }
+  }
+  while (queue.length) {
+    const batch = queue.splice(-parallelism);
+    await Promise.all(batch.map(visit));
+  }
+  if (buffer) process.stdout.write(buffer);
+}
+
+process.once("message", (options) => {
+  process.disconnect();
+  walk(options).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 2;
+  });
+});

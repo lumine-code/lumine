@@ -206,6 +206,34 @@ describe("RipgrepFileCrawler", () => {
     }
   });
 
+  it("uses the same rule priority for full and targeted Node listings as ripgrep", async () => {
+    const sub = path.join(dir, "sub");
+    fs.mkdirSync(path.join(dir, ".git", "info"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".git", "info", "exclude"), "*.local\n");
+    fs.writeFileSync(path.join(dir, ".gitignore"), "*.txt\n");
+    fs.writeFileSync(path.join(sub, ".gitignore"), "!keep.txt\n!drop.txt\n");
+    fs.writeFileSync(path.join(dir, ".ignore"), "drop.txt\nallow.txt\n");
+    fs.writeFileSync(path.join(dir, ".rgignore"), "!allow.txt\n");
+    const names = ["keep.txt", "drop.txt", "allow.txt", "plain.txt", "hidden.local"];
+    for (const name of names) fs.writeFileSync(path.join(sub, name), "");
+    for (const excludeVcsIgnoredPaths of [true, false]) {
+      const options = { followSymlinks: true, excludeVcsIgnoredPaths };
+      const expected = await crawl([dir], options);
+      for (const scopes of [undefined, ["sub"], names.map((name) => path.join("sub", name))]) {
+        const files = await crawl([dir], { ...options, linkScan: { scopes, links: new Map() } });
+        const select = (paths) => names.filter((name) => paths.includes(path.join(sub, name)));
+        assert.deepEqual(select(files), select(expected));
+      }
+    }
+  });
+
+  it("rejects a failed Node worker without publishing an empty listing", async () => {
+    await assert.rejects(
+      crawl([dir], { followSymlinks: true, linkScan: { scopes: [".."], links: new Map() } }),
+      /project-relative scope/,
+    );
+  });
+
   it("limits a batched link refresh to literal subtrees without widening ignored ancestors", async () => {
     const literal = path.join(dir, "[demo]");
     fs.mkdirSync(literal);
