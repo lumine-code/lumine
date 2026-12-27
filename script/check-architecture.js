@@ -54,9 +54,30 @@ function checkSubsystems(graph, problems) {
   });
 }
 
-function checkArchitecture(files) {
+function modulePath(relative) {
+  return relative.endsWith(".js") ? relative : relative + ".js";
+}
+
+// The package entry sits outside src and also declares renderer-only and
+// platform-specific exports. Check those paths without running the entry.
+function checkPackageApi(files, source, problems) {
+  for (const { request, fromRoot, dynamic } of imports(source)) {
+    if (dynamic) {
+      problems.push("exports/lumine.js: use literal path segments for a core entry point");
+      continue;
+    }
+    if (!request.startsWith(".")) continue;
+    const relative = path.posix.join(fromRoot ? "src" : "exports", request);
+    if (relative === "package.json") continue;
+    if (!relative.startsWith("src/") || !files.has(modulePath(relative.slice(4))))
+      problems.push("exports/lumine.js: unresolved module " + request);
+  }
+}
+
+function checkArchitecture(files, { packageApi } = {}) {
   const graph = new Map();
   const problems = [];
+  if (packageApi !== undefined) checkPackageApi(files, packageApi, problems);
   const workers = new Set();
   for (const [file, source] of files) {
     const edges = new Set();
@@ -99,7 +120,7 @@ function checkArchitecture(files) {
         continue;
       }
       const relative = path.posix.join(fromRoot ? "." : path.posix.dirname(file), request);
-      const target = relative.endsWith(".js") ? relative : relative + ".js";
+      const target = modulePath(relative);
       if (relative === ".." || relative.startsWith("../")) {
         if (
           !(relative === "../package.json" && domain !== "base" && domain !== "text") &&
@@ -186,11 +207,12 @@ function readSources(directory) {
 
 if (require.main === module) {
   const files = readSources(path.resolve(__dirname, "../src"));
-  const problems = checkArchitecture(files);
+  const packageApi = fs.readFileSync(path.resolve(__dirname, "../exports/lumine.js"), "utf8");
+  const problems = checkArchitecture(files, { packageApi });
   if (problems.length) {
     console.error(problems.join("\n"));
     process.exitCode = 1;
-  } else console.log(`Checked the architecture of ${files.size} core modules.`);
+  } else console.log(`Checked the package API and the architecture of ${files.size} core modules.`);
 }
 
 module.exports = { checkArchitecture, readSources };

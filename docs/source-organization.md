@@ -81,7 +81,7 @@ Keep only `main.js` and `start.js` at the source root. Use relative imports with
 
 ## Moving a module
 
-Run `npm run check:architecture` to check imports, worker dependencies and cycles between files and between subsystems. The syntax worker host and command presentation helpers have separate boundaries within their owning subsystems. A subsystem cycle report includes one source import for each step. The editor model and its operations cannot import the view. When two modules need each other, pass the owning object or a callback to the operation, or move their shared calculation into a lower layer.
+Run `npm run check:architecture` to check imports, worker dependencies and cycles between files and between subsystems. It also checks the paths in `exports/lumine.js`, including lazy, platform-specific and renderer-only exports. The syntax worker host and command presentation helpers have separate boundaries within their owning subsystems. A subsystem cycle report includes one source import for each step. The editor model and its operations cannot import the view. When two modules need each other, pass the owning object or a callback to the operation, or move their shared calculation into a lower layer.
 
 The checker follows deferred imports, constant string expressions and paths built with `path.join` or `path.resolve` from `__dirname` or a selected resource root followed by `src`. Use literal segments for these paths. Inspect values supplied at runtime, package entry points, launcher scripts, benchmark fingerprints and fixtures separately. Use `platform/resource-root.js` for assets belonging to the current copy of core.
 

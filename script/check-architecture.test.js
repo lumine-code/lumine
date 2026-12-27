@@ -12,6 +12,31 @@ test("the source root contains only the two startup entries", () => {
   assert.match(check({ "options.js": "" }).join("\n"), /subsystem/);
 });
 
+test("the package entry resolves its eager and lazy core imports after a move", () => {
+  const files = new Map([
+    ["project/directories/project-path-index.js", ""],
+    ["editor/view/editor-viewport.js", ""],
+  ]);
+  const packageApi = `
+    const dependency = require("@lumine-code/event-kit");
+    const Paths = require("../src/project/directories/project-path-index");
+    if (process.type === "renderer") {
+      exports.EditorViewport = require(path.join(__dirname, "..", "src", "editor/view/editor-viewport.js"));
+    }
+    throw new Error("never execute the package entry");
+  `;
+  assert.deepEqual(checkArchitecture(files, { packageApi }), []);
+  for (const request of [
+    'require("../src/project/project-path-index")',
+    'require.resolve("../src/editor/view/Editor-Viewport.js")',
+    'import("../src/project/old.js")',
+    'require(path.join(resources, "src", "editor", "old"))',
+  ]) {
+    const problems = checkArchitecture(files, { packageApi: packageApi + request });
+    assert.match(problems.join("\n"), /exports\/lumine\.js: unresolved module/);
+  }
+});
+
 test("nested consumers must enter the model through the shared constructors", () => {
   const sources = {
     "text/model/text-model.js": 'exports.TextChangeMap = require("./change-map");',
