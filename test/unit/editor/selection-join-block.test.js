@@ -6,12 +6,16 @@ const TextBuffer = require("../../../src/buffer/text-buffer");
 function exercise(
   t,
   lines,
-  { control = false, reversed = false, ending = "\n", track = false } = {},
+  { control = false, reversed = false, ending = "\n", track = false, width } = {},
 ) {
   const text = [...lines, "after", "outside", "fold", ""].join(ending);
   const buffer = new TextBuffer(text);
   const editor = new TextEditor({ buffer, softWrapped: false, autoIndent: false });
   try {
+    if (width) {
+      editor.setEditorWidthInChars(width);
+      editor.setSoftWrapped(true);
+    }
     // Folding outside the command's range selects the existing screen path.
     if (control)
       editor.foldBufferRange([
@@ -121,6 +125,19 @@ test("a dependent whitespace row and a custom tracker retain scalar joins", (t) 
     const direct = exercise(t, lines, { track });
     const reference = exercise(t, lines, { track, control: true });
     assert.ok(direct.calls > 1);
+    assert.deepEqual(direct.events, reference.events);
+  }
+});
+
+test("wrapped block joins retain the first screen segment's indentation boundary", (t) => {
+  const clipboard = TextEditor.clipboard;
+  TextEditor.setClipboard({});
+  t.after(() => TextEditor.setClipboard(clipboard));
+  for (const prefix of ["  ", " ".repeat(20)]) {
+    const lines = Array.from({ length: 10 }, (_, row) => prefix + "wrapped words " + row);
+    const direct = exercise(t, lines, { width: 9 });
+    const reference = exercise(t, lines, { width: 9, control: true });
+    assert.equal(direct.calls === 1, prefix.length === 2);
     assert.deepEqual(direct.events, reference.events);
   }
 });

@@ -29,7 +29,7 @@ function needsStreamingJoin(editor, selections) {
 // Joining ordinary rows only changes the separator between each pair.
 // A row containing just indentation can also consume the preceding join's
 // space. Keep the cursor path for those dependent edits.
-function planJoins(source, range) {
+function planJoins(editor, source, range) {
   const read = source.lineReader();
   const edits = [];
   let previous = read(range.start.row);
@@ -41,6 +41,13 @@ function planJoins(source, range) {
     nonempty ||= end > 0;
     const next = read(row + 1);
     const leading = Math.max(0, next.search(/\S/));
+    // The cursor command inspects only the first screen segment. A
+    // wrapped prefix whose first visible text is later needs that path.
+    if (leading && Number.isFinite(editor.displayLayer.softWrapColumn)) {
+      const first = editor.screenPositionForBufferPosition([row + 1, 0]);
+      const end = editor.bufferPositionForScreenPosition([first.row, Infinity]);
+      if (end.row !== row + 1 || end.column <= leading) return null;
+    }
     edits.push({
       range: new Range([row, end], [row + 1, leading]),
       text: nonempty && next.length ? " " : "",
@@ -94,14 +101,13 @@ function tryJoinBlock(selection, range, options) {
     range.end.row - range.start.row < 8 ||
     !buffer.transactCallDepth ||
     buffer.presentationTransfer ||
-    editor.isSoftWrapped() ||
     editor.displayLayer.foldsMarkerLayer.getMarkerCount() ||
     options.select ||
     options.undo === "skip" ||
     buffer.getTextSnapshot().hasLoneCarriageReturn
   )
     return false;
-  const edits = planJoins(buffer.getTextSnapshot(), range);
+  const edits = planJoins(editor, buffer.getTextSnapshot(), range);
   if (!edits) return false;
   buffer.assertCanEdit();
   const { tryApplyIndependentEdits } = require("../../buffer/edits/independent-edits");

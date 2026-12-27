@@ -381,8 +381,10 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return continuous.length ? continuous : fallback;
   }
 
-  canBatchTextChanges(count) {
-    return count >= 128;
+  // An ordered operation supplies the same individual splices as the cursor
+  // path. The renderer can batch its dirty ranges even for short commands.
+  canBatchTextChanges(count, ordered = false) {
+    return count >= (ordered ? 8 : 128);
   }
 
   applyPresentationMap(coordinateMap) {

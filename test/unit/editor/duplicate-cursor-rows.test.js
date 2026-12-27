@@ -94,6 +94,35 @@ for (const ending of ["\n", "\r\n"]) {
   );
 }
 
+test("a cursor on a wrapped continuation copies the complete physical row", (t) => {
+  const rows = Array.from({ length: 8 }, (_, row) => row);
+  const lines = [...rows.map((row) => "one two three four five " + row), "end"];
+  const { editor, buffer, source } = fixture(t, lines, rows);
+  editor.setEditorWidthInChars(8);
+  editor.setSoftWrapped(true);
+  editor.setSelectedBufferRanges(
+    rows.map((row) => [
+      [row, 16],
+      [row, 16],
+    ]),
+  );
+  buffer.clearUndoStack();
+  assert.ok(editor.getScreenLineCount() > lines.length);
+  const updates = t.mock.method(buffer, "updateDisplayLayersForChange");
+  editor.duplicateLines();
+  assert.equal(updates.mock.callCount(), 1);
+  const copied = [...rows.flatMap((row) => [lines[row], lines[row]]), "end"].join("\n");
+  assert.equal(buffer.getText(), copied);
+  assert.deepEqual(
+    editor.getCursors().map((cursor) => cursor.getBufferPosition().serialize()),
+    rows.map((row) => [row * 2 + 1, 16]),
+  );
+  assert.ok(buffer.undo());
+  assert.equal(buffer.getText(), source);
+  assert.ok(buffer.redo());
+  assert.equal(buffer.getText(), copied);
+});
+
 test("a range tracker can see copied source lines from the bottom up", (t) => {
   const rows = Array.from({ length: 12 }, (_, i) => i * 2);
   const lines = Array.from({ length: 27 }, (_, i) => "row " + i);

@@ -212,13 +212,12 @@ function duplicateWithNormalization(editor, options) {
   })();
 }
 
-// Distinct single-line cursors need no temporary selection expansion.
-// The transfer captures each original row before any copies are inserted.
+// Without folds a screen segment belongs to a single physical row even
+// when wrapped. Distinct cursors need no temporary selection expansion.
 function duplicateCursorRows(editor, selections) {
   const { buffer } = editor;
   if (
     selections.length < MIN_BATCHED_MOVES ||
-    editor.isSoftWrapped() ||
     editor.displayLayer.foldsMarkerLayer.getMarkerCount() ||
     buffer.presentationTransfer
   )

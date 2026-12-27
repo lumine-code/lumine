@@ -140,7 +140,14 @@ function tryApplyIndependentEdits(
   edits,
   recordHistory,
   origin,
-  { validated, selectionEdit, reverseDiff, orderedSplices, replayMap } = {},
+  {
+    validated,
+    selectionEdit,
+    reverseDiff,
+    orderedSplices,
+    replayMap,
+    minimum = MIN_INDEPENDENT_EDITS,
+  } = {},
 ) {
   if (owner.presentationTransfer && (!orderedSplices || replayMap)) return false;
   const preserveOrder = reverseDiff || orderedSplices;
@@ -150,8 +157,7 @@ function tryApplyIndependentEdits(
       (layer) =>
         layer.getMarkerCount() > 0 && (layer.trackRanges || layer.destroyInvalidatedMarkers),
     );
-  if ((edits.length < MIN_INDEPENDENT_EDITS && !orderedSplices) || requiresIntermediateText())
-    return false;
+  if ((edits.length < minimum && !orderedSplices) || requiresIntermediateText()) return false;
 
   const plan = planIndependentEdits(owner, edits, validated, reverseDiff);
   if (!plan) return false;
@@ -163,7 +169,7 @@ function tryApplyIndependentEdits(
   const published = orderedSplices ? orderedSplices(plan) : changes;
   const batchLanguageMode =
     typeof owner.languageMode.bufferDidChangeBatch === "function" &&
-    owner.languageMode.canBatchTextChanges?.(published.length)
+    owner.languageMode.canBatchTextChanges?.(published.length, Boolean(orderedSplices))
       ? owner.languageMode
       : null;
   if (

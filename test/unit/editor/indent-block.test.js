@@ -104,3 +104,16 @@ test("indentation cannot mutate the document from a will-change observer", (t) =
   editor.indentSelectedRows();
   assert.equal(called, 1);
 });
+
+for (const count of [7, 8, 127, 128]) {
+  test(`row prefix batching respects the threshold at ${count} rows`, (t) => {
+    const { editor, buffer } = fixture(t, Array(count + 1).fill("a"));
+    const updates = t.mock.method(buffer, "updateDisplayLayersForChange");
+    editor.indentSelectedRows();
+    assert.equal(updates.mock.callCount(), count < 8 ? count : 1);
+    assert.equal(buffer.getText(), "    a\r\n".repeat(count) + "a");
+    editor.outdentSelectedRows();
+    assert.equal(updates.mock.callCount(), count < 8 ? count * 2 : 2);
+    assert.equal(buffer.getText(), "a\r\n".repeat(count) + "a");
+  });
+}

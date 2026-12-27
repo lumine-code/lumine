@@ -10,14 +10,18 @@ describe("Duplicated line presentation with worker syntax", () => {
   });
 
   const source = 'def calculate(value):\n    result = value + 42\n    return "hello"\n';
-  const many = Array.from({ length: 128 }, (_, i) => 2 * i);
+  const batches = [7, 8, 127, 128].map((count) => {
+    const rows = Array.from({ length: count }, (_, i) => 2 * i);
+    return {
+      name: count + " independent cursors across CRLF lines",
+      text: rows.map((row) => `value_${row} = ${row}\r\nprint("next")\r\n`).join(""),
+      rows,
+      order: [...rows.flatMap((row) => [row, row, row + 1]), rows.length * 2],
+      batchSize: count >= 8 ? count : 0,
+    };
+  });
   for (const scenario of [
-    {
-      name: "independent cursors across a batch of CRLF lines",
-      text: many.map((row) => `value_${row} = ${row}\r\nprint("next")\r\n`).join(""),
-      rows: many,
-      order: [...many.flatMap((row) => [row, row, row + 1]), many.length * 2],
-    },
+    ...batches,
     { name: "an indented line", text: source, rows: [1], order: [0, 1, 1, 2, 3] },
     { name: "the first line", text: source, rows: [0], order: [0, 0, 1, 2, 3] },
     {
@@ -49,7 +53,7 @@ describe("Duplicated line presentation with worker syntax", () => {
       order: [0, 1, 2, 2, 3, 4],
     },
   ]) {
-    it(`retains copied colors immediately for ${scenario.name} and replaces them with verified syntax`, async () => {
+    it(`retains copied colors immediately for ${scenario.name} and replaces them with verified syntax`, async (t) => {
       const service = new Service(lumine.grammars);
       const editor = lumine.workspace.buildTextEditor();
       const grammar = lumine.grammars.grammarForScopeName("source.python");
@@ -99,6 +103,7 @@ describe("Duplicated line presentation with worker syntax", () => {
               [row, 0],
             ]),
           );
+        const batch = t.mock.method(mode, "bufferDidChangeBatch");
         editor.duplicateLines();
         // No await: a fast worker cannot hide an uncolored intermediate frame.
         const immediate = paint(editor);
@@ -110,6 +115,12 @@ describe("Duplicated line presentation with worker syntax", () => {
         assert.deepEqual(paint(editor), before);
         editor.redo();
         assert.deepEqual(paint(editor), immediate);
+        if (scenario.batchSize !== undefined) {
+          assert.deepEqual(
+            batch.mock.calls.map(({ arguments: args }) => args[1]),
+            scenario.batchSize ? Array(3).fill(scenario.batchSize) : [],
+          );
+        }
         await compareFresh();
         editor.undo();
         await compareFresh();

@@ -1,7 +1,11 @@
 const { rowBounds, repeatText } = require("../../text/indentation");
 const { PieceTree } = require("../../text/model/text-model");
 const { leadingIndentation } = require("../../text/text-source");
-const { MIN_INDEPENDENT_EDITS } = require("../../buffer/edits/independent-edits");
+const { tryApplyIndependentEdits } = require("../../buffer/edits/independent-edits");
+
+// A contiguous selection can update its line prefixes together well below
+// the general threshold for independent edits spread across a document.
+const MIN_BLOCK_ROWS = 8;
 
 const BULK_ROWS = 4096;
 const pause = () => new Promise((resolve) => setImmediate(resolve));
@@ -75,7 +79,7 @@ function rowIndentEdit(source, row, tabLength, inserted, count) {
 // editor transaction, independent prefixes can share one display update.
 function tryIndentBlock(editor, start, end, outdent) {
   const buffer = editor.getBuffer();
-  if (end - start + 1 < MIN_INDEPENDENT_EDITS || !buffer.transactCallDepth) return false;
+  if (end - start + 1 < MIN_BLOCK_ROWS || !buffer.transactCallDepth) return false;
   const source = buffer.getTextSnapshot();
   const tabLength = editor.getTabLength();
   const inserted = outdent ? null : editor.getTabText();
@@ -86,7 +90,7 @@ function tryIndentBlock(editor, start, end, outdent) {
   }
   if (!edits.length) return true;
   buffer.assertCanEdit();
-  return buffer.tryApplyIndependentEdits(edits, true);
+  return tryApplyIndependentEdits(buffer, edits, true, "edit", { minimum: MIN_BLOCK_ROWS });
 }
 
 function indentRows(editor, selections, options = {}, outdent = false) {
