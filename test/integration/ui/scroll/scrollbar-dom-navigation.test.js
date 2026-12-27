@@ -136,6 +136,39 @@ describe("DOM scrollbar navigation", () => {
       assert.equal(element.scrollTop, 400);
     });
 
+    it("carries an active vertical gesture across unfocused single-line fields only", async () => {
+      enableMotion();
+      const field = document.createElement("input");
+      content.append(field);
+      const send = (options = {}) => {
+        const event = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY: 100,
+          ...options,
+        });
+        field.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      assert.equal(send(), false);
+      assert.equal(wheel(100), true);
+      assert.equal(send(), true);
+      field.type = "search";
+      assert.equal(send(), true);
+      assert.equal(send({ deltaX: 3 }), false);
+      assert.equal(send({ shiftKey: true }), false);
+      field.type = "number";
+      assert.equal(send(), false);
+      field.type = "text";
+      field.focus({ preventScroll: true });
+      assert.equal(document.activeElement, field);
+      assert.equal(send(), false);
+      await binding.finished;
+      assert.equal(element.scrollTop, 300);
+      field.blur();
+      assert.equal(send(), false);
+    });
+
     it("preserves native wheel handling on editable fields, pickers and ranges", () => {
       for (const type of ["text", "number", "color", "range", "textarea", "select"]) {
         const field = document.createElement(

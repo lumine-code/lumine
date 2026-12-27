@@ -124,6 +124,18 @@ module.exports = class DOMWheelScroll {
       node && node !== event.currentTarget && node !== this.element;
       node = node.parentElement
     ) {
+      // A moving form can put a single-line text field under a stationary
+      // pointer mid-gesture. Keep that vertical motion on its existing owner.
+      // Starting on the field, editing it and horizontal input stay native.
+      if (
+        node.localName === "input" &&
+        this.active &&
+        !event.deltaX &&
+        !event.shiftKey &&
+        (node.type === "text" || node.type === "search") &&
+        node.getRootNode().activeElement !== node
+      )
+        continue;
       if (
         node.matches?.(
           ".lumine-scrollport:not([data-scroll-wheel]), input:not([type=checkbox],[type=radio]), textarea, select, [contenteditable=true]",
