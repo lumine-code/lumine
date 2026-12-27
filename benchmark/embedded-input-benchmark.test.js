@@ -8,6 +8,8 @@ const assert = require("node:assert/strict");
 // node script/test-renderer.js benchmark/embedded-input-benchmark.test.js.
 // Optional LUMINE_EMBEDDED_INPUT_BENCH_CONFIG:
 // {sizes:[100,300], samples:5, warmups:1, cases:["ipython"], modes:["single"]}.
+// Use modes:["paced-input"] and intervalMs:16 to enqueue individual characters
+// through the editor's input dispatcher and measure actual visible line layouts.
 // LUMINE_EMBEDDED_INPUT_BENCH_OUTPUT writes JSON; otherwise the report is logged.
 // Fixtures are public synthetic source. No user files or timing thresholds.
 const config = JSON.parse(process.env.LUMINE_EMBEDDED_INPUT_BENCH_CONFIG || "{}");
@@ -155,6 +157,22 @@ describe("Embedded syntax input performance", () => {
                   competitorMode.service,
                   "Foreground and competing input must share one worker service",
                 );
+                if (mode === "paced-input") {
+                  const paced = require("./helpers/paced-embedded-input");
+                  const result = await paced(editor, input, {
+                    samples: report.samples,
+                    warmups: report.warmups,
+                    intervalMs: config.intervalMs ?? 16,
+                  });
+                  report.results.push({
+                    ...definition,
+                    size,
+                    mode,
+                    inputHash: hash(input.source),
+                    ...result,
+                  });
+                  continue;
+                }
                 const metrics = {
                   commandReturn: [],
                   firstPublish: [],
