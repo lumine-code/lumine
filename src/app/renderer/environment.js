@@ -6,7 +6,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const WindowEventHandler = require("./window-event-handler");
-const { saveWindowSplash, removeWindowSplash } = require("./window-splash");
+const { saveWindowSplash } = require("./window-splash");
 const StateStore = require("../../session/storage/state-store");
 const { WindowSession, FINAL_CLOSE_SNAPSHOT } = require("./lifecycle/window-session");
 const PackageStorage = require("../../packages/package-storage");
@@ -31,14 +31,12 @@ const CommandRegistry = require("../../commands/command-registry");
 const URIHandlerRegistry = require("./uri-handler-registry");
 const GrammarRegistry = require("../../syntax/grammar-registry");
 const { HistoryManager } = require("../../workspace/history-manager");
-const RecentProjectsMenu = require("../../commands/menus/recent-projects-menu");
 const StyleManager = require("../../ui/themes/style-manager");
 const PackageManager = require("../../packages/package-manager");
 const ThemeManager = require("../../ui/themes/theme-manager");
 const MenuManager = require("../../commands/menus/menu-manager");
 const ContextMenuManager = require("../../commands/menus/context-menu-manager");
 const CommandInstaller = require("../../platform/os/cli-installer");
-const CoreURIHandlers = require("./core-uri-handlers");
 const ProtocolHandlerInstaller = require("../../platform/os/protocol-handler-installer");
 const Project = require("../../project/project");
 const RepositoryRegistry = require("../../git/repository-registry");
@@ -63,7 +61,8 @@ const TextBuffer = require("../../buffer/text-buffer");
 const TextEditorRegistry = require("../../editor/text-editor-registry");
 const TextEditorFactory = require("../../editor/text-editor-factory");
 const PasteProviderRegistry = require("../../editor/input/paste-provider-registry");
-const StartupTime = require("../startup-time");
+const initializeWindow = require("./lifecycle/initialize");
+const WindowStartup = require("./lifecycle/window-startup");
 const Tools = require("../../tools/tools");
 const IconRegistry = require("../../ui/icons/icon-registry");
 const packagejson = require("../../../package.json");
@@ -99,10 +98,8 @@ class Environment {
   #gitAuthBroker;
   #windowEventHandler;
   #errorHandlers;
-  #recentProjectsMenu;
+  #startup;
   #session;
-  #applicationMenuTooltipSuspension = null;
-  #startupIdle;
 
   #getLoadSettings() {
     return this.applicationDelegate.getWindowLoadSettings();
@@ -558,6 +555,7 @@ class Environment {
 
   #connectWorkspace() {
     this.#session = new WindowSession(this);
+    this.#startup = new WindowStartup(this, this.#session, this.#commandInstaller);
 
     /**
      * @public
@@ -642,149 +640,13 @@ class Environment {
   }
 
   initialize(params = {}) {
-    // This will force TextEditorElement to register the custom element, so that
-    // using `document.createElement('lumine-text-editor')` works if it's called
-    // before opening a buffer.
-    require("../../editor/view/text-editor-element");
-
-    this.isDestroying = false;
-
-    this.domWindow = params.window;
-    this.document = params.document;
-    this.blobStore = params.blobStore;
-    this.configDirPath = params.configDirPath;
-
-    const {
-      configFilePath,
-      devMode,
-      safeMode,
-      resourcePath,
-      userSettings,
-      projectSpecification,
-      packageResourceGeneration,
-    } = this.#getLoadSettings();
-
-    this.stateStore.initialize({
-      configDirPath: this.getConfigDirPath(),
-    });
-    this.projectStateIndex.initialize({
-      configDirPath: this.getConfigDirPath(),
-    });
-    this.#session.storageReady = this.packages.storage.initialize({
-      configDirPath: this.getConfigDirPath(),
-      projectPaths: this.#getLoadSettings().initialProjectRoots ?? this.project.getPaths(),
-      windowStateId: this.windowStateId,
-      enabled: Boolean(this.enablePersistence),
-    });
-    this.#session.storageReady.catch(() => {});
-    this.observeProjectStorage();
-
-    this.config.initialize({
-      mainSource:
-        this.enablePersistence && (configFilePath || path.join(this.configDirPath, "config.json")),
-    });
-    this.config.resetUserSettings(userSettings);
-
-    if (projectSpecification != null && projectSpecification.config != null) {
-      this.project.replace(projectSpecification);
-    }
-
-    this.menu.initialize({ resourcePath });
-    this.contextMenu.initialize({ resourcePath, devMode });
-
-    this.keymaps.configDirPath = this.configDirPath;
-    this.keymaps.resourcePath = resourcePath;
-    this.keymaps.devMode = devMode;
-    if (!this.keymaps.canLoadBundledKeymapsFromMemory()) {
-      this.keymaps.loadBundledKeymaps();
-    }
-
-    this.commands.attach(this.domWindow);
-
-    this.styles.initialize({ configDirPath: this.configDirPath });
-    this.packages.initialize({
-      devMode,
-      configDirPath: this.configDirPath,
-      resourcePath,
-      safeMode,
-      resourceProtocol: packageResourceGeneration
-        ? (request) =>
-            this.applicationDelegate.updatePackageResource({
-              ...request,
-              generation: packageResourceGeneration,
-            })
-        : undefined,
-    });
-    this.themes.initialize({
-      configDirPath: this.configDirPath,
-      resourcePath,
-      safeMode,
-      devMode,
-    });
-
-    this.#commandInstaller.initialize(this.application.getVersion());
-    this.uriHandlers.registerHostHandler("core", CoreURIHandlers.create(this));
-
-    this.#protocolHandlerInstaller.initialize(this.config, this.notifications, devMode);
-
-    this.themes.loadBaseStylesheets();
-    this.initialStyleElements = this.styles.getSnapshot();
-    if (params.onlyLoadBaseStyleSheets) this.themes.initialLoadComplete = true;
-    this.setBodyPlatformClass();
-
-    this.stylesElement = this.styles.buildStylesElement();
-    this.document.head.appendChild(this.stylesElement);
-
-    this.keymaps.subscribeToFileReadFailure();
-
-    this.installUncaughtErrorHandler();
-    // Specs retain synchronous exceptions unless they explicitly opt in.
-    if (!this.window.isSpecMode()) {
-      this.disposables.add(this.installEventHandlerExceptionHandler());
-    }
-    this.#windowEventHandler.initialize(this.domWindow, this.document);
-
-    this.workspace.initialize({ configDirPath: this.getConfigDirPath() });
-    this.attachSaveStateListeners();
-    this.workspace.getMainWindow().setPresentation(this.domWindow, this.workspace.getElement());
-    this.scrollbars.initialize();
-    this.menu.attachWorkspace(this.workspace);
-    this.workspaceDrops.initialize();
-
-    const didChangeStyles = this.didChangeStyles.bind(this);
-    this.disposables.add(this.styles.onDidAddStyleElement(didChangeStyles));
-    this.disposables.add(this.styles.onDidUpdateStyleElement(didChangeStyles));
-    this.disposables.add(this.styles.onDidRemoveStyleElement(didChangeStyles));
-    this.observeGitSettings();
-
-    this.disposables.add(
-      this.applicationDelegate.onDidChangeHistoryManager(() => this.history.loadState()),
-      this.applicationDelegate.onDidChangePackageStorage((change) => {
-        void this.packages.storage
-          .reloadScope(change)
-          .catch((error) => console.error("Unable to refresh package storage", error));
-      }),
-      this.applicationDelegate.onDidChangeApplicationMenuVisibility(({ visible, windowId }) => {
-        if (visible) {
-          const presentation = this.workspace
-            .getWindows()
-            .find((window) => window.getId() === windowId);
-          const document =
-            presentation?.getDocument() ??
-            this.workspace.getFocusedWindow()?.getDocument() ??
-            this.document;
-          this.menu.beginNativeMenu(document);
-          this.#applicationMenuTooltipSuspension ??= this.tooltips.suspend(document);
-        } else {
-          this.menu.endNativeMenu();
-          this.#applicationMenuTooltipSuspension?.dispose();
-          this.#applicationMenuTooltipSuspension = null;
-        }
-      }),
-      new Disposable(() => {
-        this.#applicationMenuTooltipSuspension?.dispose();
-        this.#applicationMenuTooltipSuspension = null;
-      }),
+    return initializeWindow(
+      this,
+      this.#session,
+      params,
+      this.#commandInstaller,
+      this.#protocolHandlerInstaller,
+      this.#windowEventHandler,
     );
   }
 
@@ -915,7 +777,7 @@ class Environment {
     this.#session.initialState = "ready";
     try {
       capture(() => this.packages.cancelInitialDiscovery());
-      capture(() => this.#cancelStartupIdle());
+      capture(() => this.#startup.cancelIdle());
       capture(() => this.paneItemTransfers.cancelAll());
       // Window recovery may still own the main container after its lost native
       // source has disappeared. Finish it before destroying package/view state.
@@ -1018,12 +880,12 @@ class Environment {
     // reset it because another environment will be created.
     this.isDestroying = true;
     capture(() => this.packages.cancelInitialDiscovery());
-    capture(() => this.#cancelStartupIdle());
+    capture(() => this.#startup.cancelIdle());
     capture(() => this.#session.controller.destroy());
     capture(() => this.emitter.emit("will-destroy"));
     capture(() => this.hooks.clear());
 
-    capture(() => this.#recentProjectsMenu?.dispose());
+    capture(() => this.#startup.disposeMenu());
     capture(() => this.menu.destroy());
     capture(() => this.tooltips.destroy());
     capture(() => this.uninstallUncaughtErrorHandler());
@@ -1074,48 +936,9 @@ class Environment {
   setWindowLoadTime(loadTime) {
     this.loadTime = loadTime;
     this.emitter.emit("window-loaded", loadTime);
-    if (this.window.getStartupPhase() === "restored" && !this.#startupIdle) {
-      this.#scheduleStartupIdle();
+    if (this.window.getStartupPhase() === "restored" && !this.#startup.hasIdleWork) {
+      this.#startup.scheduleIdle();
     }
-  }
-
-  // Observers may start optional work, but cannot delay or reject the window
-  // handoff. ActivationHooks also replays these milestones to late packages.
-  #announceStartupPhase(name) {
-    void this.hooks.trigger(name).catch((error) => {
-      if (!this.#session.destroyed && !this.#session.resetting)
-        console.error("Startup hook failed", name, error);
-    });
-  }
-
-  #cancelStartupIdle() {
-    const pending = this.#startupIdle;
-    this.#startupIdle = null;
-    if (pending?.id != null) this.domWindow.cancelIdleCallback(pending.id);
-  }
-
-  #scheduleStartupIdle() {
-    const pending = (this.#startupIdle = {});
-    const current = () =>
-      this.#startupIdle === pending && !this.#session.destroyed && !this.unloading;
-    // Both the window and package activation can finish first. A failed
-    // resource batch is already reported during restore and is also settled.
-    const schedule = () => {
-      if (!current()) return;
-      pending.id = this.domWindow.requestIdleCallback(
-        () => {
-          if (!current()) return;
-          this.#startupIdle = null;
-          StartupTime.addMarker("window:idle");
-          this.#announceStartupPhase("core:window-idle");
-          this.scheduleGitHostWarmup();
-        },
-        { timeout: 1000 },
-      );
-    };
-    const activation = this.packages.getPendingInitialActivation();
-    if (activation) void activation.then(schedule, schedule);
-    else schedule();
   }
 
   // Geometry and display mode are restored by the native window before loading.
@@ -1167,229 +990,8 @@ class Environment {
   }
 
   // Call this method when establishing a real application window.
-  async startEditorWindow() {
-    StartupTime.addMarker("window:environment:start-editor-window:start");
-    // The window accepts input while packages and document owners are still
-    // restoring. A partial layout must never replace its recovery snapshot.
-    const scheduler = this.#session.scheduler;
-    this.#session.initialState = "restoring";
-    scheduler?.pause();
-
-    this.disposables.add(
-      this.applicationDelegate.onDidChangeUserSettings((settings) =>
-        this.config.resetUserSettings(settings),
-      ),
-      this.applicationDelegate.onDidFailToReadUserSettings(({ message, ...options }) =>
-        this.notifications.addError(message, options),
-      ),
-    );
-
-    if (this.#getLoadSettings().clearWindowState) {
-      await Promise.all([this.stateStore.clear(), this.projectStateIndex.clear()]);
-    }
-
-    this.unloading = false;
-    await this.#session.storageReady;
-
-    const updateProcessEnvPromise = this.updateProcessEnvAndTriggerHooks();
-
-    let display;
-    if (!this.window.isHeadless()) {
-      StartupTime.addMarker("window:environment:start-editor-window:display-window");
-      display = this.displayWindow();
-    }
-    const loadStatePromise = Promise.all([this.loadState(), display]).then(([state]) =>
-      this.#restoreEditorWindow(state, scheduler),
-    );
-    const loadHistoryPromise = this.history.loadState().then(() => this.#restoreProjectMenu());
-
-    const output = await Promise.all([
-      loadStatePromise
-        .catch((error) => {
-          if (scheduler === this.#session.scheduler && this.#session.initialState === "restoring")
-            this.#session.initialState = "failed";
-          throw error;
-        })
-        .finally(() => this.document.body.classList.remove("is-restoring-workspace")),
-      loadHistoryPromise,
-      updateProcessEnvPromise,
-    ]);
-
-    StartupTime.addMarker("window:environment:start-editor-window:end");
-    if (this.#session.isCurrent(scheduler)) {
-      this.#announceStartupPhase("core:window-restored");
-    }
-
-    return output;
-  }
-
-  #subscribeToWindowRequests() {
-    this.disposables.add(
-      this.applicationDelegate.onDidOpenLocations(this.openLocations.bind(this)),
-    );
-    this.disposables.add(
-      this.applicationDelegate.onApplicationMenuCommand(
-        this.dispatchApplicationMenuCommand.bind(this),
-      ),
-    );
-    this.disposables.add(
-      this.applicationDelegate.onAuxiliaryWindowCommand(({ id, command, args }) => {
-        const presentation = this.workspace.getWindows().find((window) => window.getId() === id);
-        if (presentation)
-          this.dispatchApplicationMenuCommand(command, args?.[0], presentation, args?.[1]);
-      }),
-    );
-    this.disposables.add(this.applicationDelegate.onURIMessage(this.dispatchURIMessage.bind(this)));
-    this.disposables.add(
-      this.applicationDelegate.onDidRequestUnload(this.prepareToUnloadEditorWindow.bind(this)),
-    );
-  }
-
-  #observeWaitSessions() {
-    let previousProjectPaths = this.project.getPaths();
-    this.disposables.add(
-      this.project.onDidChangePaths((newPaths) => {
-        for (let path of previousProjectPaths) {
-          if (this.pathsWithWaitSessions.has(path) && !newPaths.includes(path)) {
-            this.applicationDelegate.didClosePathWithWaitSession(path);
-          }
-        }
-        previousProjectPaths = newPaths;
-        this.applicationDelegate.setProjectRoots(newPaths);
-      }),
-    );
-    this.disposables.add(
-      this.workspace.onDidDestroyPaneItem(({ item }) => {
-        const path = item.getPath && item.getPath();
-        if (this.pathsWithWaitSessions.has(path)) {
-          this.applicationDelegate.didClosePathWithWaitSession(path);
-        }
-      }),
-    );
-  }
-
-  #restoreProjectMenu() {
-    if (this.#session.destroyed) return;
-    this.#recentProjectsMenu?.dispose();
-    this.#recentProjectsMenu = new RecentProjectsMenu({
-      menu: this.menu,
-      commands: this.commands,
-      history: this.history,
-      config: this.config,
-      open: (paths) =>
-        this.application.openWindow({
-          pathsToOpen: paths,
-          safeMode: this.window.isSafeMode(),
-          devMode: this.window.isDevMode(),
-        }),
-    });
-    this.#recentProjectsMenu.update();
-  }
-
-  async #restoreEditorWindow(state, scheduler) {
-    this.#commandInstaller.installLumineCommand(false, (error) => {
-      if (error) console.warn(error.message);
-    });
-
-    this.#subscribeToWindowRequests();
-    this.registerDefaultTargetForKeymaps();
-
-    // An install interrupted by a crash or a quit leaves its staging and
-    // backup directories behind, and a backup holding a native module can
-    // only be deleted before anything loads it.
-    this.sweepInterruptedInstalls();
-
-    StartupTime.addMarker("window:environment:start-editor-window:load-packages");
-    // Document recovery is staged before synchronous bootstrap. Preferences
-    // are already loaded in their global and project storage scopes.
-    await this.packages.storage.switchProject(
-      state?.project?.paths ?? this.#getLoadSettings().initialProjectRoots ?? [],
-    );
-    if (state) this.packages.restoreDocumentStates(state.documentStates ?? {});
-    else this.packages.documentStates = {};
-    await this.packages.loadInitialPackages();
-    StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
-    this.#announceStartupPhase("core:window-restoring");
-
-    // The main process already classified the folders supplied at launch,
-    // but open-locations is delivered only after the renderer reports that
-    // it has loaded. Seed those roots before activation so every package's
-    // synchronous facade sees the real project instead of an empty one.
-    this.project.addPaths(this.#getLoadSettings().initialProjectRoots ?? [], { exact: true });
-
-    // Reserve the saved dock geometry before package activation can open a
-    // default item. Restored views can appear as soon as they mount, but
-    // keep the empty center's logo and tips out of the provisional layout.
-    this.workspace.beginInitialDockRestore(state?.workspace);
-    this.document.body.classList.add("is-restoring-workspace");
-    this.document.body.appendChild(this.workspace.getElement());
-
-    this.#observeWaitSessions();
-
-    try {
-      StartupTime.addMarker("window:environment:start-editor-window:activate-packages");
-      const activation = this.packages.activate();
-      const shellReady = this.packages.getInitialShellReadiness() ?? activation;
-      if (shellReady !== activation) {
-        void activation.catch((error) => console.error("Initial package resources failed", error));
-      }
-      StartupTime.addMarker("window:environment:start-editor-window:activate-packages:end");
-      const loadSettings = this.#getLoadSettings();
-      const initialDockContext = {
-        hasProject: (loadSettings.initialProjectRoots?.length ?? 0) > 0,
-        hasOpenFiles: loadSettings.hasOpenFiles,
-        hasPaneItemTransfer: Boolean(loadSettings.paneItemTransfer),
-      };
-      this.workspace.prepareDefaultDockItems(initialDockContext);
-      // The themed shell has its final dimensions before documents finish
-      // restoring. Hand off at its first layout, independent of file openers.
-      const revealShell = () => this.views.updateDocument(() => removeWindowSplash(this.document));
-
-      const startTime = Date.now();
-      StartupTime.addMarker("window:environment:start-editor-window:deserialize-state");
-      const readiness = await Promise.allSettled([
-        Promise.resolve(shellReady).finally(revealShell),
-        this.deserialize(state, { documentStatesStaged: true }),
-      ]);
-      for (const result of readiness) if (result.status === "rejected") throw result.reason;
-      StartupTime.addMarker("window:environment:start-editor-window:restore:end");
-      this.deserializeTimings.lumine = Date.now() - startTime;
-      // Saved project paths can omit roots requested for this launch. Restore
-      // that intent before revealing dock contents, rather than waiting for
-      // the open-locations message delivered after the window reports loaded.
-      this.project.addPaths(loadSettings.initialProjectRoots ?? [], { exact: true });
-      await this.workspace.openDefaultDockItems(initialDockContext);
-    } finally {
-      this.workspace.endInitialDockRestore();
-    }
-
-    if (scheduler === this.#session.scheduler) {
-      this.#session.initialState = "ready";
-      scheduler?.resume();
-    }
-    this.keymaps.loadUserKeymap();
-    if (!this.window.isSafeMode() && fs.isFileSync(this.getUserInitScriptPath())) {
-      const startup = this.packages.getPendingInitialActivation();
-      if (startup) await startup;
-      this.requireUserInitScript();
-    }
-
-    this.menu.update();
-
-    StartupTime.addMarker("window:environment:start-editor-window:open-editor");
-    const initialTransfer = this.#getLoadSettings().paneItemTransfer;
-    if (initialTransfer) {
-      try {
-        const startup = this.packages.getPendingInitialActivation();
-        if (startup) await startup;
-        await this.paneItemTransfers.acceptInitialTransfer(initialTransfer);
-      } catch (error) {
-        this.notifications.addWarning("Unable to restore the transferred pane item", {
-          detail: error.message,
-        });
-      }
-    }
-    await this.openInitialEmptyEditorIfNecessary();
+  startEditorWindow() {
+    return this.#startup.startEditorWindow();
   }
 
   serialize(options) {
@@ -1507,8 +1109,8 @@ class Environment {
         // The native window remains visible until it acknowledges the close.
         // Keep the durable checkpoint ahead of any further interactive input.
         const suspension = new CompositeDisposable();
-        const resumeIdle = this.#startupIdle != null;
-        this.#cancelStartupIdle();
+        const resumeIdle = this.#startup.hasIdleWork;
+        this.#startup.cancelIdle();
         this.unloading = true;
         try {
           this.#suspendInputForNativeUnload(suspension);
@@ -1522,7 +1124,7 @@ class Environment {
           const failures = [error];
           captureLifecycleError(failures, () => suspension.dispose());
           if (resumeIdle && current())
-            captureLifecycleError(failures, () => this.#scheduleStartupIdle());
+            captureLifecycleError(failures, () => this.#startup.scheduleIdle());
           throwLifecycleErrors(failures, "Unable to commit window unload");
         }
         const failures = [];

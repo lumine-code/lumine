@@ -108,6 +108,39 @@ describe("Environment startup", () => {
       assert.equal(env.packages.loadPackages.mock.callCount(), 0);
     });
 
+    it("does not restore a late session into a destroyed environment", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [] });
+      t.mock.method(env, "updateProcessEnvAndTriggerHooks", async () => {});
+      const loading = Promise.withResolvers();
+      const reading = Promise.withResolvers();
+      env.loadState.mock.mockImplementation(() => {
+        reading.resolve();
+        return loading.promise;
+      });
+      const bootstrap = t.mock.method(env.packages, "loadInitialPackages", async () => {});
+      const open = env.startEditorWindow();
+      await reading.promise;
+      env.destroy();
+      loading.resolve(null);
+      await assert.rejects(open, { code: "ABORT_ERR" });
+      assert.equal(bootstrap.mock.callCount(), 0);
+      assert.equal(env.hooks.hasOccurred("core:window-restored"), false);
+    });
+
+    it("permits closing a failed startup without persisting an incomplete session", async (t) => {
+      const env = buildEnvironment({ initialProjectRoots: [], clearWindowState: true });
+      t.mock.method(env.stateStore, "clear", async () => {
+        throw new Error("storage unavailable");
+      });
+      const save = t.mock.method(env, "saveState", async () => {});
+      t.mock.method(env.workspace, "confirmClose", async () => true);
+      const commit = t.mock.method(env.applicationDelegate, "commitWindowUnload", async () => {});
+      await assert.rejects(env.startEditorWindow(), /storage unavailable/);
+      assert.equal(await env.prepareToUnloadEditorWindow({ id: "failed" }), true);
+      assert.equal(save.mock.callCount(), 0);
+      assert.equal(commit.mock.callCount(), 1);
+    });
+
     it("resumes pending idle work after a rejected close without replaying the old turn", async (t) => {
       const env = buildEnvironment({ initialProjectRoots: [] });
       t.mock.method(env.packages, "activate", async () => {});
