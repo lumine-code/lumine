@@ -325,6 +325,7 @@ module.exports = class TextEditorComponent {
       this.keyboardScroll.blur();
       this.takeOverScroll();
       this.pendingScrollLeftColumn = null;
+      this.preparingOffscreenLines = false;
       previousProps.model.component = null;
       previousProps.model.setVisible(false);
       props.model.component = this;
@@ -465,7 +466,7 @@ module.exports = class TextEditorComponent {
       this.remeasureCharacterDimensions = false;
     }
 
-    if (!this.visible && this.updateOffscreenAutoHeightLayout()) {
+    if (!this.visible && !this.preparingOffscreenLines && this.updateOffscreenAutoHeightLayout()) {
       if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
       this.updateScheduled = false;
       return;
@@ -530,6 +531,23 @@ module.exports = class TextEditorComponent {
     this.updateScheduled = false;
     if (this.pendingAutoscroll && this.pendingAutoscroll !== autoscroll?.request)
       this.scheduleUpdate();
+  }
+
+  // A read-only example can prepare its tiles and receive syntax results
+  // before the first reveal. It remains hidden to visibility subscribers.
+  prepareOffscreenLines() {
+    const { model } = this.props;
+    if (
+      this.visible ||
+      this.preparingOffscreenLines ||
+      model.isDestroyed() ||
+      !model.isReadOnly() ||
+      !this.canMeasureOffscreenAutoHeight()
+    )
+      return false;
+    this.preparingOffscreenLines = true;
+    this.updateSync();
+    return true;
   }
 
   canMeasureOffscreenAutoHeight() {
@@ -2788,6 +2806,7 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
+    this.preparingOffscreenLines = false;
     const { model } = this.props;
     this.keyboardScroll.blur();
     if (model.isDestroyed()) this.takeOverScroll();
@@ -2840,6 +2859,7 @@ module.exports = class TextEditorComponent {
         if (this.measureClientContainerWidth()) this.remeasureAllBlockDecorations = true;
         this.measureClientContainerHeight();
       }
+      this.preparingOffscreenLines = false;
       this.visible = true;
       this.props.model.setVisible(true);
       this.queueMountedShapingUpdates();
@@ -4329,7 +4349,12 @@ module.exports = class TextEditorComponent {
   refreshMountedHighlighting(changes) {
     // Scrolling can expose rows before their colors arrive. Repaint their
     // scopes without changing the current viewport or its decorations.
-    if (!this.attached || !this.visible || !this.hasInitialMeasurements) return;
+    if (
+      !this.attached ||
+      (!this.visible && !this.preparingOffscreenLines) ||
+      !this.hasInitialMeasurements
+    )
+      return;
     for (const tile of this.lineTileComponentsById.values()) {
       const { tileStartRow, tileEndRow } = tile.props;
       if (

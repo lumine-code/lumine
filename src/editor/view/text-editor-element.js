@@ -219,6 +219,19 @@ class TextEditorElement extends HTMLElement {
    * @public
    * @status extended
    *
+   * Render an attached, offscreen, read-only auto-height example ahead of
+   * its first reveal. Call during idle time. Visibility and focus stay unchanged.
+   * Normal offscreen sizing resumes after the next reveal or detach.
+   * @returns {Boolean} Whether preparation started.
+   */
+  prepareOffscreenLines() {
+    return this.component?.prepareOffscreenLines() ?? false;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Returns the renderer's current viewport visibility without measuring layout.
    * @returns {Boolean}
    */

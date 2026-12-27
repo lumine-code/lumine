@@ -78,6 +78,44 @@ describe("TextEditor auto-height layout outside the viewport", () => {
     assert.notEqual(editor.getElement().querySelector(".line-number:not(.dummy)"), null);
   });
 
+  it("prepares read-only examples without exposing them or changing their scroll extent", async (t) => {
+    const element = editor.getElement();
+    expandHost();
+    assert.equal(element.prepareOffscreenLines(), false);
+    editor.setReadOnly(true);
+    const visibility = t.mock.fn();
+    const subscription = element.onDidChangeVisibility(visibility);
+    const height = host.scrollHeight;
+    assert.equal(element.prepareOffscreenLines(), true);
+    assert.equal(element.prepareOffscreenLines(), false);
+    const line = element.querySelector(".line:not(.dummy)");
+    assert.ok(line.textContent.includes("a long example"));
+    assert.equal(element.isVisible(), false);
+    assert.equal(visibility.mock.callCount(), 0);
+    assert.equal(host.scrollHeight, height);
+    host.scrollTop = 1000;
+    await conditionPromise(() => element.isVisible());
+    assert.equal(element.prepareOffscreenLines(), false);
+    assert.equal(host.scrollHeight, height);
+    host.scrollTop = 0;
+    await conditionPromise(() => !element.isVisible());
+    const render = t.mock.method(component, "renderSync");
+    component.updateSync();
+    assert.equal(render.mock.callCount(), 0);
+    subscription.dispose();
+  });
+
+  it("skips collapsed and detached examples and releases preparation on detach", () => {
+    editor.setReadOnly(true);
+    const element = editor.getElement();
+    assert.equal(element.prepareOffscreenLines(), false);
+    expandHost();
+    assert.equal(element.prepareOffscreenLines(), true);
+    element.remove();
+    assert.equal(element.prepareOffscreenLines(), false);
+    assert.equal(component.preparingOffscreenLines, false);
+  });
+
   it("reflows and updates its content height while outside the viewport", async () => {
     expandHost();
     const wideHeight = editor.getElement().offsetHeight;
