@@ -495,7 +495,18 @@ class TreeSitterLanguageMode {
 
   async drainInitialInjectionUpdates() {
     while (!this.destroyed && this.pendingInitialInjectionUpdates.length > 0) {
-      await this._yieldForInitialInjectionUpdates();
+      // Private edited rows often need a single nested owner at each depth.
+      // Let siblings join the queue first. One owner may use the remaining
+      // shared parser budget without waiting a whole task at every depth.
+      let startNow = false;
+      if (this.editedIndentationRows?.length && this.initialInjectionUpdateBudgetMs > 0) {
+        await Promise.resolve();
+        if (this.destroyed) break;
+        startNow =
+          this.pendingInitialInjectionUpdates.length === 1 &&
+          parserScheduler.hasBudget(this.syncTimeoutMicros);
+      }
+      if (!startNow) await this._yieldForInitialInjectionUpdates();
       if (this.destroyed) break;
 
       if (this.initialInjectionPrioritiesChanged) {
@@ -521,6 +532,7 @@ class TreeSitterLanguageMode {
         }
         Promise.resolve(result).then(job.resolve, job.reject);
       } while (
+        !startNow &&
         !this.destroyed &&
         this.pendingInitialInjectionUpdates.length > 0 &&
         performance.now() - startedAt < this.initialInjectionUpdateBudgetMs

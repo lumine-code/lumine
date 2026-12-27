@@ -1,6 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const LanguageLayer = require("../../../src/syntax/tree-sitter/language-layer");
+const LanguageMode = require("../../../src/syntax/tree-sitter/language-mode");
+const scheduler = require("../../../src/syntax/tree-sitter/scheduler");
 const openSyntaxDocument = require("../../helpers/syntax-worker-document");
 
 const script = "<script>\nfunction run() {\n    \n</script>\n";
@@ -55,3 +57,59 @@ for (const { languages, block, dedent, combined } of cases) {
     }
   });
 }
+
+function queuedLayer({ edited = true, budget = 8 } = {}) {
+  const events = [];
+  const mode = Object.assign(Object.create(LanguageMode.prototype), {
+    editedIndentationRows: edited ? [4] : null,
+    pendingInitialInjectionUpdates: [],
+    initialInjectionUpdateBudgetMs: budget,
+    syncTimeoutMicros: 4000,
+    async _yieldForInitialInjectionUpdates() {
+      events.push("turn");
+    },
+  });
+  const schedule = (name) =>
+    mode.scheduleInitialInjectionUpdate(() => {
+      events.push(name);
+      return name;
+    });
+  return { mode, events, schedule };
+}
+
+test("a single edited-row owner can start in the remaining parser budget", async (t) => {
+  const budget = t.mock.method(scheduler, "hasBudget", () => true);
+  const { schedule, events } = queuedLayer();
+  const task = schedule("script");
+  assert.deepEqual(events, []);
+  assert.equal(await task, "script");
+  assert.deepEqual(events, ["script"]);
+  assert.deepEqual(budget.mock.calls[0].arguments, [4000]);
+});
+
+test("sibling owners, ordinary updates and exhausted budgets retain their task boundary", async (t) => {
+  t.mock.method(scheduler, "hasBudget", () => true);
+  const siblings = queuedLayer();
+  await Promise.all([siblings.schedule("first"), siblings.schedule("second")]);
+  assert.equal(siblings.events[0], "turn");
+  assert.deepEqual(siblings.events.filter((name) => name !== "turn"), ["first", "second"]);
+  for (const options of [{ edited: false }, { budget: 0 }]) {
+    const { schedule, events } = queuedLayer(options);
+    await schedule("row");
+    assert.deepEqual(events, ["turn", "row"]);
+  }
+  scheduler.hasBudget.mock.mockImplementation(() => false);
+  const { schedule, events } = queuedLayer();
+  await schedule("row");
+  assert.deepEqual(events, ["turn", "row"]);
+});
+
+test("closing the private mode before a queued child starts releases it", async (t) => {
+  t.mock.method(scheduler, "hasBudget", () => true);
+  const { mode, schedule, events } = queuedLayer();
+  const task = schedule("child");
+  mode.destroyed = true;
+  assert.equal(await task, false);
+  assert.deepEqual(events, []);
+  assert.equal(mode.pendingInitialInjectionUpdates.length, 0);
+});
