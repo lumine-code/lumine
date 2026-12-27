@@ -47,6 +47,15 @@ const LocationSuffixRegExp = /(:\d+)(:\d+)?$/;
 const shellInvoker = new ShellInvoker(shell);
 const FIND_TEXT_MIME_TYPE = "electron application/findtext";
 
+// Window ownership is a comparison with the normalized project roots. Keep
+// the same separators, drive casing and parent resolution for CLI and URI paths.
+function resolveLocalPath(filename, executedFrom = "") {
+  const absolute = path.resolve(executedFrom, fs.normalize(filename));
+  return process.platform === "win32"
+    ? absolute.replace(/^[a-z]:/, (drive) => drive.toUpperCase())
+    : absolute;
+}
+
 // Increment this when changing the serialization format of `${LUMINE_HOME}/storage/application.json` used by
 // LumineApplication::saveCurrentWindowOptions() and LumineApplication::loadPreviousWindowOptions() in a backward-
 // incompatible way.
@@ -1440,9 +1449,12 @@ module.exports = class LumineApplication extends EventEmitter {
     if (parsedUrl.host === "core") {
       const target = parseCoreFileURI(parsedUrl);
       if (!target) return;
-      const stat = await fs.promises.stat(target.filename).catch(() => null);
+      const pathToOpen = path.isAbsolute(target.filename)
+        ? resolveLocalPath(target.filename)
+        : target.filename;
+      const stat = await fs.promises.stat(pathToOpen).catch(() => null);
       const location = {
-        pathToOpen: target.filename,
+        pathToOpen,
         exists: Boolean(stat),
         isDirectory: stat?.isDirectory() ?? false,
         isFile: stat?.isFile() ?? false,
@@ -1682,18 +1694,9 @@ module.exports = class LumineApplication extends EventEmitter {
       }
     }
 
-    const normalizedPath = path.normalize(
-      path.resolve(executedFrom, fs.normalize(result.pathToOpen)),
-    );
-
+    // Absolute Windows paths also parse as URLs with a drive-letter scheme.
     if (path.isAbsolute(result.pathToOpen) || !URL.canParse(result.pathToOpen)) {
-      // Absolute Windows paths also parse as URLs with a drive-letter scheme.
-      // Normalize them as file paths so trailing separators and parent segments
-      // do not prevent the renderer from recognizing an exact project root.
-      result.pathToOpen = normalizedPath;
-      if (process.platform === "win32") {
-        result.pathToOpen = result.pathToOpen.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-      }
+      result.pathToOpen = resolveLocalPath(result.pathToOpen, executedFrom);
     }
 
     await new Promise((resolve, reject) => {

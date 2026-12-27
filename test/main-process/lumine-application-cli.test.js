@@ -702,6 +702,18 @@ describe("LumineApplication", function () {
           assert.equal(other.sendURIMessage.mock.callCount(), 0);
         });
 
+        it("chooses the project after resolving parent segments in a core file URI", async function () {
+          const [owner] = await scenario.launch(parseCommandLine(["b"]));
+          const other = await scenario.open(parseCommandLine(["--new-window", "a"]));
+          const filename = [scenario.convertRootPath("a"), "..", "b", "new.md"].join("/");
+          const uri = `lumine://core/open/file?filename=${encodeURIComponent(filename)}`;
+          const [opened] = await scenario.open(parseCommandLine([uri]));
+
+          assert.strictEqual(opened, owner);
+          assert.equal(other.sendURIMessage.mock.callCount(), 0);
+          assert.deepEqual(owner.sendURIMessage.mock.calls[0].arguments, [uri]);
+        });
+
         it("ignores missing, empty and ambiguous file arguments before selecting a window", async function () {
           const [owner] = await scenario.launch(parseCommandLine(["a"]));
           for (const query of ["", "filename=", "filename=a&filename=b", "filename=a%00b"]) {

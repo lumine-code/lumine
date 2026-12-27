@@ -1,11 +1,31 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const { calledWith, returns } = require("../../helpers/environment");
 
 describe("Environment open locations", () => {
   const specRoot = path.resolve(__dirname, "../../../spec");
+
+  it("opens a new file from a core URI without creating it on disk", async () => {
+    const filename = path.join(specRoot, "new file #1.txt");
+    const uri = `lumine://core/open/file?filename=${encodeURIComponent(filename)}`;
+    await lumine.uriHandlers.handleURI(uri);
+    const editor = lumine.workspace.getActiveTextEditor();
+    assert.equal(editor.getPath(), filename);
+    assert.equal(editor.getText(), "");
+    assert.equal(fs.existsSync(filename), false);
+  });
+
+  it("positions the cursor in the existing editor after dispatching a core URI", async () => {
+    const filename = path.resolve(specRoot, "fixtures/sample.js");
+    const editor = await lumine.workspace.open(filename);
+    const uri = `lumine://core/open/file?filename=${encodeURIComponent(filename)}&line=2&column=4`;
+    await lumine.uriHandlers.handleURI(uri);
+    assert.equal(lumine.workspace.getActiveTextEditor(), editor);
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 3]);
+  });
 
   describe("::openLocations(locations)", () => {
     beforeEach(() => {
