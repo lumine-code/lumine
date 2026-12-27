@@ -24,11 +24,15 @@ test("the benchmark mirrors development links individually without touching thei
   const target = path.join(home, "packages-dev");
   assert.ok(fs.lstatSync(target).isDirectory());
   assert.deepEqual(fs.readdirSync(target).sort(), ["alias", "ordinary"]);
-  assert.equal(fs.realpathSync(path.join(target, "alias")), fs.realpathSync(checkout));
-  assert.equal(
-    fs.realpathSync(path.join(target, "ordinary")),
-    fs.realpathSync(path.join(source, "ordinary")),
-  );
+  // On Windows TEMP can use an 8.3 name while the junction stores the long path.
+  for (const [name, expected] of [
+    ["alias", checkout],
+    ["ordinary", path.join(source, "ordinary")],
+  ]) {
+    const link = path.join(target, name);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.equal(fs.realpathSync.native(link), fs.realpathSync.native(expected));
+  }
 });
 
 // Evaluate the actual CDP expression in a separate realm with by-value results.
