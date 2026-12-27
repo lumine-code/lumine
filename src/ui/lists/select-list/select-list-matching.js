@@ -9,6 +9,7 @@ const MAX_CACHED_QUERY_LENGTH = 256;
 const WORKER_BATCH_SIZE = 1024;
 const MAX_REUSABLE_TEXT_LENGTH = 64 * 1024;
 const MAX_COMPARED_CANDIDATES = 50_000;
+const DENSE_RANK_THRESHOLD = 16384;
 
 function copyHighlights(highlights) {
   return highlights.map(({ id, indexes }) => ({ id, indexes: indexes?.slice() ?? null }));
@@ -21,6 +22,7 @@ module.exports = class SelectListMatching {
   #getHighlightCount;
   #local = null;
   #worker = null;
+  #releasePreload = null;
   #scoreModifierVersion = 0;
 
   constructor({ getFilterText, getHighlightCount }) {
@@ -41,8 +43,34 @@ module.exports = class SelectListMatching {
   }
 
   clear() {
+    this.#releasePreload?.();
     this.clearWorker();
     this.#local = null;
+  }
+
+  // An immutable snapshot can start uploading while the list builds its ID
+  // tables. Keep the currently published worker alive until publication. A
+  // loader may discard its result, so release the temporary lease next turn.
+  preloadCorpus(corpus, ready, signal) {
+    if (signal?.aborted || corpus.items.length < WORKER_BATCH_SIZE) return;
+    if (this.#worker?.shared?.items === corpus.items) return;
+    const { acquireCandidateCorpus } = require("./candidate-corpus");
+    let upload;
+    try {
+      upload = acquireCandidateCorpus(corpus, corpus.ignoreDiacritics, WORKER_BATCH_SIZE);
+    } catch {
+      return;
+    }
+    this.#releasePreload?.();
+    const dispose = () => {
+      if (this.#releasePreload !== dispose) return;
+      this.#releasePreload = null;
+      signal?.removeEventListener("abort", dispose);
+      upload.dispose();
+    };
+    this.#releasePreload = dispose;
+    signal?.addEventListener("abort", dispose, { once: true });
+    void ready.then(() => setImmediate(dispose), dispose);
   }
 
   clearOutdatedWorker(generation, compareCandidates = false) {
@@ -323,10 +351,18 @@ module.exports = class SelectListMatching {
       };
     }
     const matchingOptions = { algorithm: options.algorithm || "fuzzaldrin" };
-    let scores;
+    const dense = records.length >= DENSE_RANK_THRESHOLD;
+    let scores, rawScores;
+    const transfer = [];
     if (options.scoreModifier) {
       const raw = await client.request("scan", { query, options: matchingOptions }, { signal });
+      signal.throwIfAborted();
+      if (dense) {
+        rawScores = raw.scores;
+        transfer.push(rawScores.buffer);
+      }
       scores = new Float64Array(records.length);
+      transfer.push(scores.buffer);
       let deadline = performance.now() + 4;
       for (let i = 0; i < records.length; i++) {
         if (raw.scores[i] > 0) {
@@ -348,14 +384,16 @@ module.exports = class SelectListMatching {
         query,
         options: matchingOptions,
         scores,
+        raw: rawScores,
+        dense,
         highlightCount: this.#getHighlightCount(),
       },
-      { signal, transfer: scores ? [scores.buffer] : [] },
+      { signal, transfer },
     );
+    // Keep bounded, revision-owned results when the matcher does not own
+    // the final order. Never cache a cancelled or invalidated ranking.
     signal.throwIfAborted();
-    // Modified rankings otherwise require another round trip, callback pass
-    // and complete sort on every revisit. Keep bounded, revision-owned results.
-    if (options.scoreModifier && query.length <= MAX_CACHED_QUERY_LENGTH) {
+    if ((dense || options.scoreModifier) && query.length <= MAX_CACHED_QUERY_LENGTH) {
       const bytes =
         result.order.byteLength +
         query.length * 2 +

@@ -25,15 +25,25 @@ function acquireCandidateCorpus(source, ignoreDiacritics, batchSize) {
       const { signal } = controller;
       await client.ready;
       signal.throwIfAborted();
-      while (entry.next < items.length) {
-        const offset = entry.next;
+      // Keep at most one batch queued behind the worker's current batch.
+      // Projection and serialization can overlap matching-table construction.
+      let pending;
+      for (let offset = 0; offset < items.length; offset += batchSize) {
         const end = Math.min(items.length, offset + batchSize);
         const values = [];
         for (let index = offset; index < end; index++) values.push(projection(items[index]));
-        await client.request("add", { offset, values }, { signal });
+        const request = client.request("add", { offset, values }, { signal });
+        // A failed projection or the previous request may retire this upload
+        // before the outstanding request is awaited.
+        void request.catch(() => {});
+        if (pending) await pending;
         signal.throwIfAborted();
-        entry.next = end;
+        entry.next = offset;
+        pending = request;
       }
+      await pending;
+      signal.throwIfAborted();
+      entry.next = items.length;
       return client;
     })();
     void entry.promise.catch((error) => client.close(error));

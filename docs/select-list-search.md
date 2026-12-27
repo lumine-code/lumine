@@ -43,6 +43,8 @@ Explicit `refresh()` always invalidates derived records and search text, includi
 
 Large snapshot loaders can call `await list.prepareItems(items, {signal})` before returning `{items}`. This requires a frozen array and prepares identity records in bounded renderer batches without publishing them. Item identity callbacks remain in their owning renderer. Cancellation or invalid IDs leave the current list and selection unchanged; a subsequent update consumes the prepared records. This is source preparation, independent of the two search backends. Unchanged records at unchanged source positions are reused across prepared snapshots.
 
+Lists that enable both `search.prepareOnIdle` and `search.sharedCandidateProjection` can upload searchable text while preparing the records of a large snapshot. The projection must be pure because preparation may run even if the caller discards the snapshot. Publish the same immutable array immediately after preparation to reuse the upload. Cancellation releases the caller's share without interrupting other lists using the same snapshot.
+
 ```js
 let list;
 list = lumine.workspace.buildSelectList({
@@ -68,4 +70,6 @@ Custom `search.filter` or `search.matcher` callbacks and `source.mode: "query"` 
 
 Built-in search reuses adjusted rankings when a query is revisited with the same candidate snapshot and score modifier. Call `await list.refreshScores()` when state captured by `search.scoreModifier` changes. This invalidates adjusted results and reruns the current query while retaining prepared candidate text and the existing worker. Publishing new items, replacing the search configuration or calling `refresh()` also invalidates the affected scores; a plain `setQuery()` does not signal changed modifier state.
 
-Worker lists retain at most eight adjusted rankings, with up to eight MiB for their order and highlight arrays. These are separate from the worker matcher's prepared-query cache. Failed or superseded requests do not populate the ranking cache. Synchronous lists use the library's versioned modifier cache and its existing eight-MiB query-cache budget.
+For lists of at least 16,384 candidates, the worker orders matches by their numeric scores using a stable radix sort. Higher adjusted scores come first, followed by higher original scores, shorter original text and earlier source positions. The worker returns every match and calculates highlights for the first page.
+
+Worker lists retain at most eight rankings, with up to eight MiB for their order and highlight arrays. These are separate from the worker matcher's prepared-query cache. Failed or superseded requests do not populate the ranking cache. Synchronous lists use the library's versioned modifier cache and its existing eight-MiB query-cache budget.

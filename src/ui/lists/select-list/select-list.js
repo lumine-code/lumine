@@ -1360,7 +1360,18 @@ class SelectList extends InputDialog {
       projection,
       ignoreDiacritics: !!this.props.search?.ignoreDiacritics,
     };
-    return this.model.prepareItems(items, options, corpus);
+    const ready = this.model.prepareItems(items, options, corpus);
+    if (
+      corpus &&
+      Array.isArray(items) &&
+      Object.isFrozen(items) &&
+      this.props.search.prepareOnIdle &&
+      this.props.search.worker !== false &&
+      this.supportsLocalFuzzySearch()
+    ) {
+      this.matching.preloadCorpus(corpus, ready, options?.signal);
+    }
+    return ready;
   }
 
   /**
