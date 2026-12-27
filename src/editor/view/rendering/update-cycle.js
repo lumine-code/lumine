@@ -2,6 +2,7 @@
 
 const { UPDATE_MODE_NORMAL } = require("../component-helpers");
 const { originForOffset } = require("../scrolling/scroll-coordinate-space");
+const AnimationFrame = require("../../../ui/animation-frame");
 
 // The document scheduler used to batch DOM reads and writes across editor
 // updates. In a Lumine window this is the view registry (`lumine.views`),
@@ -15,8 +16,56 @@ function getScheduler() {
   return scheduler;
 }
 
+// A worker can return colors and fold markers for dozens of embedded editors
+// in one turn. Reconcile one offscreen editor per frame in each window. A
+// reveal or a regular update consumes its latest results immediately.
+const syntaxQueues = new WeakMap();
+
+function scheduleOffscreenSyntax(view) {
+  if (
+    view.visible ||
+    !view.attached ||
+    view.updatedSynchronously ||
+    view.suppressUpdates ||
+    !view.props.model.getAutoHeight() ||
+    !view.props.model.isReadOnly() ||
+    !view.lineTileComponentsById.size
+  )
+    return false;
+  if (view.syntaxQueue) return true;
+  const owner = view.window;
+  if (!owner || owner.closed) return false;
+  let queue = syntaxQueues.get(owner);
+  if (!queue) {
+    const views = new Set();
+    const frame = new AnimationFrame();
+    const flush = () => {
+      const next = views.values().next().value;
+      cancelOffscreenSyntax(next);
+      if (views.size) frame.schedule(owner, flush);
+      next.updateSync();
+    };
+    queue = { views, frame, flush };
+    syntaxQueues.set(owner, queue);
+  }
+  if (!queue.views.size) queue.frame.schedule(owner, queue.flush);
+  queue.views.add(view);
+  view.syntaxQueue = queue;
+  return true;
+}
+
+function cancelOffscreenSyntax(view) {
+  const queue = view.syntaxQueue;
+  if (!queue) return;
+  view.syntaxQueue = null;
+  queue.views.delete(view);
+  if (!queue.views.size) queue.frame.cancel();
+}
+
 module.exports = {
   getScheduler,
+  scheduleOffscreenSyntax,
+  cancelOffscreenSyntax,
 
   setScheduler(newScheduler) {
     scheduler = newScheduler;
@@ -54,6 +103,7 @@ module.exports = {
   },
 
   updateSync(view, { useScheduler = false, updateMode = UPDATE_MODE_NORMAL } = {}) {
+    cancelOffscreenSyntax(view);
     // Don't proceed if the model was destroyed (see scheduleUpdate; an
     // already-scheduled update can also land after a synchronous destroy).
     if (view.props.model.isDestroyed()) {
@@ -481,7 +531,9 @@ module.exports = {
     )
       return false;
     view.preparingOffscreenLines = true;
-    view.updateSync();
+    // The first pass establishes real text and gutter geometry. When an
+    // existing tile just left the viewport, its paint may already be queued.
+    if (!view.syntaxQueue) view.updateSync();
     return true;
   },
 

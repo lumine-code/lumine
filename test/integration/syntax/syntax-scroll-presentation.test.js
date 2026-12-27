@@ -231,6 +231,27 @@ describe("Scrolling while syntax is unavailable", () => {
     expectVisible(200);
   });
 
+  it("paints visible tokens immediately and reads their styles once during scheduled measurement", async (t) => {
+    element.setUpdatedSynchronously(false);
+    const shape = t.mock.method(component, "updateShapingBoundaries");
+    const updated = component.getNextUpdatePromise();
+    mode.cache.replace(snapshots.initial, stamp);
+    for (const [first, last] of [
+      [0, 3],
+      [3, 6],
+    ]) {
+      mode.emitter.emit("did-change-highlighting", new Range([first, 0], [last, 0]));
+    }
+
+    assert.ok(element.querySelector(".syntax--constant"));
+    assert.equal(shape.mock.callCount(), 0);
+    component.constructor.getScheduler().performDocumentUpdate();
+    await updated;
+    assert.equal(shape.mock.callCount(), 1);
+    assert.equal(component.shapingUpdates.size, 0);
+    assert.equal(component.getScrollTop(), 0);
+  });
+
   it("keeps the accepted destination when hidden and revealed before syntax is ready", () => {
     editor.update({ smoothScrolling: true });
     const top = 200 * component.getLineHeight();

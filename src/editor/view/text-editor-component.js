@@ -302,6 +302,7 @@ module.exports = class TextEditorComponent {
       this.keyboardScroll.blur();
       this.takeOverScroll();
       this.pendingScrollLeftColumn = null;
+      updateCycle.cancelOffscreenSyntax(this);
       this.preparingOffscreenLines = false;
       previousProps.model.component = null;
       previousProps.model.setVisible(false);
@@ -1403,6 +1404,10 @@ module.exports = class TextEditorComponent {
   }
 
   didDetach() {
+    if (this.syntaxQueue) {
+      updateCycle.cancelOffscreenSyntax(this);
+      this.resolveNextUpdatePromise?.();
+    }
     this.preparingOffscreenLines = false;
     const { model } = this.props;
     this.keyboardScroll.blur();
@@ -2331,20 +2336,24 @@ module.exports = class TextEditorComponent {
         this.renderedScreenLines[row - this.renderedScreenLinesStartRow] =
           screenLines[row - tileStartRow];
     }
-    this.updateShapingBoundaries();
+    // The scheduled measurement reads foreground colors after all pending
+    // writes. Only a synchronous view needs its shaping markers here.
+    if (this.updatedSynchronously || this.suppressUpdates) this.updateShapingBoundaries();
   }
 
   didChangeFoldability(rows) {
     // Fold controls are gutter state, not a syntax repaint. Keep cached screen
     // lines and text DOM intact.
-    if (this.lineNumbersToRender.bufferRows.some((row) => rows.has(row))) this.scheduleUpdate();
+    if (
+      this.lineNumbersToRender.bufferRows.some((row) => rows.has(row)) &&
+      !updateCycle.scheduleOffscreenSyntax(this)
+    )
+      this.scheduleUpdate();
   }
 
   didChangeDisplayLayer(changes) {
     if (changes.some((change) => change.origin !== "highlight")) this.rowGeometryVersion++;
     if (changes.length && changes.every((change) => change.origin === "highlight")) {
-      if (this.props.model.getBuffer().getLanguageMode().asynchronousSyntax)
-        this.refreshMountedHighlighting(changes);
       // Prepared colors do not change row geometry. Offscreen prefetch only
       // invalidates the display cache; it must not rebuild the visible editor
       // or interrupt the scroll-only path on every worker packet.
@@ -2356,6 +2365,9 @@ module.exports = class TextEditorComponent {
             newRange.end.row > this.mountedTileStartRow,
         )
       ) {
+        if (updateCycle.scheduleOffscreenSyntax(this)) return;
+        if (this.props.model.getBuffer().getLanguageMode().asynchronousSyntax)
+          this.refreshMountedHighlighting(changes);
         this.scheduleUpdate();
       }
       return;

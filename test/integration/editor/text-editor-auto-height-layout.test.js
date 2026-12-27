@@ -116,6 +116,74 @@ describe("TextEditor auto-height layout outside the viewport", () => {
     assert.equal(component.preparingOffscreenLines, false);
   });
 
+  function prepareExamples(t) {
+    const other = new TextEditor({ autoHeight: true, readOnly: true });
+    t.after(() => other.destroy());
+    other.setText("second example", { bypassReadOnly: true });
+    host.appendChild(other.getElement());
+    editor.setReadOnly(true);
+    expandHost();
+    const views = [editor, other].map((model) => {
+      const element = model.getElement();
+      assert.equal(element.prepareOffscreenLines(), true);
+      element.setUpdatedSynchronously(false);
+      return element.getComponent();
+    });
+    const frames = [];
+    t.mock.method(window, "requestAnimationFrame", (fn) => frames.push(fn));
+    t.mock.method(window, "cancelAnimationFrame", () => {});
+    return { views, frames };
+  }
+
+  function sendSyntax(view) {
+    view.didChangeDisplayLayer([
+      { origin: "highlight", newRange: { start: { row: 0 }, end: { row: 1 } } },
+    ]);
+  }
+
+  it("coalesces colors and fold markers and measures one prepared example per frame", async (t) => {
+    const { views, frames } = prepareExamples(t);
+    const first = t.mock.method(views[0], "updateSync");
+    const second = t.mock.method(views[1], "updateSync");
+    const height = host.scrollHeight;
+    const updates = views.map((view) => view.getNextUpdatePromise());
+    for (const view of views) {
+      view.didChangeFoldability(new Set([0]));
+      sendSyntax(view);
+      sendSyntax(view);
+    }
+    assert.equal(first.mock.callCount(), 0);
+    assert.equal(second.mock.callCount(), 0);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(first.mock.callCount(), 1);
+    assert.equal(second.mock.callCount(), 0);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(second.mock.callCount(), 1);
+    assert.equal(frames.length, 0);
+    await Promise.all(updates);
+    assert.equal(host.scrollHeight, height);
+    expectFullContentHeight();
+  });
+
+  it("reveals immediately and retires queued work on detach, even for an already copied frame", async (t) => {
+    const { views, frames } = prepareExamples(t);
+    const [revealed, detached] = views;
+    const updates = views.map((view) => view.getNextUpdatePromise());
+    views.forEach(sendSyntax);
+    const stale = frames.shift();
+    revealed.didShow();
+    assert.equal(revealed.visible, true);
+    detached.element.remove();
+    await Promise.all(updates);
+    const render = t.mock.method(revealed, "updateSync");
+    const removed = t.mock.method(detached, "updateSync");
+    stale();
+    assert.equal(render.mock.callCount(), 0);
+    assert.equal(removed.mock.callCount(), 0);
+  });
+
   it("reflows and updates its content height while outside the viewport", async () => {
     expandHost();
     const wideHeight = editor.getElement().offsetHeight;
