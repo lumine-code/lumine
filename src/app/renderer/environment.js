@@ -1355,7 +1355,7 @@ class Environment {
     );
     if (state) this.packages.restoreDocumentStates(state.documentStates ?? {});
     else this.packages.documentStates = {};
-    this.packages.loadPackages({ initialize: true });
+    await this.packages.loadInitialPackages();
     StartupTime.addMarker("window:environment:start-editor-window:load-packages:end");
 
     // The main process already classified the folders supplied at launch,

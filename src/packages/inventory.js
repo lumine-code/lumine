@@ -10,6 +10,15 @@ function sameDirectories(previous, current) {
   );
 }
 
+// Keep file descriptors bounded even with a large development fleet. Never
+// publish reads from a batch invalidated by an install or a link change.
+async function readInBatches(items, read, current) {
+  const width = 32;
+  for (let i = 0; i < items.length && current(); i += width) {
+    await Promise.all(items.slice(i, i + width).map(read));
+  }
+}
+
 // Most manifests are strict JSON. Reading through the selected directory
 // avoids a stat and a realpath walk for every development link. Keep season's
 // canonical filenames and source locations for JSONC and parse failures.
@@ -149,13 +158,16 @@ module.exports = class PackageInventory {
     });
   }
 
-  async loadAvailablePackageIndex() {
+  async loadAvailablePackageIndex({ startup = false } = {}) {
     const current = this.availablePackageIndex;
     if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
     for (;;) {
       const revision = this.#packageIndexRevision;
       const directories = this.packageDirPaths.slice();
+      const currentScan = () =>
+        revision === this.#packageIndexRevision &&
+        sameDirectories(directories, this.packageDirPaths);
       const directoryCandidates = await Promise.all(
         directories.map(async (directory) => {
           let entries;
@@ -179,7 +191,28 @@ module.exports = class PackageInventory {
           return this.#getPackageDirectoryCandidates(directory, names.filter(Boolean));
         }),
       );
-      const candidates = directoryCandidates.flat().concat(this.#getBundledPackageCandidates());
+      const external = directoryCandidates.flat();
+      if (startup) {
+        await readInBatches(
+          external,
+          async ([directory]) => {
+            if (this.#packageManifestCache.has(directory)) return;
+            let metadata;
+            try {
+              metadata = JSON.parse(
+                await fs.promises.readFile(path.join(directory, "package.json"), "utf8"),
+              );
+            } catch {
+              // JSONC, missing files and diagnostics use the normal reader below.
+              return;
+            }
+            if (currentScan()) this.#readPackageManifest(directory, false, metadata || {});
+          },
+          currentScan,
+        );
+        if (!currentScan()) continue;
+      }
+      const candidates = external.concat(this.#getBundledPackageCandidates());
       const copies = [];
       let sliceStart = performance.now();
       for (const [packagePath, options] of candidates) {
@@ -190,12 +223,31 @@ module.exports = class PackageInventory {
           sliceStart = performance.now();
         }
       }
-      if (
-        revision === this.#packageIndexRevision &&
-        sameDirectories(directories, this.packageDirPaths)
-      ) {
-        return this.#buildAvailablePackageIndex(this.#selectAvailablePackageCopies(copies));
+      if (!currentScan()) continue;
+      const index = this.#buildAvailablePackageIndex(this.#selectAvailablePackageCopies(copies));
+      if (startup) {
+        await readInBatches(
+          index.winners,
+          async (pack) => {
+            if (
+              pack.tier === "bundled" ||
+              pack.error ||
+              this.#packageRootEntriesCache.has(pack.path)
+            )
+              return;
+            let entries;
+            try {
+              entries = await fs.promises.readdir(pack.path);
+            } catch {
+              // Preserve the synchronous fallback when the read failed.
+              return;
+            }
+            if (currentScan()) this.#packageRootEntriesCache.set(pack.path, new Set(entries));
+          },
+          currentScan,
+        );
       }
+      if (currentScan()) return index;
     }
   }
 

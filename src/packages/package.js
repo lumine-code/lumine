@@ -174,7 +174,7 @@ module.exports = class Package {
       try {
         this.loadScopeActive = true;
         this.validateActivationMetadata();
-        ModuleLoader.registerPackage(this.path);
+        this.moduleRoot = ModuleLoader.registerPackage(this.path);
         ModuleCache.add(this.path, this.metadata);
         this.moduleCacheRegistered = true;
 
@@ -1289,10 +1289,11 @@ module.exports = class Package {
           .values()
           .some((entry) => DEFAULT_MAIN_MODULE_NAMES.has(entry.toUpperCase()))
       ) {
-        this.mainModulePath = fs.resolveExtension(
-          path.join(this.path, main || "index"),
-          MAIN_MODULE_EXTENSIONS,
-        );
+        // Avoid walking the development link again for each extension. Parent
+        // paths still resolve relative to the selected link, before realpath.
+        const entry = main || "index";
+        const root = entry.includes("..") ? this.path : (this.moduleRoot ?? this.path);
+        this.mainModulePath = fs.resolveExtension(path.join(root, entry), MAIN_MODULE_EXTENSIONS);
       }
     }
     return this.mainModulePath;

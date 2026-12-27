@@ -126,6 +126,55 @@ describe("Package", function () {
   });
 
   describe("a package root index", function () {
+    function linkedPackage(t, main) {
+      const directory = fs.realpathSync(globalThis.createTempDirectory("linked-entry-"));
+      const checkout = path.join(directory, "checkout");
+      const link = path.join(directory, "packages-dev", "alias");
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      fs.mkdirSync(checkout);
+      fs.mkdirSync(path.dirname(link));
+      fs.writeFileSync(
+        path.join(checkout, "package.json"),
+        JSON.stringify({ name: "linked-entry", version: "1.0.0", main }),
+      );
+      fs.symlinkSync(checkout, link, linkType);
+      const pack = buildPackage(link);
+      t.after(async () => {
+        await pack.prepareToUnload();
+        pack.unload();
+      });
+      return { pack, link, checkout, linkType };
+    }
+
+    it("reuses the resolved package root and follows links inside it for the entry point", (t) => {
+      const { pack, link, checkout, linkType } = linkedPackage(t, "./lib/main");
+      const source = path.join(checkout, "source");
+      const main = path.join(source, "main.js");
+      fs.mkdirSync(source);
+      fs.writeFileSync(main, "module.exports = __filename;");
+      fs.symlinkSync(source, path.join(checkout, "lib"), linkType);
+      pack.load();
+      const resolve = t.mock.method(fs, "resolveExtension");
+
+      assert.equal(pack.path, link);
+      assert.equal(pack.getMainModulePath(), main);
+      assert.equal(resolve.mock.calls[0].arguments[0], path.join(checkout, "lib", "main"));
+      assert.equal(pack.requireMainModule(), main);
+    });
+
+    it("resolves parent entry points from the development link's directory", (t) => {
+      const { pack, link, checkout } = linkedPackage(t, "../neighbor");
+      const main = path.join(path.dirname(link), "neighbor.js");
+      fs.writeFileSync(main, "module.exports = 'linked';");
+      fs.writeFileSync(
+        path.join(path.dirname(checkout), "neighbor.js"),
+        "module.exports = 'other';",
+      );
+      pack.load();
+
+      assert.equal(pack.getMainModulePath(), main);
+    });
+
     it("does not charge later synchronous activation to absent resources", async (t) => {
       const pack = buildPackage(
         lumine.project.getDirectories()[0].resolve("packages/package-with-index"),

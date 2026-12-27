@@ -66,11 +66,24 @@ function hasModuleSyntax(source) {
   return analyzeSource(source).moduleSyntax;
 }
 
+// Electron wraps ambiguous JavaScript as CommonJS without Node's fallback
+// to ESM. Let V8 check that exact parameter scope without executing the body.
+// On failure keep the full parser for ESM, shebangs and real syntax errors.
+const wrapperParameters = ["exports", "require", "module", "__filename", "__dirname"];
+function acceptsCommonJSWrapper(source) {
+  try {
+    require("node:vm").compileFunction(source, wrapperParameters);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function moduleSyntaxIn(ast) {
   if (ast.program.sourceType === "module") return true;
   // Node also detects ESM when a lexical declaration shadows one of the
   // CommonJS wrapper parameters, which cannot be redeclared in that wrapper.
-  const wrapperNames = new Set(["require", "module", "exports", "__filename", "__dirname"]);
+  const wrapperNames = new Set(wrapperParameters);
   return ast.program.body.some((node) => {
     if (
       node.type !== "ClassDeclaration" &&
@@ -476,8 +489,19 @@ function load(url, context, nextLoad) {
     };
   }
   if (initialNativeFormat) result = { ...result, format: initialNativeFormat };
-  // For ambiguous .js sources let Node detect ESM, including transformed
-  // pragma files. Explicit CommonJS remains CommonJS.
+  // The initial CommonJS body needs no generation prefix or directive
+  // offsets. Avoid reading a separate analysis file for each plain module.
+  if (
+    result.format == null &&
+    extension === ".js" &&
+    original.generation == null &&
+    sourceOwner?.generation === 0 &&
+    !sourceOwner.kind &&
+    compiled === source &&
+    acceptsCommonJSWrapper(source)
+  ) {
+    result = { ...result, format: "commonjs" };
+  }
   const isModule =
     result.format === "module" || (result.format == null && hasModuleSyntax(compiled));
   let output = compiled;
@@ -638,6 +662,8 @@ exports.registerTestModule = function (filename) {
 
 exports.registerPackage = function (directory) {
   const root = path.resolve(directory);
+  // Only share a path resolved during this registration. An existing alias
+  // may have been retargeted since its previous package generation.
   if (packages.has(root)) return;
   const roots = new Set([root]);
   let realRoot;
@@ -746,6 +772,7 @@ exports.registerPackage = function (directory) {
       });
     }
   }
+  return realRoot;
 };
 
 exports.invalidatePackage = function (directory) {

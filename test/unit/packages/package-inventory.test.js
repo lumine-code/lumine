@@ -24,6 +24,48 @@ function fixture(t) {
   return { inventory, link, write };
 }
 
+test("startup reads linked manifests and winning resource directories off the synchronous path", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"linked","version":"v1.2.3"}');
+  const manifest = path.join(link, "package.json");
+  const read = t.mock.method(fs, "readFileSync");
+  const list = t.mock.method(fs, "readdirSync");
+  const index = await inventory.loadAvailablePackageIndex({ startup: true });
+  const pack = index.get("linked");
+  assert.equal(pack.path, link);
+  assert.equal(pack.metadata.version, "1.2.3");
+  assert.ok(pack.packageRootEntries.has("package.json"));
+  assert.equal(inventory.loadPackageMetadata(link), pack.metadata);
+  assert.equal(
+    read.mock.calls.some((call) => call.arguments[0] === manifest),
+    false,
+  );
+  assert.equal(
+    list.mock.calls.some((call) => call.arguments[0] === link),
+    false,
+  );
+});
+
+test("a refreshed startup inventory discards stale asynchronous reads", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"outdated"}');
+  const read = fs.promises.readFile;
+  let changed = false;
+  t.mock.method(fs.promises, "readFile", async (...args) => {
+    const text = await read(...args);
+    if (!changed && args[0] === path.join(link, "package.json")) {
+      changed = true;
+      write('// changed\n{"name":"current",}');
+      inventory.refreshPackageIndex(link);
+    }
+    return text;
+  });
+  const index = await inventory.loadAvailablePackageIndex({ startup: true });
+  assert.equal(changed, true);
+  assert.equal(index.get("outdated"), undefined);
+  assert.equal(index.get("current").path, link);
+});
+
 test("reads a linked JSON manifest once without stat or realpath probes and keeps the selected path", async (t) => {
   const { inventory, link, write } = fixture(t);
   write(

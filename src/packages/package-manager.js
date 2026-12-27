@@ -818,15 +818,22 @@ module.exports = class PackageManager {
     );
   }
 
-  loadPackages({ initialize = false } = {}) {
+  // Only startup can await discovery. Keep the bootstrap and all explicit
+  // loadPackages() calls synchronous, including registration of providers.
+  async loadInitialPackages() {
+    const start = performance.now();
+    const index = await this.inventory.loadAvailablePackageIndex({ startup: true });
+    this.initialPackageDiscoveryTime = Math.round(performance.now() - start);
+    this.loadPackages({ initialize: true, index });
+  }
+
+  loadPackages({ initialize = false, index } = {}) {
     // Ensure lumine exports is already in the require cache so the load time
     // of the first package isn't skewed by being the first to require lumine
     require("../../exports/lumine");
 
     const disabledPackageNames = new Set(this.config.get("core.disabledPackages"));
-    const discoveryStart = performance.now();
-    const availablePackages = this.getAvailablePackages();
-    this.initialPackageDiscoveryTime ??= Math.round(performance.now() - discoveryStart);
+    const availablePackages = index?.winners ?? this.getAvailablePackages();
     this.config.transact(() => {
       for (const pack of availablePackages) {
         this.loadAvailablePackage(pack, disabledPackageNames);

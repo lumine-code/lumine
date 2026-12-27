@@ -703,6 +703,39 @@ describe("native package module loading", () => {
     });
   });
 
+  it("loads untyped CommonJS without an analysis file and preserves its identity and diagnostics", async () => {
+    write("package.json", '{"name":"native-commonjs"}');
+    const marker = require("node:crypto").randomUUID();
+    const main = write("main.js", `exports.marker = "${marker}"; exports.Model = class Model {};`);
+    const before = lumine.runtime.getModuleCacheStats();
+    const original = require(main);
+    const after = lumine.runtime.getModuleCacheStats();
+    assert.equal(after.analysisMisses, before.analysisMisses);
+    assert.equal(after.analysisHits, before.analysisHits);
+    assert.equal(original.marker, marker);
+
+    original.runtimeValue = 7;
+    write("main.js", "exports.replacement = true;");
+    const namespace = await import(pathToFileURL(main).href);
+    assert.equal(namespace.default, original);
+    assert.equal(namespace.Model, original.Model);
+    assert.equal(namespace.default.runtimeValue, 7);
+    assert.ok(ModuleLoader.getSourceMap(main).map.sourcesContent.join("\n").includes(marker));
+  });
+
+  it("binds import.meta.require even when a comment separates the tokens", () => {
+    write("package.json", '{"name":"commented-meta"}');
+    write("helper.cjs", "module.exports = { version: 1 };");
+    const main = write("main.js", 'export default () => import/**/.meta.require("./helper.cjs");');
+    const first = requireModule(main);
+    const original = first();
+    assert.equal(original.version, 1);
+    write("helper.cjs", "module.exports = { version: 2 };");
+    ModuleLoader.invalidatePackage(directory);
+    assert.equal(requireModule(main)().version, 2);
+    assert.equal(first(), original);
+  });
+
   it("detects ambiguous native ESM and wrapper-shadowing JavaScript in the initial epoch", () => {
     write("package.json", '{"name":"native-format"}');
     const native = write("native.js", "export const value = 42;");
