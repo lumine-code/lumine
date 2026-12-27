@@ -115,6 +115,12 @@ class TextEditorElement extends HTMLElement {
     return this.getComponent().props.model;
   }
 
+  // Menu preparation can query a saved target after its editor has been
+  // destroyed but before the pane removes the element.
+  getModelIfCreated() {
+    return this.component?.props.model;
+  }
+
   copySelectedText() {
     return this.getComponent().copySelectedText();
   }

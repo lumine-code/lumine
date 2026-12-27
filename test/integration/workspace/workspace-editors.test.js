@@ -240,6 +240,23 @@ describe("Workspace", () => {
   });
 
   describe("::getTextEditorForElement()", () => {
+    it("does not construct editors when reading dormant or retired command targets", (t) => {
+      const dormant = document.createElement("lumine-text-editor");
+      const editor = workspace.buildTextEditor({ mini: true });
+      const retired = editor.getElement();
+      const child = document.createElement("span");
+      retired.appendChild(child);
+      editor.destroy();
+      const build = t.mock.method(workspace, "buildTextEditor");
+      for (const target of [dormant, child]) {
+        assert.equal(workspace.getTextEditorForElement(target), null);
+        workspace.resolveCommandContext(target);
+      }
+      assert.equal(build.mock.callCount(), 0);
+      assert.equal(retired.component, null);
+      assert.equal(dormant.component, undefined);
+    });
+
     it("resolves an unregistered editor structurally from a descendant", () => {
       const editor = workspace.buildTextEditor();
       const descendant = document.createElement("span");

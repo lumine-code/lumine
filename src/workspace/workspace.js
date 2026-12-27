@@ -4045,8 +4045,13 @@ module.exports = class Workspace extends Model {
   getTextEditorForElement(target, { includeMini = true } = {}) {
     let element = target?.nodeType === 1 ? target.closest?.("lumine-text-editor") : null;
     while (element) {
-      const editor = typeof element.getModel === "function" ? element.getModel() : null;
-      if (editor instanceof TextEditor && (includeMini || !editor.isMini())) return editor;
+      const editor = element.getModelIfCreated?.();
+      if (
+        editor instanceof TextEditor &&
+        !editor.isDestroyed() &&
+        (includeMini || !editor.isMini())
+      )
+        return editor;
       element = element.parentElement?.closest?.("lumine-text-editor");
     }
     return null;
