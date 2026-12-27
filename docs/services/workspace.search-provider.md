@@ -78,7 +78,7 @@ module.exports = {
           for (const directory of directories) {
             for await (const file of walk(directory, options)) {
               if (cancelled) return;
-              const matches = this.match(file, regex);
+              const matches = file.match(regex);
               if (matches.length) options.didMatch({ filePath: file.path, matches });
               options.didSearchPaths(++searched);
             }
