@@ -1,0 +1,148 @@
+{
+  "date": "2026-12-27",
+  "platform": "Windows x64",
+  "electron": "45.8.2",
+  "revisions": {
+    "before": "b19d899952",
+    "twoPass": "02ac950ecc",
+    "node": "45e1b308f4",
+    "fuzzyFiles": "83915b7883"
+  },
+  "method": [
+    "Each shape ran in six separate Electron processes in before, twoPass, node, node, twoPass, before order. The index, crawler and process queue varied. The working host, fuzzy-files package and project settings were shared. Concurrent work and system load varied between processes.",
+    "Each project contained 100000 empty files. Wide used 2500 source folders of 40 files. Flat used one source folder. Aliases added 256 file links and 32 dangling links to wide.",
+    "First open includes initial disk enumeration, item preparation and layout. Each process measured four reopens and three 14-query sequences after one warm-up. Full refresh includes work after listing publication. Each process measured three refreshes.",
+    "Target updates measure the interval from creating or deleting an external file until the shared index and finder map reflect the change. The original implementation did not observe external targets. None of the four Node updates triggered a root crawl.",
+    "All durations are medians in milliseconds. Ordered result checks contain counts and SHA-256 prefixes for the relative path lists returned for sear, rbuf, filei and the empty query. The checks matched across all six runs for each shape.",
+    "A separate control ran first open on wide in eight fresh renderer processes in ACCAACCA order, where A is before and C is node. This control is separate from the six-process series."
+  ],
+  "queries": ["s", "se", "sea", "sear", "s", "", "r", "rb", "rbuf", "r", "", "fi", "filei", ""],
+  "shapes": {
+    "wide": {
+      "before": {
+        "index": 807.2,
+        "preparation": 0.3,
+        "firstOpen": 1082.6,
+        "firstQuery": 368.8,
+        "reopen": 27.3,
+        "query": 35.95,
+        "fullRefresh": 676.15,
+        "backgroundAfterRefresh": 0
+      },
+      "twoPass": {
+        "index": 698.4,
+        "preparation": 285.9,
+        "firstOpen": 1142.5,
+        "firstQuery": 468.3,
+        "reopen": 26.25,
+        "query": 32.3,
+        "fullRefresh": 901.8,
+        "backgroundAfterRefresh": 218.75
+      },
+      "node": {
+        "index": 704.85,
+        "preparation": 0.3,
+        "firstOpen": 1344.85,
+        "firstQuery": 385.8,
+        "reopen": 31.55,
+        "query": 36.45,
+        "fullRefresh": 406.5,
+        "backgroundAfterRefresh": 0
+      },
+      "orderedResultChecks": [
+        [20000, "14d83f80e7759c5f"],
+        [10000, "c89fc4ebef692966"],
+        [10000, "276fd89f2ea498e3"],
+        [100000, "0a9498e74fc1f78f"]
+      ]
+    },
+    "flat": {
+      "before": {
+        "index": 870.2,
+        "preparation": 0.3,
+        "firstOpen": 1214.1,
+        "firstQuery": 435.65,
+        "reopen": 26.85,
+        "query": 32.55,
+        "fullRefresh": 458.4,
+        "backgroundAfterRefresh": 0
+      },
+      "twoPass": {
+        "index": 568.6,
+        "preparation": 73.05,
+        "firstOpen": 938.8,
+        "firstQuery": 323.45,
+        "reopen": 23.65,
+        "query": 31.6,
+        "fullRefresh": 622,
+        "backgroundAfterRefresh": 93.6
+      },
+      "node": {
+        "index": 392.4,
+        "preparation": 0.3,
+        "firstOpen": 1051.9,
+        "firstQuery": 302.05,
+        "reopen": 27.15,
+        "query": 31.55,
+        "fullRefresh": 250.1,
+        "backgroundAfterRefresh": 0.05
+      },
+      "orderedResultChecks": [
+        [20000, "17edc6b68334d61d"],
+        [10000, "2b068b3b6eca7744"],
+        [10000, "035250df2d87f161"],
+        [100000, "bc847eaf5eb0aac0"]
+      ]
+    },
+    "aliases": {
+      "before": {
+        "index": 762.1,
+        "preparation": 0.2,
+        "firstOpen": 1015,
+        "firstQuery": 361,
+        "reopen": 24.05,
+        "query": 32.95,
+        "fullRefresh": 735.9,
+        "backgroundAfterRefresh": 0
+      },
+      "twoPass": {
+        "index": 771.05,
+        "preparation": 2912.45,
+        "firstOpen": 1100.2,
+        "firstQuery": 439.85,
+        "reopen": 27.75,
+        "query": 31.2,
+        "fullRefresh": 859.1,
+        "backgroundAfterRefresh": 208.5,
+        "updateTarget": 2754.2
+      },
+      "node": {
+        "index": 461.95,
+        "preparation": 437.3,
+        "firstOpen": 1123.35,
+        "firstQuery": 377.35,
+        "reopen": 21.25,
+        "query": 32.35,
+        "fullRefresh": 336.85,
+        "backgroundAfterRefresh": 0,
+        "updateTarget": 272.65
+      },
+      "orderedResultChecks": [
+        [20000, "14d83f80e7759c5f"],
+        [10000, "c89fc4ebef692966"],
+        [10000, "276fd89f2ea498e3"],
+        [100256, "9894db95a4217341"]
+      ]
+    }
+  },
+  "wideFirstOpenControl": {
+    "before": {
+      "samples": [1042.6, 1096.3, 1147.3, 1058.4],
+      "median": 1077.35
+    },
+    "node": {
+      "samples": [973.3, 960, 913.8, 992.8],
+      "median": 966.65
+    }
+  }
+}
