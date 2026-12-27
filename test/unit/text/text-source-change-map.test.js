@@ -119,7 +119,9 @@ test("compressed change maps agree with sequential edits in both directions and 
     return seed % max;
   };
   for (let attempt = 0; attempt < 40; attempt++) {
-    const before = new PieceTree("abc😀\ndefghi\n".repeat(20));
+    const before = new PieceTree(
+      (attempt % 2 ? "abc😀\r\ndefghi\n" : "abc😀\ndefghi\n").repeat(20),
+    );
     const map = new TextChangeMap(before),
       changes = [];
     let after = before,
@@ -148,12 +150,37 @@ test("compressed change maps agree with sequential edits in both directions and 
       [after, map.invert(), scalar.invert()],
     ])
       for (let offset = 0; offset <= source.length; offset++)
-        for (const right of [false, true])
-          assert.deepEqual(
-            actual.mapPoint(source.positionAt(offset), right),
-            expected.mapPoint(source.positionAt(offset), right),
-            `${attempt}/${offset}/${right}`,
-          );
+        for (const right of [false, true]) {
+          const point = source.positionAt(offset);
+          const mapped = expected.mapPoint(point, right);
+          const label = `${attempt}/${offset}/${right}`;
+          assert.deepEqual(actual.mapPoint(point, right), mapped, label);
+          assert.equal(actual.mapOffset(offset, right), actual.after.offsetAt(mapped), label);
+        }
+  }
+});
+
+test("bulk offsets retain boundary affinity through serialization and reject out-of-range input", () => {
+  const before = new PieceTree("a\r\n😀b");
+  const map = new TextChangeMap(before);
+  map.add(0, 0, 1);
+  map.add(3, 3, 1);
+  map.add(6, 6, 1);
+  map.finish(new PieceTree(" a\r\n 😀b "));
+  for (const forward of [map, TextChangeMap.deserialize(map.serializeSnapshot(false))]) {
+    const inverse = forward.invert();
+    for (const [source, left, right] of [
+      [0, 0, 1],
+      [3, 4, 5],
+      [6, 8, 9],
+    ]) {
+      assert.equal(forward.mapOffset(source), left);
+      assert.equal(forward.mapOffset(source, true), right);
+      assert.equal(inverse.mapOffset(left), source);
+      assert.equal(inverse.mapOffset(right, true), source);
+    }
+    for (const invalid of [-1, 7, Infinity, NaN, 0.1])
+      assert.throws(() => forward.mapOffset(invalid), RangeError);
   }
 });
 

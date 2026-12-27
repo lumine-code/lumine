@@ -37,7 +37,14 @@ class TextChangeMap {
   }
 
   mapPoint(point, right = false) {
-    const offset = this.before.offsetAt(point);
+    return this.after.positionAt(this.mapOffset(this.before.offsetAt(point), right));
+  }
+
+  // Only a bulk map owns both text roots and an offset index. Callers with
+  // scalar, transfer or composed maps continue to use their point contract.
+  mapOffset(offset, right = false) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.before.length)
+      throw new RangeError("Offset is outside the document");
     let low = 0,
       high = this.runs.length;
     while (low < high) {
@@ -47,7 +54,7 @@ class TextChangeMap {
       else high = middle;
     }
     const run = this.runs[low - 1];
-    if (!run) return this.after.positionAt(offset);
+    if (!run) return offset;
     const index = run.step
       ? Math.min(
           run.count - 1,
@@ -58,11 +65,9 @@ class TextChangeMap {
       : run.count - 1;
     const start = run.start + index * run.step;
     const delta = run.delta + index * (run.newLength - run.oldLength);
-    const mapped =
-      offset < start + run.oldLength
-        ? start + delta + (right ? run.newLength : 0)
-        : offset + delta + run.newLength - run.oldLength;
-    return this.after.positionAt(mapped);
+    return offset < start + run.oldLength
+      ? start + delta + (right ? run.newLength : 0)
+      : offset + delta + run.newLength - run.oldLength;
   }
 
   invert() {
