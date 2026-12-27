@@ -1,0 +1,305 @@
+{
+  "date": "2026-12-27",
+  "platform": "Windows x64",
+  "electron": "45.8.2",
+  "rust": "1.97.0",
+  "fuzzyFiles": "83915b78837987c8b939fd7cd780fb932da3f2b6",
+  "indexRevisions": {
+    "before": "b19d8999523cf499635f5c3c693381ca5f3f951e",
+    "regressed": "02ac950ecce5c596f3821ac2f39bc771d08653ed",
+    "revised": "474e2e3a8474bac82377fb51a2ed7eeaf4482c7c"
+  },
+  "method": [
+    "Each shape ran in six separate Electron test processes in before, regressed, revised, revised, regressed, before order. Only the index, crawler, queue and Project.crawl implementations were switched. All used the working editor host and the same fuzzy-files checkout with link following enabled.",
+    "Each project contained 100000 empty files. Wide used 2500 source folders of 40 files. Flat used one source folder. Aliases added 256 file links and 32 dangling links to wide.",
+    "First open includes initial disk enumeration, item preparation and layout. Each process measured four reopens and three 14-query sequences after one warm-up. Full refresh includes any remaining link discovery and watch setup after the index became available.",
+    "The target update interval ends when both the index and the finder map reflect the external change. The before version did not track external targets. No revised update started a full root crawl.",
+    "A second control alternated before and revised refreshes in one renderer with both indexes primed, a common project and no visible picker. Each set contained the same 100256 paths. CPU time covers the renderer process only.",
+    "Medians in milliseconds. Concurrent development and system load varied between processes. These are local observations, not cross-platform guarantees."
+  ],
+  "queries": ["s", "se", "sea", "sear", "s", "", "r", "rb", "rbuf", "r", "", "fi", "filei", ""],
+  "shapes": {
+    "aliases": {
+      "orderedResultChecks": [
+        {
+          "query": "sear",
+          "count": 20000,
+          "sha256Prefix": "14d83f80e7759c5f"
+        },
+        {
+          "query": "rbuf",
+          "count": 10000,
+          "sha256Prefix": "c89fc4ebef692966"
+        },
+        {
+          "query": "filei",
+          "count": 10000,
+          "sha256Prefix": "276fd89f2ea498e3"
+        },
+        {
+          "query": "",
+          "count": 100256,
+          "sha256Prefix": "9894db95a4217341"
+        }
+      ],
+      "medians": {
+        "initial index, ms": {
+          "before": 766.1,
+          "regressed": 754.75,
+          "revised": 753.45
+        },
+        "background work after initial publication, ms": {
+          "before": 0.35,
+          "regressed": 3490.95,
+          "revised": 504.55
+        },
+        "first open, ms": {
+          "before": 1158.4,
+          "regressed": 1300.1,
+          "revised": 1203.5
+        },
+        "first query, ms": {
+          "before": 483.1,
+          "regressed": 518.9,
+          "revised": 409.65
+        },
+        "reopen, ms": {
+          "before": 28.5,
+          "regressed": 27.25,
+          "revised": 25.3
+        },
+        "query, ms": {
+          "before": 36.65,
+          "regressed": 33.5,
+          "revised": 32.85
+        },
+        "refresh, ms": {
+          "before": 656.1,
+          "regressed": 659.55,
+          "revised": 757.75
+        },
+        "additional refresh overhead, ms": {
+          "before": 0,
+          "regressed": 238.05,
+          "revised": 0.1
+        },
+        "full refresh, ms": {
+          "before": 656.1,
+          "regressed": 912.75,
+          "revised": 757.85
+        },
+        "renderer CPU during refresh, ms": {
+          "before": 296.5,
+          "regressed": 1093.5,
+          "revised": 171.5
+        },
+        "query after refresh publication, ms": {
+          "before": 36.9,
+          "regressed": 35.4,
+          "revised": 31.6
+        },
+        "max UI gap while querying after refresh publication, ms": {
+          "before": 44,
+          "regressed": 50.05,
+          "revised": 36.65
+        },
+        "single file target update, ms": {
+          "regressed": 2795.3,
+          "revised": 250.45
+        },
+        "full root crawls per target change": {
+          "regressed": 1,
+          "revised": 0
+        }
+      }
+    },
+    "wide": {
+      "orderedResultChecks": [
+        {
+          "query": "sear",
+          "count": 20000,
+          "sha256Prefix": "14d83f80e7759c5f"
+        },
+        {
+          "query": "rbuf",
+          "count": 10000,
+          "sha256Prefix": "c89fc4ebef692966"
+        },
+        {
+          "query": "filei",
+          "count": 10000,
+          "sha256Prefix": "276fd89f2ea498e3"
+        },
+        {
+          "query": "",
+          "count": 100000,
+          "sha256Prefix": "0a9498e74fc1f78f"
+        }
+      ],
+      "medians": {
+        "initial index, ms": {
+          "before": 727.4,
+          "regressed": 837.6,
+          "revised": 670.95
+        },
+        "background work after initial publication, ms": {
+          "before": 0.3,
+          "regressed": 325.3,
+          "revised": 0.3
+        },
+        "first open, ms": {
+          "before": 981.85,
+          "regressed": 1101.75,
+          "revised": 925.55
+        },
+        "first query, ms": {
+          "before": 386.05,
+          "regressed": 429.45,
+          "revised": 355.7
+        },
+        "reopen, ms": {
+          "before": 21.7,
+          "regressed": 23.05,
+          "revised": 22.75
+        },
+        "query, ms": {
+          "before": 31.25,
+          "regressed": 29.45,
+          "revised": 30.7
+        },
+        "refresh, ms": {
+          "before": 628.65,
+          "regressed": 600.6,
+          "revised": 532.9
+        },
+        "additional refresh overhead, ms": {
+          "before": 0.1,
+          "regressed": 206.2,
+          "revised": 0.1
+        },
+        "full refresh, ms": {
+          "before": 628.75,
+          "regressed": 804.5,
+          "revised": 532.95
+        },
+        "renderer CPU during refresh, ms": {
+          "before": 242.5,
+          "regressed": 907,
+          "revised": 125.5
+        },
+        "query after refresh publication, ms": {
+          "before": 31.5,
+          "regressed": 27.95,
+          "revised": 20.6
+        },
+        "max UI gap while querying after refresh publication, ms": {
+          "before": 41.45,
+          "regressed": 44.85,
+          "revised": 29.45
+        }
+      }
+    },
+    "flat": {
+      "orderedResultChecks": [
+        {
+          "query": "sear",
+          "count": 20000,
+          "sha256Prefix": "17edc6b68334d61d"
+        },
+        {
+          "query": "rbuf",
+          "count": 10000,
+          "sha256Prefix": "2b068b3b6eca7744"
+        },
+        {
+          "query": "filei",
+          "count": 10000,
+          "sha256Prefix": "035250df2d87f161"
+        },
+        {
+          "query": "",
+          "count": 100000,
+          "sha256Prefix": "bc847eaf5eb0aac0"
+        }
+      ],
+      "medians": {
+        "initial index, ms": {
+          "before": 682.85,
+          "regressed": 599.35,
+          "revised": 451.5
+        },
+        "background work after initial publication, ms": {
+          "before": 0.3,
+          "regressed": 68.2,
+          "revised": 0.2
+        },
+        "first open, ms": {
+          "before": 1083.4,
+          "regressed": 971.4,
+          "revised": 793.8
+        },
+        "first query, ms": {
+          "before": 480.65,
+          "regressed": 327.85,
+          "revised": 301.9
+        },
+        "reopen, ms": {
+          "before": 28.3,
+          "regressed": 22.6,
+          "revised": 18.5
+        },
+        "query, ms": {
+          "before": 32.55,
+          "regressed": 29.45,
+          "revised": 29.55
+        },
+        "refresh, ms": {
+          "before": 515.4,
+          "regressed": 453.85,
+          "revised": 403.2
+        },
+        "additional refresh overhead, ms": {
+          "before": 0,
+          "regressed": 81.8,
+          "revised": 0.05
+        },
+        "full refresh, ms": {
+          "before": 515.5,
+          "regressed": 543.8,
+          "revised": 403.25
+        },
+        "renderer CPU during refresh, ms": {
+          "before": 211,
+          "regressed": 297,
+          "revised": 79
+        },
+        "query after refresh publication, ms": {
+          "before": 36.05,
+          "regressed": 28.05,
+          "revised": 20.85
+        },
+        "max UI gap while querying after refresh publication, ms": {
+          "before": 36.6,
+          "regressed": 41.6,
+          "revised": 24.65
+        }
+      }
+    }
+  },
+  "aliasRefreshControl": {
+    "before": {
+      "samplesMs": [
+        748.6, 844.7, 662.5, 676.3, 674.5, 741.2, 781.2, 762.7, 624.7, 800.6, 861.7, 842.7
+      ],
+      "medianMs": 755.65,
+      "medianRendererCpuMs": 250.5,
+      "medianMaxTimerGapMs": 11.9
+    },
+    "revised": {
+      "samplesMs": [754.9, 721, 753.8, 604.6, 631.2, 732.4, 766.9, 645.1, 777.1, 837, 861.4, 887.9],
+      "medianMs": 754.35,
+      "medianRendererCpuMs": 156,
+      "medianMaxTimerGapMs": 12.8
+    }
+  }
+}
