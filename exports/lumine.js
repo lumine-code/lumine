@@ -86,7 +86,7 @@ if (process.type === "renderer") {
   lumineExport.SourceRequest = require("../src/ui/source-request");
   lumineExport.Task = require("../src/platform/process/task");
   lumineExport.TextEditor = require("../src/editor/text-editor");
-  lumineExport.WindowContributionRegistry = require("../src/workspace/window-contribution-registry");
+  lumineExport.WindowContributionRegistry = require("../src/workspace/windows/window-contribution-registry");
 }
 
 module.exports = lumineExport;

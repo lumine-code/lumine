@@ -14,7 +14,10 @@ const PanelContainer = require("./layout/panel-container");
 const ModalFlow = require("../ui/dialogs/modal-flow");
 const WorkspaceCenter = require("./workspace-center");
 const WorkspaceSearch = require("../project/search/workspace-search");
-const EditorWindow = require("./editor-window");
+const WindowRegistry = require("./windows/window-registry");
+const WindowOperations = require("./windows/window-operations");
+const { WindowRestore, hasPaneItemsToRestore } = require("./windows/window-restore");
+const { discardEditorWindows, releaseEditorWindow } = require("./windows/window-cleanup");
 const transferPaneLayout = require("./panes/pane-window-transfer");
 const { fileEditorForItem, embeddedEditorForItem } = require("./items/item-text-editors");
 const { confirmItemsClose } = require("./panes/pane-item-close-batch");
@@ -42,13 +45,6 @@ const { SPLIT_METHODS } = require("./items/open-destination");
 
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
 const ALL_LOCATIONS = ["center", "left", "right", "bottom"];
-function hasPaneItemsToDeserialize(root) {
-  if (!root) return false;
-  if (root.deserializer === "Pane") return root.items?.some((item) => item != null) ?? false;
-  if (root.deserializer === "PaneAxis") return root.children.some(hasPaneItemsToDeserialize);
-  // A custom deserializer can create an editor even without serialized items.
-  return true;
-}
 
 /**
  * @public
@@ -308,11 +304,8 @@ module.exports = class Workspace extends Model {
   #itemIndex = new WorkspaceItemIndex(this);
   #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#itemIndex.register(item) });
   #paneItemTargets = new WeakMap();
-  #windowLifecycleChanging = false;
-  #windowCleanupDepth = 0;
-  #pendingWindowOpens = new Set();
-  #windowOperationOpenOptions = new WeakSet();
-  #windowRestoreOpenOptions = new WeakSet();
+  #windows = new WindowRegistry(this);
+  #operations = new WindowOperations(this, this.#windows);
   #openerRegistry;
   #defaultDockItems;
   #dockItemLocations = new Map();
@@ -396,6 +389,11 @@ module.exports = class Workspace extends Model {
     this.#search = new WorkspaceSearch({ config: this.config, project: this.project });
     this.consumeServices(this.packageManager);
 
+    this.#initializeContainers();
+    this.incoming = new Map();
+  }
+
+  #initializeContainers() {
     this.paneContainers = {
       center: this.createCenter(),
       left: this.createDock("left"),
@@ -406,79 +404,25 @@ module.exports = class Workspace extends Model {
     this.hasActiveTextEditor = false;
     this.previousActiveFileTextEditor = undefined;
     this.previousActiveEmbeddedTextEditor = undefined;
-
-    this.panelContainers = {
-      top: new PanelContainer({
+    this.panelContainers = {};
+    for (const location of ["top", "left", "right", "bottom", "header", "footer", "modal"]) {
+      this.panelContainers[location] = new PanelContainer({
         viewRegistry: this.viewRegistry,
-        location: "top",
-      }),
-      left: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "left",
-        dock: this.paneContainers.left,
-      }),
-      right: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "right",
-        dock: this.paneContainers.right,
-      }),
-      bottom: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "bottom",
-        dock: this.paneContainers.bottom,
-      }),
-      header: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "header",
-      }),
-      footer: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "footer",
-      }),
-      modal: new PanelContainer({
-        viewRegistry: this.viewRegistry,
-        location: "modal",
-      }),
-    };
-
-    this.incoming = new Map();
-    this.editorWindows = new Set();
-    this.mainEditorWindow = null;
-    this.windowOperations = new Map();
+        location,
+        dock: this.paneContainers[location],
+      });
+    }
   }
 
   /** @private Wire the physical main window at the environment composition root. */
   initializeEditorWindows(windowService, domWindow) {
     this.windowService = windowService;
-    const main = new EditorWindow({
-      workspace: this,
-      editorContainer: this.getCenter().paneContainer,
-      windowService,
-      main: true,
-    });
-    this.mainEditorWindow = main;
-    for (const location of ["left", "right", "bottom"]) {
-      this.paneContainers[location].paneContainer.editorWindow = main;
-    }
-    if (domWindow) main.setPresentation(domWindow, this.element ?? null);
-    this.registerEditorWindow(main);
-    return main;
+    return this.#windows.initialize(windowService, domWindow);
   }
 
   /** @private Publish a fully owned presentation to current and future UI clients. */
   registerEditorWindow(editorWindow) {
-    if (editorWindow.getWorkspace() !== this || this.editorWindows.has(editorWindow)) {
-      throw new TypeError("An editor window must belong to this workspace exactly once.");
-    }
-    this.editorWindows.add(editorWindow);
-    const subscription = editorWindow.onDidDestroy(() => {
-      this.editorWindows.delete(editorWindow);
-      this.disposables.remove(subscription);
-      subscription.dispose();
-      this.emitter.emit("did-remove-window", editorWindow);
-    });
-    this.disposables.add(subscription);
-    this.emitter.emit("did-add-window", editorWindow);
+    this.#windows.add(editorWindow);
   }
 
   /**
@@ -490,7 +434,7 @@ module.exports = class Workspace extends Model {
    * @category Windows
    */
   getMainWindow() {
-    return this.mainEditorWindow;
+    return this.#windows.main;
   }
 
   /**
@@ -502,7 +446,7 @@ module.exports = class Workspace extends Model {
    * @category Windows
    */
   getWindows() {
-    return [...this.editorWindows];
+    return this.#windows.all();
   }
 
   /**
@@ -516,51 +460,27 @@ module.exports = class Workspace extends Model {
    * @category Windows
    */
   openEditorWindow(options = {}) {
-    const completingOperation = this.#windowOperationOpenOptions.delete(options);
-    const restoring = this.#windowRestoreOpenOptions.delete(options);
-    if (
-      this.#windowCleanupDepth > 0 ||
-      (this.#windowLifecycleChanging && !completingOperation) ||
-      (this.projectStateChanging && !completingOperation && !restoring)
-    )
-      return Promise.reject(new Error("The workspace windows are preparing to unload."));
-    if (!this.editorWindowHost || !this.isAlive())
-      return Promise.reject(new Error("This workspace cannot open an editor window."));
-    const opening = this.editorWindowHost.open(options);
-    this.#pendingWindowOpens.add(opening);
-    return opening.finally(() => this.#pendingWindowOpens.delete(opening));
+    return this.#operations.open(options);
   }
 
-  /** @private Prevent close and transfer from mutating the same container concurrently. */
+  get windowOperations() {
+    return this.#operations.active;
+  }
+
   runWindowOperation(windows, callback) {
-    if (this.windowLifecycleChanging)
-      return Promise.reject(new Error("The workspace windows are preparing to unload."));
-    if (windows.some((window) => this.windowOperations.has(window)))
-      return Promise.reject(new Error("An editor window operation is already in progress."));
-    const operation = Promise.resolve().then(callback);
-    for (const window of windows) this.windowOperations.set(window, operation);
-    return operation.finally(() => {
-      for (const window of windows) {
-        if (this.windowOperations.get(window) === operation) this.windowOperations.delete(window);
-      }
-    });
+    return this.#operations.run(windows, callback);
   }
 
-  /** @private Keep reset/discard barriers independent of an orderly-unload gate. */
   get windowLifecycleChanging() {
-    return (
-      this.#windowLifecycleChanging || this.#windowCleanupDepth > 0 || this.projectStateChanging
-    );
+    return this.#operations.changing;
   }
 
   set windowLifecycleChanging(value) {
-    this.#windowLifecycleChanging = value;
+    this.#operations.preparingToUnload = value;
   }
 
-  /** @private Temporarily exclude new pane operations while existing work is drained. */
   beginWindowCleanup() {
-    this.#windowCleanupDepth++;
-    return new Disposable(() => this.#windowCleanupDepth--);
+    return this.#operations.beginCleanup();
   }
 
   /** @private Exclude unrelated opens and window transfers while replacing the center. */
@@ -584,23 +504,16 @@ module.exports = class Workspace extends Model {
     );
   }
 
-  /** @private A synchronous mutation phase excludes external layout changes during transfer. */
-  runWindowMutation(callback) {
-    this.windowMutationDepth = (this.windowMutationDepth ?? 0) + 1;
-    try {
-      return callback();
-    } finally {
-      this.windowMutationDepth--;
-    }
+  get windowMutationDepth() {
+    return this.#operations.mutationDepth;
   }
 
-  /** @private Finish transfers before serializing or releasing the shared runtime. */
-  async whenWindowOperationsIdle({ prepareToUnload = true } = {}) {
-    if (prepareToUnload) this.windowLifecycleChanging = true;
-    while (this.windowOperations.size > 0 || this.#pendingWindowOpens.size > 0)
-      await Promise.allSettled([
-        ...new Set([...this.windowOperations.values(), ...this.#pendingWindowOpens]),
-      ]);
+  runWindowMutation(callback) {
+    return this.#operations.mutate(callback);
+  }
+
+  whenWindowOperationsIdle(options) {
+    return this.#operations.whenIdle(options);
   }
 
   /**
@@ -626,7 +539,7 @@ module.exports = class Workspace extends Model {
    * @category Windows
    */
   getFocusedWindow() {
-    return this.getWindows().find((editorWindow) => editorWindow.getDocument()?.hasFocus()) ?? null;
+    return this.#windows.focused();
   }
 
   /**
@@ -639,19 +552,7 @@ module.exports = class Workspace extends Model {
    * @category Windows
    */
   getWindowForElement(element) {
-    let ownerDocument = element?.ownerDocument;
-    while (ownerDocument) {
-      const presentation = this.getWindows().find(
-        (candidate) => candidate.getDocument() === ownerDocument,
-      );
-      if (presentation) return presentation;
-      try {
-        ownerDocument = ownerDocument.defaultView?.frameElement?.ownerDocument;
-      } catch {
-        return null;
-      }
-    }
-    return null;
+    return this.#windows.forElement(element);
   }
 
   /**
@@ -836,72 +737,16 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<Boolean>} Whether the auxiliary window closed or the main-window close request was sent. False means the window was unavailable, busy, or refused closing.
    * @category Windows
    */
-  async closeEditorWindow(editorWindow) {
-    if (!this.editorWindows.has(editorWindow)) return false;
-    if (editorWindow.isMain()) {
-      await this.windowService.close();
-      return true;
-    }
-    const pending = this.windowOperations.get(editorWindow);
-    if (pending) return false;
-    return this.runWindowOperation([editorWindow], async () => {
-      const container = editorWindow.getEditorContainer();
-      const items = container.getPaneItems();
-      if (
-        !(await container.confirmClose({
-          windowCloseRequested: false,
-          projectHasPaths: this.project.getPaths().length > 0,
-        }))
-      )
-        return false;
-      const currentItems = container.getPaneItems();
-      if (
-        currentItems.length !== items.length ||
-        currentItems.some((item, index) => item !== items[index])
-      )
-        return false;
-      await this.releaseEditorWindow(editorWindow);
-      return true;
-    });
+  closeEditorWindow(editorWindow) {
+    return this.#operations.close(editorWindow);
   }
 
-  /** @private Release an accepted close or an empty transfer source, attempting every cleanup. */
-  async releaseEditorWindow(editorWindow) {
-    const container = editorWindow.getEditorContainer();
-    const domWindow = editorWindow.getDOMWindow();
-    const errors = [];
-    for (const cleanup of [
-      () => this.runWindowMutation(() => container.destroy()),
-      () => this.getCenter().removePaneContainer(container),
-      () => editorWindow.destroy(),
-      () => editorWindow.windowService.close(),
-    ]) {
-      try {
-        await cleanup();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    if (
-      this.viewRegistry.animationFrameWindow === domWindow ||
-      this.viewRegistry.preferredAnimationFrameWindow === domWindow
-    )
-      this.viewRegistry.setAnimationFrameWindow(this.getMainWindow()?.getDOMWindow());
-    if (errors.length) throw new AggregateError(errors, "Unable to release the editor window.");
+  releaseEditorWindow(editorWindow) {
+    return releaseEditorWindow(this, editorWindow);
   }
 
-  /** @private Reset/restore owns document teardown and must not ask for another close approval. */
-  async discardEditorWindows() {
-    const cleanup = this.beginWindowCleanup();
-    try {
-      // Recovery can remove its source window before native show/focus settles.
-      // The surviving main container remains owned by that operation.
-      await this.whenWindowOperationsIdle({ prepareToUnload: false });
-      for (const window of this.getWindows().filter((window) => !window.isMain()))
-        await this.releaseEditorWindow(window);
-    } finally {
-      cleanup.dispose();
-    }
+  discardEditorWindows() {
+    return discardEditorWindows(this);
   }
 
   /**
@@ -917,7 +762,7 @@ module.exports = class Workspace extends Model {
     const source = pane?.getContainer();
     if (!source || source.getLocation() !== "center" || !this.#ownsPane(pane))
       throw new Error("Only document panes of this workspace can be detached.");
-    return this.#detachToWindow(source.getWindow(), (destination) =>
+    return this.#operations.detach(source.getWindow(), (destination) =>
       transferPaneLayout(this, source, destination.getEditorContainer(), [pane]),
     );
   }
@@ -936,7 +781,7 @@ module.exports = class Workspace extends Model {
     if (!pane || pane.getContainer().getLocation() !== "center")
       throw new Error("Only document tabs of this workspace can be detached.");
     const sourceWindow = pane.getContainer().getWindow();
-    return this.#detachToWindow(sourceWindow, (targetWindow) => {
+    return this.#operations.detach(sourceWindow, (targetWindow) => {
       const targetPane = targetWindow.getEditorContainer().getActivePane();
       const options = { targetPane };
       const transfer = this.paneItemTransferService;
@@ -949,31 +794,6 @@ module.exports = class Workspace extends Model {
     });
   }
 
-  #detachToWindow(sourceWindow, transfer) {
-    return this.runWindowOperation([sourceWindow], async () => {
-      // Allow the operation to open its presentation even when unload is waiting for it.
-      const options = { show: false };
-      this.#windowOperationOpenOptions.add(options);
-      const destination = await this.openEditorWindow(options);
-      this.windowOperations.set(destination, this.windowOperations.get(sourceWindow));
-      try {
-        try {
-          await transfer(destination);
-        } catch (error) {
-          if (!destination.getEditorContainer().hasPaneItems())
-            await this.releaseEditorWindow(destination);
-          else await destination.windowService.show();
-          throw error;
-        }
-        await destination.windowService.show();
-        await destination.focus();
-        return destination;
-      } finally {
-        this.windowOperations.delete(destination);
-      }
-    });
-  }
-
   /**
    * @public
    * @status public
@@ -983,63 +803,12 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<EditorWindow>} The main presentation after reattachment.
    * @category Windows
    */
-  async attachWindow(editorWindow) {
-    if (!this.editorWindows.has(editorWindow) || editorWindow.isMain())
-      throw new Error("Only an additional window of this workspace can be attached.");
-    const main = this.getMainWindow();
-    // A newly shown window can receive its logo click before detach finishes
-    // focusing it. Keep that request, but let the current layout settle first.
-    for (;;) {
-      const pending = [editorWindow, main]
-        .map((window) => this.windowOperations.get(window))
-        .filter(Boolean);
-      if (pending.length === 0) break;
-      await Promise.allSettled([...new Set(pending)]);
-      // Another queued click may already have attached or closed this window.
-      if (!this.editorWindows.has(editorWindow)) return main;
-    }
-    return this.runWindowOperation([editorWindow, main], async () => {
-      const source = editorWindow.getEditorContainer();
-      await transferPaneLayout(this, source, main.getEditorContainer(), source.getPanes());
-      await this.releaseEditorWindow(editorWindow);
-      await main.focus();
-      return main;
-    });
+  attachWindow(editorWindow) {
+    return this.#operations.attach(editorWindow);
   }
 
-  /** @private Restore models from an unexpectedly lost native presentation. */
-  async recoverClosedEditorWindow(window) {
-    if (
-      !this.isAlive() ||
-      this.windowLifecycleChanging ||
-      !this.editorWindows.has(window) ||
-      window.isMain()
-    )
-      return;
-    await this.whenWindowOperationsIdle({ prepareToUnload: false });
-    if (!this.isAlive() || this.windowLifecycleChanging || window.isDestroyed()) return;
-    const main = this.getMainWindow();
-    await this.runWindowOperation([window, main], async () => {
-      const source = window.getEditorContainer();
-      const errors = [];
-      await transferPaneLayout(this, source, main.getEditorContainer(), source.getPanes(), {
-        sourceUnavailable: true,
-        onRecoveryError: (error) => errors.push(error),
-      });
-      await this.releaseEditorWindow(window);
-      await main.show();
-      await main.focus();
-      const restored = "Its editors have been restored in the main window.";
-      this.notificationManager.addWarning("The editor window closed unexpectedly.", {
-        description: errors.length
-          ? `${restored} Some display state could not be restored.`
-          : restored,
-        ...(errors.length
-          ? { detail: errors.map((error) => error.message).join("\n"), detailCollapsed: true }
-          : {}),
-        dismissable: true,
-      });
-    });
+  recoverClosedEditorWindow(window) {
+    return this.#operations.recover(window);
   }
 
   observeFileDocuments() {
@@ -1208,8 +977,9 @@ module.exports = class Workspace extends Model {
       // must not strand the next generation on a disposed observer registry.
       captureLifecycleError(failures, () => this.#editorBufferObservers?.dispose());
       this.#editorBufferObservers = null;
-      const domWindow = this.mainEditorWindow?.getDOMWindow();
-      for (const editorWindow of this.getWindows()) editorWindow.destroy();
+      const domWindow = this.#windows.main?.getDOMWindow();
+      for (const editorWindow of this.getWindows())
+        captureLifecycleError(failures, () => editorWindow.destroy());
       this.#itemOpenRequests.reset();
       this.incoming.clear();
       this.packageManager = packageManager;
@@ -1243,50 +1013,7 @@ module.exports = class Workspace extends Model {
         panelContainer.destroy();
       });
 
-      this.paneContainers = {
-        center: this.createCenter(),
-        left: this.createDock("left"),
-        right: this.createDock("right"),
-        bottom: this.createDock("bottom"),
-      };
-      this.activePaneContainer = this.paneContainers.center;
-      this.hasActiveTextEditor = false;
-      this.previousActiveFileTextEditor = undefined;
-      this.previousActiveEmbeddedTextEditor = undefined;
-
-      this.panelContainers = {
-        top: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "top",
-        }),
-        left: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "left",
-          dock: this.paneContainers.left,
-        }),
-        right: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "right",
-          dock: this.paneContainers.right,
-        }),
-        bottom: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "bottom",
-          dock: this.paneContainers.bottom,
-        }),
-        header: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "header",
-        }),
-        footer: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "footer",
-        }),
-        modal: new PanelContainer({
-          viewRegistry: this.viewRegistry,
-          location: "modal",
-        }),
-      };
+      this.#initializeContainers();
 
       this.#openerRegistry.reset();
       this.#dockItemLocations.clear();
@@ -1303,7 +1030,7 @@ module.exports = class Workspace extends Model {
     } finally {
       this.#resettingItemOpens--;
     }
-    throwLifecycleErrors(failures, "Failed to release editor buffer observers during reset");
+    throwLifecycleErrors(failures, "Failed to release workspace resources during reset");
   }
 
   initialize({ configDirPath }) {
@@ -1472,113 +1199,19 @@ module.exports = class Workspace extends Model {
   }
 
   hasPaneItemsToRestore(state, { locations = ALL_LOCATIONS } = {}) {
-    return locations.some((location) => {
-      const container = state.paneContainers?.[location];
-      if (!container) return false;
-      if (location === "center") {
-        return (
-          hasPaneItemsToDeserialize((container.main ?? container).root) ||
-          Boolean(
-            container.windows?.some(({ container }) => hasPaneItemsToDeserialize(container?.root)),
-          )
-        );
-      }
-      return hasPaneItemsToDeserialize(container.paneContainer?.root);
-    });
+    return hasPaneItemsToRestore(state, locations);
   }
 
-  /** @private Prepare hosts before deserializing documents; unavailable hosts restore in main. */
-  async prepareEditorWindowRestore(state, options = {}, assertCurrent = () => {}) {
-    const prepared = { state, retiring: [], windows: [] };
-    if (options.locations && !options.locations.includes("center")) return prepared;
-    const guard = this.#layoutGuard(assertCurrent);
-    guard();
-    prepared.retiring = this.getWindows().filter((window) => !window.isMain());
-    const original = state.paneContainers?.center;
-    const center = original?.main
-      ? { ...original, main: { ...original.main }, windows: [] }
-      : original;
-    prepared.state = { ...state, paneContainers: { ...state.paneContainers, center } };
-    try {
-      for (const saved of original?.windows ?? []) {
-        try {
-          const existing = prepared.retiring.find((window) => window.persistentId === saved.id);
-          if (existing) {
-            // A logical window retains its native name and geometry while only
-            // its document layout changes. Electron names cannot overlap.
-            prepared.retiring = prepared.retiring.filter((window) => window !== existing);
-            prepared.windows.push({ saved, window: existing, created: false });
-            continue;
-          }
-          const openOptions = {
-            show: false,
-            persistentId: saved.id,
-          };
-          this.#windowRestoreOpenOptions.add(openOptions);
-          let window;
-          try {
-            window = await this.openEditorWindow(openOptions);
-          } finally {
-            this.#windowRestoreOpenOptions.delete(openOptions);
-          }
-          prepared.windows.push({ saved, window, created: true });
-          guard();
-        } catch (error) {
-          guard();
-          const incoming = saved.container.root;
-          const root = center.main.root;
-          center.main.root =
-            root?.deserializer === "Pane" && !hasPaneItemsToDeserialize(root)
-              ? incoming
-              : {
-                  deserializer: "PaneAxis",
-                  orientation: "horizontal",
-                  flexScale: 1,
-                  children: [root, incoming],
-                };
-          if (original.activeWindowId === saved.id) {
-            center.activeWindowId = "main";
-            center.main.activePaneId = saved.container.activePaneId;
-          }
-          this.notificationManager.addWarning(
-            "An editor window could not be restored. Its tabs were restored in the main window.",
-            { detail: error.message },
-          );
-        }
-      }
-    } catch (error) {
-      for (const { window, created } of prepared.windows)
-        if (created && !window.isDestroyed() && !window.getEditorContainer().hasPaneItems())
-          await this.releaseEditorWindow(window);
-      throw error;
-    }
-
-    return prepared;
-  }
-
-  /** @private Restore each prepared physical layout using the shared project's buffers. */
-  async restoreEditorWindows(prepared, deserializers, assertCurrent = () => {}) {
-    const guard = this.#layoutGuard(assertCurrent);
-    for (const window of prepared.retiring) {
-      guard();
-      await this.releaseEditorWindow(window);
-    }
-    for (const { saved, window } of prepared.windows) {
-      try {
-        guard();
-        window.getEditorContainer().deserialize(saved.container, deserializers);
-        guard();
-        await window.windowService.show();
-      } catch (error) {
-        await this.releaseEditorWindow(window);
-        throw error;
-      }
-    }
-    const center = prepared.state.paneContainers?.center;
-    const active = this.getWindows().find(
-      (window) => window.persistentId === center?.activeWindowId,
+  prepareEditorWindowRestore(state, options = {}, assertCurrent = () => {}) {
+    return new WindowRestore(this, this.#operations, this.#layoutGuard(assertCurrent)).prepare(
+      state,
+      options,
     );
-    active?.getEditorContainer().getActivePane().activate();
+  }
+
+  async restoreLayout(state, deserializers, options, assertCurrent) {
+    const prepared = await this.prepareEditorWindowRestore(state, options, assertCurrent);
+    await prepared.restore(deserializers, options);
   }
 
   /**
@@ -2770,7 +2403,7 @@ module.exports = class Workspace extends Model {
       if (pane.isDestroyed?.()) return;
       const container = pane.getContainer?.();
       openingWindow = container?.getWindow?.();
-      if (!this.editorWindows.has(openingWindow) || !container.hasPane(pane)) {
+      if (!this.#windows.has(openingWindow) || !container.hasPane(pane)) {
         throw new TypeError("Window-local opening requires a pane in this workspace.");
       }
     }

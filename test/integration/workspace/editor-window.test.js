@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../../spec/helpers/mock-results");
-const EditorWindow = require("../../../src/workspace/editor-window");
+const EditorWindow = require("../../../src/workspace/windows/editor-window");
 const { Disposable } = require("lumine");
 
 describe("EditorWindow", () => {

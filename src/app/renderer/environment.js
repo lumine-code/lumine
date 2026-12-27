@@ -2124,13 +2124,12 @@ class Environment {
       const startup = this.packages.getPendingInitialActivation();
       if (startup && this.workspace.hasPaneItemsToRestore(state.workspace, options)) await startup;
       assertCurrent();
-      const prepared = await this.workspace.prepareEditorWindowRestore(
+      await this.workspace.restoreLayout(
         state.workspace,
+        this.deserializers,
         options,
         assertCurrent,
       );
-      this.workspace.deserialize(prepared.state, this.deserializers, options, assertCurrent);
-      await this.workspace.restoreEditorWindows(prepared, this.deserializers, assertCurrent);
     }
     assertCurrent();
     this.deserializeTimings.workspace = Date.now() - startTime;

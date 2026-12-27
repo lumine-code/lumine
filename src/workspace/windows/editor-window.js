@@ -1,7 +1,7 @@
 const { Emitter, CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const PanelContainer = require("./layout/panel-container");
-const Panel = require("./layout/panel");
-const ModalFlow = require("../ui/dialogs/modal-flow");
+const PanelContainer = require("../layout/panel-container");
+const Panel = require("../layout/panel");
+const ModalFlow = require("../../ui/dialogs/modal-flow");
 
 /**
  * @public

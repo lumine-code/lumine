@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const Environment = require("../../../src/app/renderer/environment");
-const EditorWindow = require("../../../src/workspace/editor-window");
+const EditorWindow = require("../../../src/workspace/windows/editor-window");
 const PaneContainer = require("../../../src/workspace/panes/pane-container");
 
 describe("workspace destruction after presentation failures", () => {
