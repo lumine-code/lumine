@@ -175,3 +175,92 @@ The combined series used core `e3dbe711ab` before and `7017c4aaf4` after, with t
 Loading improved in 26 of 27 pairs and window load in 21. Their median paired reductions were 45 and 46 ms respectively. The first edit was confirmed sooner in 14 of 18 pairs with a document. The median paired change in restore time was zero. In the first warm project pair the new version took 21.4 ms from browser input to buffer change, the largest value in that series. A sample of nine gives a nearest-rank P95 equal to the maximum.
 
 Each combined run verified the same 250 non-theme package names, 252 active entries including themes, expected document paths and both status controls. Stylesheet order, scope and lengths matched within every pair. Both versions recorded three overruns across 27 launches and 24 launches with none. The new version had zero loading overruns and three 6 ms activations, Jupyter View during file pair 5 and empty pair 6, and Status Bar during empty pair 9. Both versions had zero overruns in all nine restored project pairs.
+
+## Project restore and packages above five milliseconds
+
+The [per-launch data](../benchmark/results/startup-restore-2026-12-27.csv) cover four startup changes and a compatibility check. The Windows host ran Electron 45.8.2 with isolated profiles, source snapshots and the same dependencies. We froze the runtime files of the development packages for these comparisons. Each launch loaded the same 250 non-theme packages, with 252 active entries including themes. The profile disabled `ide-texlab`, `ide-tailwindcss` and `ide-cmake`. No test edited a user document.
+
+| Version | Change from the previous version                                                                                                                |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| v0      | Core `8b0b10f38b`, Navigation Panel `dac4289`, More Icons `a72bfb6`                                                                             |
+| v1      | Navigation Panel `440833f` tracks headings without constructing a closed panel and preserves an existing editor subscription during activation. |
+| v2      | Navigation Panel `be46060` renders both views with Etch directly, avoiding the first JSX compilation.                                           |
+| v3      | More Icons `c99aee1` skips rules with an incompatible literal suffix while keeping the original expressions, path precedence and table order.   |
+| v4      | Core `39e424e60b` adds the CommonJS check below. Only this patch was applied to the v0 core snapshot.                                           |
+| v5      | Navigation Panel `6a51ef9` names the replacement JavaScript files explicitly. Core `6f72913263` refreshes relative lookups on unload.           |
+
+Each pair ran in an exclusive measurement slot with the order alternating between pairs. Pair zero prepared each scenario and is excluded from all medians. Each `fresh` file launch and each `cold` panel launch used a new profile with no previous window, compiler cache or module checks. The OS file cache was left alone. All other measured launches reused their scenario's profile in a new process. The project reopens `notes.txt`, `overview.md`, `sample.json` and `calculator.js` from the folder alone. The `cold` panel scenario opens these files in the new profile and then requests the panel. The edit probe checks the document, inserts a character through Chromium, verifies the changed text and undoes the edit.
+
+To check one revision from the editor repository, use the same package set for every run. The project command seeds once and restores nine times. For each fresh file trial, launch the command separately with `--scenario file --runs 1`.
+
+```powershell
+node script/drive.js benchmark --dev --packages-dev "$HOME/.lumine/packages-dev" --scenario project --runs 10 --disable-package ide-texlab --disable-package ide-tailwindcss --disable-package ide-cmake --package-threshold 5
+```
+
+### Costs outside package activation
+
+A renderer profile traced work during workspace restoration to the first text editor hook and tab icons. Timing the package's activation alone misses both. The eight `nav-panel` pairs reduced median workspace deserialization from 223 to 191.5 ms. Restore improved in every pair, by 37 ms in the median pair. The first open of the panel then had to compile JSX. The first call took 306.5 ms in the setup launch, prompting the second change. In the warm pairs the median synchronous call to open the panel increased from 12.85 to 25.15 ms.
+
+The `nav-native` series measured the synchronous first call to open the panel after the editor was ready. In five fresh profiles per version, the median fell from 260.7 to 25.1 ms. The second animation frame arrived after 281 and 39.2 ms respectively. In five warm pairs, opening took 24.5 and 23.5 ms. A separate five pairs restored an open panel with 350 headings. Both versions mounted 63 rows. Workspace deserialization fell from 235 to 217 ms and restore from 531 to 511 ms. Launch to confirmed edit rose from 2125.5 to 2149.1 ms in that scenario.
+
+The [icon matcher measurements](../benchmark/results/startup-icons-2026-12-27.csv) used 12 alternating pairs of fresh Node.js 24.24 processes. Loading the table and matching the four tab names fell from 39.71 to 29.67 ms. The next 2000 distinct paths took 227.34 and 113.16 ms, with identical rule selections in all runs. The index itself added about 1 ms at module load. In eight Electron pairs (`icons`), restore improved in six, by 5.5 ms in the median pair. Launch to confirmed edit improved in four. All four tab icons kept the same classes. A separate comparison across the package sources found identical matches for 11,726 paths and name variants and 93 directory names.
+
+### Fresh profiles
+
+When an untyped JavaScript file contained the string `using`, even in a comment or a background tip, the loader always performed a full syntax analysis. V8 now checks that source as an unwrapped script as well as a CommonJS function body before caching a positive result. Neither check runs the module. Top-level resource declarations, wrapper parameter conflicts and script-incompatible returns still go through full analysis. Of 100 JavaScript sources containing `using` in the sampled packages, 92 passed the native checks. All 92 also parsed as scripts with the existing parser. The other eight went through full analysis. The audit covered `lib` and `src` and skipped two files larger than 500,000 bytes.
+
+The `wrapper` series held the packages fixed at v3 for both sides. Opening a single file in eight fresh profile pairs reduced the median count of full syntax analyses from 38 to zero. Package loading fell from 575 to 512.5 ms, window time from 1366 to 1271.5 ms and launch to confirmed edit from 2245.68 to 2081.88 ms. All eight pairs improved on each of those three durations. Loading exceeded 5 ms on 69 occasions before and once after, when `ide` took 6 ms in pair 5. No activations exceeded the threshold.
+
+| Repeated loading overruns | Pairs over 5 ms before | Median before (ms) | Median after (ms) | Maximum after (ms) |
+| ------------------------- | ---------------------: | -----------------: | ----------------: | -----------------: |
+| `local-1`                 |                      8 |                 14 |               1.5 |                  2 |
+| `diff-view`               |                      8 |                 11 |                 4 |                  4 |
+| `code-format`             |                      8 |                  7 |                 3 |                  3 |
+| `symbol`                  |                      8 |                  7 |                 4 |                  4 |
+| `tabs`                    |                      8 |                  7 |                 3 |                  4 |
+| `jupyter-repl`            |                      8 |                  6 |                 4 |                  4 |
+| `git-panel`               |                      7 |                  6 |               3.5 |                  5 |
+| `search-panel`            |                      7 |                  6 |                 3 |                  3 |
+| `color-inline`            |                      6 |                  6 |                 2 |                  2 |
+
+The warm project already had cached analyses. Its median restore stayed at 486.5 ms, and window time rose from 1556.5 to 1569.5 ms. Pair 1 recorded a 6 ms `snippets` load after the change. The remaining seven project launches had no overruns.
+
+### Direct comparison
+
+The `combined` and `controls` stages compare v0 directly to v4. Durations are medians in milliseconds. The final two columns count individual package overruns across all measured launches.
+
+| Scenario                | Pairs | Package loading | Synchronous activation |   Restore |      Window |    Launch to edit | Input to buffer | Loading over 5 ms | Activation over 5 ms |
+| ----------------------- | ----: | --------------: | ---------------------: | --------: | ----------: | ----------------: | --------------: | ----------------: | -------------------: |
+| File in a fresh profile |     9 |       568 → 512 |              148 → 146 | 181 → 188 | 1329 → 1271 | 2421.18 → 2088.82 |         8 → 8.2 |            74 → 1 |                0 → 0 |
+| Empty window            |     7 |       463 → 458 |              142 → 140 | 241 → 239 | 1244 → 1231 |                 — |               — |             0 → 0 |                0 → 0 |
+| File in a warm profile  |     7 |       463 → 461 |              141 → 140 | 168 → 164 | 1172 → 1170 | 1997.03 → 1958.71 |         7.9 → 9 |             0 → 0 |                0 → 0 |
+| Restored project        |     9 |       470 → 463 |              142 → 140 | 526 → 488 | 1600 → 1561 | 2051.17 → 2040.06 |       7.2 → 7.1 |             0 → 0 |                0 → 0 |
+
+With a fresh profile, all nine pairs reached the first confirmed edit sooner. The median paired reduction was 330.64 ms. This includes opening the command-line file after the initial window load. Only `diff-view` took longer than 5 ms to load in the new version, at 6 ms in pair 3. Restoring a project improved in eight of nine pairs. The median reduction per pair was 30 ms for restore, 34 ms for the window and 21.35 ms for launch to confirmed edit. Workspace deserialization improved in all nine pairs, from a median of 223 to 190 ms. Neither version exceeded 5 ms for any package in those project launches. Across all 32 measured launches of v4 in this direct comparison, Status Bar took at most 2 ms to load and 4 ms to activate. Spell Check took at most 1 ms in either phase.
+
+There were no overruns in the seven empty and seven warm file pairs. For a single file the first confirmed edit arrived earlier in all seven pairs, while the median interval from browser input to buffer change increased from 7.9 to 9 ms. For the restored project the slowest input confirmation took 100.8 ms including browser dispatch and the automation round trip. The maximum measured inside the renderer for the updated project scenario was 7.3 ms.
+
+For every measured launch, `slow_loading_ms` and `slow_activation_ms` identify each package over 5 ms by name and duration. The stage, version, scenario and pair columns locate the launch. The loading field includes main module evaluation and initialization. `local-1` denotes a private development package. Setup rows retain counts only. Times for the package batch and restore overlap.
+
+### Updating an open window
+
+A live update from JSX to JavaScript reproduced a lookup of the deleted `navi-tree.jsx` in the same window. We verified the corrected update on core `e3dbe711ab` and on the patched loader. The package names the new files explicitly so that an already running editor can load them. On unload the loader also separates old relative resolutions from those of the new package. Callbacks that own a previous generation keep their original module instances while public lookups resolve the replacement files.
+
+The `update` stage compared v4 and v5 in five project pairs with a closed panel and five with a saved panel. No package exceeded 5 ms in either phase. The median paired change in restore time was +1 ms with the panel closed and −12 ms with it already open. After the first edit in the closed-panel runs, the test opened and closed the panel, unloaded its package, activated it again and opened a new tree. Median deactivation and unload increased from 17.8 to 20.9 ms. The full sequence from deactivation to reopening increased from 59.7 to 63.9 ms. This additional cost applies to replacing the package in a running window.
+
+### Final run on all five changes
+
+The `final` stage compares v0 with v5 in another six pairs per scenario. Each column gives the reference and the updated version in that order. The last two columns count individual overruns. Earlier stage medians come from separate samples.
+
+| Scenario                | Pairs | Package loading | Synchronous activation |     Restore |          Window |    Launch to edit | Input to buffer | Loading over 5 ms | Activation over 5 ms |
+| ----------------------- | ----: | --------------: | ---------------------: | ----------: | --------------: | ----------------: | --------------: | ----------------: | -------------------: |
+| File in a fresh profile |     6 |   580.5 → 518.5 |            149 → 148.5 | 201 → 192.5 | 1347.5 → 1274.5 | 2437.84 → 2079.29 |     7.85 → 9.35 |            56 → 1 |                3 → 2 |
+| Empty window            |     6 |     485 → 475.5 |              147 → 144 | 255 → 243.5 |     1290 → 1262 |                 — |               — |             0 → 0 |                1 → 0 |
+| File in a warm profile  |     6 |     478 → 481.5 |          142.5 → 144.5 |   170 → 169 |   1185.5 → 1192 | 2074.59 → 2042.67 |      8.65 → 8.1 |             0 → 0 |                1 → 0 |
+| Restored project        |     6 |       472 → 471 |            143 → 142.5 | 515.5 → 488 |     1605 → 1569 | 2090.12 → 2076.94 |     7.15 → 7.25 |             0 → 0 |                0 → 0 |
+
+The updated editor recorded three overruns across 24 measured launches. All occurred in fresh profiles. Image Editor took 6 ms to load in pair 3. Git Panel and IDE each took 6 ms to activate in pair 4. In all 24 launches Status Bar took at most 2 ms to load and 4 ms to activate. Spell Check took at most 2 ms to load and 1 ms to activate. Both versions stayed within the package budget in all six restored project pairs.
+
+Workspace deserialization improved in every project pair, from a median of 221 to 191.5 ms. Restore improved in five pairs, with a median paired reduction of 23.5 ms. Launch to confirmed edit improved in only two of six project pairs, so this sample does not establish a first-edit gain for restored projects.
+
+First edit arrived earlier in all six fresh profile pairs. Most of the saving preceded input. The interval from browser input to the buffer rose from 7.85 to 9.35 ms. In warm single-file launches the median window time rose by 6.5 ms while the median launch to edit fell by 31.92 ms. Small changes of this size varied between series.
