@@ -143,6 +143,7 @@
     "build": "npm run build:file-walker && electron-rebuild",
     "build:file-walker": "cargo build --release --locked --manifest-path native/file-walker/Cargo.toml --target-dir out/file-walker",
     "benchmark:display": "node script/benchmark-display.js",
+    "benchmark:startup": "node script/drive.js benchmark",
     "benchmark:multicursor-input": "node script/benchmark-multicursor-input.js",
     "benchmark:injection-routing": "node script/benchmark-injection-routing.js",
     "benchmark:presentation": "node script/benchmark-presentation.js",

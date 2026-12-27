@@ -18,3 +18,16 @@ The window does not wait for promises returned by these observers. Use the exist
 `lumine.window.getStartupTimings()` returns elapsed milliseconds or `null` for pending or unavailable measurements. `coreLoad` spans renderer setup up to the call to initialize the environment. `packageLoad` includes the storage switch, manifest discovery, loading and initialization. `packageDiscovery` includes the asynchronous inventory and initial directory reads. `packageActivationSync` covers the synchronous activation call. `packageActivation` includes that call and the wait for themes and package resources. `restore` measures the joint wait for the themed shell and saved state. These intervals overlap and should not be added together.
 
 Timecop displays both the loading interval and a sum of the rounded measurements of individual packages. The latter excludes themes, discovery and shared work. `lumine.runtime.getModuleCacheStats()` reports syntax analysis cache hits and misses separately from transpilation. V8 exposes whether its bytecode cache is enabled. That flag does not reveal the number of bytecode hits.
+
+## Check for startup regressions
+
+Run the first command on the reference revision and the second on the candidate. Keep the same machine, power mode, Electron version and project paths. Use an existing scratch directory for the reports and a new empty home for each benchmark. Omitting `--home` creates an isolated profile in the system temporary directory.
+
+```sh
+npm run benchmark:startup -- --runs 8 --record /path/to/reference.json
+npm run benchmark:startup -- --runs 8 --baseline /path/to/reference.json
+```
+
+For development runs add `--dev --packages-dev /path/to/packages-dev` to both commands. Each link is recreated directly in the isolated profile. To measure a built application use `--executable /path/to/Lumine` instead. A run against a fresh profile warms its caches and is recorded separately. It does not imply a cold operating system cache.
+
+The check requires at least three subsequent launches. It verifies the launch scenario and the loaded package names, then compares warm medians for window load, renderer core, package load, full activation, display request and editor readiness. It returns a nonzero exit status if a measurement is missing, the scenarios differ or any median exceeds its reference by more than both 10% and 20 ms. Use `--regression-percent` and `--regression-ms` to adjust the two allowances. A reference is never overwritten. Use `--json` for the individual samples and comparison rows. Keep reports local because they contain absolute paths.

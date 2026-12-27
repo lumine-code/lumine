@@ -80,6 +80,11 @@ Options:
   --fresh                launch/benchmark: also pass --clear-window-state
   --no-dev               launch: omit --dev
   --dev                  benchmark: run the source checkout in dev mode (default: normal mode)
+  --packages-dev <dir>   benchmark: mirror this directory's package links in the isolated dev profile
+  --record <file>        benchmark: write a new JSON reference (at least four runs)
+  --baseline <file>      benchmark: compare warm medians and fail on regressions
+  --regression-percent <n>  relative allowance for each median (default 10)
+  --regression-ms <n>       absolute floor for that allowance (default 20)
   --runs <n>             benchmark: number of launches on one profile (default 5, first is cold)
   --executable <file>    benchmark: launch a packaged Lumine executable
   --json                 benchmark: emit the full samples as JSON
@@ -568,6 +573,27 @@ async function sampleStartup(executable, argv, env, logPath, port) {
   }
 }
 
+// Mirror the links individually. Linking the parent directory adds an extra
+// junction walk to every package access and distorts Windows measurements.
+function linkDevelopmentPackages(home, directory) {
+  const destination = path.join(home, "packages-dev");
+  fs.mkdirSync(destination);
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    const source = path.join(directory, entry.name);
+    if (
+      !entry.isDirectory() &&
+      !(entry.isSymbolicLink() && fs.statSync(source, { throwIfNoEntry: false })?.isDirectory())
+    )
+      continue;
+    fs.symlinkSync(
+      fs.realpathSync.native(source),
+      path.join(destination, entry.name),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+  }
+}
+
 async function benchmark({ positional, options }) {
   const runs = Number(options.runs || 5);
   if (typeof options.runs === "boolean" || !Number.isInteger(runs) || runs < 1 || runs > 50) {
@@ -590,6 +616,45 @@ async function benchmark({ positional, options }) {
   if (devMode && (options.executable || options["no-dev"])) {
     fail("--dev requires a source benchmark without --no-dev");
   }
+  for (const key of ["packages-dev", "record", "baseline"]) {
+    if (options[key] !== undefined && (typeof options[key] !== "string" || !options[key]))
+      fail(`--${key} requires a path`);
+  }
+  if (options["packages-dev"] && !devMode) fail("--packages-dev requires --dev");
+  if (options.record && options.baseline) fail("use --record or --baseline separately");
+  if ((options.record || options.baseline) && runs < 4)
+    fail("startup comparison requires at least four runs");
+  const thresholds = {};
+  for (const [option, key] of [
+    ["regression-percent", "percent"],
+    ["regression-ms", "milliseconds"],
+  ]) {
+    const value = options[option];
+    if (value === undefined) continue;
+    if (
+      !options.baseline ||
+      typeof value !== "string" ||
+      !value.trim() ||
+      !Number.isFinite(Number(value)) ||
+      Number(value) < 0
+    ) {
+      fail(`--${option} requires --baseline and a non-negative number`);
+    }
+    thresholds[key] = Number(value);
+  }
+  const baseline = options.baseline ? JSON.parse(fs.readFileSync(options.baseline, "utf8")) : null;
+  if (options.record && fs.existsSync(options.record))
+    fail(`reference already exists: ${options.record}`);
+  const scenario = {
+    platform: process.platform,
+    arch: process.arch,
+    devMode,
+    packaged: Boolean(options.executable),
+    fresh: Boolean(options.fresh),
+    paths: positional.map((item) => path.resolve(item)),
+    packagesDev: options["packages-dev"] ? path.resolve(options["packages-dev"]) : null,
+    linked: [].concat(options.link || []).map((item) => path.resolve(item)),
+  };
   const executable = options.executable ? path.resolve(options.executable) : require("electron");
   if (!fs.existsSync(executable)) fail(`executable does not exist: ${executable}`);
 
@@ -605,14 +670,15 @@ async function benchmark({ positional, options }) {
     home = fs.mkdtempSync(path.join(SCRATCH, `benchmark-${port}-`));
   }
   prepareIsolatedHome(home);
-  const linked = [].concat(options.link || []).map((source) => linkPackage(home, source));
+  if (scenario.packagesDev) linkDevelopmentPackages(home, scenario.packagesDev);
+  const linked = scenario.linked.map((source) => linkPackage(home, source));
   const logPath = path.join(home, "benchmark.log");
   const samples = [];
   const argv = ["--no-sandbox", "--enable-logging", `--remote-debugging-port=${port}`];
   if (!options.executable) argv.push(ROOT);
   if (devMode) argv.push("--dev");
   if (options.fresh) argv.push("--clear-window-state");
-  argv.push(...positional.map((item) => path.resolve(item)));
+  argv.push(...scenario.paths);
   const env = {
     ...process.env,
     LUMINE_HOME: home,
@@ -641,6 +707,7 @@ async function benchmark({ positional, options }) {
 
   const summarySamples = samples.length > 1 ? samples.slice(1) : samples;
   const result = {
+    scenario,
     home,
     log: logPath,
     executable,
@@ -666,6 +733,17 @@ async function benchmark({ positional, options }) {
     ].map((stage) => [stage, result[stage].filter((pack) => pack.median > packageThreshold)]),
   );
   result.packageThreshold = packageThreshold;
+  if (options.record || options.baseline) {
+    const { compareStartup } = require("./startup-regression");
+    if (options.record) {
+      // Validate the reference with the same completeness and fleet checks.
+      compareStartup(result, result);
+      fs.writeFileSync(options.record, JSON.stringify(result, null, 2) + "\n", { flag: "wx" });
+    } else {
+      result.comparison = compareStartup(baseline, result, thresholds);
+      if (result.comparison.some((row) => row.regressed)) process.exitCode = 1;
+    }
+  }
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -674,6 +752,15 @@ async function benchmark({ positional, options }) {
   console.log(`home  ${home}`);
   console.log(`log   ${logPath}`);
   console.log(`mode  ${devMode ? "dev" : "normal"}`);
+  if (options.record) console.log(`reference  ${path.resolve(options.record)}`);
+  if (result.comparison) {
+    console.log("warm median comparison (ms)");
+    for (const { metric, baseline, current, limit, regressed } of result.comparison) {
+      console.log(
+        `  ${regressed ? "FAIL" : "PASS"} ${metric}  ${baseline} -> ${current}  limit ${limit.toFixed(1)}`,
+      );
+    }
+  }
   console.log("show request and editor readiness measured from main-process:start");
   console.log("activation includes synchronous work and overlaps restore");
   console.log("packageBootstrap sums individual package timings, excluding themes and discovery");
@@ -1091,4 +1178,10 @@ if (require.main === module) {
   COMMANDS[name](parsed).catch((error) => fail(error.message));
 }
 
-module.exports = { connect, prepareIsolatedHome, readStartupSnapshot, summarizeStartup };
+module.exports = {
+  connect,
+  prepareIsolatedHome,
+  readStartupSnapshot,
+  summarizeStartup,
+  linkDevelopmentPackages,
+};

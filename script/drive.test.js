@@ -3,7 +3,33 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const vm = require("node:vm");
-const { readStartupSnapshot, summarizeStartup } = require("./drive");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { readStartupSnapshot, summarizeStartup, linkDevelopmentPackages } = require("./drive");
+
+test("the benchmark mirrors development links individually without touching their targets", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "startup-links-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = path.join(dir, "source");
+  const home = path.join(dir, "profile");
+  const checkout = path.join(dir, "checkout");
+  for (const p of [home, source, checkout]) fs.mkdirSync(p);
+  fs.writeFileSync(path.join(source, "ignored.txt"), "");
+  fs.mkdirSync(path.join(source, ".hidden"));
+  fs.mkdirSync(path.join(source, "ordinary"));
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(checkout, path.join(source, "alias"), linkType);
+  linkDevelopmentPackages(home, source);
+  const target = path.join(home, "packages-dev");
+  assert.ok(fs.lstatSync(target).isDirectory());
+  assert.deepEqual(fs.readdirSync(target).sort(), ["alias", "ordinary"]);
+  assert.equal(fs.realpathSync(path.join(target, "alias")), fs.realpathSync(checkout));
+  assert.equal(
+    fs.realpathSync(path.join(target, "ordinary")),
+    fs.realpathSync(path.join(source, "ordinary")),
+  );
+});
 
 // Evaluate the actual CDP expression in a separate realm with by-value results.
 function renderer({ window, packages, runtime }) {
