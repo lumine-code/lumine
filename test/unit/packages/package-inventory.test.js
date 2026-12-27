@@ -46,13 +46,67 @@ test("startup reads linked manifests and winning resource directories off the sy
   );
 });
 
+test("startup shares the CommonJS root and keeps ordered asset paths under the selected alias", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"linked"}');
+  for (const dir of ["keymaps", "menus", "styles"]) fs.mkdirSync(path.join(link, dir));
+  write("{}", "keymaps/z.json");
+  write('// bindings\n{"body":{"a":"pkg:do"},}', "keymaps/A.jsonc");
+  write("ignored", "keymaps/skip.txt");
+  write('{"menu":[]}', "menus/main.json");
+  write(".example {}", "styles/main.css");
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  assert.equal(initialResources.size, 1);
+  assert.deepEqual(initialResources.get(index.get("linked")), {
+    moduleRoot: fs.realpathSync(link),
+    keymaps: [
+      [path.join(link, "keymaps", "A.jsonc"), { body: { a: "pkg:do" } }],
+      [path.join(link, "keymaps", "z.json"), {}],
+    ],
+    menus: [[path.join(link, "menus", "main.json"), { menu: [] }]],
+    styles: [[path.join(link, "styles", "main.css"), ".example {}"]],
+  });
+});
+
+test("broken input keeps per-package error handling and valid sibling resources", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"broken"}');
+  for (const dir of ["keymaps", "menus", "styles"]) fs.mkdirSync(path.join(link, dir));
+  write('{"body":{"a":"first","a":"second"}}', "keymaps/main.json");
+  write('{"menu":[', "menus/main.json");
+  write("ok {}", "styles/main.css");
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  const result = initialResources.get(index.get("broken"));
+  assert.equal(result.keymaps, undefined);
+  assert.equal(result.menus, undefined);
+  assert.deepEqual(result.styles, [[path.join(link, "styles", "main.css"), "ok {}"]]);
+});
+
+test("explicit resource declarations and root stylesheets take precedence over scanned paths", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"linked","menus":["chosen"],"keymaps":["chosen"]}');
+  for (const dir of ["keymaps", "menus", "styles"]) fs.mkdirSync(path.join(link, dir));
+  write("", "index.css");
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  const paths = initialResources.get(index.get("linked"));
+  assert.equal(paths.keymaps, undefined);
+  assert.equal(paths.menus, undefined);
+  assert.equal(paths.styles, undefined);
+});
+
 test("disabled packages discover newly added resources on first use", async (t) => {
   const { inventory, write } = fixture(t);
   write('{"name":"disabled"}');
+  const initialResources = new Map();
   const index = await inventory.loadAvailablePackageIndex({
     startup: true,
     disabled: new Set(["disabled"]),
+    initialResources,
   });
+  assert.equal(initialResources.size, 0);
   write("module.exports = {};", "index.js");
   assert.ok(index.get("disabled").packageRootEntries.has("index.js"));
 });

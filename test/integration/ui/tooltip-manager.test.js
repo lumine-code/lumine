@@ -32,6 +32,41 @@ describe("TooltipManager", () => {
     manager.destroy();
   });
 
+  it("does not construct unused hover tooltips and handles the first enter exactly once", (t) => {
+    const init = t.mock.method(Tooltip.prototype, "init");
+    const enter = t.mock.method(Tooltip.prototype, "enter");
+    const discarded = manager.add(element, { title: "discarded" });
+    discarded.dispose();
+    manager.add(element, { title: "visible" });
+    assert.equal(init.mock.callCount(), 0);
+    mouseEnter(element);
+    assert.equal(init.mock.callCount(), 1);
+    assert.equal(enter.mock.callCount(), 1);
+    specClock.tick(manager.hoverDefaults.delay.show);
+    assert.equal(document.body.querySelector(".tooltip").textContent, "visible");
+    mouseLeave(element);
+    mouseEnter(element);
+    assert.equal(enter.mock.callCount(), 2);
+    assert.equal(init.mock.callCount(), 1);
+  });
+
+  it("keeps lookup order, native titles and first hover after an explicit lookup", (t) => {
+    const init = t.mock.method(Tooltip.prototype, "init");
+    manager.add(element, { title: "first" });
+    manager.add(element, { title: "second" });
+    const [first, second] = manager.findTooltips(element);
+    assert.equal(first.getTitle(), "first");
+    assert.equal(second.getTitle(), "second");
+    assert.equal(manager.findTooltips(element)[0], first);
+    mouseEnter(element);
+    assert.equal(init.mock.callCount(), 2);
+    const native = createElement("native");
+    native.title = "Native title";
+    manager.add(native, { title: "other" });
+    assert.equal(native.title, "");
+    assert.equal(manager.findTooltips(native)[0].getTitle(), "Native title");
+  });
+
   it("disposes a tooltip after its target's auxiliary window closes", async () => {
     specClock.useRealClock();
     const disposable = manager.add(element, { title: "Title" });

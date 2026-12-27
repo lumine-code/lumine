@@ -318,11 +318,12 @@ module.exports = class PackageManager {
    * @status extended
    *
    * Access the running editor's package installation and catalogue helpers.
-   * Each property loads its implementation on first use. Catalogue clients
-   * can use the same validation and repository identities as package installs.
+   * Catalogue clients can use the same validation and repository identities
+   * as package installs. The semantic version helpers return the normalized
+   * version or range for a valid string and null for an invalid string.
    *
    * @returns {Object} A read-only object with `source` for repository and ref
-   *   operations, `validatePackageMetadata`, the `InstallationService`
+   *   operations, `semver.valid`, `semver.validRange`, `validatePackageMetadata`, the `InstallationService`
    *   constructor, `git.createGitExec` and the window's `catalogCacheVersion`.
    */
   getInstallationTools() {
@@ -828,14 +829,16 @@ module.exports = class PackageManager {
     const discovery = (this.#initialDiscovery = new AbortController());
     const start = performance.now();
     try {
+      const initialResources = new Map();
       const index = await this.inventory.loadAvailablePackageIndex({
         startup: true,
+        initialResources,
         disabled: new Set(this.config.get("core.disabledPackages")),
         signal: discovery.signal,
       });
       discovery.signal.throwIfAborted();
       this.initialPackageDiscoveryTime = Math.round(performance.now() - start);
-      this.loadPackages({ initialize: true, index });
+      this.loadPackages({ initialize: true, index, initialResources });
     } finally {
       if (this.#initialDiscovery === discovery) this.#initialDiscovery = null;
     }
@@ -845,7 +848,7 @@ module.exports = class PackageManager {
     this.#initialDiscovery?.abort();
   }
 
-  loadPackages({ initialize = false, index } = {}) {
+  loadPackages({ initialize = false, index, initialResources } = {}) {
     // Ensure lumine exports is already in the require cache so the load time
     // of the first package isn't skewed by being the first to require lumine
     require("../../exports/lumine");
@@ -854,7 +857,7 @@ module.exports = class PackageManager {
     const availablePackages = index?.winners ?? this.getAvailablePackages();
     this.config.transact(() => {
       for (const pack of availablePackages) {
-        this.loadAvailablePackage(pack, disabledPackageNames);
+        this.loadAvailablePackage(pack, disabledPackageNames, initialResources?.get(pack));
       }
     });
     this.initialPackagesLoaded = true;
@@ -1006,7 +1009,7 @@ module.exports = class PackageManager {
     return pack;
   }
 
-  loadAvailablePackage(availablePackage, disabledPackageNames) {
+  loadAvailablePackage(availablePackage, disabledPackageNames, initialResources) {
     if (disabledPackageNames != null && disabledPackageNames.has(availablePackage.name)) {
       return null;
     }
@@ -1053,7 +1056,7 @@ module.exports = class PackageManager {
 
     const pack = metadata.theme ? new ThemePackage(options) : new Package(options);
     this.publishPackageResource(pack);
-    pack.load();
+    pack.load(initialResources);
     this.loadedPackages[pack.name] = pack;
     this.registerPackageLifecycle(pack);
     this.registerThemePacksFromPackage(pack);

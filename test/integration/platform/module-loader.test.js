@@ -723,6 +723,24 @@ describe("native package module loading", () => {
     assert.ok(ModuleLoader.getSourceMap(main).map.sourcesContent.join("\n").includes(marker));
   });
 
+  it("respects nested explicit and untyped JavaScript scopes without probing parent manifests again", (t) => {
+    write("lib/package.json", '{"name":"plain"}');
+    write("lib/esm/package.json", '{"type":"module"}');
+    write("lib/cjs/package.json", '{"type":"commonjs"}');
+    const main = write("lib/nested/main.js", "module.exports = 42;");
+    const esm = write("lib/esm/plain.js", "void 0;");
+    const cjs = write("lib/cjs/plain.js", "module.exports = 17;");
+    const read = t.mock.method(fs, "readFileSync");
+    assert.equal(require(main), 42);
+    assert.ok(require("node:util").types.isModuleNamespaceObject(require(esm)));
+    assert.equal(require(cjs), 17);
+    const probe = path.join(directory, "lib", "nested", "package.json");
+    assert.equal(
+      read.mock.calls.some((call) => call.arguments[0] === probe),
+      false,
+    );
+  });
+
   it("selects the same format for top-level using on either side of an update", () => {
     write("package.json", '{"name":"ambiguous-using"}');
     const main = write("using.js", "using resource = null;");

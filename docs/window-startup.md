@@ -17,7 +17,9 @@ The window does not wait for promises returned by these observers. Use the exist
 
 `lumine.window.getStartupTimings()` returns elapsed milliseconds or `null` for pending or unavailable measurements. `coreLoad` spans renderer setup up to the call to initialize the environment. `packageLoad` includes the storage switch, manifest discovery, loading and initialization. `packageDiscovery` includes the asynchronous inventory and initial directory reads. `packageActivationSync` covers the synchronous activation call. `packageActivation` includes that call and the wait for themes and package resources. `restore` measures the joint wait for the themed shell and saved state. These intervals overlap and should not be added together.
 
-Timecop displays both the loading interval and a sum of the rounded measurements of individual packages. The latter excludes themes, discovery and shared work. `lumine.runtime.getModuleCacheStats()` reports syntax analysis cache hits and misses separately from transpilation. V8 exposes whether its bytecode cache is enabled. That flag does not reveal the number of bytecode hits.
+During discovery the editor resolves the module roots of enabled external packages and reads conventional keymaps, menus and stylesheets in bounded batches. It keeps the original package paths for asset identity. Explicit asset lists and root stylesheets retain their own resolution rules. Failed reads go through the normal package loader so errors stay local to the package. Subsequent reloads read current files.
+
+Timecop displays both the loading interval and a sum of the rounded measurements of individual packages. The latter excludes themes, discovery and shared work. Use the complete loading interval when comparing revisions that move I/O into discovery. `lumine.runtime.getModuleCacheStats()` reports syntax analysis cache hits and misses separately from transpilation. V8 exposes whether its bytecode cache is enabled. That flag does not reveal the number of bytecode hits.
 
 ## Check for startup regressions
 

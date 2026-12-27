@@ -169,18 +169,18 @@ module.exports = class Package {
     return 0;
   }
 
-  load() {
+  load(initialResources) {
     this.measure("loadTime", () => {
       try {
         this.loadScopeActive = true;
         this.validateActivationMetadata();
-        this.moduleRoot = ModuleLoader.registerPackage(this.path);
+        this.moduleRoot = ModuleLoader.registerPackage(this.path, initialResources?.moduleRoot);
         ModuleCache.add(this.path, this.metadata);
         this.moduleCacheRegistered = true;
 
-        this.loadKeymaps();
-        this.loadMenus();
-        this.loadStylesheets();
+        this.loadKeymaps(initialResources?.keymaps);
+        this.loadMenus(initialResources?.menus);
+        this.loadStylesheets(initialResources?.styles);
         this.registerDeserializerMethods();
         this.registerViewProviders();
         this.activateCoreStartupServices();
@@ -794,8 +794,9 @@ module.exports = class Package {
     subscription?.dispose();
   }
 
-  loadKeymaps() {
-    if (this.bundledPackage && this.packageManager.packagesCache[this.name]) {
+  loadKeymaps(prepared) {
+    if (prepared) this.keymaps = prepared;
+    else if (this.bundledPackage && this.packageManager.packagesCache[this.name]) {
       this.keymaps = [];
       for (const keymapPath in this.packageManager.packagesCache[this.name].keymaps) {
         const keymapObject = this.packageManager.packagesCache[this.name].keymaps[keymapPath];
@@ -809,8 +810,9 @@ module.exports = class Package {
     }
   }
 
-  loadMenus() {
-    if (this.bundledPackage && this.packageManager.packagesCache[this.name]) {
+  loadMenus(prepared) {
+    if (prepared) this.menus = prepared;
+    else if (this.bundledPackage && this.packageManager.packagesCache[this.name]) {
       this.menus = [];
       for (const menuPath in this.packageManager.packagesCache[this.name].menus) {
         const menuObject = this.packageManager.packagesCache[this.name].menus[menuPath];
@@ -848,11 +850,13 @@ module.exports = class Package {
     return [];
   }
 
-  loadStylesheets() {
-    this.stylesheets = this.getStylesheetPaths().map((stylesheetPath) => [
-      stylesheetPath,
-      this.themeManager.loadStylesheet(stylesheetPath, true),
-    ]);
+  loadStylesheets(prepared) {
+    this.stylesheets =
+      prepared ??
+      this.getStylesheetPaths().map((stylesheetPath) => [
+        stylesheetPath,
+        this.themeManager.loadStylesheet(stylesheetPath, true),
+      ]);
   }
 
   /**

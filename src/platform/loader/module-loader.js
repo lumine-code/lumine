@@ -461,16 +461,16 @@ function load(url, context, nextLoad) {
     moduleSources.set(url, nativeResult);
     return nativeResult;
   }
-  // Node already selected the format of unchanged first-epoch JavaScript.
-  // Later epochs still read the manifest independently of Node's package type
-  // cache, and transformed sources still need their compiled syntax checked.
-  const initialNativeFormat =
+  // Node has already selected the package scope for canonical, unchanged
+  // JavaScript. An unset native format is meaningful too: the nearest scope
+  // has no explicit type. Do not rediscover it by probing every directory.
+  const initialJavaScript =
+    extension === ".js" &&
     original.generation == null &&
-    sourceOwner &&
+    sourceOwner?.generation === 0 &&
     !sourceOwner.kind &&
-    sourceOwner.generation === 0 &&
     compiled === source &&
-    nativeResult?.format;
+    nativeResult != null;
   // Node has no built-in JSX loader. Babel removes JSX and types but leaves
   // module syntax; detect the resulting format only for these extensions.
   let result;
@@ -481,7 +481,7 @@ function load(url, context, nextLoad) {
       format: extension === ".mjs" ? "module" : extension === ".cjs" ? "commonjs" : undefined,
     };
   }
-  if (extension === ".js" && !initialNativeFormat) {
+  if (extension === ".js" && !initialJavaScript) {
     // Node caches package.json types independently of module generations.
     // Read the nearest manifest once per generation, so a package update can
     // switch its .js files between CommonJS and ESM without stale formats.
@@ -491,18 +491,9 @@ function load(url, context, nextLoad) {
       format: type === "module" ? "module" : type === "commonjs" ? "commonjs" : undefined,
     };
   }
-  if (initialNativeFormat) result = { ...result, format: initialNativeFormat };
   // The initial CommonJS body needs no generation prefix or directive
   // offsets. Avoid reading a separate analysis file for each plain module.
-  if (
-    result.format == null &&
-    extension === ".js" &&
-    original.generation == null &&
-    sourceOwner?.generation === 0 &&
-    !sourceOwner.kind &&
-    compiled === source &&
-    acceptsCommonJSWrapper(source)
-  ) {
+  if (initialJavaScript && result.format == null && acceptsCommonJSWrapper(source)) {
     result = { ...result, format: "commonjs" };
   }
   const isModule =
@@ -663,7 +654,7 @@ exports.registerTestModule = function (filename) {
   }
 };
 
-exports.registerPackage = function (directory) {
+exports.registerPackage = function (directory, initialRoot) {
   const root = path.resolve(directory);
   // Only share a path resolved during this registration. An existing alias
   // may have been retargeted since its previous package generation.
@@ -671,7 +662,7 @@ exports.registerPackage = function (directory) {
   const roots = new Set([root]);
   let realRoot;
   try {
-    realRoot = fs.realpathSync(root);
+    realRoot = initialRoot ?? fs.realpathSync(root);
     roots.add(realRoot);
   } catch {
     /* The package may have been removed. */

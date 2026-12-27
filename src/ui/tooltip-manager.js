@@ -6,6 +6,53 @@ const { formatKeystroke } = require("../commands/presentation/labels");
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 let Tooltip = null;
 
+// Most hover targets in a window are never visited. Wait until the first
+// enter or an explicit lookup to construct their observers and rendering UI.
+class TooltipRegistration {
+  constructor(manager, target, options) {
+    this.manager = manager;
+    this.target = target;
+    this.options = options;
+    if (
+      options.trigger === "hover" &&
+      target.nodeType === 1 &&
+      !target.hasAttribute("title") &&
+      !options.viewport
+    ) {
+      this.enter = (event) => this.getTooltip().enter(event);
+      target.addEventListener("mouseenter", this.enter);
+    } else {
+      // Manual tooltips show immediately. Preserve native title suppression
+      // and the setup callbacks of custom viewports at registration time.
+      this.getTooltip();
+    }
+  }
+
+  getTooltip() {
+    if (!this.tooltip) {
+      const { manager, target, options } = this;
+      Tooltip ??= require("./tooltip");
+      this.tooltip = new Tooltip(
+        target,
+        { ...options, isSuppressed: () => manager.suspensions.has(target.ownerDocument) },
+        manager.viewRegistry,
+      );
+      if (this.enter) target.removeEventListener("mouseenter", this.enter);
+      this.enter = null;
+    }
+    return this.tooltip;
+  }
+
+  cancel() {
+    this.tooltip?.cancel();
+  }
+
+  destroy() {
+    if (this.enter) this.target.removeEventListener("mouseenter", this.enter);
+    this.tooltip?.destroy();
+  }
+}
+
 /**
  * @public
  * @status essential
@@ -223,10 +270,6 @@ module.exports = class TooltipManager {
   }
 
   getTooltipOptions(options) {
-    if (Tooltip == null) {
-      Tooltip = require("./tooltip");
-    }
-
     options = { ...options };
     const { keyBindingCommand, keyBindingExtra, keyBindingTarget } = options;
 
@@ -264,29 +307,21 @@ module.exports = class TooltipManager {
   }
 
   addTooltip(target, options) {
-    const tooltip = new Tooltip(
-      target,
-      { ...options, isSuppressed: () => this.suspensions.has(target.ownerDocument) },
-      this.viewRegistry,
-    );
+    const registration = new TooltipRegistration(this, target, options);
 
     if (!this.tooltips.has(target)) {
       this.tooltips.set(target, []);
     }
-    this.tooltips.get(target).push(tooltip);
-
-    const hideTooltip = function () {
-      tooltip.leave({ currentTarget: target });
-      tooltip.hide();
-    };
+    this.tooltips.get(target).push(registration);
 
     const disposable = new Disposable(() => {
-      hideTooltip();
-      tooltip.destroy();
+      registration.tooltip?.leave({ currentTarget: target });
+      registration.tooltip?.hide();
+      registration.destroy();
 
       if (this.tooltips.has(target)) {
         const tooltipsForTarget = this.tooltips.get(target);
-        const index = tooltipsForTarget.indexOf(tooltip);
+        const index = tooltipsForTarget.indexOf(registration);
         if (index !== -1) {
           tooltipsForTarget.splice(index, 1);
         }
@@ -310,7 +345,7 @@ module.exports = class TooltipManager {
    */
   findTooltips(target) {
     if (this.tooltips.has(target)) {
-      return this.tooltips.get(target).slice();
+      return this.tooltips.get(target).map((registration) => registration.getTooltip());
     } else {
       return [];
     }
@@ -319,7 +354,8 @@ module.exports = class TooltipManager {
   cancelTooltipsForPointerAction(event) {
     for (const [target, tooltips] of this.tooltips) {
       if (target.ownerDocument !== event.target?.ownerDocument) continue;
-      for (const tooltip of tooltips) {
+      for (const { tooltip } of tooltips) {
+        if (!tooltip) continue;
         const clickTriggered = tooltip.options.trigger.split(/\s+/).includes("click");
         const clickedTrigger =
           event.target === target ||

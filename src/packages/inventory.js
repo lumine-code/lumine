@@ -1,6 +1,53 @@
 const path = require("path");
+const { promisify } = require("node:util");
 const fs = require("@lumine-code/fs-plus");
 const { scanBundledPackageNames } = require("./bundled-packages");
+
+// Keep Node's CommonJS path identity, including junction aliases and casing.
+const realpath = promisify(fs.realpath);
+const list = promisify(fs.list);
+const readAssetData = promisify(require("@lumine-code/season").readFile);
+
+// A batch has at most one open file per package and asset type. Keep the
+// load order from fs.list, including for packages with many stylesheets.
+async function readAssets(directory, kind, signal) {
+  const styles = kind === "styles";
+  const paths = await list(path.join(directory, kind), styles ? ["css"] : ["json", "jsonc"]);
+  const assets = [];
+  for (const file of paths) {
+    signal?.throwIfAborted();
+    const contents = styles
+      ? await fs.promises.readFile(file, "utf8")
+      : (await readAssetData(file, kind === "keymaps" ? { allowDuplicateKeys: false } : {})) || {};
+    assets.push([file, contents]);
+  }
+  return assets;
+}
+
+async function preparePackageResources(pack, entries, signal) {
+  const { metadata, path: directory } = pack;
+  // Keep the selected package path on assets. Their names are used as
+  // keymap and stylesheet identities. Only the module loader needs realpath.
+  // If a file changed or parsing failed, defer to Package.load's normal
+  // per-package diagnostics. A failed prefetch must not cancel the fleet.
+  const retryOnLoad = () => undefined;
+  const [moduleRoot, keymaps, menus, styles] = await Promise.all([
+    realpath(directory).catch(retryOnLoad),
+    entries.has("keymaps") && !metadata.keymaps
+      ? readAssets(directory, "keymaps", signal).catch(retryOnLoad)
+      : undefined,
+    entries.has("menus") && !metadata.menus
+      ? readAssets(directory, "menus", signal).catch(retryOnLoad)
+      : undefined,
+    entries.has("styles") &&
+    !entries.has("index.css") &&
+    !metadata.mainStyleSheet &&
+    !metadata.styleSheets
+      ? readAssets(directory, "styles", signal).catch(retryOnLoad)
+      : undefined,
+  ]);
+  return { moduleRoot, keymaps, menus, styles };
+}
 
 let normalizePackageData = null;
 
@@ -158,7 +205,7 @@ module.exports = class PackageInventory {
     });
   }
 
-  async loadAvailablePackageIndex({ startup = false, disabled, signal } = {}) {
+  async loadAvailablePackageIndex({ startup = false, disabled, signal, initialResources } = {}) {
     const current = this.availablePackageIndex;
     if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
@@ -247,7 +294,13 @@ module.exports = class PackageInventory {
               // Preserve the synchronous fallback when the read failed.
               return;
             }
-            if (currentScan()) this.#packageRootEntriesCache.set(pack.path, new Set(entries));
+            if (!currentScan()) return;
+            const names = new Set(entries);
+            this.#packageRootEntriesCache.set(pack.path, names);
+            if (initialResources && !pack.metadata.theme) {
+              const resources = await preparePackageResources(pack, names, signal);
+              if (currentScan()) initialResources.set(pack, resources);
+            }
           },
           currentScan,
         );
