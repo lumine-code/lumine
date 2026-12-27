@@ -4,6 +4,7 @@ const { ipcRenderer } = require("electron");
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const AnimationFrame = require("../ui/animation-frame");
+const bindModifiedWheel = require("../ui/scroll/modified-wheel");
 
 class WorkspaceElement extends HTMLElement {
   connectedCallback() {
@@ -277,12 +278,9 @@ class WorkspaceElement extends HTMLElement {
   attachPaneContainer(container) {
     this.paneContainer = container;
     this.verticalAxis.appendChild(container);
-    // Capture before the editor handles Ctrl+wheel. The non-passive listener
-    // only belongs over the center panes, leaving native dock scrolling alone.
-    const handleWheel = this.handleCtrlWheel.bind(this);
-    container.addEventListener("wheel", handleWheel, { capture: true, passive: false });
+    // Capture Ctrl+wheel before the editor, without blocking ordinary scroll.
     this.subscriptions.add(
-      new Disposable(() => container.removeEventListener("wheel", handleWheel, true)),
+      bindModifiedWheel(container, this.handleCtrlWheel.bind(this), { capture: true }),
     );
   }
 

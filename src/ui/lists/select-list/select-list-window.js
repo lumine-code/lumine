@@ -101,13 +101,14 @@ module.exports = class SelectListWindow {
     if (this.destroyed || this.list.destroyed || !port.clientHeight) return;
     const top = port.scrollTop;
     let bottom = top + port.clientHeight;
+    const reserve = Math.min(port.clientHeight / 2, (BLOCK * ESTIMATED_HEIGHT) / 3);
     // Unmeasured blocks use an estimate. Only actual row edges can tell
     // whether the current window still covers a variable-height viewport.
     const first = this.visible.get(this.start).rows[0].component.element;
     const last = this.visible.get(this.end - 1).rows.at(-1).component.element;
     if (
-      (!this.start || first.offsetTop <= top) &&
-      (this.end === this.blocks || last.offsetTop + last.offsetHeight >= bottom)
+      (!this.start || first.offsetTop <= top - reserve) &&
+      (this.end === this.blocks || last.offsetTop + last.offsetHeight >= bottom + reserve)
     )
       return;
     // When scrolling back into an estimated gap, the old first row is

@@ -2,6 +2,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const resourceRoot = require("../../platform/resource-root");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const bindModifiedWheel = require("./modified-wheel");
+const DOMWheelScroll = require("./dom-wheel-scroll");
 const {
   DOMScrollbarManager,
   ScrollbarActivity,
@@ -48,6 +50,30 @@ module.exports = class ScrollbarManager {
       manager = new DOMScrollbarManager({
         document,
         bindWheel: (port) => this.createPageScroller(port, { wheel: true }),
+        bindPanel: (controller) => {
+          const port = controller.element;
+          const binding = bindModifiedWheel(
+            port,
+            (event) => {
+              if (
+                !event.isTrusted ||
+                event.defaultPrevented ||
+                event.ctrlKey ||
+                event.metaKey ||
+                controller.wheelBinding ||
+                DOMWheelScroll.forPort(port) ||
+                !controller.geometry ||
+                event.target.closest("lumine-text-editor,.lumine-scrollport") !== port
+              )
+                return;
+              // A wheel handler installed by the view gets first refusal. Only
+              // replace the browser default while another scroller is latched.
+              if (!binding.claim() && event.cancelable) controller.scrollWheelChain(event);
+            },
+            { panel: true },
+          );
+          return binding;
+        },
         scheduleRead: (callback) =>
           this.environment.views.readDocument(() => {
             for (const observation of this.observations) observation.rebind?.();
@@ -138,7 +164,7 @@ module.exports = class ScrollbarManager {
    * @param {HTMLElement} [options.viewport] - Child scrollport when focus stays on the containing view.
    * @param {Function} [options.onStart] - Cancel view-specific automatic scrolling before a scroll step.
    * @param {Boolean|Object} [options.wheel] - Opt into editor wheel settings and frame scheduling on this scrollport.
-   * @param {HTMLElement} [options.wheel.target] - Wheel event boundary, defaulting to the viewport. Include sibling sticky headers when needed.
+   * @param {HTMLElement} [options.wheel.target] - An additional sibling header, or a common event boundary that handles wheel input for the viewport.
    * @param {Function} [options.wheel.getLineHeight] - Return the line step in CSS pixels.
    * @param {Function} [options.wheel.getVerticalScale] - Return the physical-to-logical height ratio of a compressed scrollport.
    * @param {Function} [options.onScroll] - Receive actual top and left offsets after an owned wheel frame or scroll step, before paint.

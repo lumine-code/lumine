@@ -12,6 +12,40 @@ const {
   scrollbarPresentation,
 } = require("../../../../src/ui/scroll/overlay-scrollbar");
 
+describe("Native horizontal scrollbar motion", () => {
+  for (const direction of ["ltr", "rtl"]) {
+    it(`tracks the ${direction} scrollport without renderer position writes`, async (t) => {
+      const port = document.createElement("div");
+      port.style.cssText = `width:200px;height:40px;overflow:auto;direction:${direction};scrollbar-width:none`;
+      const content = document.createElement("div");
+      content.style.cssText = "width:1000px;height:20px";
+      port.append(content);
+      const rail = new OverlayScrollbar({ document, orientation: "horizontal" });
+      attachToDOM(port);
+      attachToDOM(rail.element);
+      t.after(() => {
+        rail.destroy();
+        port.remove();
+      });
+      rail.update({ extent: 1000, viewport: 200, position: 0 });
+      const rtl = direction === "rtl";
+      rail.followPort(port, rtl);
+      const motion = rail.motion;
+      assert.equal(motion.timeline.source, port);
+      port.scrollLeft = rtl ? -200 : 200;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const offset =
+        rail.thumb.getBoundingClientRect().left - rail.element.getBoundingClientRect().left;
+      assert.ok(Math.abs(offset - rail.travel * (rtl ? 0.75 : 0.25)) < 1, `offset ${offset}`);
+      rail.followPort(port, rtl);
+      assert.equal(rail.motion, motion);
+      rail.follow(null);
+      assert.equal(rail.thumb.getAnimations().length, 0);
+    });
+  }
+});
+
 describe("Scrollbar activity deadline", () => {
   function clock() {
     let now = 0;

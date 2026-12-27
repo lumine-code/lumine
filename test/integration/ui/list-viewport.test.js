@@ -3,6 +3,186 @@ const assert = require("node:assert/strict");
 const { ListGeometry, ListViewport } = require("lumine");
 
 describe("List geometry and viewport", () => {
+  it("inserts new runs together on both sides of retained list rows", (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:240px;overflow:auto";
+    attachToDOM(port);
+    const list = new ListViewport(port, port, {
+      estimate: 24,
+      mount(item) {
+        const row = document.createElement("div");
+        row.style.height = "24px";
+        row.textContent = String(item);
+        return row;
+      },
+    });
+    const observer = new MutationObserver(() => {});
+    t.after(() => {
+      observer.disconnect();
+      list.dispose();
+      port.remove();
+    });
+    list.setItems(
+      Array.from({ length: 1000 }, (_, i) => i),
+      { scrollTop: 2400 },
+    );
+    const kept = list.elementAt(105);
+    observer.observe(port, { childList: true });
+    for (const row of [112, 100]) {
+      port.scrollTop = row * 24;
+      list.update();
+      const additions = observer.takeRecords().filter((r) => r.addedNodes.length);
+      assert.equal(additions.length, 1);
+      assert.equal(additions[0].addedNodes.length, 12);
+      assert.equal(list.elementAt(105), kept);
+      assert.ok(kept.isConnected);
+      assert.deepEqual(
+        [...port.children]
+          .filter((el) => !el.hasAttribute("aria-hidden"))
+          .map((el) => Number(el.textContent)),
+        Array.from({ length: list.end - list.start }, (_, i) => list.start + i),
+      );
+    }
+  });
+
+  it("skips layout reads on scroll when the full list is mounted", (t) => {
+    const port = document.createElement("div");
+    const body = document.createElement("div");
+    port.append(body);
+    attachToDOM(port);
+    const list = new ListViewport(port, body, { mount: () => document.createElement("div") });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    list.setItems([1, 2, 3]);
+    const offset = t.mock.getter(port, "scrollTop");
+    const height = t.mock.getter(port, "clientHeight");
+    const rect = t.mock.method(body, "getBoundingClientRect");
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(offset.mock.callCount(), 0);
+    assert.equal(height.mock.callCount(), 0);
+    assert.equal(rect.mock.callCount(), 0);
+  });
+
+  it("keeps both ends of a short scan mounted after reversing without enlarging the window", (t) => {
+    const DOMWheelScroll = require("../../../src/ui/scroll/dom-wheel-scroll");
+    const wheel = { native: true, active: true, largestDelta: 170, distance: 5000 };
+    t.mock.method(DOMWheelScroll, "forPort", () => wheel);
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:520px;overflow:auto";
+    attachToDOM(port);
+    let mounts = 0;
+    const list = new ListViewport(port, port, {
+      estimate: 24,
+      mount() {
+        mounts++;
+        const row = document.createElement("div");
+        row.style.height = "24px";
+        return row;
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    const move = (row) => {
+      port.scrollTop = row * 24;
+      list.update();
+      assert.ok(list.start <= row && list.end > row + 21);
+    };
+    list.setItems(
+      Array.from({ length: 5000 }, (_, i) => i),
+      { scrollTop: 7200 },
+    );
+    const size = list.mounted.size;
+    const first = list.elementAt(300);
+    move(348);
+    move(300);
+    const afterTurn = mounts;
+    for (let i = 0; i < 5; i++) {
+      move(348);
+      move(300);
+    }
+    assert.equal(mounts, afterTurn);
+    assert.equal(list.mounted.size, size);
+    assert.equal(list.elementAt(300), first);
+    // With less than a screen of usable margin, keep the full refill.
+    wheel.largestDelta = 80;
+    list.update(true);
+    const start = list.start;
+    move(318);
+    assert.ok(list.start > start);
+    move(300);
+    assert.equal(list.start, start);
+    wheel.largestDelta = 170;
+    move(4500);
+    assert.equal(first.isConnected, false);
+    move(50);
+    assert.equal(list.start, 0);
+  });
+
+  it("spends the existing reserve on small native gestures and bounds coalesced pulses", (t) => {
+    const DOMWheelScroll = require("../../../src/ui/scroll/dom-wheel-scroll");
+    const wheel = { active: true, native: true, largestDelta: 100, distance: 100 };
+    const port = document.createElement("div");
+    t.mock.method(DOMWheelScroll, "forPort", () => wheel);
+    const margins = () => ListViewport.scrollMargins(port, 520, 24, 22);
+    assert.equal(margins().margin, 22);
+    assert.ok(margins().reserve < 22 - Math.ceil(100 / 24));
+    wheel.distance = 500;
+    assert.ok(margins().margin > 22);
+    assert.ok(margins().margin <= 44);
+    wheel.largestDelta = wheel.distance = 10000;
+    assert.deepEqual(margins(), { margin: 66, reserve: 29 });
+    wheel.largestDelta = 260;
+    wheel.distance = 1040;
+    wheel.elapsed = 24;
+    assert.deepEqual(margins(), { margin: 88, reserve: 66 });
+    wheel.elapsed = 120;
+    assert.deepEqual(margins(), { margin: 66, reserve: 29 });
+    wheel.active = false;
+    assert.deepEqual(margins(), { margin: 22, reserve: 0 });
+  });
+
+  it("refills a moving list early and keeps its working set bounded across reversals", () => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:240px;overflow:auto";
+    attachToDOM(port);
+    const motion = lumine.scrollbars.createPageScroller(port, { wheel: true });
+    const list = new ListViewport(port, port, {
+      estimate: 24,
+      mount() {
+        const row = document.createElement("div");
+        row.style.height = "24px";
+        return row;
+      },
+    });
+    try {
+      list.setItems(
+        Array.from({ length: 5000 }, (_, i) => i),
+        { scrollTop: 2400 },
+      );
+      const current = list.elementAt(100);
+      const initialEnd = list.end;
+      port.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
+      assert.equal(motion.active, true);
+      list.update(false, 2400 + 24);
+      assert.ok(list.end > initialEnd);
+      assert.ok(list.mounted.size <= 50);
+      const end = list.end;
+      list.update(false, 2400 - 24);
+      assert.equal(list.end, end);
+      assert.equal(list.elementAt(100), current);
+      motion.interrupt();
+      assert.deepEqual(ListViewport.scrollMargins(port, 240, 24, 8), { margin: 8, reserve: 0 });
+    } finally {
+      motion.dispose();
+      list.dispose();
+      port.remove();
+    }
+  });
+
   it("matches a prefix-sum oracle after repeated, unordered remeasurements", () => {
     const geometry = new ListGeometry(257, 16);
     const sizes = Array(257).fill(16);

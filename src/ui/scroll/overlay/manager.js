@@ -10,9 +10,10 @@ module.exports = function createManager(DOMScrollbarController) {
     "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
 
   class DOMScrollbarManager {
-    constructor({ document, scheduleRead, scheduleWrite, bindWheel } = {}) {
+    constructor({ document, scheduleRead, scheduleWrite, bindWheel, bindPanel } = {}) {
       this.document = document;
       this.bindWheel = bindWheel;
+      this.bindPanel = bindPanel;
       this.window = document.defaultView;
       this.scheduleRead =
         scheduleRead ||
@@ -50,13 +51,21 @@ module.exports = function createManager(DOMScrollbarController) {
         scroll: (event) => {
           const port = event.target;
           const controller = this.controllers.get(port);
-          if (controller) controller.syncPosition();
+          if (controller) {
+            const { scrollTop, scrollLeft } = port;
+            controller.followScroll(
+              controller.scrollTop !== scrollTop,
+              controller.scrollLeft !== scrollLeft,
+            );
+            controller.syncPosition(scrollTop, scrollLeft);
+          }
           // Unmanaged lists can still use native scrolling.
           else if (port.matches?.("ol, ul, [role=listbox], [role=grid], [role=tree]"))
             this.holdScrollHover(port);
           const dependents = this.scrollDependents.get(event.target);
           if (dependents) for (const controller of dependents) this.invalidate(controller);
         },
+        scrollend: (event) => this.controllers.get(event.target)?.stopFollowing(),
         pointerover: (event) => {
           if (!this.pointerTarget && !this.hoverPort) this.trackPointer(event);
           this.syncVisibility(event);

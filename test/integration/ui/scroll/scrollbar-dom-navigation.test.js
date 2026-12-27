@@ -92,6 +92,73 @@ describe("DOM scrollbar navigation", () => {
       return event.defaultPrevented;
     }
 
+    it("lets a real wheel drive the port and thumb and restores explicit timing on change", async () => {
+      enableMotion();
+      element.style.left = "40px";
+      element.style.top = "40px";
+      element.style.zIndex = "10000";
+      element.focus({ preventScroll: true });
+      lumine.config.set("editor.wheelScrollDuration", 120);
+      const inputs = [];
+      let timeline;
+      element.addEventListener("scroll", () => {
+        timeline ??= controller.vertical.motion?.timeline;
+      });
+      element.addEventListener("wheel", (event) => inputs.push(event), { passive: true });
+      const send = () =>
+        ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+          type: "mouseWheel",
+          x: 90,
+          y: 90,
+          deltaX: 0,
+          deltaY: -80,
+          modifiers: [],
+          canScroll: true,
+        });
+      // The fixture starts outside the window. Wait for a real hit test
+      // before sending input to the compositor at the new location.
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+        type: "mouseMove",
+        x: 90,
+        y: 90,
+      });
+      await waitForFrames(() => element.matches(":hover"), {
+        frames: 60,
+        description: "wheel target under the pointer",
+      });
+      await send();
+      await waitForFrames(() => inputs.length > 0, {
+        frames: 60,
+        description: "trusted list wheel input",
+      });
+      assert.equal(inputs[0].isTrusted, true);
+      assert.equal(inputs[0].defaultPrevented, false);
+      assert.equal(inputs[0].deltaY, 80);
+      assert.ok(element.scrollHeight > element.clientHeight);
+      await waitForFrames(() => element.scrollTop > 0, {
+        frames: 60,
+        description: "native list wheel movement",
+      });
+      await binding.finished;
+      assert.equal(timeline.source, element);
+      assert.ok(Math.abs(element.scrollTop - 80) <= 1);
+      assert.ok(paint.mock.callCount() > 0);
+      assert.equal(controller.vertical.motion, null);
+      lumine.config.set("editor.wheelScrollDuration", 50);
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      await send();
+      await waitForFrames(() => inputs.length === 2, {
+        frames: 60,
+        description: "wheel with custom timing",
+      });
+      assert.equal(inputs[1].defaultPrevented, true);
+      await binding.finished;
+      assert.ok(Math.abs(element.scrollTop - 160) <= 1);
+    });
+
     it("leaves zoom, non-cancellable events and edges to the parent", () => {
       content.classList.add("lumine-scrollport");
       assert.equal(wheel(100), false);

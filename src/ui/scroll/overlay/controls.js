@@ -217,11 +217,46 @@ module.exports = function createControls() {
         this.orientation === "horizontal" ? `translateX(${offset}px)` : `translateY(${offset}px)`;
     }
 
+    // In a right-to-left scrollport the inline timeline starts at the
+    // right edge. The overlay still measures both offsets from the left.
+    followPort(port, rtl = false) {
+      const { ScrollTimeline } = port.ownerDocument.defaultView;
+      if (!ScrollTimeline || this.drag || !this.maximum || !this.travel) return this.follow(null);
+      if (this.motion && this.motionTravel === this.travel && this.motionRTL === rtl) return;
+      const vertical = this.orientation === "vertical";
+      const timeline =
+        this.motion?.timeline ??
+        new ScrollTimeline({ source: port, axis: vertical ? "block" : "inline" });
+      this.motionTravel = this.travel;
+      this.motionRTL = rtl;
+      const translate = vertical ? "translateY" : "translateX";
+      this.follow(timeline, [
+        { transform: `${translate}(${rtl ? this.travel : 0}px)` },
+        { transform: `${translate}(${rtl ? 0 : this.travel}px)` },
+      ]);
+    }
+
+    // Keep the inline position current for hit testing and for instant
+    // handoff to a drag. During a gesture Blink samples the same timeline
+    // as the content, even between two renderer notifications.
+    follow(timeline, frames) {
+      if (!timeline || this.drag) {
+        this.motion?.cancel();
+        this.motion = null;
+      } else if (this.motion?.timeline === timeline) {
+        this.motion.effect.setKeyframes(frames);
+      } else {
+        this.motion?.cancel();
+        this.motion = this.thumb.animate(frames, { timeline, fill: "both" });
+      }
+    }
+
     pointerDown(event) {
       if (this.destroyed || event.button !== 0 || !this.metrics.canScroll || !this.maximum) return;
       event.preventDefault();
       event.stopPropagation();
       this.endDrag();
+      this.follow(null);
       const rect = this.element.getBoundingClientRect();
       const horizontal = this.orientation === "horizontal";
       const coordinate = horizontal ? event.clientX : event.clientY;
@@ -280,6 +315,7 @@ module.exports = function createControls() {
     destroy() {
       if (this.destroyed) return;
       this.destroyed = true;
+      this.follow(null);
       this.endDrag();
       for (const [name, callback] of Object.entries(this.listeners))
         this.element.removeEventListener(name, callback);

@@ -1,6 +1,6 @@
 # Scrolling and virtual lists
 
-A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. Use `bindGrid` for CanvasGrid. The editor and DOM scrollports share input classification, animation timing and the Alt boost. Lists and panels use the normalized input distance directly. Only text editors apply `editor.wheelScrollMultiplier`.
+A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. With default timing, Chromium handles wheel input including Shift+wheel. The horizontal and vertical thumbs follow the scrollport timelines. Custom timing, Alt acceleration and forwarded events use the shared animator. A sibling header can be supplied as `wheel.target` to handle its wheel separately. Use `bindGrid` for CanvasGrid. Lists and panels use the normalized input distance directly. Only text editors apply `editor.wheelScrollMultiplier`.
 
 ## Rendering a large collection
 
@@ -32,6 +32,12 @@ Dispose the subscriptions when the view is destroyed. Keep the viewport's DOM ch
 Use `ensure(index)` to materialize a row without moving the viewport. For keyboard navigation call `navigation.interrupt()` then `rows.reveal(index)`. The `pinned` callback returns keys for active descendants or other targets that must survive scrolling. The viewport also retains focused, dragged, hovered and context-menu rows. A specialized automatic follower can use `onAnchorChange(delta)` to translate its destination when measurements change above the viewport.
 
 ## Geometry
+
+Views that own their row projection can use `ListViewport.scrollMargins(port, height, rowHeight, minimum)`. Pass the current viewport height and a representative row height in CSS pixels. Mount `margin` extra rows at each edge and replenish when fewer than `reserve` rows remain there. Both values are row counts. Keep an existing range when it still covers the viewport and reserve, including during short reversals.
+
+The controller estimates the speed of a native gesture from the distance and timestamps of vertical wheel events. Sustained input above one viewport per 32 ms can expand the margin to four screens and start refilling with three screens left. The calculation caps each screen at 24 rows and respects a larger caller-supplied minimum. A single large event does not trigger this expansion.
+
+On a short reversal, `ListViewport` can place the next window halfway between the two positions while keeping the reserve on both sides. A row outside the visible area can therefore remain mounted across several gestures. Use the viewport's scroll position and row geometry to determine visibility. The first and last mounted elements include spare and pinned rows.
 
 `ListGeometry` uses CSS pixels and half-open row intervals. A uniform estimate permits direct arithmetic. On the first distinct measurement it allocates a Fenwick tree of size corrections. Offset lookup, index lookup and single-size updates then take logarithmic time. Views with complete prefix sums can call `ListGeometry.indexAtOffset(offsets, y)` directly. It returns the row count at or beyond the end.
 

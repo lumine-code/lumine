@@ -49,6 +49,7 @@ module.exports = function createController({
       // Ordinary content scrolling keeps the browser's compositor fast path.
       this.layer.addEventListener("wheel", this.wheel, { passive: false });
       this.syncWheelBinding();
+      this.panelBinding = manager.bindPanel?.(this);
       this.previousScrollbarWidth = element.style.scrollbarWidth;
       element.classList.add("lumine-scrollport");
       element.style.scrollbarWidth = "none";
@@ -634,6 +635,8 @@ module.exports = function createController({
         thickness: snapshot.horizontalSize,
         canScroll: snapshot.canScrollHorizontally,
       });
+      if (this.vertical.motion) this.vertical.followPort(this.element);
+      if (this.horizontal.motion) this.horizontal.followPort(this.element, this.rtl);
       this.horizontal.element.style.left = `${snapshot.horizontalInset}px`;
       this.horizontal.element.style.right = `${Math.max(0, snapshot.layerWidth - snapshot.horizontalInset - snapshot.horizontalTrackSize)}px`;
       const transient =
@@ -683,6 +686,16 @@ module.exports = function createController({
       this.publicGeometry = Object.fromEntries(keys.map((key) => [key, snapshot[key]]));
       if (!old || keys.some((key) => old[key] !== snapshot[key]))
         for (const callback of this.callbacks) callback(this.publicGeometry);
+    }
+
+    followScroll(vertical, horizontal) {
+      if (vertical) this.vertical.followPort(this.element);
+      if (horizontal) this.horizontal.followPort(this.element, this.rtl);
+    }
+
+    stopFollowing() {
+      this.vertical.follow(null);
+      this.horizontal.follow(null);
     }
 
     syncPosition(top = this.element.scrollTop, left = this.element.scrollLeft) {
@@ -763,6 +776,10 @@ module.exports = function createController({
       // Pinch/zoom remains the browser's default when no authored handler
       // claims it; it is not a request to change a scroll offset.
       if (event.ctrlKey) return;
+      this.scrollWheelChain(event);
+    }
+
+    scrollWheelChain(event) {
       let x = event.deltaX;
       let y = event.deltaY;
       if (event.deltaMode === 1) {
@@ -849,6 +866,7 @@ module.exports = function createController({
       if (this.manager.hoverPort === this.element) this.manager.releaseScrollHover();
       this.observer.disconnect();
       this.layer.removeEventListener("wheel", this.wheel);
+      this.panelBinding?.dispose();
       this.wheelBinding?.dispose();
       this.wheelBinding = null;
       this.vertical.destroy();

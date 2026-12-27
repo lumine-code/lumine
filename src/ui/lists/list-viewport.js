@@ -7,6 +7,41 @@ const DOMWheelScroll = require("../scroll/dom-wheel-scroll");
 // the children of a dedicated list body. mount() returns an element or a
 // {element, destroy} handle. The body can sit below a toolbar or a table head.
 module.exports = class ListViewport {
+  // Keep the first native step inside mounted rows, then replenish in
+  // batches with room for a reversal. Bound the number of extra DOM nodes
+  // even in a tall panel or a list with an unusually small row estimate.
+  static scrollMargins(port, height, rowHeight, minimum) {
+    const wheel = DOMWheelScroll.forPort(port);
+    const screen = wheel && rowHeight > 0 ? Math.min(24, Math.ceil(height / rowHeight)) : 0;
+    if (!wheel?.active || !screen) return { margin: minimum, reserve: 0 };
+    // At a viewport per 32 ms the compositor can exhaust the ordinary
+    // reserve between measuring a window and presenting its replacement.
+    // Allow one nominal 16 ms interval for the first sample, and require
+    // sustained travel so a single coalesced pulse doesn't expand the list.
+    if (
+      wheel.native &&
+      wheel.elapsed > 0 &&
+      wheel.distance >= height &&
+      wheel.distance * 32 > height * (wheel.elapsed + 16)
+    )
+      return { margin: Math.max(minimum, 4 * screen), reserve: 3 * screen };
+    const large = wheel.largestDelta > height / 4;
+    if (!wheel.native || large)
+      return {
+        margin: Math.max(minimum, (large ? 3 : 2) * screen),
+        reserve: Math.floor((4 * screen) / 3),
+      };
+    // Let a short gesture spend the existing margin. A single wheel
+    // detent should not mount two more screens before the first paint.
+    if (wheel.distance < Math.min(height / 3, (minimum * rowHeight) / 2))
+      return { margin: minimum, reserve: Math.floor(minimum / 3) };
+    // Cover a short train of pulses in either direction. A coalesced
+    // event can be much larger than the port, so cap the extra work.
+    const demand = Math.ceil((8 * wheel.largestDelta) / rowHeight);
+    const margin = Math.max(minimum, screen, Math.min(2 * screen, demand));
+    return { margin, reserve: Math.floor(margin / 2) };
+  }
+
   constructor(
     port,
     body,
@@ -198,24 +233,57 @@ module.exports = class ListViewport {
     if (jump || !preserve || top > 0) this.port.scrollTop = top;
   }
 
-  update(force = false, target = this.port.scrollTop) {
+  update(force = false, target) {
     if (this.disposed || this.updating) return;
     this.observe();
     const count = this.items.length;
+    if (!force && this.start === 0 && this.end === count) return;
+    if (target === undefined) target = this.port.scrollTop;
     const size = this.port.clientHeight || 480;
     const origin = this.origin;
     const top = Math.max(0, Math.min(target - origin, Math.max(0, this.geometry.height - size)));
     const geometry = this.geometry;
+    const minimum = DOMWheelScroll.forPort(this.port)
+      ? Math.max(this.margin, Math.min(24, Math.ceil(size / geometry.estimate)))
+      : this.margin;
+    const { margin, reserve } = ListViewport.scrollMargins(
+      this.port,
+      size,
+      geometry.estimate,
+      minimum,
+    );
     if (
       !force &&
-      (this.start === 0 || geometry.offset(this.start) <= top) &&
-      (this.end === count || geometry.offset(this.end) >= top + size)
+      (this.start === 0 || geometry.offset(this.start + reserve) <= top) &&
+      (this.end === count || geometry.offset(this.end - reserve) >= top + size)
     )
       return;
     this.updating = true;
     try {
-      const { start, end } =
-        count <= this.threshold ? { start: 0, end: count } : geometry.range(top, size, this.margin);
+      let { start, end } =
+        count <= this.threshold ? { start: 0, end: count } : geometry.range(top, size, margin);
+      // When scanning back and forth, centering each refill on the new
+      // leading edge repeatedly evicts the other end of the scan. Split
+      // the movement on a short reversal only when a whole viewport
+      // fits behind the reserve. Smaller margins would refill again
+      // almost immediately.
+      const slack = margin - reserve;
+      if (!force && reserve && slack * geometry.estimate >= size && start > 0 && end < count) {
+        const step = (start + end - this.start - this.end) / 2;
+        const reversal = step * this.refillTravel < 0;
+        const keep = Math.trunc(step / 2);
+        if (
+          reversal &&
+          Math.abs(this.refillTravel) < margin &&
+          Math.abs(keep) < slack &&
+          start - keep >= 0 &&
+          end - keep <= count
+        ) {
+          start -= keep;
+          end -= keep;
+        }
+        this.refillTravel = reversal ? step : this.refillTravel + step;
+      } else this.refillTravel = 0;
       this.start = start;
       this.end = end;
       const wanted = new Set();
@@ -240,9 +308,22 @@ module.exports = class ListViewport {
       }
       const ordered = [...wanted].sort((a, b) => a - b);
       let before = this.body.firstElementChild;
+      let batch;
       let gapCount = 0,
         cursor = 0;
+      // Refill each contiguous run in a single mutation. Never detach
+      // a retained row: it can own focus, a menu, or an active drag.
+      const flush = () => {
+        this.body.insertBefore(batch, before);
+        batch = null;
+      };
       const place = (el) => {
+        if (!force && !el.parentNode) {
+          batch ??= this.body.ownerDocument.createDocumentFragment();
+          batch.appendChild(el);
+          return;
+        }
+        if (batch) flush();
         if (el === before) before = before.nextElementSibling;
         else if (el.parentElement === this.body && el.isConnected && this.body.moveBefore)
           this.body.moveBefore(el, before);
@@ -276,6 +357,7 @@ module.exports = class ListViewport {
         cursor = index + 1;
       }
       gap(count);
+      if (batch) flush();
       while (this.gaps.length > gapCount) this.gaps.pop().remove();
       this.afterRender?.(ordered);
     } finally {
