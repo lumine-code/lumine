@@ -561,6 +561,20 @@ function load(url, context, nextLoad) {
   return resultSource;
 }
 
+function retiredRelativePath(specifier, parent) {
+  let caller = moduleGenerations.get(parent);
+  if (!caller) {
+    // import.meta.require carries its generation in the virtual parent name.
+    // A public createRequire(realFilename) always follows the current files.
+    const match = GENERATION_PREFIX.exec(path.basename(parent.filename));
+    if (!match) return;
+    caller = { owner: ownerOf(parent.filename), generation: Number(match[1]) };
+  }
+  const paths = caller.owner?.retiredPaths?.get(caller.generation);
+  // Node keys a relative lookup by its request and single parent directory.
+  return paths?.get(specifier + "\0" + path.dirname(parent.filename));
+}
+
 exports.install = function (compileSource, nodeRequire = require) {
   compiler = compileSource;
   if (hooks) return;
@@ -568,7 +582,11 @@ exports.install = function (compileSource, nodeRequire = require) {
   // must not require Babel core while its own dependencies are loading.
   parser = Module.createRequire(require.resolve("@babel/core"))("@babel/parser");
   const resolveFilename = Module._resolveFilename;
-  Module._resolveFilename = function (specifier, ...args) {
+  Module._resolveFilename = function (specifier, parent, isMain, options) {
+    if (nextGeneration > 1 && specifier.startsWith(".") && parent?.filename && !options?.paths) {
+      const previous = retiredRelativePath(specifier, parent);
+      if (previous) return previous;
+    }
     // Node's synchronous ESM translator can hand a pre-resolved CommonJS
     // filename back to _load with hooks disabled. It must retain the virtual
     // identity instead of looking for a physical generation file.
@@ -576,7 +594,7 @@ exports.install = function (compileSource, nodeRequire = require) {
       const match = GENERATION_PREFIX.exec(path.basename(specifier));
       if (match && ownerOf(path.join(path.dirname(specifier), match[2]))) return specifier;
     }
-    return resolveFilename.call(this, specifier, ...args);
+    return resolveFilename.call(this, specifier, parent, isMain, options);
   };
   const loadModule = Module._load;
   Module._load = function (specifier, parent, isMain, ...args) {
@@ -828,20 +846,41 @@ exports.invalidatePackage = function (directory) {
         dependency.files.clear();
       }
     }
-  if (entry) entry.generation = nextGeneration++;
   retireModules(entry ?? { roots: new Set([path.resolve(directory)]) });
+  if (entry) entry.generation = nextGeneration++;
 };
 
 function retireModules(entry) {
-  const roots = entry.roots;
+  const roots = [...entry.roots];
+  const unregistered = !entry.kind && !packages.has(roots[0]);
+  const owns = (filename) =>
+    roots.some((root) => filename === root || filename.startsWith(root + path.sep)) &&
+    (unregistered || ownerOf(exports.getSourcePath(filename)) === entry);
+
+  // Clearing require.cache alone leaves extensionless requests pointing to
+  // removed files after an update. Save relative lookups for old callbacks
+  // and let Node resolve them again for the replacement package.
+  let paths;
+  const cache = Module._pathCache;
+  for (const key of Object.keys(cache ?? {})) {
+    if (!key.startsWith(".")) continue;
+    const filename = cache[key];
+    if (!owns(filename)) continue;
+    if (!unregistered) {
+      paths ??= new Map();
+      paths.set(key, filename);
+    }
+    delete cache[key];
+  }
+  if (paths) {
+    entry.retiredPaths ??= new Map();
+    entry.retiredPaths.set(entry.generation, paths);
+  }
+
   for (const modulePath of Object.keys(require.cache)) {
     // Retired exports keep old callbacks coherent while require.cache stops
     // exposing modules belonging to an unloaded package.
-    if (
-      [...roots].some((root) => modulePath === root || modulePath.startsWith(root + path.sep)) &&
-      (ownerOf(exports.getSourcePath(modulePath)) === entry ||
-        (!entry.kind && !packages.has([...roots][0])))
-    ) {
+    if (owns(modulePath)) {
       const cached = require.cache[modulePath];
       // A positive generation also has a public source-path cache alias.
       // Retiring that alias must not replace the canonical generation zero

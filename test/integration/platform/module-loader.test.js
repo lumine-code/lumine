@@ -621,6 +621,76 @@ describe("native package module loading", () => {
     assert.equal(first.load().version, 1);
   });
 
+  it("resolves renamed views for each generation without redirecting earlier callbacks", () => {
+    write("package.json", '{"name":"changing-views","type":"commonjs"}');
+    const main = write(
+      "main.js",
+      'exports.load = () => require("./view"); exports.resolve = () => require.resolve("./view");',
+    );
+    const native = write(
+      "native.mjs",
+      'export default { load: () => import.meta.require("./view"), resolve: () => import.meta.require.resolve("./view") };',
+    );
+    const { createRequire } = require("node:module");
+    const external = createRequire(main);
+    const generations = [];
+    for (const extension of ["jsx", "js", "jsx"]) {
+      if (generations.length) {
+        ModuleLoader.invalidatePackage(directory);
+        fs.unlinkSync(generations.at(-1).filename);
+      }
+      const filename = write(
+        `view.${extension}`,
+        `module.exports = { id: ${generations.length} };`,
+      );
+      const caller = require(main);
+      const bound = requireModule(native);
+      assert.equal(caller.resolve(), filename);
+      const value = caller.load();
+      assert.equal(value.id, generations.length);
+      const runtime = Symbol(extension);
+      value.runtime = runtime;
+      for (const current of [external, createRequire(main)]) {
+        assert.equal(current.resolve("./view"), filename);
+        assert.equal(current("./view"), value);
+      }
+      generations.push({ caller, bound, filename, value, runtime });
+      for (const previous of generations) {
+        for (const consumer of [previous.caller, previous.bound]) {
+          assert.equal(consumer.resolve(), previous.filename);
+          const retained = consumer.load();
+          assert.equal(retained, previous.value);
+          assert.equal(retained.runtime, previous.runtime);
+        }
+      }
+    }
+  });
+
+  it("evicts resolve-only paths without dropping another package's identical request", () => {
+    const { createRequire, _pathCache } = require("node:module");
+    const other = fs.realpathSync(globalThis.createTempDirectory("separate-views"));
+    discoveredDirectories.push(other);
+    ModuleLoader.registerPackage(other);
+    const adjacent = createRequire(path.join(other, "main.cjs"));
+    const sibling = path.join(other, "view.js");
+    fs.writeFileSync(sibling, "module.exports = {};");
+    const value = adjacent("./view");
+    const request = Object.keys(_pathCache).find(
+      (key) => key.startsWith("./view\0") && _pathCache[key] === sibling,
+    );
+    assert.ok(request);
+
+    const lookup = createRequire(path.join(directory, "main.cjs"));
+    const first = write("view.jsx", "module.exports = 1;");
+    assert.equal(lookup.resolve("./view"), first);
+    ModuleLoader.invalidatePackage(directory);
+    fs.unlinkSync(first);
+    const second = write("view.js", "export default 2;");
+    assert.equal(lookup.resolve("./view"), second);
+    assert.equal(_pathCache[request], sibling);
+    assert.equal(adjacent("./view"), value);
+  });
+
   it("lets a registered spec reacquire the package while runtime closures keep their original generation", () => {
     write("state.cjs", "module.exports = { version: 1 };");
     write("main.cjs", 'module.exports = { load: () => require("./state.cjs") };');
