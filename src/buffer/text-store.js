@@ -5,7 +5,7 @@ const { addAbortSignal } = require("node:stream");
 const { finished } = require("node:stream/promises");
 const { TextDecoder } = require("node:util");
 const iconv = require("iconv-lite");
-const { diffChars, diffLines } = require("diff");
+const { diffChars, diffLines, lineDiff } = require("diff");
 const PendingDigest = require("./file/pending-digest");
 const { PieceTree, DocumentCore, TextPatch: Patch } = require("../text/model/text-model");
 const zero = { row: 0, column: 0 };
@@ -310,6 +310,46 @@ function* encode(snapshot, encoding) {
   if (tail?.length) yield tail;
 }
 
+// diffLines compares whole lines, including their terminators. If every
+// changed line is absent from the other side, all common lines already
+// occur in the same order and cardinality (including duplicates). Their
+// positions are the unique longest alignment. Otherwise use the full diff.
+function alignedLinePatch(before, after, offset, oldValue, newValue) {
+  const previous = lineDiff.tokenize(oldValue, {});
+  const current = lineDiff.tokenize(newValue, {});
+  if (previous.length !== current.length) return null;
+  const oldLines = new Set(previous);
+  const newLines = new Set(current);
+  const changes = [];
+  let oldOffset = offset;
+  let newOffset = offset;
+  for (let i = 0; i < previous.length;) {
+    if (previous[i] === current[i]) {
+      oldOffset += previous[i].length;
+      newOffset += current[i].length;
+      i++;
+      continue;
+    }
+    const oldStart = oldOffset;
+    const newStart = newOffset;
+    do {
+      if (newLines.has(previous[i]) || oldLines.has(current[i])) return null;
+      oldOffset += previous[i].length;
+      newOffset += current[i].length;
+      i++;
+    } while (i < previous.length && previous[i] !== current[i]);
+    changes.push({
+      oldStart: before.positionAt(oldStart),
+      oldEnd: before.positionAt(oldOffset),
+      newStart: after.positionAt(newStart),
+      newEnd: after.positionAt(newOffset),
+      oldText: oldValue.slice(oldStart - offset, oldOffset - offset),
+      newText: newValue.slice(newStart - offset, newOffset - offset),
+    });
+  }
+  return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
+}
+
 function diff(before, after) {
   const patch = livePatch();
   if (before === after) return patch;
@@ -325,8 +365,16 @@ function diff(before, after) {
   if (oldMiddle.length && newMiddle.length && oldMiddle.length + newMiddle.length <= 2097152) {
     const oldValue = oldMiddle.toString(),
       newValue = newMiddle.toString();
-    if (oldMiddle.length + newMiddle.length < 262144)
+    if (oldMiddle.length + newMiddle.length < 262144) {
       parts = diffChars(oldValue, newValue, { timeout: 100 });
+    } else if (
+      oldMiddle.lineCount >= 512 &&
+      oldMiddle.lineCount <= 32768 &&
+      oldMiddle.lineCount === newMiddle.lineCount
+    ) {
+      const aligned = alignedLinePatch(before, after, start, oldValue, newValue);
+      if (aligned) return aligned;
+    }
     parts ??= diffLines(oldValue, newValue, { timeout: 1000 });
   }
   if (!parts) {
