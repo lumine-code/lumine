@@ -100,6 +100,78 @@ describe("native package module loading", () => {
     assert.equal((await import(pathToFileURL(main).href)).default, first);
   });
 
+  it("uses one preload index for startup and adopts modules loaded inside that batch", async () => {
+    const make = () => {
+      const root = fs.realpathSync(globalThis.createTempDirectory("startup-preload"));
+      discoveredDirectories.push(root);
+      fs.mkdirSync(path.join(root, "lib"));
+      const main = path.join(root, "lib", "main.cjs");
+      fs.writeFileSync(main, "module.exports = { Marker: class Marker {} };");
+      return { root, main };
+    };
+    // A native ESM preload forces a managed generation. Missing the CJS
+    // preload would re-evaluate it under a new virtual filename.
+    const preload = ({ root, main }) => {
+      const marker = path.join(root, "loaded.mjs");
+      fs.writeFileSync(marker, "export const active = true;");
+      require(marker);
+      return require(main);
+    };
+    const early = make(),
+      late = make(),
+      cold = make();
+    const first = preload(early);
+    let second;
+    ModuleLoader.withInitialRegistrations(() => {
+      assert.equal(ModuleLoader.registerPackage(cold.root), cold.root);
+      assert.equal(require.cache[cold.main], undefined);
+      ModuleLoader.registerPackage(early.root);
+      second = preload(late);
+      ModuleLoader.withInitialRegistrations(() => ModuleLoader.registerPackage(late.root));
+    });
+    for (const [file, value] of [
+      [early, first],
+      [late, second],
+    ]) {
+      assert.equal(require(file.main), value);
+      assert.equal((await import(pathToFileURL(file.main).href)).default, value);
+      ModuleLoader.invalidatePackage(file.root);
+      assert.notEqual(require(file.main).Marker, value.Marker);
+    }
+  });
+
+  it("uses the real directory of a development link for a mixed preload", () => {
+    const real = fs.realpathSync(globalThis.createTempDirectory("startup-preload-target"));
+    const link = path.join(directory, "linked");
+    fs.symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+    discoveredDirectories.push(link);
+    const main = path.join(real, "entry.cjs");
+    fs.writeFileSync(main, "module.exports = class Example {};");
+    fs.writeFileSync(path.join(real, "native.mjs"), "export const value = true;");
+    const item = require(main);
+    require(path.join(real, "native.mjs"));
+    ModuleLoader.withInitialRegistrations(() => ModuleLoader.registerPackage(link, real));
+    assert.equal(require(main), item);
+    assert.equal(require(path.join(link, "entry.cjs")), item);
+  });
+
+  it("discards the startup index on failure before dynamic registrations", async () => {
+    assert.throws(
+      () =>
+        ModuleLoader.withInitialRegistrations(() => {
+          throw new Error("cancelled registration");
+        }),
+      /cancelled registration/,
+    );
+    const root = fs.realpathSync(globalThis.createTempDirectory("late-discovery"));
+    discoveredDirectories.push(root);
+    const main = path.join(root, "main.cjs");
+    fs.writeFileSync(main, "exports.active = true;");
+    const first = require(main);
+    ModuleLoader.registerPackage(root);
+    assert.equal((await import(pathToFileURL(main).href)).default, first);
+  });
+
   it("adopts installed CommonJS constructors alongside a package loaded before discovery", () => {
     const discovered = fs.realpathSync(globalThis.createTempDirectory("early-commonjs-dependency"));
     discoveredDirectories.push(discovered);

@@ -864,11 +864,14 @@ module.exports = class PackageManager {
         : null;
     if (reservations) this.#initialRoutes = reservations;
     try {
-      this.config.transact(() => {
-        for (const pack of availablePackages) {
-          this.loadAvailablePackage(pack, disabledPackageNames, initialResources?.get(pack));
-        }
-      });
+      const register = () =>
+        this.config.transact(() => {
+          for (const pack of availablePackages) {
+            this.loadAvailablePackage(pack, disabledPackageNames, initialResources?.get(pack));
+          }
+        });
+      if (initialResources) ModuleLoader.withInitialRegistrations(register);
+      else register();
     } finally {
       // Loading can fail or a callback can load another winner first. A
       // late removal is scoped to the unclaimed reservation's own token.

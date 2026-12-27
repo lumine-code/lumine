@@ -23,6 +23,7 @@ const sourceMaps = new Map();
 const pendingSourceMaps = new Map();
 const sourceMapMetadata = new Map();
 const moduleGenerations = new WeakMap();
+let preloadedDirectories = null;
 const retiredModules = new Map();
 const moduleSources = new Map();
 // Canonical filenames are the first managed epoch. Unlike a virtual filename,
@@ -173,6 +174,28 @@ function packageOwnerOf(filePath) {
     directory = parent;
   }
 }
+
+// Only the initial synchronous registration loop shares this index. A
+// directory hit still uses the normal adoption logic, including aliases,
+// dependency epochs and mixed CommonJS/ESM graphs.
+function rememberPreload(filename) {
+  let directory = path.dirname(filename);
+  while (!preloadedDirectories.has(directory)) {
+    preloadedDirectories.add(directory);
+    directory = path.dirname(directory);
+  }
+}
+
+exports.withInitialRegistrations = function (register) {
+  if (!hooks || preloadedDirectories) return register();
+  preloadedDirectories = new Set();
+  try {
+    for (const filename of Object.keys(require.cache)) rememberPreload(filename);
+    return register();
+  } finally {
+    preloadedDirectories = null;
+  }
+};
 
 function contentDigest(contents) {
   return require("node:crypto").createHash("sha256").update(contents).digest("hex");
@@ -374,6 +397,7 @@ function load(url, context, nextLoad) {
   const original = originalURL(url);
   if (!original.url.startsWith("file:")) return nextLoad(url, context);
   const filePath = fileURLToPath(original.url);
+  if (preloadedDirectories) rememberPreload(filePath);
   const extension = path.extname(filePath);
   const sourceOwner = ownerOf(filePath);
   const canonical = canonicalGenerations.get(url);
@@ -566,6 +590,8 @@ exports.install = function (compileSource, nodeRequire = require) {
     // to check whether its basename carries a generation.
     const match = GENERATION_PREFIX.exec(path.basename(resolved));
     const filename = match ? path.join(path.dirname(resolved), match[2]) : resolved;
+    // A provider or load observer can require a later package in this loop.
+    if (preloadedDirectories) rememberPreload(filename);
     const owner = ownerOf(filename);
     if (!owner || !MODULE_EXTENSIONS.has(path.extname(filename))) {
       return loadModule.call(this, specifier, parent, isMain, ...args);
@@ -719,6 +745,8 @@ exports.registerPackage = function (directory, initialRoot) {
       }
       unmanagedESMSources.delete(filename);
     }
+    if (preloadedDirectories && !ownedRoots.some((root) => preloadedDirectories.has(root)))
+      return realRoot;
     for (const filename of Object.keys(require.cache)) {
       // Only newly discovered roots can own a preload being adopted here.
       // Avoid resolving every core and previously discovered module again.
