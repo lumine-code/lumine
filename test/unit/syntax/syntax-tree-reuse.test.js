@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const Range = require("../../../src/text/range");
 const openSyntaxDocument = require("../../helpers/syntax-worker-document");
 
 const block = "<script>\nconst style = css`.sample { color: red; }`;\n</script>\n";
@@ -111,6 +112,34 @@ test("editing a previously retained script replaces its child language and keeps
   assert.equal(before.hasChanges, false);
 });
 
+function forest(mode) {
+  return mode.getAllLanguageLayers().map((layer) => ({
+    scope: layer.grammar.scopeName,
+    ranges: layer.tree.getIncludedRanges(),
+    tree: layer.tree.rootNode.toString(),
+    text: layer.tree.rootNode.text,
+  }));
+}
+
+test("moving intact scripts past CRLF and Unicode edits preserves fresh nested ranges", async (t) => {
+  const text = "<div>text</div>\n" + block.repeat(6);
+  const { mode, layers, edit, buffer } = await setup(t, text);
+  const scripts = layers("source.js");
+  const original = forest(mode);
+  const scans = scripts.map((layer) => t.mock.method(layer, "_populateInjections"));
+  const prefix = "📌\r\nnext";
+  const index = text.indexOf("text");
+  await edit(index, index, prefix);
+  const fresh = await setup(t, buffer.getText());
+  assert.deepEqual(forest(mode), forest(fresh.mode));
+  await edit(index, index + prefix.length, "");
+  assert.deepEqual(forest(mode), original);
+  assert.equal(
+    scans.reduce((sum, f) => sum + f.mock.callCount(), 0),
+    0,
+  );
+});
+
 // Hold the worker at a cooperative boundary without relying on machine speed.
 async function pauseAdoption(t) {
   const text = block.repeat(6) + "<div>suffix</div>";
@@ -161,6 +190,20 @@ test("the next input can complete while the worker advances unrelated layer revi
   assert.equal(mode.publicationPending, false);
   for (const layer of mode.getAllLanguageLayers())
     assert.equal(layer.tree.revision, buffer.getTextRevision());
+});
+
+test("a visible nested layer can advance ahead of the walk without being adopted twice", async (t) => {
+  const { host, mode, layers, data, buffer, resume } = await pauseAdoption(t);
+  const visible = layers("source.css").at(-1);
+  const adoption = t.mock.method(visible, "adoptUnchangedTree");
+  const row = visible.getExtent().start.row;
+  await mode.waitForHighlightRange(new Range([row, 0], [row + 1, 0]));
+  assert.equal(visible.tree.revision, buffer.getTextRevision());
+  assert.equal(mode.publicationPending, true);
+  assert.equal(mode.highlightRangeWaiters.size, 0);
+  resume();
+  await host.dispatch("settle", data);
+  assert.equal(adoption.mock.callCount(), 1);
 });
 
 test("a superseding edit retires a suspended walk and updates the complete latest forest", async (t) => {

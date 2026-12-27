@@ -12,13 +12,33 @@ function recordEmptyCallbackScan(tree, version) {
   emptyCallbackScans.set(tree, version);
 }
 
+// A layer following an insertion moves even though none of its bytes changed.
+// Check each intermediate extent so replacing and reinserting equal text, or
+// touching either delimiter, never qualifies as a pure translation.
+function untouchedInput(layer, tree, previous, before, after) {
+  let { startIndex, endIndex } = before;
+  if (layer.editedRange || layer.treeIsDirty) {
+    const snapshot = layer.languageMode.document.capture(previous);
+    if (!snapshot.previous || snapshot.revision !== tree.revision) return false;
+    for (const edit of snapshot.edits) {
+      if (edit.startIndex > endIndex) continue;
+      if (edit.oldEndIndex >= startIndex) return false;
+      const shift = edit.newEndIndex - edit.oldEndIndex;
+      startIndex += shift;
+      endIndex += shift;
+    }
+  }
+  return startIndex === after.startIndex && endIndex === after.endIndex;
+}
+
 function retainsChildOwners(layer, tree, ranges) {
   const previous = layer.tree;
   if (
     !previous ||
     previous !== layer.backgroundTree ||
-    layer.editedRange ||
-    !layer.canHighlightRevision(previous.revision) ||
+    previous !== layer.injectionTopologyTree ||
+    layer.injectionTopologyVersion !== layer.injectionPointVersion ||
+    layer.rootRangePolicyNeedsUpdate ||
     !canAdoptUnchangedTree(layer, tree.revision) ||
     layer.grammarGeneration !== layer.grammar.queryLoadGeneration ||
     layer.languageMode.hasExternalInjectionContent ||
@@ -29,16 +49,8 @@ function retainsChildOwners(layer, tree, ranges) {
     layer.lastIncludedRanges?.length !== 1
   )
     return false;
-  // reuseSnapshot verified identical text and columns. Keep this proof to
-  // one contiguous input whose absolute offsets and rows also stayed fixed.
-  const before = layer.lastIncludedRanges[0],
-    after = ranges[0];
-  if (
-    before.startIndex !== after.startIndex ||
-    before.endIndex !== after.endIndex ||
-    before.startPosition.row !== after.startPosition.row
-  )
-    return false;
+  // reuseSnapshot already verified the content and the new native ranges.
+  if (!untouchedInput(layer, tree, previous, layer.lastIncludedRanges[0], ranges[0])) return false;
   if (emptyCallbackScans.get(previous) === layer.injectionPointVersion) {
     recordEmptyCallbackScan(tree, layer.injectionPointVersion);
     return true;
@@ -108,6 +120,12 @@ function canAdoptUnchangedTree(layer, revision) {
 }
 
 function currentParserRanges(layer) {
+  if (
+    layer.includedRangesAreCurrent &&
+    layer.lastIncludedRanges &&
+    !layer.languageMode.hasExternalInjectionContent
+  )
+    return layer.lastIncludedRanges;
   return (layer.getCurrentRanges() ?? []).map((range) =>
     rangeToTreeSitterRangeSpec(range, layer.buffer),
   );
