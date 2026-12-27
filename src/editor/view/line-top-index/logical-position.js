@@ -14,8 +14,4 @@ function subtract(a, b) {
   };
 }
 
-function format(position) {
-  return `(row: ${position.row}, pixels: ${position.pixels})`;
-}
-
-module.exports = { ZERO_POSITION, add, subtract, format };
+module.exports = { ZERO_POSITION, add, subtract };

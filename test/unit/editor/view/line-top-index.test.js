@@ -87,6 +87,29 @@ describe("LineTopIndex row geometry version", () => {
     assert.equal(index.pixelPositionAfterBlocksForRow(2), 44);
   });
 
+  it("maps alternating row and pixel lookups after blocks move across a splice", () => {
+    index.insertBlock("middle", 5, 14);
+    index.insertBlock("late", 9, 3, true);
+    index.insertBlock("early", 1, 7);
+    index.insertBlock("after", 5, 8, true);
+    index.moveBlock("early", 3);
+    index.splice(4, 0, 2);
+
+    for (const [row, before, after] of [
+      [12, 152, 152],
+      [3, 30, 37],
+      [11, 139, 139],
+      [0, 0, 0],
+      [7, 77, 91],
+      [6, 67, 67],
+      [8, 109, 109],
+    ]) {
+      assert.equal(index.pixelPositionBeforeBlocksForRow(row), before);
+      assert.equal(index.pixelPositionAfterBlocksForRow(row), after);
+      assert.equal(index.rowForPixelPosition(after + 1), row);
+    }
+  });
+
   it("keeps geometry versions stable for reads and no-op mutations", () => {
     const empty = index.geometryVersion;
     index.splice(0, 0, 2);

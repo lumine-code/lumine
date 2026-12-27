@@ -1,5 +1,5 @@
-const Node = require("./line-top-index-node");
-const { ZERO_POSITION, add: addLogicalPositions } = require("./logical-position-helpers");
+const Node = require("./node");
+const { ZERO_POSITION, add: addLogicalPositions } = require("./logical-position");
 
 class Iterator {
   constructor(tree) {
@@ -7,10 +7,7 @@ class Iterator {
   }
 
   reset() {
-    this.leftAncestor = null;
     this.leftAncestorPosition = ZERO_POSITION;
-    this.leftAncestorStack = [null];
-    this.leftAncestorPositionStack = [ZERO_POSITION];
     this.currentPosition = ZERO_POSITION;
     this.setCurrentNode(this.tree.root);
   }
@@ -135,20 +132,12 @@ class Iterator {
   }
 
   descendLeft() {
-    this.pushToAncestorStacks();
     this.setCurrentNode(this.currentNode.left);
   }
 
   descendRight() {
-    this.pushToAncestorStacks();
-    this.leftAncestor = this.currentNode;
     this.leftAncestorPosition = this.currentPosition;
     this.setCurrentNode(this.currentNode.right);
-  }
-
-  pushToAncestorStacks() {
-    this.leftAncestorStack.push(this.leftAncestor);
-    this.leftAncestorPositionStack.push(this.leftAncestorPosition);
   }
 
   insertLeftChild(row) {

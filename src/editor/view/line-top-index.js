@@ -1,9 +1,9 @@
-const Iterator = require("./line-top-index-iterator");
+const Iterator = require("./line-top-index/iterator");
 const xorshift32 = require("../../base/xorshift32");
 const {
   add: addLogicalPositions,
   subtract: subtractLogicalPositions,
-} = require("./logical-position-helpers");
+} = require("./line-top-index/logical-position");
 
 class LineTopIndex {
   constructor(params = {}) {
