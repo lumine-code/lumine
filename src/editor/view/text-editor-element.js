@@ -363,6 +363,73 @@ class TextEditorElement extends HTMLElement {
 
   /**
    * @public
+   * @status extended
+   *
+   * Copy selected pixel offsets from another editor and render changed axes
+   * together in this frame. Call from scroll listeners on either editor.
+   * Echoes from the follower are ignored. Further changes from the same
+   * source during notification join the pending update.
+   * @param {TextEditorElement} source - The editor to follow.
+   * @param {Object} [options] - Axes and lifetime of the scroll link.
+   * @param {Boolean} [options.vertical=true] - Copy the vertical offset first.
+   * @param {Boolean} [options.horizontal=false] - Copy the horizontal offset.
+   * @param {AbortSignal} [options.signal] - Abort to skip remaining axes and rendering.
+   */
+  syncScrollFrom(source, { vertical = true, horizontal = false, signal } = {}) {
+    if (source === this || signal?.aborted || source.scrollSync?.source === this) return;
+    const pending = this.scrollSync;
+    if (pending) {
+      if (pending.source === source && pending.signal === signal) {
+        pending.vertical ||= vertical;
+        pending.horizontal ||= horizontal;
+      }
+      return;
+    }
+
+    // Never create a replacement model for a view that lost its editor.
+    const from = source.component;
+    const to = this.component;
+    if (!from || !to) return;
+    const leader = from.props.model;
+    const follower = to.props.model;
+    const current = () =>
+      !signal?.aborted &&
+      source.component === from &&
+      this.component === to &&
+      from.props.model === leader &&
+      to.props.model === follower &&
+      !leader.isDestroyed() &&
+      !follower.isDestroyed();
+
+    const request = (this.scrollSync = { source, signal, vertical, horizontal });
+    try {
+      let movedTop = false;
+      let movedLeft = false;
+      while ((request.vertical || request.horizontal) && current()) {
+        if (request.vertical) {
+          request.vertical = false;
+          const top = from.getScrollTop();
+          if (!current()) return;
+          movedTop = to.setScrollTop(top) || movedTop;
+        }
+        if (request.horizontal && current()) {
+          request.horizontal = false;
+          const left = from.getScrollLeft();
+          if (!current()) return;
+          movedLeft = to.setScrollLeft(left) || movedLeft;
+        }
+        if (!request.vertical && !request.horizontal && (movedTop || movedLeft) && current()) {
+          to.updateScrollAnimationFrame({ vertical: movedTop, horizontal: movedLeft });
+          movedTop = movedLeft = false;
+        }
+      }
+    } finally {
+      this.scrollSync = null;
+    }
+  }
+
+  /**
+   * @public
    * @status essential
    *
    * Scrolls the editor to the top.
