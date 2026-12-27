@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const specClock = require("../../../spec/helpers/test-clock")();
 const { ipcRenderer } = require("electron");
-const registerDefaultCommands = require("../../../src/commands/register-default-commands");
+const registerDefaultCommands = require("../../../src/commands/defaults/register");
 const { SaveConflictedError } = require("../../../src/workspace/panes/pane");
 const Config = require("../../../src/config/config");
 
@@ -124,6 +124,36 @@ describe("registerDefaultCommands", () => {
     return new Set(commandsRegisteredOn(platform).keys());
   }
 
+  it("installs the default scopes synchronously and keeps document commands out of mini editors", () => {
+    const registrations = [];
+    registerDefaultCommands({
+      commandRegistry: {
+        add(selector, commands) {
+          registrations.push([selector, commands]);
+        },
+      },
+    });
+    const scopes = [
+      ["lumine-workspace", "application:open"],
+      ...(process.platform === "darwin" ? [["lumine-workspace", "application:hide"]] : []),
+      ["lumine-dock", "dock:hide"],
+      ["lumine-dock lumine-pane", "dock:close-pane-and-shrink"],
+      ["lumine-pane", "pane:split-left"],
+      ["lumine-text-editor", "core:move-left"],
+      ["lumine-text-editor:not([readonly])", "core:undo"],
+      ["lumine-text-editor", "core:copy"],
+      ["lumine-text-editor:not([readonly])", "core:cut"],
+      ["lumine-text-editor:not([mini])", "core:move-up"],
+      ["lumine-text-editor:not([mini]):not([readonly])", "editor:indent"],
+    ];
+    assert.equal(registrations.length, scopes.length);
+    for (const [index, [selector, name]] of scopes.entries()) {
+      const [target, commands] = registrations[index];
+      assert.equal(target, selector);
+      assert.ok(Object.hasOwn(commands, name), name);
+    }
+  });
+
   it("registers the twenty directional pane operations exactly once with descriptions", () => {
     const commands = commandsRegisteredOn("win32");
     for (const direction of ["up", "down", "left", "right"]) {
@@ -241,6 +271,37 @@ describe("registerDefaultCommands", () => {
       assert.equal(macOSCommands.has(commandName), true);
       assert.equal(windowsCommands.has(commandName), false);
       assert.equal(linuxCommands.has(commandName), false);
+    }
+  });
+
+  it("chooses the active path at dispatch and falls back to the first project folder", (t) => {
+    const send = t.mock.method(ipcRenderer, "send", () => {});
+    let active;
+    let paths = ["first", "second"];
+    const commands = commandsRegisteredOn("win32", {
+      workspace: { getActiveTextEditor: () => active },
+      project: { getPaths: () => paths },
+    });
+    for (const [command, channel] of [
+      ["application:open", "open-chosen-any"],
+      ["application:open-file", "open-chosen-file"],
+      ["application:open-folder", "open-chosen-folder"],
+    ]) {
+      const [open] = commands.get(command);
+      active = { getPath: () => "active.txt" };
+      paths = ["first", "second"];
+      open();
+      active = { getPath: () => undefined };
+      open();
+      active = null;
+      paths = [];
+      open();
+      assert.deepEqual(globalThis.callArgs(send), [
+        [channel, "active.txt"],
+        [channel, "first"],
+        [channel, undefined],
+      ]);
+      send.mock.resetCalls();
     }
   });
 

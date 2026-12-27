@@ -25,7 +25,7 @@ const {
   captureLifecycleError,
   throwLifecycleErrors,
 } = require("../../base/lifecycle-errors");
-const registerDefaultCommands = require("../../commands/register-default-commands");
+const registerDefaultCommands = require("../../commands/defaults/register");
 const { updateProcessEnv } = require("../../platform/process/update-process-env");
 const ConfigSchema = require("../../config/schema");
 const DeserializerManager = require("../../packages/deserializer-manager");
@@ -904,6 +904,8 @@ class Environment {
   registerDefaultCommands() {
     registerDefaultCommands({
       commandRegistry: this.commands,
+      workspace: this.workspace,
+      addProjectFolder: () => this.addProjectFolder(),
       config: this.config,
       commandInstaller: this.#commandInstaller,
       notificationManager: this.notifications,
