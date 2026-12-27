@@ -96,7 +96,12 @@ function advanceUnchangedLayers(mode) {
         if (children?.then) return children.then(() => advance(index + 1));
         continue;
       }
-      const result = layer.update({ getRanges: () => ranges, rangesUnchanged: true });
+      // The marker ranges can have moved since the last native tree. A fresh
+      // parse must also replace the cached coordinates used by later forks.
+      const result = layer.update({
+        getRanges: () => ranges,
+        rangesUnchanged: layer.includedRangesAreCurrent && ranges === layer.lastIncludedRanges,
+      });
       if (result?.then) return result.then(() => advance(index + 1));
     }
   };

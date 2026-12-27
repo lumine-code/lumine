@@ -1552,6 +1552,10 @@ class LanguageLayer {
       this.currentRangesCache = null;
     } else {
       this.currentRangesCache = markers.map((marker) => marker.getRange());
+      // Recreating an earlier member can leave its marker last in insertion
+      // order. Both binary lookup and the native parser require source order.
+      if (this.currentRangesCache.length > 1)
+        this.currentRangesCache.sort((a, b) => a.start.compare(b.start) || a.end.compare(b.end));
     }
     return this.currentRangesCache;
   }
