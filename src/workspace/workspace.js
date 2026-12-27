@@ -14,6 +14,7 @@ const PanelContainer = require("./layout/panel-container");
 const ModalFlow = require("../ui/dialogs/modal-flow");
 const WorkspaceCenter = require("./workspace-center");
 const WorkspaceSearch = require("../project/search/workspace-search");
+const WorkspaceServices = require("./workspace-services");
 const WindowRegistry = require("./windows/window-registry");
 const WindowOperations = require("./windows/window-operations");
 const { WindowRestore, hasPaneItemsToRestore } = require("./windows/window-restore");
@@ -312,11 +313,12 @@ module.exports = class Workspace extends Model {
   #dockItemLocations = new Map();
   #showingDockItems = new WeakSet();
   #search;
+  #services = new WorkspaceServices();
 
   constructor(params) {
     super(...arguments);
 
-    this.disposables = new CompositeDisposable();
+    this.disposables = new CompositeDisposable(this.#services);
     this.updateDocumentEdited = this.updateDocumentEdited.bind(this);
     this.didDestroyPaneItem = this.didDestroyPaneItem.bind(this);
     this.didChangeActivePaneOnPaneContainer = this.didChangeActivePaneOnPaneContainer.bind(this);
@@ -1052,29 +1054,7 @@ module.exports = class Workspace extends Model {
   }
 
   consumeServices({ serviceHub }) {
-    this.launcherProviderRegistration?.dispose();
-    this.disposables.remove(this.launcherProviderRegistration);
-    const generation = { active: true };
-    const registration = serviceHub.provide("launcher.provider", {
-      "1.0.0": {
-        id: "text-editor",
-        label: "Text Editor",
-        order: 0,
-        create: ({ signal } = {}) => {
-          signal?.throwIfAborted();
-          if (!generation.active || !this.isAlive()) {
-            throw new Error("The workspace launcher provider is no longer active.");
-          }
-          return this.buildTextEditor();
-        },
-      },
-    });
-    this.launcherProviderRegistration = new Disposable(() => {
-      generation.active = false;
-      registration.dispose();
-    });
-    this.disposables.add(this.launcherProviderRegistration);
-    this.#search.connect(serviceHub);
+    this.#services.connect(serviceHub, this, this.#search);
   }
 
   // Called by the Serializable mixin during serialization.
@@ -3967,9 +3947,7 @@ module.exports = class Workspace extends Model {
     this.#defaultDockItems.clear();
     const failures = [];
     const capture = (callback) => captureLifecycleError(failures, callback);
-    capture(() => this.launcherProviderRegistration?.dispose());
-    this.disposables.remove(this.launcherProviderRegistration);
-    this.launcherProviderRegistration = null;
+    capture(() => this.#services.dispose());
     for (const editorWindow of this.getWindows()) capture(() => editorWindow.destroy());
     this.#layoutGeneration++;
     capture(() => this.#itemOpenRequests.destroy());

@@ -111,7 +111,6 @@ module.exports = class WorkspaceSearch {
   #project;
   #fallback = new RipgrepDirectorySearcher();
   #providers = [];
-  #subscription;
   #replacementQueue = Promise.resolve();
 
   constructor({ config, project }) {
@@ -119,21 +118,17 @@ module.exports = class WorkspaceSearch {
     this.#project = project;
   }
 
-  connect(serviceHub) {
-    this.dispose();
-    this.#subscription = serviceHub.consume("workspace.search-provider", "^1.0.0", (searcher) => {
-      const registration = { searcher };
-      this.#providers.unshift(registration);
-      return new Disposable(() => {
-        const index = this.#providers.indexOf(registration);
-        this.#providers.splice(index, 1);
-      });
+  addProvider(searcher, delivery) {
+    const registration = { searcher, delivery };
+    this.#providers.unshift(registration);
+    return new Disposable(() => {
+      const index = this.#providers.indexOf(registration);
+      if (index >= 0) this.#providers.splice(index, 1);
     });
   }
 
   dispose() {
-    this.#subscription?.dispose();
-    this.#subscription = null;
+    this.#providers.length = 0;
   }
 
   scan(regex, options = {}, iterator) {
@@ -202,6 +197,7 @@ module.exports = class WorkspaceSearch {
     }
     const onlyExclusions = rootPatterns?.every(([, pattern]) => pattern.startsWith("!"));
     const directoriesBySearcher = new Map();
+    const providers = this.#providers.slice();
     for (const directory of projectDirectories) {
       const inclusions = rootPatterns
         ? pathsForDirectory(directory, rootPatterns, onlyExclusions)
@@ -209,9 +205,10 @@ module.exports = class WorkspaceSearch {
       if (inclusions === null) continue;
 
       let searcher = this.#fallback;
-      for (const registration of this.#providers) {
-        if (registration.searcher.canSearchDirectory(directory)) {
-          searcher = registration.searcher;
+      for (const { searcher: provider, delivery } of providers) {
+        if (delivery?.live === false) continue;
+        if (provider.canSearchDirectory(directory) && delivery?.live !== false) {
+          searcher = provider;
           break;
         }
       }

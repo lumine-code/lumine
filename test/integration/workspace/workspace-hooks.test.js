@@ -77,6 +77,55 @@ describe("Workspace", () => {
       editor.destroy();
     });
 
+    it("retires both service registrations when a launcher consumer rejects a reset", (t) => {
+      const current = environment.workspace;
+      const hub = environment.packages.serviceHub;
+      const failure = new Error("Cannot display the new launcher");
+      let reject = false;
+      const observer = hub.consume("launcher.provider", "^1", () => {
+        if (reject) throw failure;
+      });
+      reject = true;
+      assert.throws(
+        () => current.reset(environment.packages),
+        (error) => error === failure,
+      );
+      observer.dispose();
+      const stale = providers.at(-1);
+      const create = t.mock.method(current, "buildTextEditor", () => {});
+      assert.throws(() => stale.create(), /no longer active/);
+      assert.equal(create.mock.callCount(), 0);
+      assert.equal(hub.hasProvider("launcher.provider", "^1"), false);
+      assert.equal(hub.consumersByKeyPath.has("workspace.search-provider"), false);
+      current.reset(environment.packages);
+      assert.equal(hub.hasProvider("launcher.provider", "^1"), true);
+      assert.equal(hub.consumersByKeyPath.get("workspace.search-provider").size, 1);
+      providers.at(-1).create();
+      assert.equal(create.mock.callCount(), 1);
+    });
+
+    it("does not reconnect a superseded hub after reentrant launcher delivery", () => {
+      const current = environment.workspace;
+      const hub = environment.packages.serviceHub;
+      const temporary = new hub.constructor();
+      const removed = [];
+      const nested = temporary.consume("launcher.provider", "^1", (provider) => {
+        current.consumeServices(environment.packages);
+        return new Disposable(() => removed.push(provider.id));
+      });
+      try {
+        current.consumeServices({ serviceHub: temporary });
+        assert.deepEqual(removed, ["text-editor"]);
+        assert.equal(temporary.hasProvider("launcher.provider", "^1"), false);
+        assert.equal(temporary.consumersByKeyPath.has("workspace.search-provider"), false);
+        assert.equal(hub.providersByKeyPath.get("launcher.provider").size, 1);
+        assert.equal(hub.consumersByKeyPath.get("workspace.search-provider").size, 1);
+      } finally {
+        nested.dispose();
+        temporary.clear();
+      }
+    });
+
     it("retires the old item's file-state subscription and debounce when resetting", (t) => {
       const current = environment.workspace;
       const release = t.mock.fn();
