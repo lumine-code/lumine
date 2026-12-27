@@ -690,6 +690,30 @@ describe("LumineApplication", function () {
       });
 
       describe('with a "core" host', function () {
+        it("routes a new file to its project even when another window has focus", async function () {
+          const [owner] = await scenario.launch(parseCommandLine(["a"]));
+          const other = await scenario.open(parseCommandLine(["--new-window", "b"]));
+          const filename = path.join(scenario.convertRootPath("a"), "new #1.md");
+          const uri = `lumine://core/open/file?filename=${encodeURIComponent(filename)}&line=5`;
+          const [opened] = await scenario.open(parseCommandLine([uri]));
+
+          assert.strictEqual(opened, owner);
+          assert.deepEqual(owner.sendURIMessage.mock.calls[0].arguments, [uri]);
+          assert.equal(other.sendURIMessage.mock.callCount(), 0);
+        });
+
+        it("ignores missing, empty and ambiguous file arguments before selecting a window", async function () {
+          const [owner] = await scenario.launch(parseCommandLine(["a"]));
+          for (const query of ["", "filename=", "filename=a&filename=b", "filename=a%00b"]) {
+            const [opened] = await scenario.open(
+              parseCommandLine([`lumine://core/open/file?${query}`]),
+            );
+            assert.equal(opened, undefined);
+          }
+          assert.equal(owner.sendURIMessage.mock.callCount(), 0);
+          scenario.assert("[a _]");
+        });
+
         it("sends a URI message to the most recently focused non-spec window that owns the open locations", async function () {
           const [w0] = await scenario.launch(parseCommandLine(["a"]));
           const w1 = await scenario.open(parseCommandLine(["--new-window", "a"]));

@@ -36,6 +36,7 @@ const resourceRoot = require("../../platform/resource-root");
 const os = require("os");
 const net = require("net");
 const parseUri = require("../../platform/parse-uri");
+const parseCoreFileURI = require("../core-file-uri");
 const { promisify } = require("util");
 const { EventEmitter } = require("events");
 const { createRequire } = require("node:module");
@@ -1437,8 +1438,18 @@ module.exports = class LumineApplication extends EventEmitter {
     let bestWindow;
 
     if (parsedUrl.host === "core") {
-      const predicate = require("../renderer/core-uri-handlers").windowPredicate(parsedUrl);
-      bestWindow = this.getLastFocusedWindow((win) => !win.isSpecWindow() && predicate(win));
+      const target = parseCoreFileURI(parsedUrl);
+      if (!target) return;
+      const stat = await fs.promises.stat(target.filename).catch(() => null);
+      const location = {
+        pathToOpen: target.filename,
+        exists: Boolean(stat),
+        isDirectory: stat?.isDirectory() ?? false,
+        isFile: stat?.isFile() ?? false,
+      };
+      bestWindow = this.getLastFocusedWindow(
+        (win) => !win.isSpecWindow() && win.containsLocation(location),
+      );
     }
 
     if (!bestWindow) bestWindow = this.getLastFocusedWindow((win) => !win.isSpecWindow());

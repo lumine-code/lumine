@@ -114,6 +114,8 @@ function checkArchitecture(files) {
       }
       const to = target.split("/")[0];
       const targetLayer = subsystem(target);
+      if (!resolve && file.startsWith("app/main/") && target.startsWith("app/renderer/"))
+        fail("main process cannot import " + target);
       if (layer === "commands/presentation" && targetLayer !== layer && to !== "base")
         fail("command presentation cannot depend on " + target);
       if (domain === "ui" && to === "commands" && targetLayer !== "commands/presentation")

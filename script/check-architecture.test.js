@@ -45,6 +45,16 @@ test("data structures, syntax and platform code cannot load an editor view", () 
   );
 });
 
+test("the main process may resolve renderer entries but cannot execute them", () => {
+  const sources = {
+    "app/main/start.js": 'require.resolve("../renderer/window")',
+    "app/renderer/window.js": "",
+  };
+  assert.deepEqual(check(sources), []);
+  sources["app/main/start.js"] = 'require("../renderer/window")';
+  assert.match(check(sources).join("\n"), /cannot import app\/renderer/);
+});
+
 test("follow worker dependencies without treating the bootstrap path as an import", () => {
   const files = {
     "syntax/worker/bootstrap.js": 'require("./host")',

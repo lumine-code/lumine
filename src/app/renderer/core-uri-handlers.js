@@ -1,55 +1,12 @@
-const fs = require("@lumine-code/fs-plus");
+"use strict";
 
-// Converts a query string parameter for a line or column number
-// to a zero-based line or column number for the Lumine API.
-function getLineColNumber(numStr) {
-  const num = parseInt(numStr || 0, 10);
-  return Math.max(num - 1, 0);
-}
+const parseCoreFileURI = require("../core-file-uri");
 
-function openFile(lumine, { query }) {
-  const { filename, line, column } = query;
-
-  lumine.workspace.open(filename, {
-    initialLine: getLineColNumber(line),
-    initialColumn: getLineColNumber(column),
-    searchAllPanes: true,
-  });
-}
-
-function windowShouldOpenFile({ query }) {
-  const { filename } = query;
-  const stat = fs.statSyncNoException(filename);
-
-  return (win) =>
-    win.containsLocation({
-      pathToOpen: filename,
-      exists: Boolean(stat),
-      isFile: stat.isFile(),
-      isDirectory: stat.isDirectory(),
-    });
-}
-
-const ROUTER = {
-  "/open/file": { handler: openFile, getWindowPredicate: windowShouldOpenFile },
-};
-
-module.exports = {
-  create(lumineEnv) {
-    return function coreURIHandler(parsed) {
-      const config = ROUTER[parsed.pathname];
-      if (config) {
-        config.handler(lumineEnv, parsed);
-      }
-    };
-  },
-
-  windowPredicate(parsed) {
-    const config = ROUTER[parsed.pathname];
-    if (config && config.getWindowPredicate) {
-      return config.getWindowPredicate(parsed);
-    } else {
-      return () => true;
-    }
-  },
+exports.create = function create({ workspace }) {
+  return function coreURIHandler(parsed) {
+    const target = parseCoreFileURI(parsed);
+    if (!target) return;
+    const { filename, initialLine, initialColumn } = target;
+    return workspace.open(filename, { initialLine, initialColumn, searchAllPanes: true });
+  };
 };
