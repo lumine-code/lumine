@@ -2,6 +2,7 @@
 
 const Range = require("../../text/range");
 const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
+const { boundedQueryRange } = require("./query/query-budget");
 const {
   collectIndentationInjectionCandidates,
   canOmitStaticInjections,
@@ -220,6 +221,15 @@ function combinedMembers(layer, range) {
 }
 
 function affectedInjections(layer, range) {
+  // Deletion can change a tag's language without changing the native node
+  // types. There may be no old owner to widen the now empty edit range.
+  // Inspect the join on both sides, keeping CRLF and surrogate pairs intact.
+  if (range.isEmpty()) {
+    const source = layer.buffer.getTextSnapshot();
+    const join = layer.buffer.characterIndexForPosition(range.start);
+    const { startIndex, endIndex } = boundedQueryRange(source, join - 1, join + 1);
+    range = new Range(source.positionAt(startIndex), source.positionAt(endIndex));
+  }
   // We won't touch _all_ injections, but we will touch any injection that
   // could possibly have been affected by this layer's update.
   const childMarkerRanges = Array.from(layer.childLayerMarkers)
