@@ -6,6 +6,10 @@ The current model and validation entry points are described in [JavaScript docum
 
 Historical native-era records include [text change boundary measurements](text-change-performance.md), the [shared edit ownership experiment](shared-edit-performance.md), [document edit measurements](document-edit-performance.md) and [Superstring integration measurements](superstring-performance.md). Their commands and implementation descriptions apply to the recorded revisions.
 
+## Everyday editing
+
+The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) covers 12 commands with LF and CRLF documents in the syntax worker, plus Git patch publication, navigation, scrolling, file loading and notebook returns. It includes the measured command, layout, syntax and history costs and the inputs for repeating the comparison.
+
 ## Workspace navigation
 
 Run `npm run benchmark:navigation` from the editor repository with installed dependencies. The benchmark loads the bundled One Night appearance and tab bar in Electron. It opens six independent 60,000-line text editors at different scroll positions and adds same-named pane items to reach 180 and 600 tabs. Each size exercises 60 switches with production frame scheduling, alternating dock changes and scrolling. It checks the current model, tab, visible text, row and retained scroll position on the first frame and again after each six switches.
