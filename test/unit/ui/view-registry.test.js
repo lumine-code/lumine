@@ -161,10 +161,39 @@ test("a failed reader does not strand later writes or the current update waiter"
   const firstUpdate = registry.getNextUpdatePromise();
 
   assert.throws(owner.frames[0], error);
-  assert.equal(owner.frames.length, 2);
+  assert.equal(owner.frames.length, 1);
   await firstUpdate;
-  owner.frames[1]();
   assert.deepEqual(calls, ["recovered write"]);
+});
+
+test("the frame completes independent work before reporting failures in phase order", async (t) => {
+  const owner = presentation();
+  const registry = registryFor(t, owner);
+  const calls = [];
+  const errors = [new Error("write"), new Error("read"), new Error("final write")];
+  registry.updateDocument(() => {
+    throw errors[0];
+  });
+  registry.updateDocument(() => calls.push("write"));
+  registry.readDocument(() => {
+    registry.updateDocument(() => {
+      throw errors[2];
+    });
+    throw errors[1];
+  });
+  registry.readDocument(() => {
+    calls.push("read");
+    registry.updateDocument(() => calls.push("final write"));
+  });
+  const frame = registry.getNextUpdatePromise().then(() => calls.push("settled"));
+  assert.throws(owner.frames[0], (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, errors);
+    return true;
+  });
+  await frame;
+  assert.deepEqual(calls, ["write", "read", "final write", "settled"]);
+  assert.equal(owner.frames.length, 1);
 });
 
 test("clearing queued work releases its waiter and isolates old requests", async (t) => {

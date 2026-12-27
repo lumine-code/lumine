@@ -4,6 +4,7 @@ const {
   clearTimeout: cancelBackgroundUpdate,
 } = require("node:timers");
 const AnimationFrame = require("./animation-frame");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 
 const AnyConstructor = Symbol("any-constructor");
 
@@ -646,11 +647,10 @@ module.exports = class ViewRegistry {
     }
   }
 
-  #drainDocumentWork(queue) {
+  #drainDocumentWork(queue, failures) {
     for (const request of queue) {
       queue.delete(request);
-      const { callback } = request;
-      callback();
+      captureLifecycleError(failures, request.callback);
     }
   }
 
@@ -661,16 +661,20 @@ module.exports = class ViewRegistry {
     this.#nextDocumentUpdate = null;
     const readers = this.#documentReaders;
     const writers = this.#documentWriters;
+    // The frame promise is shared by independent components. Finish their
+    // writes and reads before settling it, even when a sibling fails.
+    const failures = [];
     try {
       this.#cancelDocumentUpdate();
-      this.#drainDocumentWork(writers);
-      this.#drainDocumentWork(readers);
-      this.#drainDocumentWork(writers);
+      this.#drainDocumentWork(writers, failures);
+      this.#drainDocumentWork(readers, failures);
+      this.#drainDocumentWork(writers, failures);
     } finally {
       this.#updatingDocument = false;
       waiter?.resolve();
       if (this.#documentReaders.size || this.#documentWriters.size || this.#nextDocumentUpdate)
-        this.requestDocumentUpdate();
+        captureLifecycleError(failures, () => this.requestDocumentUpdate());
     }
+    throwLifecycleErrors(failures, "Document update failed");
   }
 };
