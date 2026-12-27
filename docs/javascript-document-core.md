@@ -69,7 +69,7 @@ A prepared edit owns its original revision and immutable before/after fragments.
 
 File loading streams decoded chunks into pieces using `iconv-lite`; saving streams a captured root and carries incomplete surrogate pairs across chunk boundaries. Invalid encodings reject before opening a destination. Edits after a save begins remain dirty. Save sequence and reset-generation guards prevent stale completion from replacing a newer saved base. Load cancellation, callback errors, rollback and encoding changes retain the existing public behavior.
 
-History serialization is version 7 and JS patch serialization is version 2. Saved-base digests use SHA-256 over UTF-16LE chunks. Existing sessions with incompatible old history use the existing restoration fallback: text is retained, while old native undo history is discarded. No binary native patch format is interpreted by the new implementation.
+History serialization is version 8 and accepts version 7 on restore. Persistent marker layers share range and property blocks across history entries within a [session snapshot](session-state.md). JS patch serialization is version 2. Saved-base digests use SHA-256 over UTF-16LE chunks. Restoring incompatible native history retains the text and discards the old undo entries.
 
 ## Parsing and search
 

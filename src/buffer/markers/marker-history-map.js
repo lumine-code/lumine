@@ -1,6 +1,7 @@
 // Marker ids are allocated monotonically by TextBuffer. Partitioning them keeps
 // a single moved cursor from copying every fold's history state. Published
 // snapshots own their blocks; the live map copies a block on its first write.
+// This partition is part of the version 8 history format.
 const BLOCK_SIZE = 128;
 
 class MarkerHistorySnapshot {
@@ -18,6 +19,23 @@ class MarkerHistorySnapshot {
 }
 
 module.exports = class MarkerHistoryMap extends Map {
+  static blockKey(id) {
+    return Math.floor(id / BLOCK_SIZE);
+  }
+
+  // Session history stores the contents of each immutable block once. Rebuild
+  // the index from marker ids so snapshots can keep sharing the decoded blocks.
+  static snapshotFromBlocks(blocks) {
+    const index = new Map();
+    for (const block of blocks) {
+      if (!block?.size) throw new Error("Missing marker history block");
+      const key = this.blockKey(block.keys().next().value);
+      if (index.has(key)) throw new Error("Duplicate marker history block");
+      index.set(key, block);
+    }
+    return new MarkerHistorySnapshot(index);
+  }
+
   constructor() {
     super();
     // Keep the live Map's native iterator: text edits visit these entries in

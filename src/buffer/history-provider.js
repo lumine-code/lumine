@@ -1,5 +1,5 @@
 const { TextPatch: Patch } = require("../text/model/text-model");
-const MarkerLayer = require("./markers/marker-layer");
+const markerHistory = require("./markers/marker-history-serialization");
 const { patchFromChanges } = require("./text-changes");
 const { INLINE_TEXT_LIMIT } = require("./serialized-text");
 
@@ -13,7 +13,7 @@ function deserializePatch(value) {
   return Patch.deserialize(value?.version === 3 ? value : Buffer.from(value, "base64"));
 }
 
-const SerializationVersion = 7;
+const SerializationVersion = 8;
 
 class Checkpoint {
   constructor(id, snapshot, isBarrier) {
@@ -414,23 +414,27 @@ class DefaultHistoryProvider {
   }
 
   serialize(options) {
+    const markers = options.markerLayers ? markerHistory.createWriter(this.buffer) : null;
     return {
       version: SerializationVersion,
       nextCheckpointId: this.nextCheckpointId,
-      undoStack: this.serializeStack(this.undoStack, options),
-      redoStack: this.serializeStack(this.redoStack, options),
+      undoStack: this.serializeStack(this.undoStack, options, markers),
+      redoStack: this.serializeStack(this.redoStack, options, markers),
+      markerTables: markers?.tables,
       maxUndoEntries: this.maxUndoEntries,
     };
   }
 
   deserialize(state) {
-    if (state.version !== SerializationVersion) {
-      return;
-    }
+    if (state.version !== SerializationVersion && state.version !== 7) return;
+    const readMarkers =
+      state.version === 7
+        ? markerHistory.createLegacyReader()
+        : markerHistory.createReader(state.markerTables);
     this.nextCheckpointId = state.nextCheckpointId;
     this.maxUndoEntries = state.maxUndoEntries;
-    this.undoStack = this.deserializeStack(state.undoStack);
-    this.redoStack = this.deserializeStack(state.redoStack);
+    this.undoStack = this.deserializeStack(state.undoStack, readMarkers);
+    this.redoStack = this.deserializeStack(state.redoStack, readMarkers);
   }
 
   getSnapshot(maxEntries) {
@@ -514,7 +518,7 @@ class DefaultHistoryProvider {
     return null;
   }
 
-  serializeStack(stack, options) {
+  serializeStack(stack, options, markers) {
     const result = [];
     for (let entry of stack) {
       switch (entry.constructor) {
@@ -522,15 +526,15 @@ class DefaultHistoryProvider {
           result.push({
             type: "checkpoint",
             id: entry.id,
-            snapshot: this.serializeSnapshot(entry.snapshot, options),
+            snapshot: markers?.write(entry.snapshot),
             isBarrier: entry.isBarrier,
           });
           break;
         case Transaction:
           result.push({
             type: "transaction",
-            markerSnapshotBefore: this.serializeSnapshot(entry.markerSnapshotBefore, options),
-            markerSnapshotAfter: this.serializeSnapshot(entry.markerSnapshotAfter, options),
+            markerSnapshotBefore: markers?.write(entry.markerSnapshotBefore),
+            markerSnapshotAfter: markers?.write(entry.markerSnapshotAfter),
             patch: serializePatch(entry.patch, options),
           });
           break;
@@ -549,25 +553,19 @@ class DefaultHistoryProvider {
     return result;
   }
 
-  deserializeStack(stack) {
+  deserializeStack(stack, readMarkers) {
     let result = [];
     for (let entry of stack) {
       switch (entry.type) {
         case "checkpoint":
-          result.push(
-            new Checkpoint(
-              entry.id,
-              MarkerLayer.deserializeSnapshot(entry.snapshot),
-              entry.isBarrier,
-            ),
-          );
+          result.push(new Checkpoint(entry.id, readMarkers(entry.snapshot), entry.isBarrier));
           break;
         case "transaction":
           result.push(
             new Transaction(
-              MarkerLayer.deserializeSnapshot(entry.markerSnapshotBefore),
+              readMarkers(entry.markerSnapshotBefore),
               deserializePatch(entry.patch),
-              MarkerLayer.deserializeSnapshot(entry.markerSnapshotAfter),
+              readMarkers(entry.markerSnapshotAfter),
             ),
           );
           break;
@@ -579,29 +577,6 @@ class DefaultHistoryProvider {
       }
     }
     return result;
-  }
-
-  serializeSnapshot(snapshot, options) {
-    if (!options.markerLayers) {
-      return;
-    }
-
-    const serializedLayerSnapshots = {};
-    for (let layerId in snapshot) {
-      const layerSnapshot = MarkerLayer.materializeSnapshot(snapshot[layerId]);
-      if (!this.buffer.getMarkerLayer(layerId)?.persistent) {
-        continue;
-      }
-      const serializedMarkerSnapshots = {};
-      for (let markerId in layerSnapshot) {
-        const markerSnapshot = layerSnapshot[markerId];
-        const serializedMarkerSnapshot = Object.assign({}, markerSnapshot);
-        delete serializedMarkerSnapshot.marker;
-        serializedMarkerSnapshots[markerId] = serializedMarkerSnapshot;
-      }
-      serializedLayerSnapshots[layerId] = serializedMarkerSnapshots;
-    }
-    return serializedLayerSnapshots;
   }
 }
 

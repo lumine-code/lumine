@@ -4,6 +4,8 @@ Lumine keeps an independent snapshot for each window and set of project roots. S
 
 Session schema version 2 stores snapshots and indexes in its own database tables. It has no reader or migration for the earlier package-state format; earlier tables are left untouched.
 
+Buffer history version 8 stores persistent marker ranges and properties in separate tables of immutable blocks. Checkpoints, undo and redo entries in one buffer share unchanged blocks. A cursor movement can change a range block while retaining its properties and all unrelated fold blocks. The reader also accepts version 7 history. Its next save uses the new format. The session database schema is unchanged.
+
 Large buffer contents and undo patches use a separate versioned text store in the same SQLite database. A session record contains small root references; immutable rope nodes hold exact UTF-16 text in blobs of at most 64 KiB, including unpaired surrogates, mixed line endings and NUL. Unchanged subtrees are shared across revisions and history. Capturing the state retains immutable roots without copying document text, so an edit made during a pending save belongs to the next capture rather than altering the one being written.
 
 Package-owned strings containing at least 1 Mi UTF-16 units use the same durable chunk store, with an explicit string representation marker. They restore as ordinary strings, preserving existing package state contracts. Snapshot cloning retains these immutable strings through placeholders, so JSON escaping does not first expand a large cell source or output into a monolithic session string.
