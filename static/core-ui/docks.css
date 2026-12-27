@@ -219,6 +219,52 @@ lumine-dock {
   }
 }
 
+/* An in-place refresh has a complete view to keep on screen. Its owner
+   positions the indicator without changing layout and clears aria-busy as
+   soon as the replacement is usable. Only the decorative mark lingers. */
+.dock-refresh-progress {
+  position: absolute;
+  inset-inline-end: 10px;
+  bottom: 8px;
+  z-index: 4;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 100ms ease-out 160ms,
+    visibility 0s linear 260ms;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--accent-indicator-color);
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+  }
+}
+
+[aria-busy="true"] > .dock-refresh-progress {
+  opacity: 1;
+  visibility: inherit;
+  transition:
+    opacity 140ms ease-in 200ms,
+    visibility 0s linear 200ms;
+
+  @starting-style {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &::before {
+      animation: dock-loading-spin 1.1s linear infinite;
+    }
+  }
+}
+
 /* Keep the real divider exposed, even during the indicator's initial delay. */
 .lumine-dock-mask > .dock-loading-layout {
   position: absolute;
