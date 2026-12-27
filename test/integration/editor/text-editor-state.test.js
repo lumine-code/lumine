@@ -221,6 +221,30 @@ describe("TextEditor", () => {
   });
 
   describe(".copy()", () => {
+    it("keeps a copied read-only document locked with independent input and gutter settings", () => {
+      editor.setReadOnly(true);
+      editor.enableKeyboardInput(false);
+      editor.setLineNumberGutterVisible(false);
+      const before = editor.getText();
+      const copy = editor.copy();
+      try {
+        assert.equal(copy.getBuffer(), editor.getBuffer());
+        assert.equal(copy.getElement().hasAttribute("readonly"), true);
+        assert.equal(copy.isKeyboardInputEnabled(), false);
+        assert.equal(copy.isLineNumberGutterVisible(), false);
+        assert.throws(() => copy.setText("unexpected change"), /read-only/);
+        assert.equal(editor.getText(), before);
+        copy.setReadOnly(false);
+        copy.enableKeyboardInput(true);
+        copy.setLineNumberGutterVisible(true);
+        assert.equal(editor.isReadOnly(), true);
+        assert.equal(editor.isKeyboardInputEnabled(), false);
+        assert.equal(editor.isLineNumberGutterVisible(), false);
+      } finally {
+        copy.destroy();
+      }
+    });
+
     it("returns a different editor with the same initial state", async () => {
       await enableJavaScript(editor);
       editor.setSoftWrapped(false);

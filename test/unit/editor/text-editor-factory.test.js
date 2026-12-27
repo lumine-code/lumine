@@ -69,3 +69,22 @@ test("a failed path subscription leaves existing syntax tracking and the overrid
   assert.equal(registry.languageOverridesByBufferId.get(buffer.id), "source.test");
   assert.equal(registry.grammarScoresByBuffer.get(buffer), 17);
 });
+
+test("a failed settings subscription leaves no partially managed editor", (t) => {
+  const editor = build(t);
+  const error = new Error("tab configuration unavailable");
+  const factory = new TextEditorFactory({
+    config: {
+      get() {
+        throw error;
+      },
+    },
+    packageManager: { getActivatePromise: () => Promise.resolve() },
+  });
+  t.after(() => factory.destroy());
+  const count = () => editor.emitter.listenerCountForEventName("did-destroy");
+  const initial = count();
+  assert.throws(() => factory.maintainConfig(editor), error);
+  assert.equal(factory.managedEditors.size, 0);
+  assert.equal(count(), initial);
+});

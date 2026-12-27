@@ -329,6 +329,15 @@ class DisplayLayer {
     }
   }
 
+  // A copied or restored editor owns its private selection markers just as
+  // it would if it had created them with addMarkerLayer. Ordinary lookups
+  // stay non-owning so closing a split cannot retire another view's markers.
+  adoptSelectionMarkerLayer(id) {
+    const layer = this.getMarkerLayer(id);
+    if (layer?.bufferMarkerLayer.role === "selections") layer.ownsBufferMarkerLayer = true;
+    return layer;
+  }
+
   didDestroyMarkerLayer(id) {
     this.displayMarkerLayersById.delete(id);
   }

@@ -1,6 +1,7 @@
 const completeCleanup = require("../base/complete-cleanup");
 const insertText = require("./operations/insert-text");
-const valuesEqual = require("../base/values-equal");
+const { initializeEditorSettings } = require("./configuration/editor-settings");
+const applyEditorSettings = require("./configuration/editor-settings-update");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
@@ -43,7 +44,9 @@ const {
   isWrapBoundary,
 } = require("../text/unicode");
 
-const SERIALIZATION_VERSION = 1;
+const { serializeEditor, deserializeEditor } = require("./state/editor-state");
+const { captureViewState, restoreViewState } = require("./state/view-state");
+const copyEditor = require("./state/copy-editor");
 
 function isSyntaxSizeTransition(newMode, oldMode) {
   return (
@@ -143,86 +146,7 @@ module.exports = class TextEditor {
   }
 
   static deserialize(state, lumineEnvironment) {
-    if (state.version !== SERIALIZATION_VERSION) return null;
-    if (state.bufferId == null) return null;
-
-    const bufferId = state.bufferId;
-
-    try {
-      state.buffer = lumineEnvironment.project.bufferForIdSync(bufferId);
-      if (!state.buffer) return null;
-    } catch (error) {
-      if (error.syscall === "read") {
-        return; // Error reading the file, don't deserialize an editor for it
-      } else {
-        throw error;
-      }
-    }
-
-    state.assert = lumineEnvironment.assert.bind(lumineEnvironment);
-
-    // Semantics of the readOnly flag have changed since its introduction.
-    // Only respect readOnly2, which has been set with the current readOnly semantics.
-    delete state.readOnly;
-    state.readOnly = state.readOnly2;
-    delete state.readOnly2;
-
-    // Indent guides moved from the editor core to the indent-guide package.
-    delete state.showIndentGuide;
-
-    // Older states omitted this setting. Apply it before the first measurement
-    // can clamp a saved past-end position while scoped configuration catches up.
-    if (state.scrollPastEnd == null) {
-      state.scrollPastEnd = lumineEnvironment.config?.get("editor.scrollPastEnd", {
-        scope: state.buffer.getLanguageMode().rootScopeDescriptor,
-      });
-    }
-
-    const retained = lumineEnvironment.project.restoredBufferAliases?.get(bufferId);
-    if (retained?.buffer === state.buffer) {
-      // A dock keeps its live buffer across project changes. Saved layer IDs
-      // belong to a discarded editor, or even another window, and may collide
-      // with the dock's layers. Restore the center with independent layers.
-      const savedDisplayLayer = retained.state.displayLayers?.[state.displayLayerId];
-      const savedSelections = retained.state.markerLayers?.[state.selectionsMarkerLayerId];
-      const savedFolds = retained.state.markerLayers?.[savedDisplayLayer?.foldsMarkerLayerId];
-      const viewState = state.viewState || {
-        selections: Object.values(savedSelections?.markersById || {}).map(
-          ({ range, reversed }) => ({ range: Range.fromObject(range).serialize(), reversed }),
-        ),
-        scrollTopRow: state.initialScrollTopRow,
-        scrollLeftColumn: state.initialScrollLeftColumn,
-      };
-      const folds =
-        state.foldedBufferRanges ||
-        Object.values(savedFolds?.markersById || {}).map(({ range }) => range);
-      delete state.displayLayerId;
-      delete state.selectionsMarkerLayerId;
-      const editor = new TextEditor(state);
-      const sameText =
-        retained.state.textSnapshot != null
-          ? editor
-              .getBuffer()
-              .getTextSnapshot()
-              .equals(
-                require("../buffer/serialized-text").deserializeText(retained.state.textSnapshot),
-              )
-          : retained.state.text != null
-            ? editor.getBuffer().getTextSnapshot().equals(retained.state.text)
-            : retained.state.fileState === "unmodified" &&
-              editor.getFileState() === "unmodified" &&
-              retained.state.digestWhenLastPersisted === editor.buffer.digestWhenLastPersisted;
-      if (sameText) {
-        for (const range of folds) editor.foldBufferRange(range);
-      }
-      editor.restoreViewState(viewState);
-      return editor;
-    }
-
-    // Marker layers already restore selections and folds. Carry the viewport
-    // anchor separately so its pixel offset survives the first layout pass.
-    state.initialScrollAnchor = normalizeSerializedScrollAnchor(state.viewState?.scrollAnchor);
-    return new TextEditor(state);
+    return deserializeEditor(TextEditor, state, lumineEnvironment);
   }
 
   constructor(params = {}) {
@@ -239,53 +163,13 @@ module.exports = class TextEditor {
     }
     this.initialScrollTopRow = params.initialScrollTopRow;
     this.initialScrollLeftColumn = params.initialScrollLeftColumn;
-    this.decorationManager = params.decorationManager;
     this.selectionsMarkerLayer = params.selectionsMarkerLayer;
-    this.mini = params.mini != null ? params.mini : false;
-    this.keyboardInputEnabled =
-      params.keyboardInputEnabled != null ? params.keyboardInputEnabled : true;
-    this.readOnly = params.readOnly != null ? params.readOnly : false;
-    this.placeholderText = params.placeholderText;
-    this.showLineNumbers = params.showLineNumbers;
     this.assert = params.assert || ((condition) => condition);
-    this.showInvisibles = params.showInvisibles != null ? params.showInvisibles : true;
-    this.autoHeight = params.autoHeight;
-    this.autoWidth = params.autoWidth;
-    this.scrollPastEnd = params.scrollPastEnd != null ? params.scrollPastEnd : false;
-    this.wheelScrollMultiplier =
-      params.wheelScrollMultiplier != null ? params.wheelScrollMultiplier : 0.5;
-    // A null override lets editors outside TextEditorFactory, including
-    // embedded package views, follow the global animation settings.
-    this.smoothScrolling = params.smoothScrolling != null ? params.smoothScrolling : null;
-    this.wheelScrollDuration =
-      params.wheelScrollDuration != null ? params.wheelScrollDuration : null;
-    this.commandScrollDuration =
-      params.commandScrollDuration != null ? params.commandScrollDuration : null;
-    this.altWheelScrollMultiplier =
-      params.altWheelScrollMultiplier != null ? params.altWheelScrollMultiplier : 8;
-    this.commandScrollDistance =
-      params.commandScrollDistance != null ? params.commandScrollDistance : 0.25;
-    this.softWrapDebounceInterval =
-      params.softWrapDebounceInterval != null ? params.softWrapDebounceInterval : 0;
-    this.editorWidthInChars = params.editorWidthInChars;
-    this.invisibles = params.invisibles;
-    this.softTabs = params.softTabs != null ? params.softTabs : true;
-    this.autoIndent = params.autoIndent != null ? params.autoIndent : true;
-    this.autoIndentOnPaste = params.autoIndentOnPaste != null ? params.autoIndentOnPaste : true;
-    this.undoGroupingInterval =
-      params.undoGroupingInterval != null ? params.undoGroupingInterval : 300;
-    this.softWrapped = params.softWrapped != null ? params.softWrapped : false;
-    this.softWrapMinColumn = params.softWrapMinColumn ?? 0;
-    this.softWrapMaxColumn = params.softWrapMaxColumn ?? 0;
-    this.preferredLineLength = params.preferredLineLength != null ? params.preferredLineLength : 80;
-    this.unwrappedLineLengthLimit = params.unwrappedLineLengthLimit ?? 500;
-    this.showLineNumbers = params.showLineNumbers != null ? params.showLineNumbers : true;
-    this.overtypeMode = params.overtypeMode != null ? params.overtypeMode : false;
-    const { tabLength = 2 } = params;
+    this.overtypeMode = params.overtypeMode ?? false;
+    const layerSettings = initializeEditorSettings(this, params);
 
     this.alive = true;
     this.doBackgroundWork = this.doBackgroundWork.bind(this);
-    this.serializationVersion = 1;
     this.suppressSelectionMerging = false;
     this.selectionFlashDuration = 500;
     this.gutterContainer = null;
@@ -296,7 +180,6 @@ module.exports = class TextEditor {
     this.usedCharacterWidths = 0;
     this.height = null;
     this.width = null;
-    this.atomicSoftTabs = true;
     this.emitter = new Emitter();
     this.disposables = new CompositeDisposable();
     this.cursors = [];
@@ -313,7 +196,6 @@ module.exports = class TextEditor {
       this.buffer = new TextBuffer({ fileWatchClient: params.fileWatchClient });
     }
 
-    this.largeFileOptimizations = params.largeFileOptimizations !== false;
     this.largeDocumentWrapEnabled = params.largeDocumentWrapEnabled === true;
     this.largeDocumentCostActive = documentCostPolicy.shouldUseLargeDocumentView(
       this.buffer,
@@ -334,19 +216,16 @@ module.exports = class TextEditor {
         resolveSoftWrapColumn: (size) => this.softWrapColumnForDocumentSize(size),
         invisibles: this.getInvisibles(),
         softWrapColumn: this.getSoftWrapColumn(),
-        atomicSoftTabs: params.atomicSoftTabs != null ? params.atomicSoftTabs : true,
-        tabLength,
+        ...layerSettings,
         ...characterWidthParams(this),
         isWrapBoundary,
         foldCharacter: ZERO_WIDTH_NBSP,
-        softWrapHangingIndent:
-          params.softWrapHangingIndentLength != null ? params.softWrapHangingIndentLength : 0,
       };
 
       this.displayLayer = this.buffer.getDisplayLayer(params.displayLayerId);
       if (this.displayLayer) {
         this.displayLayer.reset(displayLayerParams);
-        this.selectionsMarkerLayer = this.displayLayer.getMarkerLayer(
+        this.selectionsMarkerLayer = this.displayLayer.adoptSelectionMarkerLayer(
           params.selectionsMarkerLayerId,
         );
       } else {
@@ -454,157 +333,7 @@ module.exports = class TextEditor {
   }
 
   update(params) {
-    const displayLayerParams = {};
-
-    for (let param of Object.keys(params)) {
-      const value = params[param];
-
-      switch (param) {
-        case "largeFileOptimizations":
-          this.largeFileOptimizations = value !== false;
-          displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-          this.notifySoftWrapState();
-          break;
-        case "autoIndent":
-          this.updateAutoIndent(value, false);
-          break;
-
-        case "autoIndentOnPaste":
-          this.updateAutoIndentOnPaste(value, false);
-          break;
-
-        case "undoGroupingInterval":
-          this.updateUndoGroupingInterval(value, false);
-          break;
-
-        case "wheelScrollMultiplier":
-          this.updateWheelScrollMultiplier(value, false);
-          break;
-
-        case "smoothScrolling":
-          this.updateSmoothScrolling(value, false);
-          break;
-
-        case "wheelScrollDuration":
-          this.updateWheelScrollDuration(value, false);
-          break;
-
-        case "commandScrollDuration":
-          this.updateCommandScrollDuration(value, false);
-          break;
-
-        case "altWheelScrollMultiplier":
-          this.updateAltWheelScrollMultiplier(value, false);
-          break;
-
-        case "commandScrollDistance":
-          this.updateCommandScrollDistance(value, false);
-          break;
-
-        case "softWrapDebounceInterval":
-          this.updateSoftWrapDebounceInterval(value, false);
-          break;
-
-        case "encoding":
-          this.updateEncoding(value, false);
-          break;
-
-        case "softTabs":
-          this.updateSoftTabs(value, false);
-          break;
-
-        case "atomicSoftTabs":
-          this.updateAtomicSoftTabs(value, false, displayLayerParams);
-          break;
-
-        case "tabLength":
-          this.updateTabLength(value, false, displayLayerParams);
-          break;
-
-        case "softWrapped":
-          this.updateSoftWrapped(value, false, displayLayerParams);
-          break;
-
-        case "softWrapHangingIndentLength":
-          this.updateSoftWrapHangingIndentLength(value, false, displayLayerParams);
-          break;
-
-        case "softWrapMinColumn":
-          this.updateSoftWrapMinColumn(value, false, displayLayerParams);
-          break;
-
-        case "softWrapMaxColumn":
-          this.updateSoftWrapMaxColumn(value, false, displayLayerParams);
-          break;
-
-        case "preferredLineLength":
-          this.updatePreferredLineLength(value, false, displayLayerParams);
-          break;
-
-        case "unwrappedLineLengthLimit":
-          this.updateUnwrappedLineLengthLimit(value, false, displayLayerParams);
-          break;
-
-        case "mini":
-          this.updateMini(value, false, displayLayerParams);
-          break;
-
-        case "readOnly":
-          this.updateReadOnly(value, false);
-          break;
-
-        case "keyboardInputEnabled":
-          this.updateKeyboardInputEnabled(value, false);
-          break;
-
-        case "placeholderText":
-          this.updatePlaceholderText(value, false);
-          break;
-
-        case "lineNumberGutterVisible":
-          this.updateLineNumberGutterVisible(value, false);
-          break;
-
-        case "showLineNumbers":
-          this.updateShowLineNumbers(value, false);
-          break;
-
-        case "showInvisibles":
-          this.updateShowInvisibles(value, false, displayLayerParams);
-          break;
-
-        case "invisibles":
-          this.updateInvisibles(value, false, displayLayerParams);
-          break;
-
-        case "editorWidthInChars":
-          this.updateEditorWidthInChars(value, false, displayLayerParams);
-          break;
-
-        case "width":
-          this.updateWidth(value, false, displayLayerParams);
-          break;
-
-        case "scrollPastEnd":
-          this.updateScrollPastEnd(value, false);
-          break;
-
-        case "autoHeight":
-          this.updateAutoHight(value, false, displayLayerParams);
-          break;
-
-        case "autoWidth":
-          this.updateAutoWidth(value, false, displayLayerParams);
-          break;
-
-        default:
-          if (param !== "ref" && param !== "key") {
-            throw new TypeError(`Invalid TextEditor parameter: '${param}'`);
-          }
-      }
-    }
-
-    return this.finishUpdate(displayLayerParams);
+    return applyEditorSettings(this, params);
   }
 
   finishUpdate(displayLayerParams = {}) {
@@ -661,303 +390,12 @@ module.exports = class TextEditor {
     if (finish) this.finishUpdate();
   }
 
-  updateAutoIndentOnPaste(value, finish) {
-    this.autoIndentOnPaste = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateUndoGroupingInterval(value, finish) {
-    this.undoGroupingInterval = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateWheelScrollMultiplier(value, finish) {
-    this.wheelScrollMultiplier = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateSmoothScrolling(value, finish) {
-    this.smoothScrolling = value;
-    if (this.component && !this.getSmoothScrolling()) this.component.stopSmoothScrolling();
-    if (finish) this.finishUpdate();
-  }
-
-  updateWheelScrollDuration(value, finish) {
-    this.wheelScrollDuration = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateCommandScrollDuration(value, finish) {
-    this.commandScrollDuration = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateAltWheelScrollMultiplier(value, finish) {
-    this.altWheelScrollMultiplier = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateCommandScrollDistance(value, finish) {
-    this.commandScrollDistance = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateSoftWrapDebounceInterval(value, finish) {
-    this.softWrapDebounceInterval = value;
-    if (finish) this.finishUpdate();
-  }
-
-  updateEncoding(value, finish) {
-    this.buffer.setEncoding(value);
-    if (finish) this.finishUpdate();
-  }
-
-  updateSoftTabs(value, finish) {
-    if (value !== this.softTabs) {
-      require("./operations/prepared-indent").cancel(this);
-      this.softTabs = value;
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateAtomicSoftTabs(value, finish, displayLayerParams = {}) {
-    if (value !== this.displayLayer.atomicSoftTabs) {
-      displayLayerParams.atomicSoftTabs = value;
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateTabLength(value, finish, displayLayerParams = {}) {
-    if (value > 0 && value !== this.displayLayer.tabLength) {
-      require("./operations/prepared-indent").cancel(this);
-      displayLayerParams.tabLength = value;
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateSoftWrapped(value, finish, displayLayerParams = {}) {
-    if (value !== this.softWrapped) {
-      this.softWrapped = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-      this.notifySoftWrapState();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateSoftWrapHangingIndentLength(value, finish, displayLayerParams = {}) {
-    if (value !== this.displayLayer.softWrapHangingIndent) {
-      displayLayerParams.softWrapHangingIndent = value;
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateSoftWrapMinColumn(value, finish, displayLayerParams = {}) {
-    if (value !== this.softWrapMinColumn) {
-      this.softWrapMinColumn = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateSoftWrapMaxColumn(value, finish, displayLayerParams = {}) {
-    if (value !== this.softWrapMaxColumn) {
-      this.softWrapMaxColumn = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updatePreferredLineLength(value, finish, displayLayerParams = {}) {
-    if (value !== this.preferredLineLength) {
-      this.preferredLineLength = value;
-      this.emitter.emit("did-change-preferred-line-length", value);
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateUnwrappedLineLengthLimit(value, finish, displayLayerParams = {}) {
-    if (value !== this.unwrappedLineLengthLimit) {
-      this.unwrappedLineLengthLimit = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateMini(value, finish, displayLayerParams = {}) {
-    if (value !== this.mini) {
-      this.mini = value;
-      this.emitter.emit("did-change-mini", value);
-      displayLayerParams.invisibles = this.getInvisibles();
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-      if (this.mini) {
-        for (let decoration of this.cursorLineDecorations) {
-          decoration.destroy();
-        }
-        this.cursorLineDecorations = null;
-      } else {
-        this.decorateCursorLine();
-      }
-      if (this.component != null) {
-        this.component.scheduleUpdate();
-      }
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateReadOnly(value, finish) {
-    if (value !== this.readOnly) {
-      this.readOnly = value;
-      if (this.component != null) {
-        this.component.element.toggleAttribute("readonly", Boolean(value));
-        this.component.scheduleUpdate();
-      }
-      this.emitter.emit("did-change-read-only", value);
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateKeyboardInputEnabled(value, finish) {
-    if (value !== this.keyboardInputEnabled) {
-      this.keyboardInputEnabled = value;
-      if (this.component != null) {
-        this.component.scheduleUpdate();
-      }
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updatePlaceholderText(value, finish) {
-    if (value !== this.placeholderText) {
-      this.placeholderText = value;
-      this.emitter.emit("did-change-placeholder-text", value);
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateLineNumberGutterVisible(value, finish) {
-    if (value !== this.lineNumberGutterVisible) {
-      if (value) {
-        this.lineNumberGutter.show();
-      } else {
-        this.lineNumberGutter.hide();
-      }
-      this.emitter.emit("did-change-line-number-gutter-visible", this.lineNumberGutter.isVisible());
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateShowLineNumbers(value, finish) {
-    if (value !== this.showLineNumbers) {
-      this.showLineNumbers = value;
-      if (this.component != null) {
-        this.component.scheduleUpdate();
-      }
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateShowInvisibles(value, finish, displayLayerParams = {}) {
-    if (value !== this.showInvisibles) {
-      this.showInvisibles = value;
-      displayLayerParams.invisibles = this.getInvisibles();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateInvisibles(value, finish, displayLayerParams = {}) {
-    if (!valuesEqual(value, this.invisibles)) {
-      this.invisibles = value;
-      displayLayerParams.invisibles = this.getInvisibles();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateEditorWidthInChars(value, finish, displayLayerParams = {}) {
-    if (value > 0 && value !== this.editorWidthInChars) {
-      this.editorWidthInChars = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateWidth(value, finish, displayLayerParams = {}) {
-    if (value !== this.width) {
-      this.width = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateScrollPastEnd(value, finish) {
-    if (value !== this.scrollPastEnd) {
-      this.scrollPastEnd = value;
-      if (this.component) this.component.scheduleUpdate();
-    }
-    if (finish) this.finishUpdate();
-  }
-
-  updateAutoHight(value, finish, displayLayerParams = {}) {
-    if (value !== this.autoHeight) {
-      this.autoHeight = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-      this.notifySoftWrapState();
-      this.scheduleComponentUpdate();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
-  updateAutoWidth(value, finish, displayLayerParams = {}) {
-    if (value !== this.autoWidth) {
-      this.autoWidth = value;
-      displayLayerParams.softWrapColumn = this.getSoftWrapColumn();
-      this.scheduleComponentUpdate();
-    }
-    if (finish) this.finishUpdate(displayLayerParams);
-  }
-
   scheduleComponentUpdate() {
     if (this.component) this.component.scheduleUpdate();
   }
 
   serialize() {
-    return {
-      deserializer: "TextEditor",
-      version: SERIALIZATION_VERSION,
-
-      displayLayerId: this.displayLayer.id,
-      selectionsMarkerLayerId: this.selectionsMarkerLayer.id,
-      viewState: this.serializeViewState(),
-      foldedBufferRanges: this.displayLayer.foldRangesSnapshot().map((range) => range.serialize()),
-
-      initialScrollTopRow: this.getScrollTopRow(),
-      initialScrollLeftColumn: this.getScrollLeftColumn(),
-
-      tabLength: this.displayLayer.tabLength,
-      atomicSoftTabs: this.displayLayer.atomicSoftTabs,
-      softWrapHangingIndentLength: this.displayLayer.softWrapHangingIndent,
-
-      id: this.id,
-      bufferId: this.buffer.id,
-      softTabs: this.softTabs,
-      softWrapped: this.softWrapped,
-      largeFileOptimizations: this.largeFileOptimizations,
-      largeDocumentWrapEnabled: this.largeDocumentWrapEnabled,
-      largeDocumentCostActive: this.largeDocumentCostActive,
-      softWrapMinColumn: this.softWrapMinColumn,
-      softWrapMaxColumn: this.softWrapMaxColumn,
-      preferredLineLength: this.preferredLineLength,
-      mini: this.mini,
-      readOnly2: this.readOnly, // readOnly encompassed both readOnly and keyboardInputEnabled
-      keyboardInputEnabled: this.keyboardInputEnabled,
-      editorWidthInChars: this.editorWidthInChars,
-      width: this.width,
-      unwrappedLineLengthLimit: this.unwrappedLineLengthLimit,
-      invisibles: this.invisibles,
-      showInvisibles: this.showInvisibles,
-      scrollPastEnd: this.scrollPastEnd,
-      autoHeight: this.autoHeight,
-      autoWidth: this.autoWidth,
-    };
+    return serializeEditor(this);
   }
 
   /**
@@ -975,17 +413,7 @@ module.exports = class TextEditor {
    * @returns {Object}
    */
   serializeViewState() {
-    const state = {
-      selections: this.getSelections().map((selection) => ({
-        range: selection.getBufferRange().serialize(),
-        reversed: selection.isReversed(),
-      })),
-      scrollTopRow: this.getScrollTopRow(),
-      scrollLeftColumn: this.getScrollLeftColumn(),
-    };
-    const scrollAnchor = normalizeSerializedScrollAnchor(this.component?.getScrollAnchorForState());
-    if (scrollAnchor) state.scrollAnchor = scrollAnchor;
-    return state;
+    return captureViewState(this);
   }
 
   /**
@@ -998,35 +426,7 @@ module.exports = class TextEditor {
    * @param {Object} state - A portable editor view-state object.
    */
   restoreViewState(state) {
-    if (!state || typeof state !== "object") return;
-
-    if (Array.isArray(state.selections) && state.selections.length > 0) {
-      const selections = state.selections.map((selection) => {
-        const range = normalizeSerializedRange(selection?.range);
-        return range ? { range, reversed: selection?.reversed === true } : null;
-      });
-      if (selections.every(Boolean)) {
-        const options = (selection) => ({
-          reversed: selection.reversed,
-          preserveFolds: true,
-          autoscroll: false,
-        });
-        this.setSelectedBufferRange(selections[0].range, options(selections[0]));
-        for (const selection of selections.slice(1)) {
-          this.addSelectionForBufferRange(selection.range, options(selection));
-        }
-      }
-    }
-
-    const scrollAnchor = normalizeSerializedScrollAnchor(state.scrollAnchor);
-    if (scrollAnchor) {
-      this.getElement().component.setScrollAnchor(scrollAnchor, { trackBufferPosition: true });
-    } else if (isNonNegativeFiniteNumber(state.scrollTopRow)) {
-      this.setScrollTopRow(state.scrollTopRow);
-    }
-    if (isNonNegativeFiniteNumber(state.scrollLeftColumn)) {
-      this.setScrollLeftColumn(state.scrollLeftColumn);
-    }
+    restoreViewState(this, state);
   }
 
   subscribeToBuffer() {
@@ -1949,45 +1349,7 @@ module.exports = class TextEditor {
 
   // Create an {@link TextEditor} with its initial state based on this object
   copy() {
-    const displayLayer = this.displayLayer.copy();
-    const selectionsMarkerLayer = displayLayer.getMarkerLayer(
-      this.buffer.getMarkerLayer(this.selectionsMarkerLayer.id).copy().id,
-    );
-    const softTabs = this.getSoftTabs();
-    const initialScrollTopRow = this.getScrollTopRow();
-    // Capture a buffer-based anchor so the copy shows the same visual position
-    // even when it lands in a pane with a different width (and thus soft wrap).
-    const initialScrollAnchor = this.component?.getScrollAnchorForState();
-    return new TextEditor({
-      buffer: this.buffer,
-      selectionsMarkerLayer,
-      softTabs,
-      suppressCursorCreation: true,
-      tabLength: this.getTabLength(),
-      initialScrollTopRow,
-      initialScrollLeftColumn: this.getScrollLeftColumn(),
-      initialScrollAnchor,
-      assert: this.assert,
-      displayLayer,
-      grammar: this.getGrammar(),
-      editorWidthInChars: this.getEditorWidthInChars(),
-      autoWidth: this.autoWidth,
-      autoHeight: this.autoHeight,
-      // Inherit scrollPastEnd so a copy scrolled into the past-end zone has the
-      // room to restore the same visual position instead of clamping.
-      scrollPastEnd: this.scrollPastEnd,
-      // Inherit the soft-wrap state so the copy keeps the same screen geometry;
-      // otherwise it would unwrap on first render and land at a wrong scroll
-      // position even though the copied display layer was wrapped.
-      softWrapped: this.softWrapped,
-      softWrapMinColumn: this.softWrapMinColumn,
-      softWrapMaxColumn: this.softWrapMaxColumn,
-      largeFileOptimizations: this.largeFileOptimizations,
-      largeDocumentWrapEnabled: this.largeDocumentWrapEnabled,
-      largeDocumentCostActive: this.largeDocumentCostActive,
-      unwrappedLineLengthLimit: this.unwrappedLineLengthLimit,
-      preferredLineLength: this.preferredLineLength,
-    });
+    return copyEditor(TextEditor, this);
   }
 
   // Controls visibility based on the given `Boolean`.
@@ -2002,7 +1364,7 @@ module.exports = class TextEditor {
   }
 
   setMini(mini) {
-    this.updateMini(mini, true);
+    applyEditorSettings(this, { mini });
   }
 
   isMini() {
@@ -2020,7 +1382,7 @@ module.exports = class TextEditor {
    */
 
   setReadOnly(readOnly) {
-    this.updateReadOnly(readOnly, true);
+    applyEditorSettings(this, { readOnly });
   }
 
   /**
@@ -2051,7 +1413,7 @@ module.exports = class TextEditor {
   }
 
   enableKeyboardInput(enabled) {
-    this.updateKeyboardInputEnabled(enabled, true);
+    applyEditorSettings(this, { keyboardInputEnabled: enabled });
   }
 
   isKeyboardInputEnabled() {
@@ -2063,7 +1425,7 @@ module.exports = class TextEditor {
   }
 
   setLineNumberGutterVisible(lineNumberGutterVisible) {
-    this.updateLineNumberGutterVisible(lineNumberGutterVisible, true);
+    applyEditorSettings(this, { lineNumberGutterVisible });
   }
 
   isLineNumberGutterVisible() {
@@ -2127,7 +1489,7 @@ module.exports = class TextEditor {
   // * `editorWidthInChars` A `Number` representing the width of the
   // {@link TextEditorElement} in characters.
   setEditorWidthInChars(editorWidthInChars) {
-    this.updateEditorWidthInChars(editorWidthInChars, true);
+    applyEditorSettings(this, { editorWidthInChars });
   }
 
   // Returns the editor width in characters.
@@ -6195,7 +5557,7 @@ module.exports = class TextEditor {
    * @param {Boolean} softTabs - A `Boolean`
    */
   setSoftTabs(softTabs) {
-    this.updateSoftTabs(softTabs, true);
+    applyEditorSettings(this, { softTabs });
   }
 
   // Returns a `Boolean` indicating whether atomic soft tabs are enabled for this editor.
@@ -6234,7 +5596,7 @@ module.exports = class TextEditor {
    * @param {Number|null} tabLength - length of a single tab. Setting to `null` will fallback to using the `editor.tabLength` config setting
    */
   setTabLength(tabLength) {
-    this.updateTabLength(tabLength, true);
+    applyEditorSettings(this, { tabLength });
   }
 
   // Returns an `Object` representing the current invisible character
@@ -8134,7 +7496,7 @@ module.exports = class TextEditor {
    * @param {String} placeholderText - text that is displayed when the editor has no content.
    */
   setPlaceholderText(placeholderText) {
-    this.updatePlaceholderText(placeholderText, true);
+    applyEditorSettings(this, { placeholderText });
   }
 
   getVerticalScrollMargin() {
@@ -8756,42 +8118,6 @@ function normalizeMaxColumns(value) {
   if (value !== Infinity && !isNonNegativeFiniteNumber(value))
     throw new RangeError("maxColumns must be a non-negative number");
   return Math.floor(value);
-}
-
-function normalizeSerializedPoint(point) {
-  if (typeof point?.serialize === "function") point = point.serialize();
-  if (!Array.isArray(point) || point.length !== 2) return null;
-  if (!point.every((value) => Number.isInteger(value) && value >= 0)) return null;
-  return point.slice();
-}
-
-function normalizeSerializedRange(range) {
-  if (typeof range?.serialize === "function") range = range.serialize();
-  if (!Array.isArray(range) || range.length !== 2) return null;
-  const start = normalizeSerializedPoint(range[0]);
-  const end = normalizeSerializedPoint(range[1]);
-  return start && end ? [start, end] : null;
-}
-
-function normalizeSerializedScrollAnchor(anchor) {
-  if (!anchor || typeof anchor !== "object") return null;
-  if (anchor.type === "bottom" && isNonNegativeFiniteNumber(anchor.bottomOffset)) {
-    return { type: "bottom", bottomOffset: anchor.bottomOffset };
-  }
-  if (anchor.type === "row" && Number.isFinite(anchor.offset)) {
-    const bufferPosition = normalizeSerializedPoint(anchor.bufferPosition);
-    if (bufferPosition) {
-      const { offset, preserveScrollExtent, rowEdge } = anchor;
-      return {
-        type: "row",
-        bufferPosition,
-        offset,
-        ...(rowEdge === "text-start" || rowEdge === "text-end" ? { rowEdge } : {}),
-        ...(preserveScrollExtent === true ? { preserveScrollExtent } : {}),
-      };
-    }
-  }
-  return null;
 }
 
 // Normalizes the `zone` autoscroll option to a pair of percentages, so the
