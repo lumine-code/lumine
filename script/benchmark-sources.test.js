@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { coreModules, coreSource } = require("../benchmark/helpers/core-source");
+const { currentFile, fuzzySource, snapshotLayout } = require("../benchmark/helpers/fuzzy-sources");
 
 function checkout(t, names) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-benchmark-source-"));
@@ -58,5 +59,38 @@ test("input benchmarks select the measured checkout's editor layout", (t) => {
   for (const file of ["editor/input-queue.js", name]) {
     const root = checkout(t, [file]);
     assert.equal(coreSource(root, name), path.join(root, "src", file));
+  }
+});
+
+test("history benchmarks recognize flat and both grouped provider layouts", (t) => {
+  const name = "buffer/history/history-provider.js";
+  for (const file of ["default-history-provider.js", "buffer/history-provider.js", name]) {
+    const root = checkout(t, [file, ...(file.includes("/") ? [] : ["text-buffer.js"])]);
+    assert.equal(coreSource(root, name), path.join(root, "src", file));
+  }
+});
+
+test("fuzzy benchmarks preserve frozen paths and resolve the current list modules", (t) => {
+  for (const prefix of ["", "ui/lists/", "ui/lists/select-list/"]) {
+    const root = checkout(t, [prefix + "select-list.js"]);
+    const layout = snapshotLayout(root);
+    assert.equal(
+      layout.resolve("lumine/" + fuzzySource("select-list-model")),
+      "lumine/src/" + prefix + "select-list-model.js",
+    );
+    assert.equal(
+      layout.resolve("lumine/" + fuzzySource("fuzzy-matcher")),
+      "lumine/src/" + (prefix ? "tools/" : "") + "fuzzy-matcher.js",
+    );
+  }
+  for (const name of [
+    "select-list",
+    "select-list-helpers",
+    "select-list-model",
+    "list-item-view",
+    "select-list-candidate-corpus",
+    "select-list-recents",
+  ]) {
+    assert.ok(fs.existsSync(currentFile(name)), name);
   }
 });

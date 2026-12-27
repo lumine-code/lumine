@@ -105,6 +105,7 @@ function freeze(label, refs) {
     if (repo === "lumine" && git(repo, "ls-tree", "--name-only", ref, matching).length > 0) {
       files.push(matching);
     }
+    if (repo === "lumine" && label === "after") files.push(fuzzySource("list-item-view"));
     for (const file of files) {
       const bytes = git(repo, "show", `${ref}:${file}`);
       const destination = path.join(target, repo, file);
@@ -140,7 +141,7 @@ function prepare() {
   }
   const project = path.join(directory, "project");
   fs.mkdirSync(project, { recursive: true });
-  const activeFile = path.join(project, "copy-000/lumine/src/ui/lists/select-list.js");
+  const activeFile = path.join(project, "copy-000/lumine/src/ui/lists/select-list/select-list.js");
   fs.mkdirSync(path.dirname(activeFile), { recursive: true });
   fs.writeFileSync(activeFile, "// Fixed active document for fuzzy performance comparisons.\n");
   const workloads = [];

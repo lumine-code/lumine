@@ -1,5 +1,5 @@
 "use strict";
-const { referenceDependency } = require("./helpers/fuzzy-sources");
+const { referenceDependency, snapshotLayout } = require("./helpers/fuzzy-sources");
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,11 +17,9 @@ module.exports = function loadSnapshot(directory, mock) {
   const sources = {};
   const workerLibraryHashes = {};
   const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
-  const flat = fs.existsSync(path.join(directory, "lumine/src/select-list.js"));
+  const layout = snapshotLayout(path.join(directory, "lumine"));
   function load(relative) {
-    relative = relative.replaceAll("\\", "/");
-    if (flat && relative.startsWith("lumine/src/"))
-      relative = "lumine/src/" + path.posix.basename(relative);
+    relative = layout.resolve(relative.replaceAll("\\", "/"));
     const file = path.join(directory, relative);
     if (cache.has(file)) return cache.get(file).exports;
     const original = path.join(workspace, relative);
@@ -55,7 +53,7 @@ module.exports = function loadSnapshot(directory, mock) {
         }
       }
       return localRequire(
-        flat && relative.startsWith("lumine/src/") ? referenceDependency(name) : name,
+        layout.legacy && relative.startsWith("lumine/src/") ? referenceDependency(name) : name,
       );
     };
     const bytes = fs.readFileSync(file);
@@ -63,7 +61,7 @@ module.exports = function loadSnapshot(directory, mock) {
     instance._compile(bytes.toString(), file);
     return instance.exports;
   }
-  const SelectList = load("lumine/src/ui/lists/select-list.js");
+  const SelectList = load("lumine/src/ui/lists/select-list/select-list.js");
   const factory = lumine.workspace.modalDialogFactory;
   mock.method(factory, "buildSelectList", (options) => {
     const model = new SelectList(options, factory.services);

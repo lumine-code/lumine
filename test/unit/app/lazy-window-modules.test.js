@@ -11,8 +11,8 @@ test("the grammar registry, modal factory and tool catalogue leave optional impl
     "../../../src/syntax/tree-sitter/language-mode",
     "../../../src/ui/dialogs/input-dialog",
     "../../../src/ui/dialogs/input-dialog-host",
-    "../../../src/ui/lists/select-list",
-    "../../../src/ui/lists/select-list-host",
+    "../../../src/ui/lists/select-list/select-list",
+    "../../../src/ui/lists/select-list/select-list-host",
     "../../../src/tools/markdown",
     "markdown-it",
   ]) {

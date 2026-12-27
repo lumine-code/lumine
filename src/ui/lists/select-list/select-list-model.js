@@ -242,7 +242,7 @@ module.exports = class SelectListModel {
     const resolver = this._getItemId;
     let built;
     if (corpus && resolver === null) {
-      const { prepareCandidateRecords } = require("./select-list-candidate-corpus");
+      const { prepareCandidateRecords } = require("./candidate-corpus");
       const previous = this._recordByItem;
       built = await prepareCandidateRecords(
         corpus,

@@ -1,6 +1,6 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SelectListModel = require("../../../src/ui/lists/select-list-model");
+const SelectListModel = require("../../../src/ui/lists/select-list/select-list-model");
 
 describe("SelectList prepared result positions", () => {
   let list;

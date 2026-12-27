@@ -1,6 +1,6 @@
 "use strict";
 
-const fuzzyMatcher = require("../../tools/fuzzy-matcher");
+const fuzzyMatcher = require("../../../tools/fuzzy-matcher");
 
 // Internal render helpers. Packages reach this behavior through the model:
 // `highlightMatches` through the `highlight` function in the `renderItem`

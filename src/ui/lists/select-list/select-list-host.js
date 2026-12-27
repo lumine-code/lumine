@@ -1,6 +1,6 @@
 "use strict";
 
-const InputDialogHost = require("../dialogs/input-dialog-host");
+const InputDialogHost = require("../../dialogs/input-dialog-host");
 
 /**
  * @public

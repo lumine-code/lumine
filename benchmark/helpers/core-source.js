@@ -10,6 +10,7 @@ const renamed = {
   "text/unicode": "text-utils",
   "buffer/text-changes": "helpers",
   "buffer/history-provider": "default-history-provider",
+  "buffer/history/history-provider": "default-history-provider",
   "editor/input/input-queue": "text-editor-input-queue",
   "editor/operations/prepared-indent": "text-editor-prepared-indent",
   "syntax/tree-sitter/highlighting/presentation": "tree-sitter-presentation",
@@ -24,6 +25,12 @@ function isFlat(root) {
 function sourceName(root, name) {
   const moduleName = name.replace(/\.js$/, "");
   if (!isFlat(root)) {
+    if (
+      moduleName === "buffer/history/history-provider" &&
+      !fs.existsSync(path.resolve(root, "src/buffer/history")) &&
+      fs.existsSync(path.resolve(root, "src/buffer/history-provider.js"))
+    )
+      return name.replace("buffer/history/", "buffer/");
     // The first grouped sources predate the editor's input directory.
     if (
       moduleName === "editor/input/input-queue" &&

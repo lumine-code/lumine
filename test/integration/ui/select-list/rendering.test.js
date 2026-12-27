@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SelectList = require("../../../../src/ui/lists/select-list");
+const SelectList = require("../../../../src/ui/lists/select-list/select-list");
 const useSelectList = require("../../../helpers/select-list-fixture");
 
 const fixture = useSelectList();
@@ -355,6 +355,38 @@ describe("rendering and filtering", () => {
 
     await fixture.destroyView();
     assert.equal(rowDestroy.mock.callCount(), 1);
+  });
+
+  it("keeps a reused custom view alive until its last render is released", async (t) => {
+    const element = document.createElement("li");
+    const custom = { element, destroy: t.mock.fn(() => element.remove()) };
+    const view = fixture.create({
+      items: ["one", "two"],
+      renderItem: (item) => (item === "one" ? custom : { primary: item }),
+    });
+    await fixture.nextUpdate();
+    await view.selectNext();
+    await view.selectPrevious();
+    assert.equal(custom.destroy.mock.callCount(), 0);
+    assert.equal(fixture.find("li.selected"), element);
+    await fixture.destroyView();
+    assert.equal(custom.destroy.mock.callCount(), 1);
+  });
+
+  it("releases the previous owner when another view adopts the same row element", async (t) => {
+    const element = document.createElement("li");
+    const first = { element, destroy: t.mock.fn(() => element.remove()) };
+    const second = { element, destroy: t.mock.fn() };
+    let active = first;
+    const view = fixture.create({ items: ["one"], renderItem: () => active });
+    await fixture.nextUpdate();
+    active = second;
+    view.renderItemAtIndex(0);
+    assert.equal(first.destroy.mock.callCount(), 1);
+    assert.equal(second.destroy.mock.callCount(), 0);
+    assert.equal(fixture.find("li.selected"), element);
+    await fixture.destroyView();
+    assert.equal(second.destroy.mock.callCount(), 1);
   });
 
   it("keeps managed row views mounted when a selection rerenders them", async () => {

@@ -912,7 +912,7 @@ describe("SelectList worker search", () => {
   });
 
   it("does not run a constructor query synchronously or show a premature empty result", async (t) => {
-    const SelectList = require("../../../src/ui/lists/select-list");
+    const SelectList = require("../../../src/ui/lists/select-list/select-list");
     t.mock.method(SelectList.prototype, "matchCandidates");
     list = lumine.workspace.buildSelectList({
       ...options(),

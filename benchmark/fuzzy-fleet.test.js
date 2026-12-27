@@ -57,9 +57,9 @@ describe("Fleet fuzzy interaction performance", () => {
       );
       const oldModel = compile(
         path.join(config.reference, "select-list-model-before.js"),
-        path.resolve(__dirname, "../src/ui/lists/select-list-model.js"),
+        path.resolve(__dirname, "../src/ui/lists/select-list/select-list-model.js"),
       );
-      const model = require("../src/ui/lists/select-list-model");
+      const model = require("../src/ui/lists/select-list/select-list-model");
       for (const key of Object.getOwnPropertyNames(oldModel.prototype))
         if (key !== "constructor")
           Object.defineProperty(
@@ -69,10 +69,10 @@ describe("Fleet fuzzy interaction performance", () => {
           );
       const oldView = compile(
         path.join(config.reference, "select-list-before.js"),
-        path.resolve(__dirname, "../src/ui/lists/select-list.js"),
+        path.resolve(__dirname, "../src/ui/lists/select-list/select-list.js"),
         { "./fuzzy-matcher": matching },
       );
-      const view = require("../src/ui/lists/select-list");
+      const view = require("../src/ui/lists/select-list/select-list");
       legacyMatcherOverlay = !Object.hasOwn(oldView.prototype, "filterMatcher");
       if (legacyMatcherOverlay) view.prototype.scoreModifierVersion = 0;
       for (const key of ["workerPreparation", "filterMatcher"]) {
@@ -139,11 +139,11 @@ describe("Fleet fuzzy interaction performance", () => {
     };
     if (config.phases) {
       const model =
-        snapshot?.load("lumine/src/ui/lists/select-list-model.js") ??
-        require("../src/ui/lists/select-list-model");
+        snapshot?.load("lumine/src/ui/lists/select-list/select-list-model.js") ??
+        require("../src/ui/lists/select-list/select-list-model");
       const view =
-        snapshot?.load("lumine/src/ui/lists/select-list.js") ??
-        require("../src/ui/lists/select-list");
+        snapshot?.load("lumine/src/ui/lists/select-list/select-list.js") ??
+        require("../src/ui/lists/select-list/select-list");
       wrap(matching, "setCandidates", "prepare");
       wrap(library.Matcher.prototype, "rank", "rank");
       wrap(model.prototype, "_normalizeSearchResults", "validate");

@@ -42,7 +42,7 @@ module.exports = class ModalDialogFactory {
     this.assertAlive();
     validateModelOptions(options);
     if ("fields" in options) throw new TypeError("SelectList accepts a single query, not fields.");
-    const SelectList = require("../lists/select-list");
+    const SelectList = require("../lists/select-list/select-list");
     const model = new SelectList(options, this.services);
     this.models.add(model);
     return model;
@@ -52,7 +52,7 @@ module.exports = class ModalDialogFactory {
     const InputDialog = require("./input-dialog");
     const existing = modelOrOptions instanceof InputDialog;
     if (existing) {
-      const SelectList = require("../lists/select-list");
+      const SelectList = require("../lists/select-list/select-list");
       if (modelOrOptions instanceof SelectList) {
         throw new TypeError("addInputDialog requires an InputDialog model, not a SelectList.");
       }
@@ -64,12 +64,12 @@ module.exports = class ModalDialogFactory {
 
   addSelectList(modelOrOptions, hostOptions = {}) {
     const InputDialog = require("./input-dialog");
-    const SelectList = require("../lists/select-list");
+    const SelectList = require("../lists/select-list/select-list");
     if (modelOrOptions instanceof InputDialog && !(modelOrOptions instanceof SelectList)) {
       throw new TypeError("addSelectList requires a SelectList model, not an InputDialog.");
     }
     const existing = modelOrOptions instanceof SelectList;
-    const SelectListHost = require("../lists/select-list-host");
+    const SelectListHost = require("../lists/select-list/select-list-host");
     const model = existing ? modelOrOptions : this.buildSelectList(modelOrOptions);
     return this.addHost(model, SelectListHost, hostOptions, !existing);
   }

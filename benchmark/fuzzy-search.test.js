@@ -43,7 +43,7 @@ describe("Fuzzy search performance", () => {
           "@lumine-code/fuzzy-native": implementation,
         });
         const oldModel = compile("select-list-model");
-        const currentModel = require("../src/ui/lists/select-list-model");
+        const currentModel = require("../src/ui/lists/select-list/select-list-model");
         for (const name of Object.getOwnPropertyNames(oldModel.prototype))
           if (name !== "constructor")
             Object.defineProperty(
@@ -52,7 +52,7 @@ describe("Fuzzy search performance", () => {
               Object.getOwnPropertyDescriptor(oldModel.prototype, name),
             );
         const oldView = compile("select-list", { "./fuzzy-matcher": matcher });
-        const currentView = require("../src/ui/lists/select-list");
+        const currentView = require("../src/ui/lists/select-list/select-list");
         // The reference methods predate the matcher that owns these fields.
         delete currentView.prototype.filterMatcher;
         currentView.prototype.scoreModifierVersion = 0;

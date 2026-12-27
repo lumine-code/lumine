@@ -18,10 +18,11 @@ const read = (file) => JSON.parse(fs.readFileSync(file));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const frozen = new Set([
-  "src/ui/lists/select-list.js",
-  "src/ui/lists/select-list-matching.js",
-  "src/ui/lists/select-list-model.js",
-  "src/ui/lists/select-list-helpers.js",
+  "src/ui/lists/select-list/list-item-view.js",
+  "src/ui/lists/select-list/select-list.js",
+  "src/ui/lists/select-list/select-list-matching.js",
+  "src/ui/lists/select-list/select-list-model.js",
+  "src/ui/lists/select-list/select-list-helpers.js",
   "src/tools/fuzzy-matcher.js",
   "src/tools/fuzzy-search-worker.js",
   "src/tools/fuzzy-search-worker-client.js",

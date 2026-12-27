@@ -2,12 +2,13 @@
 
 const { Disposable } = require("@lumine-code/event-kit");
 const etch = require("@lumine-code/etch");
-const InputDialog = require("../dialogs/input-dialog");
+const InputDialog = require("../../dialogs/input-dialog");
 const SelectListComponent = require("./select-list-component");
 const SelectListWindow = require("./select-list-window");
 const SelectListModel = require("./select-list-model");
-const { PreparedItems } = require("../dialogs/dialog-actions");
-const { highlightMatches, createTwoLineItem } = require("./select-list-helpers");
+const { PreparedItems } = require("../../dialogs/dialog-actions");
+const { highlightMatches } = require("./select-list-helpers");
+const ListItemView = require("./list-item-view");
 const SelectListMatching = require("./select-list-matching");
 const SelectListQueryController = require("./select-list-query-controller");
 const $ = etch.dom;
@@ -36,8 +37,6 @@ const LIST_PROPS = [
 // consumer's callbacks: confirming it grows the list, selecting it reads as
 // no selection, and the component renders it itself.
 const SHOW_MORE_ITEM = Object.freeze({ showMoreSentinel: true });
-const ROW_VIEW = Symbol("select-list-row-view");
-const ROW_DISPOSABLE = Symbol("select-list-row-disposable");
 let nextSelectListId = 1;
 
 /**
@@ -925,6 +924,9 @@ class SelectList extends InputDialog {
     if (SelectListWindow.needed(rows.items.length)) {
       element.setAttribute("aria-posinset", String(index + 1));
       element.setAttribute("aria-setsize", String(rows.items.length));
+    } else {
+      element.removeAttribute("aria-posinset");
+      element.removeAttribute("aria-setsize");
     }
     element.setAttribute("aria-selected", String(selected));
     return element;
@@ -1971,45 +1973,6 @@ class SelectList extends InputDialog {
     return this.model.getSelectedItem();
   }
 
-  /**
-   * Resolves the element for an item.
-   * If renderItem returns an HTML element, uses it directly.
-   * If it returns a descriptor object, builds the row from it and hands the
-   * result to the descriptor's `didRender`, so a caller can decorate a row it
-   * did not build — apply an icon, set a dataset key — without owning the markup.
-   * @param {*} item - The item to get an element for
-   * @param {Object} opts - Options passed to renderItem
-   * @returns {HTMLElement} The resolved element
-   * @private
-   */
-  resolveElement(item, opts, renderItem = this.props.renderItem) {
-    // The component renders its own last row; the consumer's renderer never
-    // sees the sentinel.
-    if (item === SHOW_MORE_ITEM) {
-      return createTwoLineItem({ primary: "Show more…", className: "show-more-item" });
-    }
-    const result = renderItem
-      ? renderItem(item, opts)
-      : { primary: opts.highlight(opts.filterKey) };
-    if (result?.nodeType === 1 && result.ownerDocument) {
-      return result;
-    }
-    if (result?.element?.nodeType === 1 && result.element.ownerDocument) {
-      if (result.destroy != null && typeof result.destroy !== "function") {
-        throw new TypeError("A custom row view destroy property must be a function.");
-      }
-      result.element[ROW_VIEW] = result;
-      return result.element;
-    }
-    const element = createTwoLineItem(result);
-    const disposable = result.didRender?.(element);
-    if (disposable != null && typeof disposable.dispose !== "function") {
-      throw new TypeError("renderItem.didRender must return a Disposable or nothing.");
-    }
-    if (disposable) element[ROW_DISPOSABLE] = disposable;
-    return element;
-  }
-
   renderItemAtIndex(index) {
     const component = this.listItems?.[index]?.component;
     if (component) component.update(this.itemProps(index));
@@ -2028,19 +1991,19 @@ class SelectList extends InputDialog {
       enumerable: true,
     });
     opts.highlight = (text, indices = opts.matchIndices) => highlightMatches(text, indices);
+    const render = rows === this ? this.props.renderItem : rows.renderItem;
+    const row = ListItemView.render(
+      item === SHOW_MORE_ITEM
+        ? { primary: "Show more…", className: "show-more-item" }
+        : render
+          ? render(item, opts)
+          : { primary: opts.highlight(opts.filterKey) },
+    );
+    this.prepareItemElement(row.element, index, selected, rows);
     return {
-      key: this.domIdForIndex(index, rows),
-      element: this.prepareItemElement(
-        this.resolveElement(
-          item,
-          opts,
-          rows === this ? this.props.renderItem : (rows.renderItem ?? null),
-        ),
-        index,
-        selected,
-        rows,
-      ),
-      selected: selected,
+      key: row.element.id,
+      ...row,
+      selected,
       onclick: (event) => this.didClickItem(index, event),
       onmiddleclick: () => this.selectIndex(index),
       oncontextmenu: () => this.didContextMenuItem(index),
@@ -2543,111 +2506,6 @@ class SelectList extends InputDialog {
    */
   onDidConfirmEmptySelection(callback) {
     return this.emitter.on("did-confirm-empty-selection", callback);
-  }
-}
-
-/** @private */
-class ListItemView {
-  constructor(props) {
-    this.mouseDown = this.mouseDown.bind(this);
-    this.mouseUp = this.mouseUp.bind(this);
-    this.didClick = this.didClick.bind(this);
-    this.didContextMenu = this.didContextMenu.bind(this);
-    this.selected = props.selected;
-    this.onclick = props.onclick;
-    this.onmiddleclick = props.onmiddleclick;
-    this.oncontextmenu = props.oncontextmenu;
-    this.element = props.element;
-    this.element.addEventListener("mousedown", this.mouseDown);
-    this.element.addEventListener("mouseup", this.mouseUp);
-    this.element.addEventListener("click", this.didClick);
-    this.element.addEventListener("contextmenu", this.didContextMenu);
-    if (this.selected) {
-      this.element.classList.add("selected");
-    }
-    this.domEventsDisposable = new Disposable(() => {
-      this.element.removeEventListener("mousedown", this.mouseDown);
-      this.element.removeEventListener("mouseup", this.mouseUp);
-      this.element.removeEventListener("click", this.didClick);
-      this.element.removeEventListener("contextmenu", this.didContextMenu);
-    });
-  }
-
-  mouseDown(event) {
-    event.preventDefault();
-    if (event.button === 1) {
-      this.onmiddleclick();
-    }
-  }
-
-  mouseUp(event) {
-    event.preventDefault();
-  }
-
-  didClick(event) {
-    event.preventDefault();
-    this.onclick(event);
-  }
-
-  didContextMenu(event) {
-    if (!this.oncontextmenu()) return;
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  destroy() {
-    this.releaseElement();
-    this.element.remove();
-    this.domEventsDisposable.dispose();
-  }
-
-  update(props) {
-    const previousElement = this.element;
-    const parent = previousElement.parentNode;
-    const nextSibling = previousElement.nextSibling;
-    this.element.removeEventListener("mousedown", this.mouseDown);
-    this.element.removeEventListener("mouseup", this.mouseUp);
-    this.element.removeEventListener("click", this.didClick);
-    this.element.removeEventListener("contextmenu", this.didContextMenu);
-
-    this.releaseElement();
-    if (parent) {
-      if (previousElement.parentNode === parent) {
-        parent.replaceChild(props.element, previousElement);
-      } else {
-        parent.insertBefore(props.element, nextSibling?.parentNode === parent ? nextSibling : null);
-      }
-    }
-    this.element = props.element;
-    this.element.addEventListener("mousedown", this.mouseDown);
-    this.element.addEventListener("mouseup", this.mouseUp);
-    this.element.addEventListener("click", this.didClick);
-    this.element.addEventListener("contextmenu", this.didContextMenu);
-    if (props.selected) {
-      this.element.classList.add("selected");
-    } else {
-      this.element.classList.remove("selected");
-    }
-
-    this.selected = props.selected;
-    this.onclick = props.onclick;
-    this.onmiddleclick = props.onmiddleclick;
-    this.oncontextmenu = props.oncontextmenu;
-  }
-
-  scrollIntoViewIfNeeded() {
-    if (this.selected) {
-      this.element.scrollIntoViewIfNeeded(false);
-    }
-  }
-
-  releaseElement() {
-    const rowView = this.element[ROW_VIEW];
-    const disposable = this.element[ROW_DISPOSABLE];
-    delete this.element[ROW_VIEW];
-    delete this.element[ROW_DISPOSABLE];
-    rowView?.destroy?.();
-    disposable?.dispose();
   }
 }
 

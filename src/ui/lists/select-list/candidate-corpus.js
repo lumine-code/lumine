@@ -1,5 +1,5 @@
-const FuzzySearchWorkerClient = require("../../tools/fuzzy-search-worker-client");
-const waitWithSignal = require("../../base/wait-with-signal");
+const FuzzySearchWorkerClient = require("../../../tools/fuzzy-search-worker-client");
+const waitWithSignal = require("../../../base/wait-with-signal");
 
 const corpora = new WeakMap();
 

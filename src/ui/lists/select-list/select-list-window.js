@@ -2,8 +2,8 @@
 
 const etch = require("@lumine-code/etch");
 const $ = etch.dom;
-const ListGeometry = require("./list-geometry");
-const DOMWheelScroll = require("../scroll/dom-wheel-scroll");
+const ListGeometry = require("../list-geometry");
+const DOMWheelScroll = require("../../scroll/dom-wheel-scroll");
 
 // The normal 99-result page needs no window. Repeated Show More actions and
 // selection by ID can expose thousands of results. Keep contiguous blocks in

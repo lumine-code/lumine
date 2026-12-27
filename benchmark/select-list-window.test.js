@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SelectListWindow = require("../src/ui/lists/select-list-window");
+const SelectListWindow = require("../src/ui/lists/select-list/select-list-window");
 
 // Compare the same public selection and layout operation, changing only the
 // rendering policy. Time includes Etch scheduling and the final layout read.

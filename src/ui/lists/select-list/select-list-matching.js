@@ -1,7 +1,7 @@
 "use strict";
 
-const fuzzyMatcher = require("../../tools/fuzzy-matcher");
-const waitWithSignal = require("../../base/wait-with-signal");
+const fuzzyMatcher = require("../../../tools/fuzzy-matcher");
+const waitWithSignal = require("../../../base/wait-with-signal");
 
 const MAX_CACHED_RANKINGS = 8;
 const MAX_CACHED_RANKING_BYTES = 8 * 1024 * 1024;
@@ -171,7 +171,7 @@ module.exports = class SelectListMatching {
     ) {
       this.clearWorker();
       this.#local = null;
-      const WorkerClient = require("../../tools/fuzzy-search-worker-client");
+      const WorkerClient = require("../../../tools/fuzzy-search-worker-client");
       const ignoreDiacritics = !!options.ignoreDiacritics;
       const compareCandidateBatches =
         records.length > WORKER_BATCH_SIZE && records.length <= MAX_COMPARED_CANDIDATES;
@@ -225,7 +225,7 @@ module.exports = class SelectListMatching {
 
     this.clearWorker();
     this.#local = null;
-    const { acquireCandidateCorpus } = require("./select-list-candidate-corpus");
+    const { acquireCandidateCorpus } = require("./candidate-corpus");
     const shared = acquireCandidateCorpus(corpus, ignoreDiacritics, WORKER_BATCH_SIZE);
     return (this.#worker = {
       shared,
