@@ -62,6 +62,38 @@ function tryApplyMoves(buffer, moves, left) {
   });
 }
 
+// Each copy inserts one complete line. Storage uses ascending positions,
+// while the editor duplicates from the bottom. Undo removes copies from
+// the top, so its evolving offsets already match the storage plan.
+function tryApplyLineCopies(buffer, copies, origin = "edit", replayMap) {
+  if (!buffer.presentationTransfer && !replayMap) return false;
+  const undo = origin === "undo";
+  const ranges = copies.map(({ end, text }, i) => {
+    const start = undo ? end.translate([i, 0]) : end;
+    return {
+      range: new Range(start, undo ? start.translate([1, 0]) : start),
+      oldText: undo ? text.toString() : "",
+      text: undo ? "" : text.toString(),
+    };
+  });
+  return tryApplyIndependentEdits(buffer, ranges, !replayMap, origin, {
+    replayMap,
+    orderedSplices({ source, changes }) {
+      const empty = new PieceTree("");
+      if (undo) {
+        return changes.map((change, i) => ({
+          ...change,
+          oldTextSource: copies[i].text,
+          newTextSource: empty,
+        }));
+      }
+      return copies
+        .toReversed()
+        .map(({ end, text }) => splice(source, end, end, end.translate([1, 0]), empty, text));
+    },
+  });
+}
+
 function oversized(edit) {
   return (
     edit.oldTextSource?.length > MAX_EDIT_COMPARISON_STRING_UNITS ||
@@ -85,14 +117,48 @@ function haveStableLineStarts(edits) {
   return true;
 }
 
+function tryReplayLineCopies(buffer, map, edits, origin) {
+  const undo = origin === "undo";
+  // An inverted copy map has no destination transfers. Only accept a
+  // sequence of distinct whole-row edits ordered like the copy command.
+  if (
+    edits.length < MIN_BATCHED_MOVES ||
+    (undo ? map.transfers.length !== 0 : map.transfers.length !== edits.length) ||
+    map.transfers.some((transfer) => !transfer.copy)
+  )
+    return false;
+  const copies = [];
+  let previous = -1;
+  for (const edit of undo ? edits : edits.toReversed()) {
+    const { start, oldEnd, newEnd, oldTextSource, newTextSource } = edit;
+    const text = undo ? oldTextSource : newTextSource;
+    if (
+      start.row <= previous ||
+      start.column !== 0 ||
+      oldEnd.column !== 0 ||
+      newEnd.column !== 0 ||
+      oldEnd.row !== start.row + (undo ? 1 : 0) ||
+      newEnd.row !== start.row + (undo ? 0 : 1) ||
+      oversized(edit) ||
+      (undo ? newTextSource : oldTextSource).length !== 0 ||
+      text.lineCount !== 2 ||
+      text.charCodeAt(text.length - 1) !== 10
+    )
+      return false;
+    copies.push({ end: Point.fromObject(start), text });
+    previous = start.row;
+  }
+  return tryApplyLineCopies(buffer, copies, origin, map);
+}
+
 function tryReplayMoves(buffer, changes, origin) {
   const map = changes.coordinateMap,
     edits = map.base?.edits;
+  if (!edits || (origin !== "undo" && origin !== "redo")) return false;
+  if (edits.length !== 2 * map.transfers.length)
+    return tryReplayLineCopies(buffer, map, edits, origin);
   if (
-    !edits ||
-    edits.length !== 2 * map.transfers.length ||
     changes.length < MIN_BATCHED_MOVES * 2 ||
-    (origin !== "undo" && origin !== "redo") ||
     map.transfers.some(
       ({ start, end, target, copy }) => copy || start.row !== end.row || start.row !== target.row,
     ) ||
@@ -119,4 +185,4 @@ function tryReplayMoves(buffer, changes, origin) {
     },
   });
 }
-module.exports = { MIN_BATCHED_MOVES, tryApplyMoves, tryReplayMoves };
+module.exports = { MIN_BATCHED_MOVES, tryApplyMoves, tryApplyLineCopies, tryReplayMoves };

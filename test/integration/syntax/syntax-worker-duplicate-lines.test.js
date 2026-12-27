@@ -10,7 +10,14 @@ describe("Duplicated line presentation with worker syntax", () => {
   });
 
   const source = 'def calculate(value):\n    result = value + 42\n    return "hello"\n';
+  const many = Array.from({ length: 128 }, (_, i) => 2 * i);
   for (const scenario of [
+    {
+      name: "independent cursors across a batch of CRLF lines",
+      text: many.map((row) => `value_${row} = ${row}\r\nprint("next")\r\n`).join(""),
+      rows: many,
+      order: [...many.flatMap((row) => [row, row, row + 1]), many.length * 2],
+    },
     { name: "an indented line", text: source, rows: [1], order: [0, 1, 1, 2, 3] },
     { name: "the first line", text: source, rows: [0], order: [0, 0, 1, 2, 3] },
     {
@@ -71,6 +78,10 @@ describe("Duplicated line presentation with worker syntax", () => {
               config: lumine.config,
             }),
           );
+          fresh
+            .getBuffer()
+            .getLanguageMode()
+            .requestHighlighting(fresh, [[0, fresh.getLastBufferRow()]]);
           await fresh.whenGrammarSettled();
           assert.deepEqual(paint(editor), paint(fresh));
         } finally {

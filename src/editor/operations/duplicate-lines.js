@@ -1,5 +1,8 @@
 const { PieceTree } = require("../../text/model/text-model");
+const Point = require("../../text/point");
 const Range = require("../../text/range");
+const { MIN_BATCHED_MOVES, tryApplyLineCopies } = require("../../buffer/edits/transfer-edits");
+const { MAX_EDIT_COMPARISON_STRING_UNITS } = require("../../buffer/edits/independent-edits");
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 function needsNormalization(source, ending) {
@@ -209,12 +212,66 @@ function duplicateWithNormalization(editor, options) {
   })();
 }
 
+// Distinct single-line cursors need no temporary selection expansion.
+// The transfer captures each original row before any copies are inserted.
+function duplicateCursorRows(editor, selections) {
+  const { buffer } = editor;
+  if (
+    selections.length < MIN_BATCHED_MOVES ||
+    editor.isSoftWrapped() ||
+    editor.displayLayer.foldsMarkerLayer.getMarkerCount() ||
+    buffer.presentationTransfer
+  )
+    return false;
+  const source = buffer.getTextSnapshot();
+  const endings = source.getLineEndings();
+  const preferred = buffer.getPreferredLineEnding();
+  if (source.hasLoneCarriageReturn || endings.size !== 1 || (preferred && !endings.has(preferred)))
+    return false;
+  const copies = [];
+  let previous = -1;
+  for (const selection of selections) {
+    const range = selection.getBufferRange();
+    const row = range.start.row;
+    if (!range.isEmpty() || row <= previous || row >= buffer.getLastRow()) return false;
+    const start = source.lineStart(row);
+    const end = source.lineStart(row + 1);
+    // Keep unusually long lines on the snapshot-backed insertion path.
+    if (end - start > MAX_EDIT_COMPARISON_STRING_UNITS) return false;
+    copies.push({
+      range,
+      start: new Point(row, 0),
+      end: new Point(row + 1, 0),
+      text: source.subtext(start, end),
+    });
+    previous = row;
+  }
+
+  const transfers = copies.map(({ start, end }, i) => ({
+    start,
+    end,
+    target: end.translate([i, 0]),
+    copy: true,
+  }));
+  buffer.assertCanEdit();
+  buffer.transact({ textTransfers: transfers }, () => {
+    if (tryApplyLineCopies(buffer, copies)) return;
+    for (let i = copies.length - 1; i >= 0; i--) buffer.insert(copies[i].end, copies[i].text);
+  });
+  for (let i = selections.length - 1; i >= 0; i--) {
+    selections[i].setBufferRange(copies[i].range.translate([i + 1, 0]), { autoscroll: false });
+  }
+  editor.getLastSelection().autoscroll();
+  return true;
+}
+
 function duplicateLines(editor, options = {}) {
   if (!editor.ensureWritable("duplicateLines", options)) return;
   const prepared = duplicateWithNormalization(editor, options);
   if (prepared) return prepared;
   editor.transact(() => {
     const selections = editor.getSelectionsOrderedByBufferPosition();
+    if (duplicateCursorRows(editor, selections)) return;
     const previousSelectionRanges = [];
 
     let i = selections.length - 1;
