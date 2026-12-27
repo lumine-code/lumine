@@ -297,6 +297,82 @@ test("compose two row batches with gaps, preceding line changes and multiple edi
   assert.deepEqual(base.serialize(), saved);
 });
 
+test("line replacements compose with earlier whole and partial edits in saved coordinates", (t) => {
+  const base = new Patch({ discardIdentityChanges: true });
+  base.splice(position(""), position(""), position("heading\n"), "", "heading\n");
+  let source = "intro\n";
+  const edits = [];
+  for (let i = 0; i < 80; i++) {
+    const row = 2 + i * 2;
+    const ending = i === 79 ? "" : i % 3 ? "\r\n" : "\n";
+    const start = { row, column: 0 };
+    const end = (text) => (ending ? { row: row + 1, column: 0 } : { row, column: text.length });
+    const original = "base " + i + ending;
+    let oldText = original;
+    if (i % 4 === 0) {
+      oldText = "intermediate " + i + "\n";
+      base.splice(start, position(original), position(oldText), original, oldText);
+    } else if (i % 4 === 1) {
+      oldText = original.replace("se", "🦉s");
+      base.splice({ row, column: 2 }, position("se"), position("🦉s"), "se", "🦉s");
+    } else if (i % 4 === 2) {
+      oldText = ">" + original;
+      base.splice(start, position(""), position(">"), "", ">");
+    }
+    source += original + (ending ? "context\n" : "");
+    const newText = i % 8 === 0 ? original : "updated " + i + ending;
+    edits.push({
+      oldStart: start,
+      newStart: start,
+      oldEnd: end(oldText),
+      newEnd: end(newText),
+      oldText,
+      newText,
+    });
+  }
+  const draft = replay(source, base);
+  const after = Patch.fromIndependentChanges(edits);
+  const saved = base.serialize();
+  const expected = base.copy();
+  for (const edit of edits)
+    expected.splice(
+      edit.newStart,
+      position(edit.oldText),
+      position(edit.newText),
+      edit.oldText,
+      edit.newText,
+    );
+  const scalar = t.mock.method(Patch.prototype, "splice");
+  const result = Patch.compose([base, after]);
+  assert.equal(scalar.mock.callCount(), 0);
+  assert.deepEqual(result.serialize(), expected.serialize());
+  const text = replay(source, result);
+  assert.equal(text, replay(draft, after));
+  assert.equal(replay(text, result.invert()), source);
+  assert.deepEqual(base.serialize(), saved);
+});
+
+test("line composition falls back when a shared boundary could join two changes", () => {
+  const PieceTree = require("../../../src/text/model/piece-tree");
+  const p = (row, column = 0) => ({ row, column });
+  const line = (row) => ({
+    oldRange: { start: p(row), end: p(row + 1) },
+    newRange: { start: p(row), end: p(row + 1) },
+    removed: new PieceTree("old\r\n"),
+    inserted: new PieceTree("new\n"),
+  });
+  const base = new Patch({ discardIdentityChanges: true });
+  assert.equal(base.composeRowEdits([line(3), line(2)]), null);
+  base.splice(p(1, 4), position(""), position("\nold"), "", "\nold");
+  const saved = base.serialize();
+  assert.equal(base.composeRowEdits([line(2)]), null);
+  assert.deepEqual(base.serialize(), saved);
+  const next = new Patch({ discardIdentityChanges: true });
+  next.splice(p(2, 1), position(""), position("l"), "", "l");
+  next.splice(p(3), position(""), position("prefix"), "", "prefix");
+  assert.equal(next.composeRowEdits([line(2)]), null);
+});
+
 test("row composition agrees with scalar splices across random earlier edits", () => {
   const source = "0123456789abcdefghij\n".repeat(90);
   for (let seed = 1; seed <= 12; seed++) {

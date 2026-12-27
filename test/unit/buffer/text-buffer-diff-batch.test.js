@@ -133,6 +133,61 @@ describe("TextBuffer.setTextViaDiff batches", () => {
     await check(next.toString());
   });
 
+  it("keeps a sparse edit, markers and the saved base across repeated full-line diffs", (t) => {
+    const TextStore = require("../../../src/buffer/text-store");
+    const context = "c".repeat(2200);
+    const lines = (label) =>
+      Array.from(
+        { length: 65 },
+        (_, i) => context + i + "\n" + label + i + (i === 64 ? "" : i % 2 ? "\r\n" : "\n"),
+      ).join("");
+    const original = lines("before ");
+    const sparse = original.replace("before 31", "🍏 changed 31");
+    const buffer = createBuffer(t, original);
+    const anchor = buffer.markRange(
+      [
+        [64, 1],
+        [64, 7],
+      ],
+      { invalidate: "touch" },
+    );
+    const applied = [];
+    buffer.onDidApplyChanges(({ changes }) => applied.push(changes));
+    const check = (text) => {
+      assert.equal(buffer.getText(), text);
+      assert.equal(buffer.buffer.isModified(), text !== original);
+      assert.ok(anchor.isValid());
+      assert.deepEqual(anchor.getRange().serialize(), [
+        [64, 1],
+        [64, 7],
+      ]);
+      const restored = new TextStore(original);
+      restored.deserializeChanges(buffer.buffer.serializeChanges());
+      assert.equal(restored.getText(), text);
+    };
+    const states = [original, sparse, lines("updated "), lines("x ")];
+    for (const text of states.slice(1)) {
+      buffer.setTextViaDiff(TextBuffer.createTextSnapshot(text));
+      check(text);
+    }
+    for (const changes of applied.slice(1)) {
+      assert.equal(changes.length, 65);
+      assert.equal(changes[0].oldRange.start.row, 129);
+      assert.ok(changes.some((edit) => edit.oldText.endsWith("\r\n")));
+      assert.ok(
+        changes.some((edit) => edit.oldText.endsWith("\n") && !edit.oldText.endsWith("\r\n")),
+      );
+    }
+    for (const text of states.slice(0, -1).reverse()) {
+      assert.ok(buffer.undo());
+      check(text);
+    }
+    for (const text of states.slice(1)) {
+      assert.ok(buffer.redo());
+      check(text);
+    }
+  });
+
   it("restores a pre-existing edit independently from a later diff", (t) => {
     const original = document(100, "red");
     const buffer = createBuffer(t, original);

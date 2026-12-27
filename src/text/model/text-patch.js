@@ -190,6 +190,7 @@ class Patch {
     };
     let next = advance();
     let previous, lastEdit, prior;
+    const savedPoint = (p) => (previous ? shift(p, previous.newEnd, previous.oldEnd) : point(p));
 
     // Only the most recent row edit can move a subsequent hunk. Keep the
     // unshifted end as the anchor for mapping new edits back to saved text.
@@ -219,9 +220,8 @@ class Patch {
       if (
         !removed ||
         !inserted ||
-        (lastEdit && start.row <= lastEdit.oldStart.row) ||
-        start.row !== end.row ||
-        start.row !== newEnd.row ||
+        (lastEdit && start.row <= lastEdit.oldEnd.row) ||
+        end.row !== newEnd.row ||
         compare(start, newStart) !== 0
       )
         return null;
@@ -231,8 +231,8 @@ class Patch {
       if (!next || compare(next.newStart, end) > 0) {
         if (!removed.equals(inserted)) {
           records.push({
-            oldStart: previous ? shift(start, previous.newEnd, previous.oldEnd) : point(start),
-            oldEnd: previous ? shift(end, previous.newEnd, previous.oldEnd) : point(end),
+            oldStart: savedPoint(start),
+            oldEnd: savedPoint(end),
             newStart: point(newStart),
             newEnd: point(newEnd),
             oldSource: removed,
@@ -243,17 +243,36 @@ class Patch {
       }
 
       const h = next;
-      previous = h;
       next = advance();
-      // A replacement spanning several hunks or inside a multiline
-      // insertion needs the general splice algorithm.
-      if (
-        !h.oldSource ||
-        !h.newSource ||
-        h.newStart.row !== h.newEnd.row ||
-        (next && compare(next.newStart, end) <= 0)
-      )
-        return null;
+      if (!h.oldSource || !h.newSource || (next && compare(next.newStart, end) <= 0)) return null;
+      if (start.row !== end.row) {
+        // Line diffs include their terminators. A replacement that contains
+        // one earlier change can recover the saved text in a single splice.
+        // Partial overlaps need the general algorithm to retain both edges.
+        if (compare(start, h.newStart) > 0 || compare(end, h.newEnd) < 0) return null;
+        const exact = compare(start, h.newStart) === 0 && compare(end, h.newEnd) === 0;
+        const oldSource = exact
+          ? h.oldSource
+          : removed.replace(
+              removed.offsetAt(distance(h.newStart, start)),
+              removed.offsetAt(distance(h.newEnd, start)),
+              h.oldSource,
+            );
+        if (!oldSource.equals(inserted)) {
+          records.push({
+            oldStart: savedPoint(start),
+            oldEnd: shift(end, h.newEnd, h.oldEnd),
+            newStart: point(start),
+            newEnd: point(newEnd),
+            oldSource,
+            newSource: inserted,
+          });
+        }
+        previous = h;
+        continue;
+      }
+      if (h.newStart.row !== h.newEnd.row) return null;
+      previous = h;
       const left = Math.max(0, h.newStart.column - start.column);
       const right = Math.max(0, end.column - h.newEnd.column);
       let oldSource = h.oldSource;
