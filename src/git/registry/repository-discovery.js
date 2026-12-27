@@ -1,4 +1,5 @@
 const path = require("path");
+const { Disposable } = require("@lumine-code/event-kit");
 const ProviderRegistrations = require("../../base/provider-registrations");
 const GitRepositoryProvider = require("../providers/repository-provider");
 
@@ -43,12 +44,12 @@ module.exports = class RepositoryDiscovery {
     if (typeof provider?.repositoryForPath !== "function") {
       throw new TypeError("Repository providers must implement repositoryForPath(path)");
     }
-    const registration = this.#providers.add(provider, delivery, (lastRegistration) => {
+    const unregister = this.#providers.add(provider, delivery, (lastRegistration) => {
       this.clearRepositoryPathCache({ invalidateProviders: true });
       if (lastRegistration) provider.sweepUnregisteredRepositories?.();
     });
     this.clearRepositoryPathCache({ invalidateProviders: true });
-    return registration;
+    return new Disposable(unregister);
   }
 
   repositoryForPathFromProviders(filePath, { refresh = false, joinPending = false } = {}) {

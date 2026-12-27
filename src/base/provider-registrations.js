@@ -1,7 +1,5 @@
 "use strict";
 
-const { Disposable } = require("@lumine-code/event-kit");
-
 function isLive(entry) {
   return !entry.removed && entry.delivery?.live !== false;
 }
@@ -20,13 +18,14 @@ module.exports = class ProviderRegistrations {
     // Keep an ongoing lookup in its original order when a callback changes
     // the registry. A withdrawn entry becomes unavailable immediately.
     this.#entries = [entry, ...this.#entries];
-    return new Disposable(() => {
+    return () => {
+      if (entry.removed) return;
       entry.removed = true;
       this.#entries = this.#entries.filter((other) => other !== entry);
       // Check membership, not liveness. A hub clear retires all deliveries
       // together, but shared resources are released only on the last removal.
       onRemove?.(!this.#entries.some((other) => other.provider === provider));
-    });
+    };
   }
 
   first(lookup) {

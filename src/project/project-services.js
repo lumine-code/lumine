@@ -1,6 +1,6 @@
 "use strict";
 
-const { CompositeDisposable } = require("@lumine-code/event-kit");
+const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 const ProviderRegistrations = require("../base/provider-registrations");
 
@@ -39,8 +39,9 @@ module.exports = class ProjectServices {
       else subscriptions.add(registration);
     };
     try {
-      consume("project.directory-provider", (provider, delivery) =>
-        this.#directories.add(provider, delivery),
+      consume(
+        "project.directory-provider",
+        (provider, delivery) => new Disposable(this.#directories.add(provider, delivery)),
       );
       consume("project.repository-provider", (provider, delivery) => {
         const registration = project.repositoryDiscovery.addProvider(provider, delivery);
