@@ -2685,7 +2685,9 @@ class TextBuffer {
       if (this.getTextRevision() !== revisionBefore) {
         this.historyProvider.applyGroupingInterval(groupingInterval);
       }
-      this.historyProvider.enforceUndoStackSizeLimit();
+      // Inner transactions are still part of the outer undo entry. Trimming
+      // here could discard its rollback checkpoint or evict unrelated edits.
+      if (this.transactCallDepth === 0) this.historyProvider.enforceUndoStackSizeLimit();
       committed = true;
       try {
         if (transfer && coordinateMap && transfer.mode === this.languageMode)

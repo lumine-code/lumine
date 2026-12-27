@@ -111,6 +111,43 @@ describe("TextBuffer", () => {
       assert.equal(undoCount, 12);
       assert.equal(buffer.getText(), "0\n");
     });
+
+    for (const count of [2, 3, 4]) {
+      it(`protects the outer checkpoint across ${count} transactions with a limit of 3`, (t) => {
+        const document = createBuffer(t, { text: "q", maxUndoEntries: 3 });
+        document.clearUndoStack();
+        document.append("a");
+        document.append("b");
+        document.append("c");
+        const edit = () => {
+          for (let i = 0; i < count; i++) document.transact(() => document.append("!"));
+        };
+        document.transact(() => {
+          edit();
+          document.abortTransaction();
+        });
+        assert.equal(document.getText(), "qabc");
+        const error = new Error("cancel edit");
+        assert.throws(
+          () =>
+            document.transact(() => {
+              edit();
+              throw error;
+            }),
+          error,
+        );
+        assert.equal(document.getText(), "qabc");
+        document.transact(edit);
+        assert.equal(document.getText(), "qabc" + "!".repeat(count));
+        document.undo();
+        assert.equal(document.getText(), "qabc");
+        document.redo();
+        assert.equal(document.getText(), "qabc" + "!".repeat(count));
+        for (let i = 0; i < 3; i++) document.undo();
+        assert.equal(document.undo(), false);
+        assert.equal(document.getText(), "qa");
+      });
+    }
   });
 
   describe("::createMarkerSnapshot", function () {
