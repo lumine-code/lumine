@@ -780,6 +780,8 @@ class Config {
    * lumine.config.get('editor.tabLength', { scope: ['source.js'] }) // => 4
    * ```
    *
+   * Explicit values remain stored even when equal to the current default.
+   *
    * @param {String} keyPath - The configuration key.
    * @param {*} value - The setting value. Passing `undefined` reverts it to the
    *   default value, or removes the override when `local` is true.
@@ -851,7 +853,8 @@ class Config {
    * @public
    * @status essential
    *
-   * Restore the setting at `keyPath` to its default value. With `local: true`,
+   * Without a selector, remove the user setting across all scopes. To clear
+   * only the base entry, use ::set with undefined. With `local: true`,
    * remove only the selected local override and inherit the current user value.
    *
    * @param {String} keyPath - The `String` name of the key.
@@ -915,7 +918,7 @@ class Config {
         this.unset(keyPath, { scopeSelector, source });
       }
       if (keyPath != null && source === this.mainSource) {
-        return this.set(keyPath, getValueAtKeyPath(this.defaultSettings, keyPath));
+        return this.set(keyPath, undefined);
       }
     }
   }
@@ -1140,7 +1143,7 @@ class Config {
    * describes actual runtime resolution, including projects and locals; it is
    * undefined for a complex selector whose match cannot be inferred.
    *
-   * @param {String} keyPath - The configuration key to inspect.
+   * @param {String|null} keyPath - The configuration key, or null to inspect the entire tree.
    * @param {Object} [options] - Storage target options.
    * @param {Boolean} [options.local=false] - Inspect this window's declaration.
    * @param {String} [options.scopeSelector] - An exact selector; omitted or `*`
@@ -1502,8 +1505,7 @@ class Config {
           suppressException: true,
         });
         if (conformed === undefined) continue;
-        const stored = this.deepClone(conformed);
-        if (!valuesEqual(getOwn(this.defaultSettings, key), stored)) setOwn(settings, key, stored);
+        setOwn(settings, key, this.deepClone(conformed));
       }
       this[settingsToChange] = settings;
       for (const keyPath of changedKeyPaths(oldSettings, settings))
@@ -1624,10 +1626,9 @@ class Config {
   setRawValue(keyPath, value, options = {}) {
     const source = options.source ? options.source : undefined;
     const settingsToChange = source === this.projectFile ? "projectSettings" : "settings";
-    const defaultValue = getValueAtKeyPath(this.defaultSettings, keyPath);
 
     value = this.deepClone(value);
-    if (value === undefined || valuesEqual(defaultValue, value)) {
+    if (value === undefined) {
       if (keyPath != null) {
         deleteValueAtKeyPath(this[settingsToChange], keyPath);
       } else {

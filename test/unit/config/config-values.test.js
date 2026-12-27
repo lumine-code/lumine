@@ -56,7 +56,7 @@ describe(".set(keyPath, value, {source, scopeSelector})", () => {
     }));
 
   describe("when the value equals the default value", () =>
-    it("does not store the value in the user's config", () => {
+    it("keeps explicit defaults until the user removes them", () => {
       config.setSchema("foo", {
         type: "object",
         properties: {
@@ -97,14 +97,61 @@ describe(".set(keyPath, value, {source, scopeSelector})", () => {
 
       const userConfigPath = config.getUserConfigPath();
 
-      assert.equal(config.get("foo.same", { sources: [userConfigPath] }), undefined);
+      assert.equal(config.get("foo.same", { sources: [userConfigPath] }), 1);
+      assert.deepEqual(config.inspect("foo.sameArray").overrideValue, [1, 2, 3]);
+      assert.deepEqual(config.inspect("foo.sameObject").overrideValue, { a: 1, b: 2 });
+      assert.equal(config.inspect("foo.null").hasOverride, false);
 
       assert.equal(config.get("foo.changes"), 2);
       assert.equal(config.get("foo.changes", { sources: [userConfigPath] }), 2);
 
       config.set("foo.changes", 1);
+      assert.equal(config.inspect("foo.changes").overrideValue, 1);
+      config.unset("foo.changes");
+      assert.equal(config.inspect("foo.changes").hasOverride, false);
       assert.equal(config.get("foo.changes", { sources: [userConfigPath] }), undefined);
     }));
+
+  it("inspects only the exact declarations at the root of each target", () => {
+    const scoped = { scopeSelector: ".source.python" };
+    config.setDefaults("example", { size: 12, inherited: true });
+    config.set("example.size", 12);
+    config.set("example.size", 14, scoped);
+    config.set("example.size", 16, { local: true });
+    config.set("example.size", 18, { ...scoped, local: true });
+    for (const [options, size] of [
+      [{}, 12],
+      [scoped, 14],
+      [{ local: true }, 16],
+      [{ ...scoped, local: true }, 18],
+    ]) {
+      const stored = config.inspect(null, options).overrideValue;
+      assert.deepEqual(stored, { example: { size } });
+      stored.example.size = 0;
+      assert.equal(config.inspect("example.size", options).overrideValue, size);
+    }
+    config.set("example.size", undefined);
+    assert.equal(config.inspect("example.size").hasOverride, false);
+    assert.equal(config.inspect("example.size", scoped).overrideValue, 14);
+    assert.equal(config.inspect("example.size", { ...scoped, local: true }).overrideValue, 18);
+  });
+
+  it("round-trips an entire namespace equal to its defaults and tracks later default changes", () => {
+    const defaults = { enabled: false, size: 0, text: "", names: [] };
+    config.setDefaults("example", defaults);
+    for (const [name, value] of Object.entries(defaults)) config.set("example." + name, value);
+    config.save();
+    assert.deepEqual(savedSettings[0], { "*": { example: defaults } });
+    config.resetUserSettings({});
+    config.resetUserSettings(JSON.parse(JSON.stringify(savedSettings[0])));
+    for (const name of Object.keys(defaults))
+      assert.equal(config.inspect("example." + name).hasOverride, true);
+    config.setDefaults("example", { size: 10 });
+    assert.equal(config.get("example.size"), 0);
+    config.set("example.size", undefined);
+    assert.equal(config.get("example.size"), 10);
+    assert.equal(config.inspect("example.size").hasOverride, false);
+  });
 
   describe("when a 'scopeSelector' is given", () =>
     it("sets the value and overrides the others", () => {
