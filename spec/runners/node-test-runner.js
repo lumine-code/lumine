@@ -59,7 +59,14 @@ module.exports = async function runInElectron(
       // as a declaration, but an empty file cannot hide behind passing siblings.
       if (type === "test:pass" || type === "test:fail") {
         if (profile && data.details.type !== "suite" && !data.skip && !data.todo) {
-          cases.push({ name: data.name, file: data.file, ms: data.details.duration_ms });
+          cases.push({
+            name: data.name,
+            file: data.file,
+            line: data.line,
+            column: data.column,
+            ms: data.details.duration_ms,
+            failed: type === "test:fail",
+          });
         }
         if (data.nesting >= 2 && (data.details.type !== "suite" || data.skip)) declared = true;
         if (data.nesting === 1) {

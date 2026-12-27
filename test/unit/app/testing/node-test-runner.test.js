@@ -7,7 +7,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { test } = require("node:test");
 
-function execute(t, sources) {
+function execute(t, sources, { profile } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-node-runner-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const files = sources.map((source, i) => {
@@ -17,6 +17,9 @@ function execute(t, sources) {
   });
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  delete env.CI;
+  delete env.LUMINE_TEST_PROFILE;
+  if (profile) env.LUMINE_TEST_PROFILE = profile;
   const runner = require.resolve("../../../../spec/runners/node-test-runner");
   const result = spawnSync(
     process.execPath,
@@ -54,6 +57,28 @@ test("rejections cannot be masked by a later passing test", (t) => {
   const counts = JSON.parse(result.stdout);
   assert.equal(counts.failed, 1);
   assert.equal(counts.passed, 1);
+});
+
+test("a diagnostic profile distinguishes like-named tests and preserves failures", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-profile-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = path.join(dir, "results.json");
+  const result = execute(
+    t,
+    [
+      'test("case", () => {});\ntest("case", () => { throw Error("failed"); });\ntest.skip("later");',
+    ],
+    { profile },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const { cases } = JSON.parse(fs.readFileSync(profile, "utf8"));
+  assert.deepEqual(
+    cases.map(({ name, line, failed }) => [name, line, failed]),
+    [
+      ["case", 2, false],
+      ["case", 3, true],
+    ],
+  );
 });
 
 test("file-level hooks never affect a sibling module", (t) => {
