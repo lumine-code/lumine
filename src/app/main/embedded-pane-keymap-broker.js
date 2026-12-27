@@ -199,9 +199,7 @@ class EmbeddedPaneKeymapBroker {
   }
 
   clear() {
-    this.manager.cancelPendingState();
-    this.manager.clearQueuedKeystrokes();
-    this.manager.pendingKeyupMatcher.clear();
+    this.manager.clearPendingKeyboardEvents();
     this.manager.keyBindings = [];
     this.snapshot = null;
     this.altGraph = false;

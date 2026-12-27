@@ -57,6 +57,88 @@ describe("KeymapManager", () => {
       keymapManager.add("relay-test", { ".relay-host": { "alt-z up": "relay:up" } });
     });
 
+    for (const removal of ["dispose", "removeBindingsFromSource"]) {
+      it(`forgets a pending Ctrl release on ${removal}`, (t) => {
+        const registration = keymapManager.add("temporary", {
+          ".relay-host": { "ctrl-tab": "relay:down", "ctrl-tab ^ctrl": "relay:release" },
+        });
+        const onRelease = t.mock.fn();
+        target.addEventListener("relay:release", onRelease);
+        const release = buildKeyupEvent({ key: "Control", target });
+        keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "Tab", ctrlKey: true, target }));
+        assert.equal(keymapManager.shouldContinuePendingKeyboardEvent(release), true);
+        if (removal === "dispose") registration.dispose();
+        else keymapManager.removeBindingsFromSource("temporary");
+        const pending = keymapManager.shouldContinuePendingKeyboardEvent(release);
+        keymapManager.handleKeyboardEvent(release);
+        assert.equal(onRelease.mock.callCount(), 0);
+        assert.equal(pending, false);
+        assert.equal(release.defaultPrevented, false);
+      });
+    }
+
+    it("does not revive a keyup when the keydown handler removes its own source", (t) => {
+      keymapManager.add("temporary", {
+        ".relay-host": { "ctrl-y": "relay:down", "ctrl-y ^ctrl": "relay:release" },
+      });
+      target.addEventListener("relay:down", () =>
+        keymapManager.removeBindingsFromSource("temporary"),
+      );
+      const release = buildKeyupEvent({ key: "Control", target });
+      const onRelease = t.mock.fn();
+      target.addEventListener("relay:release", onRelease);
+      keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "y", ctrlKey: true, target }));
+      assert.equal(keymapManager.shouldContinuePendingKeyboardEvent(release), false);
+      keymapManager.handleKeyboardEvent(release);
+      assert.equal(onRelease.mock.callCount(), 0);
+    });
+
+    for (const expired of [false, true]) {
+      it(`keeps only the original surviving release ${expired ? "after" : "before"} the timeout`, (t) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        keymapManager.add("kept", {
+          ".relay-host": { "ctrl-y": "relay:down", "ctrl-y ^ctrl": "relay:kept" },
+        });
+        const old = keymapManager.add("temporary", {
+          ".relay-host": { "ctrl-y ^ctrl": "relay:removed" },
+        });
+        const observed = [];
+        for (const command of ["relay:removed", "relay:kept", "relay:new"])
+          target.addEventListener(command, () => observed.push(command));
+        keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "y", ctrlKey: true, target }));
+        if (expired) t.mock.timers.tick(keymapManager.getPartialMatchTimeout());
+        old.dispose();
+        keymapManager.add("temporary", { ".relay-host": { "ctrl-y ^ctrl": "relay:new" } });
+        keymapManager.handleKeyboardEvent(buildKeyupEvent({ key: "Control", target }));
+        assert.deepEqual(observed, ["relay:kept"]);
+      });
+    }
+
+    it("replays a printable prefix when the partial match observer removes its binding", (t) => {
+      const input = t.mock.method(keymapManager, "simulateTextInput", () => {});
+      const chord = keymapManager.add("temporary", { ".relay-host": { "d o": "relay:chord" } });
+      keymapManager.onDidPartiallyMatchBindings(() => chord.dispose());
+      keymapManager.handleKeyboardEvent(buildKeydownEvent({ key: "d", target }));
+      assert.equal(input.mock.callCount(), 1);
+      assert.equal(keymapManager.pendingPartialMatches, null);
+    });
+
+    it("releases a printable prefix once when the last partial binding is removed", (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const input = t.mock.method(keymapManager, "simulateTextInput", () => {});
+      const chord = keymapManager.add("temporary", { ".relay-host": { "d o": "relay:chord" } });
+      const prefix = buildKeydownEvent({ key: "d", target });
+      keymapManager.handleKeyboardEvent(prefix);
+      assert.equal(prefix.defaultPrevented, true);
+      chord.dispose();
+      assert.equal(keymapManager.pendingPartialMatches, null);
+      assert.equal(keymapManager.pendingStateTimeoutHandle, null);
+      assert.equal(input.mock.callCount(), 1);
+      assert.equal(input.mock.calls[0].arguments[0], prefix);
+      t.mock.timers.tick(keymapManager.getPartialMatchTimeout());
+      assert.equal(input.mock.callCount(), 1);
+    });
+
     it("only requests events from the exact pending host without changing state", () => {
       const arrow = buildKeydownEvent({ key: "ArrowUp", target });
       assert.equal(keymapManager.shouldContinuePendingKeyboardEvent(arrow), false);

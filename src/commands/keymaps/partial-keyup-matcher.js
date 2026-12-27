@@ -1,66 +1,48 @@
-module.exports = class PartialKeyupMatcher {
-  constructor() {
-    this._pendingMatches = new Set();
-    this._targets = new WeakMap();
-  }
+"use strict";
 
-  addPendingMatch(keyBinding, target) {
-    this._pendingMatches.add(keyBinding);
-    this._targets.set(keyBinding, target ? new WeakRef(target) : null);
-    keyBinding["nextKeyUpIndex"] = 0;
+function normalize(keystroke) {
+  return keystroke.startsWith("^") ? keystroke.slice(1) : keystroke;
+}
+
+// Key bindings are shared declarations. The release cursor belongs to the
+// input sequence that saw the press, never to the binding itself.
+module.exports = class PartialKeyupMatcher {
+  #pending = new Map();
+
+  addPendingMatch(binding, target) {
+    this.#pending.set(binding, { target: target ? new WeakRef(target) : null, index: 0 });
   }
 
   canMatchForTarget(keystroke, target) {
-    keystroke = this._normalizeKeystroke(keystroke);
-    for (const binding of this._pendingMatches) {
-      if (
-        this._targets.get(binding)?.deref() === target &&
-        this._normalizeKeystroke(binding.getKeyups()[binding["nextKeyUpIndex"]]) === keystroke
-      )
+    const key = normalize(keystroke);
+    for (const [binding, state] of this.#pending) {
+      if (state.target?.deref() === target && normalize(binding.getKeyups()[state.index]) === key)
         return true;
     }
     return false;
   }
 
-  clear() {
-    this._pendingMatches.clear();
-    this._targets = new WeakMap();
+  removeBindings(removed) {
+    for (const binding of this.#pending.keys()) {
+      if (removed.has(binding)) this.#pending.delete(binding);
+    }
   }
 
-  // Returns matching bindingss, if any.
-  // Updates state for next match.
-  getMatches(userKeyupKeystroke) {
-    userKeyupKeystroke = this._normalizeKeystroke(userKeyupKeystroke);
-    let matches = new Set();
+  clear() {
+    this.#pending.clear();
+  }
 
-    // Loop over each pending keyup match.
-    for (const keyBinding of this._pendingMatches) {
-      const bindingKeystrokeToMatch = this._normalizeKeystroke(
-        keyBinding.getKeyups()[keyBinding["nextKeyUpIndex"]],
-      );
-      if (userKeyupKeystroke === bindingKeystrokeToMatch) {
-        this._updateStateForMatch(matches, keyBinding);
+  getMatches(keystroke) {
+    const key = normalize(keystroke);
+    const matches = [];
+    for (const [binding, state] of this.#pending) {
+      const releases = binding.getKeyups();
+      if (normalize(releases[state.index]) !== key) continue;
+      if (++state.index === releases.length) {
+        this.#pending.delete(binding);
+        matches.push(binding);
       }
     }
-    return [...matches];
-  }
-
-  /* Private section */
-
-  _normalizeKeystroke(keystroke) {
-    if (keystroke[0] === "^") return keystroke.substring(1);
-    return keystroke;
-  }
-
-  _updateStateForMatch(matches, keyBinding) {
-    if (keyBinding["nextKeyUpIndex"] === keyBinding.getKeyups().length - 1) {
-      // Full match. Remove and return it.
-      this._pendingMatches.delete(keyBinding);
-      this._targets.delete(keyBinding);
-      matches.add(keyBinding);
-    } else {
-      // Partial match. Increment what we're looking for next.
-      keyBinding["nextKeyUpIndex"]++;
-    }
+    return matches;
   }
 };

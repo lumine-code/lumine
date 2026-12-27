@@ -2,6 +2,14 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { KeyBinding, MATCH_TYPES } = require("../../../src/commands/keymaps/key-binding");
 
+it("matches a binding by its first stroke or its complete sequence", () => {
+  const binding = new KeyBinding("test", "example", "ctrl-a b c", "body", 0);
+  assert.equal(binding.matches("ctrl-a"), true);
+  assert.equal(binding.matches("ctrl-a b c"), true);
+  assert.equal(binding.matches("ctrl-a b"), false);
+  assert.equal(binding.matches("b"), false);
+});
+
 describe("KeyBinding.matchesKeystrokes", () => {
   for (const [binding, input, expected] of [
     ["ctrl-tab ^tab ^ctrl", "ctrl-tab ^tab ^ctrl", "exact"],

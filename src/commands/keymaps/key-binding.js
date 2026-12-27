@@ -1,12 +1,5 @@
-/*
- * decaffeinate suggestions:
- * DS101: Remove unnecessary use of Array.from
- * DS102: Remove unnecessary code created because of implicit returns
- * DS206: Consider reworking classes to avoid initClass
- * DS207: Consider shorter variations of null checks
- * Full docs: https://github.com/decaffeinate/decaffeinate/blob/main/docs/suggestions.md
- */
-let KeyBinding;
+"use strict";
+
 const { calculateSpecificity } = require("../css-selectors");
 const { isKeyup } = require("./normalization");
 
@@ -15,127 +8,61 @@ const MATCH_TYPES = {
   PARTIAL: "partial",
   PENDING_KEYUP: "pendingKeyup",
 };
-module.exports.MATCH_TYPES = MATCH_TYPES;
 
-module.exports.KeyBinding = KeyBinding = (function () {
-  KeyBinding = class KeyBinding {
-    static initClass() {
-      this.currentIndex = 1;
+class KeyBinding {
+  static currentIndex = 1;
+  enabled = true;
 
-      this.prototype.enabled = true;
+  constructor(source, command, keystrokes, selector, priority) {
+    this.source = source;
+    this.command = command;
+    this.keystrokes = keystrokes;
+    this.priority = priority;
+    this.keystrokeArray = keystrokes.split(" ");
+    this.keystrokeCount = this.keystrokeArray.length;
+    this.selector = selector.replace(/!important/g, "");
+    this.specificity = calculateSpecificity(selector);
+    this.index = this.constructor.currentIndex++;
+    this.cachedKeyups = null;
+  }
+
+  matches(keystroke) {
+    return keystroke === this.keystrokeArray[0] || keystroke === this.keystrokes;
+  }
+
+  compare(other) {
+    // Let Array.sort retain input order for incomparable priorities (NaN).
+    if (other.priority !== this.priority) return other.priority - this.priority;
+    if (other.specificity !== this.specificity) return other.specificity - this.specificity;
+    return other.index - this.index;
+  }
+
+  getKeyups() {
+    if (this.cachedKeyups) return this.cachedKeyups;
+    const first = this.keystrokeArray.findIndex(isKeyup);
+    if (first < 0) return;
+    this.cachedKeyups = this.keystrokeArray.slice(first);
+    return this.cachedKeyups;
+  }
+
+  matchesKeystrokes(strokes) {
+    let next = 0;
+    let pressed = false;
+    for (const stroke of strokes) {
+      // An exact match from an earlier event cannot consume a trailing release.
+      if (next === this.keystrokeCount) return false;
+      const release = isKeyup(stroke);
+      if (!release) pressed = true;
+      if (this.keystrokeArray[next] === stroke) next++;
+      else if (!release) return false;
     }
-
-    constructor(source, command, keystrokes, selector, priority) {
-      this.source = source;
-      this.command = command;
-      this.keystrokes = keystrokes;
-      this.priority = priority;
-      this.keystrokeArray = this.keystrokes.split(" ");
-      this.keystrokeCount = this.keystrokeArray.length;
-      this.selector = selector.replace(/!important/g, "");
-      this.specificity = calculateSpecificity(selector);
-      this.index = this.constructor.currentIndex++;
-      this.cachedKeyups = null;
+    if (next === this.keystrokeCount) return MATCH_TYPES.EXACT;
+    if (!pressed) return false;
+    for (; next < this.keystrokeCount; next++) {
+      if (!isKeyup(this.keystrokeArray[next])) return MATCH_TYPES.PARTIAL;
     }
+    return MATCH_TYPES.PENDING_KEYUP;
+  }
+}
 
-    matches(keystroke) {
-      const multiKeystroke = /\s/.test(keystroke);
-      if (multiKeystroke) {
-        return keystroke === this.keystroke;
-      } else {
-        return keystroke.split(" ")[0] === this.keystroke.split(" ")[0];
-      }
-    }
-
-    compare(keyBinding) {
-      if (keyBinding.priority === this.priority) {
-        if (keyBinding.specificity === this.specificity) {
-          return keyBinding.index - this.index;
-        } else {
-          return keyBinding.specificity - this.specificity;
-        }
-      } else {
-        return keyBinding.priority - this.priority;
-      }
-    }
-
-    // Return the keyup portion of the binding, if any, as an array of
-    // keystrokes.
-    getKeyups() {
-      if (this.cachedKeyups != null) {
-        return this.cachedKeyups;
-      }
-      for (let i = 0; i < this.keystrokeArray.length; i++) {
-        var keystroke = this.keystrokeArray[i];
-        if (isKeyup(keystroke)) {
-          return (this.cachedKeyups = this.keystrokeArray.slice(i));
-        }
-      }
-    }
-
-    // userKeystrokes is an array of keystrokes e.g.
-    // ['ctrl-y', 'ctrl-x', '^x']
-    matchesKeystrokes(userKeystrokes) {
-      let userKeystrokeIndex = -1;
-      let userKeystrokesHasKeydownEvent = false;
-      const matchesNextUserKeystroke = function (bindingKeystroke) {
-        while (userKeystrokeIndex < userKeystrokes.length - 1) {
-          userKeystrokeIndex += 1;
-          var userKeystroke = userKeystrokes[userKeystrokeIndex];
-          var isKeydownEvent = !isKeyup(userKeystroke);
-          if (isKeydownEvent) {
-            userKeystrokesHasKeydownEvent = true;
-          }
-          if (bindingKeystroke === userKeystroke) {
-            return true;
-          } else if (isKeydownEvent) {
-            return false;
-          }
-        }
-        return null;
-      };
-
-      let isPartialMatch = false;
-      let bindingRemainderContainsOnlyKeyups = true;
-      for (var bindingKeystroke of Array.from(this.keystrokeArray)) {
-        if (!isPartialMatch) {
-          var doesMatch = matchesNextUserKeystroke(bindingKeystroke);
-          if (doesMatch === false) {
-            return false;
-          } else if (doesMatch === null) {
-            // Make sure userKeystrokes with only keyup events don't match everything
-            if (userKeystrokesHasKeydownEvent) {
-              isPartialMatch = true;
-            } else {
-              return false;
-            }
-          }
-        }
-
-        if (isPartialMatch) {
-          if (!isKeyup(bindingKeystroke)) {
-            bindingRemainderContainsOnlyKeyups = false;
-          }
-        }
-      }
-
-      // Bindings that match the beginning of the user's keystrokes are not a match.
-      // e.g. This is not a match. It would have been a match on the previous keystroke:
-      // bindingKeystrokes = ['ctrl-tab', '^tab']
-      // userKeystrokes    = ['ctrl-tab', '^tab', '^ctrl']
-      if (userKeystrokeIndex < userKeystrokes.length - 1) {
-        return false;
-      }
-
-      if (isPartialMatch && bindingRemainderContainsOnlyKeyups) {
-        return MATCH_TYPES.PENDING_KEYUP;
-      } else if (isPartialMatch) {
-        return MATCH_TYPES.PARTIAL;
-      } else {
-        return MATCH_TYPES.EXACT;
-      }
-    }
-  };
-  KeyBinding.initClass();
-  return KeyBinding;
-})();
+module.exports = { KeyBinding, MATCH_TYPES };

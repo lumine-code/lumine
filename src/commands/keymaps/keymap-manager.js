@@ -1,32 +1,23 @@
-/*
- * decaffeinate suggestions:
- * DS101: Remove unnecessary use of Array.from
- * DS102: Remove unnecessary code created because of implicit returns
- * DS103: Rewrite code to no longer use __guard__, or convert again using --optional-chaining
- * DS104: Avoid inline assignments
- * DS206: Consider reworking classes to avoid initClass
- * DS207: Consider shorter variations of null checks
- * Full docs: https://github.com/decaffeinate/decaffeinate/blob/main/docs/suggestions.md
- */
-let KeymapManager;
+"use strict";
+
 const CSON = require("@lumine-code/season");
 const fs = require("@lumine-code/fs-plus");
 const { isSelectorValid } = require("../css-selectors");
 const path = require("path");
 const { watchFile } = require("../../platform/file-watch/file-watch");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
-const { KeyBinding, MATCH_TYPES } = require("./key-binding");
+const { KeyBinding } = require("./key-binding");
 const CommandEvent = require("../command-event");
 const {
   normalizeKeystrokes,
   keystrokeForKeyboardEvent,
-  isBareModifier,
   keydownEvent,
   keyupEvent,
   characterForKeyboardEvent,
   isKeyup,
 } = require("./keymap-helpers");
-const PartialKeyupMatcher = require("./partial-keyup-matcher");
+const KeySequence = require("./key-sequence");
+const resolver = require("./binding-resolver");
 
 const Platforms = ["darwin", "freebsd", "linux", "sunos", "win32"];
 const OtherPlatforms = Platforms.filter((platform) => platform !== process.platform);
@@ -90,1227 +81,808 @@ const OtherPlatforms = Platforms.filter((platform) => platform !== process.platf
  * replay, the next longest bindings are disabled and the keystrokes are replayed
  * again.
  */
-module.exports = KeymapManager = (function () {
-  KeymapManager = class KeymapManager {
-    static initClass() {
-      /**
-       * @category Properties
-       */
+module.exports = class KeymapManager {
+  partialMatchTimeout = 1000;
+  defaultTarget = null;
+  #sequence = new KeySequence(this);
 
-      this.prototype.partialMatchTimeout = 1000;
+  /**
+   * @category Class Methods
+   */
 
-      this.prototype.defaultTarget = null;
-      this.prototype.pendingPartialMatches = null;
-      this.prototype.pendingStateTimeoutHandle = null;
+  /**
+   * @public
+   * @status public
+   *
+   * Create a keydown DOM event for testing purposes.
+   *
+   * @param {String} key - The key or keyIdentifier of the event. For example, `'a'`, `'1'`, `'escape'`, `'backspace'`, etc.
+   * @param {Object} [options] - An `Object` containing any of the following:
+   * @param {Boolean} [options.ctrl=false] - A `Boolean` indicating the ctrl modifier key
+   * @param {Boolean} [options.alt=false] - A `Boolean` indicating the alt modifier key
+   * @param {Boolean} [options.shift=false] - A `Boolean` indicating the shift modifier key
+   * @param {Boolean} [options.cmd=false] - A `Boolean` indicating the cmd modifier key
+   * @param {Number} [options.which] - A `Number` indicating `which` value of the event. See the docs for KeyboardEvent for more information.
+   * @param {Element} [options.target] - The target element of the event.
+   * @returns {KeyboardEvent} The constructed keydown event.
+   */
+  static buildKeydownEvent(key, options) {
+    return keydownEvent(key, options);
+  }
+
+  static buildKeyupEvent(key, options) {
+    return keyupEvent(key, options);
+  }
+
+  /**
+   * @category Construction and Destruction
+   */
+
+  /**
+   * @public
+   * @status public
+   *
+   * Create a new KeymapManager.
+   *
+   * @param {Object} [options] - An `Object` containing properties to assign to the keymap.  You can pass custom properties to be used by extension methods. The following properties are also supported:
+   * @param {Element} [options.defaultTarget] - This will be used as the target of events whose target is `document.body` to allow for a catch-all element when nothing is focused.
+   */
+  constructor(options) {
+    Object.assign(this, options);
+    this.watchSubscriptions = {};
+    this.customKeystrokeResolvers = [];
+    this.additionalFrameKeyboardBridges = new Set();
+    this.documentTargets = new WeakMap();
+    this.clear();
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Clear all registered key bindings and enqueued keystrokes. For use
+   * in tests.
+   */
+  clear() {
+    this.destroy();
+    this.watchSubscriptions = {};
+    this.watchStartPromises = {};
+    this.emitter?.dispose();
+    this.emitter = new Emitter();
+    this.keyBindings = [];
+    this.updateFrameKeyboardBridges();
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Unwatch all watched paths.
+   */
+  destroy() {
+    this.updateFrameKeyboardBridges("clear");
+    this.clearPendingKeyboardEvents();
+    for (const subscription of Object.values(this.watchSubscriptions)) subscription.dispose();
+  }
+
+  /**
+   * @category Event Subscription
+   */
+
+  /**
+   * @public
+   * @status public
+   *
+   * Invoke the given callback when one or more keystrokes completely
+   * match a key binding.
+   *
+   * @param {Function} callback - to be called when keystrokes match a binding.
+   * @param {Object} callback.event - with the following keys:
+   * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
+   * @param {KeyBinding} callback.event.binding - that the keystrokes matched.
+   * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidMatchBinding(callback) {
+    return this.emitter.on("did-match-binding", callback);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Invoke the given callback when one or more keystrokes partially
+   * match a binding.
+   *
+   * @param {Function} callback - to be called when keystrokes partially match a binding.
+   * @param {Object} callback.event - with the following keys:
+   * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
+   * @param {Array<KeyBinding>} callback.event.partiallyMatchedBindings - The bindings partially matched by the keystrokes.
+   * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidPartiallyMatchBindings(callback) {
+    return this.emitter.on("did-partially-match-binding", callback);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Invoke the given callback when one or more keystrokes fail to match
+   * any bindings.
+   *
+   * @param {Function} callback - to be called when keystrokes fail to match any bindings.
+   * @param {Object} callback.event - with the following keys:
+   * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
+   * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidFailToMatchBinding(callback) {
+    return this.emitter.on("did-fail-to-match-binding", callback);
+  }
+
+  // Invoke the given callback when a keymap file is reloaded.
+  //
+  // * `callback` `Function` to be called when a keymap file is reloaded.
+  //   * `event` `Object` with the following keys:
+  //     * `path` `String` representing the path of the reloaded keymap file.
+  //
+  // Returns a `Disposable` on which `.dispose()` can be called to unsubscribe.
+  onDidReloadKeymap(callback) {
+    return this.emitter.on("did-reload-keymap", callback);
+  }
+
+  // Invoke the given callback when a keymap file is unloaded.
+  //
+  // * `callback` `Function` to be called when a keymap file is unloaded.
+  //   * `event` `Object` with the following keys:
+  //     * `path` `String` representing the path of the unloaded keymap file.
+  //
+  // Returns a `Disposable` on which `.dispose()` can be called to unsubscribe.
+  onDidUnloadKeymap(callback) {
+    return this.emitter.on("did-unload-keymap", callback);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Invoke the given callback when a keymap file cannot be read or watched.
+   *
+   * @param {Function} callback - to be called when a keymap file is unloaded.
+   * @param {Error|Object} callback.event - A read error, or a `{path, error}` object for a watcher failure.
+   * @param {String} [callback.event.message] - The message of a direct read error.
+   * @param {String} [callback.event.stack] - The stack of a direct read error.
+   * @param {String} [callback.event.path] - The keymap path when the watcher fails.
+   * @param {Error} [callback.event.error] - The watcher failure.
+   * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
+   */
+  onDidFailToReadFile(callback) {
+    return this.emitter.on("did-fail-to-read-file", callback);
+  }
+
+  /**
+   * @category Adding and Removing Bindings
+   */
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Construct `KeyBindings` from an object grouping them by CSS selector.
+   *
+   * @param {String} source - A `String` (usually a path) uniquely identifying the given bindings so they can be removed later.
+   * @param {Object} keyBindingsBySelector - Bindings grouped by CSS selector,
+   *   with each value mapping keystroke patterns to commands.
+   * @param {Number} [priority=0] - A `Number` used to sort keybindings which have the same specificity. Defaults to `0`.
+   * @param {Boolean} [throwOnInvalidSelector=true] - Whether invalid selectors
+   *   should throw.
+   * @returns {Array<KeyBinding>} The constructed bindings.
+   */
+  build(source, keyBindingsBySelector, priority, throwOnInvalidSelector) {
+    if (priority == null) {
+      priority = 0;
     }
-    /**
-     * @category Class Methods
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Create a keydown DOM event for testing purposes.
-     *
-     * @param {String} key - The key or keyIdentifier of the event. For example, `'a'`, `'1'`, `'escape'`, `'backspace'`, etc.
-     * @param {Object} [options] - An `Object` containing any of the following:
-     * @param {Boolean} [options.ctrl=false] - A `Boolean` indicating the ctrl modifier key
-     * @param {Boolean} [options.alt=false] - A `Boolean` indicating the alt modifier key
-     * @param {Boolean} [options.shift=false] - A `Boolean` indicating the shift modifier key
-     * @param {Boolean} [options.cmd=false] - A `Boolean` indicating the cmd modifier key
-     * @param {Number} [options.which] - A `Number` indicating `which` value of the event. See the docs for KeyboardEvent for more information.
-     * @param {Element} [options.target] - The target element of the event.
-     * @returns {KeyboardEvent} The constructed keydown event.
-     */
-    static buildKeydownEvent(key, options) {
-      return keydownEvent(key, options);
+    if (throwOnInvalidSelector == null) {
+      throwOnInvalidSelector = true;
     }
-
-    static buildKeyupEvent(key, options) {
-      return keyupEvent(key, options);
-    }
-
-    /**
-     * @category Construction and Destruction
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Create a new KeymapManager.
-     *
-     * @param {Object} [options] - An `Object` containing properties to assign to the keymap.  You can pass custom properties to be used by extension methods. The following properties are also supported:
-     * @param {Element} [options.defaultTarget] - This will be used as the target of events whose target is `document.body` to allow for a catch-all element when nothing is focused.
-     */
-    constructor(options) {
-      if (options == null) {
-        options = {};
-      }
-      for (var key in options) {
-        var value = options[key];
-        this[key] = value;
-      }
-      this.watchSubscriptions = {};
-      this.customKeystrokeResolvers = [];
-      this.additionalFrameKeyboardBridges = new Set();
-      this.documentTargets = new WeakMap();
-      this.clear();
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Clear all registered key bindings and enqueued keystrokes. For use
-     * in tests.
-     */
-    clear() {
-      this.destroy();
-      this.watchSubscriptions = {};
-      this.watchStartPromises = {};
-      this.emitter?.dispose();
-      this.emitter = new Emitter();
-      this.pendingKeyupMatcher = new PartialKeyupMatcher();
-      this.keyBindings = [];
-      this.queuedKeyboardEvents = [];
-      this.queuedKeystrokes = [];
-      this.updateFrameKeyboardBridges();
-      return (this.bindingsToDisable = []);
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Unwatch all watched paths.
-     */
-    destroy() {
-      this.updateFrameKeyboardBridges("clear");
-      this.cancelPendingState();
-      this.clearQueuedKeystrokes();
-      this.pendingKeyupMatcher?.clear();
-      for (var filePath in this.watchSubscriptions) {
-        var subscription = this.watchSubscriptions[filePath];
-        subscription.dispose();
-      }
-    }
-
-    /**
-     * @category Event Subscription
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Invoke the given callback when one or more keystrokes completely
-     * match a key binding.
-     *
-     * @param {Function} callback - to be called when keystrokes match a binding.
-     * @param {Object} callback.event - with the following keys:
-     * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
-     * @param {KeyBinding} callback.event.binding - that the keystrokes matched.
-     * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
-     * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
-     */
-    onDidMatchBinding(callback) {
-      return this.emitter.on("did-match-binding", callback);
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Invoke the given callback when one or more keystrokes partially
-     * match a binding.
-     *
-     * @param {Function} callback - to be called when keystrokes partially match a binding.
-     * @param {Object} callback.event - with the following keys:
-     * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
-     * @param {Array<KeyBinding>} callback.event.partiallyMatchedBindings - The bindings partially matched by the keystrokes.
-     * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
-     * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
-     */
-    onDidPartiallyMatchBindings(callback) {
-      return this.emitter.on("did-partially-match-binding", callback);
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Invoke the given callback when one or more keystrokes fail to match
-     * any bindings.
-     *
-     * @param {Function} callback - to be called when keystrokes fail to match any bindings.
-     * @param {Object} callback.event - with the following keys:
-     * @param {String} callback.event.keystrokes - of keystrokes that matched the binding.
-     * @param {Element} callback.event.keyboardEventTarget - DOM element that was the target of the most recent keyboard event.
-     * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
-     */
-    onDidFailToMatchBinding(callback) {
-      return this.emitter.on("did-fail-to-match-binding", callback);
-    }
-
-    // Invoke the given callback when a keymap file is reloaded.
-    //
-    // * `callback` `Function` to be called when a keymap file is reloaded.
-    //   * `event` `Object` with the following keys:
-    //     * `path` `String` representing the path of the reloaded keymap file.
-    //
-    // Returns a `Disposable` on which `.dispose()` can be called to unsubscribe.
-    onDidReloadKeymap(callback) {
-      return this.emitter.on("did-reload-keymap", callback);
-    }
-
-    // Invoke the given callback when a keymap file is unloaded.
-    //
-    // * `callback` `Function` to be called when a keymap file is unloaded.
-    //   * `event` `Object` with the following keys:
-    //     * `path` `String` representing the path of the unloaded keymap file.
-    //
-    // Returns a `Disposable` on which `.dispose()` can be called to unsubscribe.
-    onDidUnloadKeymap(callback) {
-      return this.emitter.on("did-unload-keymap", callback);
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Invoke the given callback when a keymap file cannot be read or watched.
-     *
-     * @param {Function} callback - to be called when a keymap file is unloaded.
-     * @param {Error|Object} callback.event - A read error, or a `{path, error}` object for a watcher failure.
-     * @param {String} [callback.event.message] - The message of a direct read error.
-     * @param {String} [callback.event.stack] - The stack of a direct read error.
-     * @param {String} [callback.event.path] - The keymap path when the watcher fails.
-     * @param {Error} [callback.event.error] - The watcher failure.
-     * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
-     */
-    onDidFailToReadFile(callback) {
-      return this.emitter.on("did-fail-to-read-file", callback);
-    }
-
-    /**
-     * @category Adding and Removing Bindings
-     */
-
-    /**
-     * @public
-     * @status extended
-     *
-     * Construct `KeyBindings` from an object grouping them by CSS selector.
-     *
-     * @param {String} source - A `String` (usually a path) uniquely identifying the given bindings so they can be removed later.
-     * @param {Object} keyBindingsBySelector - Bindings grouped by CSS selector,
-     *   with each value mapping keystroke patterns to commands.
-     * @param {Number} [priority=0] - A `Number` used to sort keybindings which have the same specificity. Defaults to `0`.
-     * @param {Boolean} [throwOnInvalidSelector=true] - Whether invalid selectors
-     *   should throw.
-     * @returns {Array<KeyBinding>} The constructed bindings.
-     */
-    build(source, keyBindingsBySelector, priority, throwOnInvalidSelector) {
-      if (priority == null) {
-        priority = 0;
-      }
-      if (throwOnInvalidSelector == null) {
-        throwOnInvalidSelector = true;
-      }
-      const bindings = [];
-      for (var selector in keyBindingsBySelector) {
-        // Verify selector is valid before registering any bindings
-        var keyBindings = keyBindingsBySelector[selector];
-        if (throwOnInvalidSelector && !isSelectorValid(selector.replace(/!important/g, ""))) {
-          console.warn(
-            `Encountered an invalid selector adding key bindings from '${source}': '${selector}'`,
-          );
-          continue;
-        }
-
-        if (typeof keyBindings !== "object") {
-          console.warn(
-            `Encountered an invalid key binding when adding key bindings from '${source}' '${keyBindings}'`,
-          );
-          continue;
-        }
-
-        for (var keystrokes in keyBindings) {
-          var left, normalizedKeystrokes;
-          var command = keyBindings[keystrokes];
-          command =
-            (left = __guardMethod__(command, "toString", (o) => o.toString())) != null ? left : "";
-
-          if (command.length === 0) {
-            console.warn(
-              `Empty command for binding: \`${selector}\` \`${keystrokes}\` in ${source}`,
-            );
-            continue;
-          }
-
-          if ((normalizedKeystrokes = normalizeKeystrokes(keystrokes))) {
-            bindings.push(
-              new KeyBinding(source, command, normalizedKeystrokes, selector, priority),
-            );
-          } else {
-            console.warn(
-              `Invalid keystroke sequence for binding: \`${keystrokes}: ${command}\` in ${source}`,
-            );
-          }
-        }
-      }
-      return bindings;
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Add sets of key bindings grouped by CSS selector.
-     *
-     * @param {String} source - A `String` (usually a path) uniquely identifying the given bindings so they can be removed later.
-     * @param {Object} keyBindingsBySelector - Bindings grouped by CSS selector,
-     *   with each value mapping keystroke patterns to commands.
-     * @param {Number} [priority=0] - A `Number` used to sort keybindings which have the same specificity. Defaults to `0`.
-     * @param {Boolean} [throwOnInvalidSelector=true] - Whether invalid selectors
-     *   should throw.
-     * @returns {Disposable} A disposable that removes the bindings.
-     */
-    add(source, keyBindingsBySelector, priority, throwOnInvalidSelector) {
-      if (priority == null) {
-        priority = 0;
-      }
-      if (throwOnInvalidSelector == null) {
-        throwOnInvalidSelector = true;
-      }
-      const addedKeyBindings = this.build(
-        source,
-        keyBindingsBySelector,
-        priority,
-        throwOnInvalidSelector,
-      );
-      this.keyBindings.push(...Array.from(addedKeyBindings || []));
-      this.updateFrameKeyboardBridges();
-      return new Disposable(() => {
-        for (var keyBinding of Array.from(addedKeyBindings)) {
-          var index = this.keyBindings.indexOf(keyBinding);
-          if (index !== -1) {
-            this.keyBindings.splice(index, 1);
-          }
-        }
-        this.updateFrameKeyboardBridges();
-      });
-    }
-
-    removeBindingsFromSource(source) {
-      this.keyBindings = this.keyBindings.filter((keyBinding) => keyBinding.source !== source);
-      this.updateFrameKeyboardBridges();
-      return undefined;
-    }
-
-    /**
-     * @category Accessing Bindings
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Get all current key bindings.
-     *
-     * @returns {Array<KeyBinding>} of `KeyBindings`.
-     */
-    getKeyBindings() {
-      return this.keyBindings.slice();
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Get registered key bindings matching a command and optional target.
-     * Results include overridden bindings and keymap directives; matching a
-     * selector does not mean that binding wins its keystroke.
-     *
-     * @param {Object} [params] - An `Object` whose keys constrain the binding search:
-     * @param {String} [params.keystrokes] - A `String` representing one or more keystrokes, such as 'ctrl-x ctrl-s'
-     * @param {String} [params.command] - A `String` representing the name of a command, such as 'editor:backspace'
-     * @param {Element} [params.target] - An optional DOM element constraining the search to selectors matching that element or its ancestors, in keymap precedence order.
-     * @returns {Array<KeyBinding>} of key bindings.
-     */
-    findKeyBindings(params) {
-      if (params == null) {
-        params = {};
-      }
-      const { keystrokes, command, target, keyBindings } = params;
-      const document = target?.ownerDocument ?? globalThis.document;
-
-      let bindings = keyBindings != null ? keyBindings : this.keyBindings;
-
-      if (command != null) {
-        bindings = bindings.filter((binding) => binding.command === command);
-      }
-
-      if (keystrokes != null) {
-        bindings = bindings.filter((binding) => binding.keystrokes === keystrokes);
-      }
-
-      if (target != null) {
-        const candidateBindings = bindings;
-        bindings = [];
-        let element = target;
-        while (element != null && element !== document) {
-          var matchingBindings = candidateBindings
-            .filter((binding) => element.webkitMatchesSelector(binding.selector))
-            .sort((a, b) => a.compare(b));
-          bindings.push(...Array.from(matchingBindings || []));
-          element = element.parentElement;
-        }
-      }
-      return bindings;
-    }
-
-    /**
-     * @category Managing Keymap Files
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Load the key bindings from the given path.
-     *
-     * @param {String} bindingsPath - A keymap file or directory. Directories load
-     *   every contained JSON or JSONC keymap.
-     * @param {Object} [options] - An `Object` containing the following optional keys:
-     * @param {Boolean} [options.watch] - If `true`, the keymap will also reload the file at the given path whenever it changes. This option cannot be used with directory paths.
-     * @param {Number} [options.priority] - A `Number` used to sort keybindings which have the same specificity.
-     */
-    loadKeymap(bindingsPath, options) {
-      const checkIfDirectory =
-        (options != null ? options.checkIfDirectory : undefined) != null
-          ? options != null
-            ? options.checkIfDirectory
-            : undefined
-          : true;
-      if (checkIfDirectory && fs.isDirectorySync(bindingsPath)) {
-        for (var filePath of Array.from(fs.listSync(bindingsPath, [".json", ".jsonc"]))) {
-          if (this.filePathMatchesPlatform(filePath)) {
-            this.loadKeymap(filePath, { checkIfDirectory: false });
-          }
-        }
-      } else {
-        this.add(
-          bindingsPath,
-          this.readKeymap(bindingsPath, options != null ? options.suppressErrors : undefined),
-          options != null ? options.priority : undefined,
+    const bindings = [];
+    for (const selector in keyBindingsBySelector) {
+      // Verify selector is valid before registering any bindings
+      const keyBindings = keyBindingsBySelector[selector];
+      if (throwOnInvalidSelector && !isSelectorValid(selector.replace(/!important/g, ""))) {
+        console.warn(
+          `Encountered an invalid selector adding key bindings from '${source}': '${selector}'`,
         );
-        if (options != null ? options.watch : undefined) {
-          this.watchKeymap(bindingsPath, options);
-        }
+        continue;
       }
 
-      return undefined;
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Cause the keymap to reload the key bindings file at the given path
-     * whenever it changes.
-     *
-     * This method doesn't perform the initial load of the key bindings file. If
-     * that's what you're looking for, call {@link #loadKeymap} with `watch: true`.
-     *
-     * @param {String} filePath - The keymap file to watch.
-     * @param {Object} [options] - An `Object` containing the following optional keys:
-     * @param {Number} [options.priority] - A `Number` used to sort keybindings which have the same specificity.
-     */
-    watchKeymap(filePath, options) {
-      if (this.watchSubscriptions[filePath] == null || this.watchSubscriptions[filePath].disposed) {
-        const handle = this.fileWatchClient
-          ? this.fileWatchClient.watchFile(filePath)
-          : watchFile(filePath);
-        const subscription = new Disposable(() => handle.dispose());
-        const reload = () => {
-          if (this.watchSubscriptions[filePath] === subscription && !subscription.disposed) {
-            this.reloadKeymap(filePath, options);
-          }
-        };
-        handle.onDidChange(reload);
-        handle.onDidInvalidate(reload);
-        handle.onDidError((error) => {
-          if (error.code !== "ABORT_ERR")
-            this.emitter.emit("did-fail-to-read-file", { path: filePath, error });
-        });
-        this.watchStartPromises ??= {};
-        this.watchStartPromises[filePath] = handle.ready;
-        handle.ready.then(reload, () => {});
-        this.watchSubscriptions[filePath] = subscription;
-      }
-
-      return undefined;
-    }
-
-    // Called by the path watcher callback to reload a file at the given path. If
-    // we can't read the file cleanly, we don't proceed with the reload.
-    reloadKeymap(filePath, options) {
-      if (fs.isFileSync(filePath)) {
-        const bindings = this.readKeymap(filePath, true);
-
-        if (typeof bindings !== "undefined") {
-          this.removeBindingsFromSource(filePath);
-          this.add(filePath, bindings, options != null ? options.priority : undefined);
-          return this.emitter.emit("did-reload-keymap", { path: filePath });
-        }
-      } else {
-        // A single delete/rename can surface as several native events (parcel on
-        // Linux in particular coalesces poorly), so only unload — and notify
-        // observers — when this source actually had bindings loaded. This keeps
-        // `did-unload-keymap` single-fire, matching the original File watcher.
-        const hadBindings = this.keyBindings.some((keyBinding) => keyBinding.source === filePath);
-        if (!hadBindings) return undefined;
-        this.removeBindingsFromSource(filePath);
-        return this.emitter.emit("did-unload-keymap", { path: filePath });
-      }
-    }
-
-    readKeymap(filePath, suppressErrors) {
-      if (suppressErrors) {
-        try {
-          return CSON.readFileSync(filePath, { allowDuplicateKeys: false });
-        } catch (error) {
-          console.warn(
-            `Failed to reload key bindings file: ${filePath}`,
-            error.stack != null ? error.stack : error,
-          );
-          this.emitter.emit("did-fail-to-read-file", error);
-          return undefined;
-        }
-      } else {
-        return CSON.readFileSync(filePath, { allowDuplicateKeys: false });
-      }
-    }
-
-    // Determine if the given path should be loaded on this platform. If the
-    // filename has the pattern '<platform>.<extension>' or
-    // 'foo.<platform>.<extension>' and
-    // <platform> does not match the current platform, returns false. Otherwise
-    // returns true.
-    filePathMatchesPlatform(filePath) {
-      const otherPlatforms = this.getOtherPlatforms();
-      for (var component of Array.from(path.basename(filePath).split(".").slice(0, -1))) {
-        if (Array.from(otherPlatforms).includes(component)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    /**
-     * @category Managing Keyboard Events
-     */
-
-    /**
-     * @public
-     * @status public
-     *
-     * Dispatch a custom event associated with the matching key binding for
-     * the given `KeyboardEvent` if one can be found.
-     *
-     * If a matching binding is found on the event's target or one of its
-     * ancestors, `.preventDefault()` is called on the keyboard event and the
-     * binding's command is emitted as a custom event on the matching element.
-     *
-     * If the matching binding's command is 'native!', the method will terminate
-     * without calling `.preventDefault()` on the keyboard event, allowing the
-     * browser to handle it as normal.
-     *
-     * If the matching binding's command is 'unset!', the search will continue from
-     * the current element's parent.
-     *
-     * If the matching binding's command is 'abort!', the search will terminate
-     * without dispatching a command event.
-     *
-     * If the event's target is `document.body`, it will be treated as if its
-     * target is `.defaultTarget` if that property is assigned on the keymap.
-     *
-     * @param {KeyboardEvent} event - A keydown or keyup `KeyboardEvent`.
-     * @param {Object} [param] - Internal event replay options; omit for ordinary keyboard events.
-     * @param {Boolean} [param.replay=false] - Process a replay without arming a new chord timeout.
-     * @param {Array<KeyBinding>} [param.disabledBindings] - Bindings excluded during replay.
-     */
-    handleKeyboardEvent(event, param) {
-      const document = this.documentContext || event.target?.ownerDocument || globalThis.document;
-      if (this.keyboardDocument && this.keyboardDocument !== document) {
-        this.cancelPendingState();
-        this.clearQueuedKeystrokes();
-        this.pendingKeyupMatcher.clear();
-      }
-      this.keyboardDocument = document;
-      // Handling keyboard events is complicated and very nuanced. The complexity
-      // is all due to supporting multi-stroke bindings. An example binding we'll
-      // use throughout this very long comment:
-      //
-      // 'ctrl-a b c': 'my-sweet-command' // This is a binding
-      //
-      // This example means the user can type `ctrl-a` then `b` then `c`, and after
-      // all of those keys are typed, it will dispatch the `my-sweet-command`
-      // command.
-      //
-      // The KeymapManager has a couple member variables to deal with multi-stroke
-      // bindings: `@queuedKeystrokes` and `@queuedKeyboardEvents`. They keep track
-      // of the keystrokes the user has typed. When populated, the state variables
-      // look something like:
-      //
-      // @queuedKeystrokes = ['ctrl-a', 'b', 'c']
-      // @queuedKeyboardEvents = [KeyboardEvent, KeyboardEvent, KeyboardEvent]
-      //
-      // Basically, this `handleKeyboardEvent` function will try to exactly match
-      // the user's keystrokes to a binding. If it cant match exactly, it looks for
-      // partial matches. So say, a user typed `ctrl-a` then `b`, but not `c` yet.
-      // The `ctrl-a b c` binding would be partially matched:
-      //
-      // // The original binding: 'ctrl-a b c': 'my-sweet-command'
-      // @queuedKeystrokes = ['ctrl-a', 'b'] // The user's keystrokes
-      // @queuedKeyboardEvents = [KeyboardEvent, KeyboardEvent]
-      //
-      // When it finds partially matching bindings, it will put the KeymapManager
-      // into a pending state via `enterPendingState` indicating that it is waiting
-      // for either a timeout or more keystrokes to exactly match the partial
-      // matches. In our example, it is waiting for the user to type `c` to
-      // complete the partially matched `ctrl-a b c` binding.
-      //
-      // If a keystroke comes in that either matches a binding exactly, or yields
-      // no partial matches, we will reset the state variables and exit pending
-      // mode. If the keystroke yields no partial matches we will call
-      // `terminatePendingState`. An extension of our last example:
-      //
-      // // Both of these will exit pending state for: 'ctrl-a b c': 'my-sweet-command'
-      // @queuedKeystrokes = ['ctrl-a', 'b', 'c'] // User typed `c`. Exact match! Dispatch the command and clear state variables. Easy.
-      // @queuedKeystrokes = ['ctrl-a', 'b', 'd'] // User typed `d`. No hope of matching, terminatePendingState(). Dragons.
-      //
-      // `terminatePendingState` is where things get crazy. Let's pretend the user
-      // typed 3 total keystrokes: `ctrl-a`, `b`, then `d`. There are no exact
-      // matches with these keystrokes given the original `'ctrl-a b c'` binding,
-      // but other bindings might match a subset of the user's typed keystrokes.
-      // Let's pretend we had more bindings defined:
-      //
-      // // The original binding; no match for ['ctrl-a', 'b', 'd']:
-      // 'ctrl-a b c': 'my-sweet-command'
-      //
-      // // Bindings that all match a subset of ['ctrl-a', 'b', 'd']:
-      // 'ctrl-a': 'ctrl-a-command'
-      // 'b d': 'do-a-bd-deal'
-      // 'd o g': 'wag-the-dog'
-      //
-      // With these example bindings, and the user's `['ctrl-a', 'b', 'd']`
-      // keystrokes, we should dispatch commands `ctrl-a-command` and
-      // `do-a-bd-deal`.
-      //
-      // After `['ctrl-a', 'b', 'd']` is typed by the user, `terminatePendingState`
-      // is called, which will _disable_ the original unmatched `ctrl-a b c`
-      // binding, empty the keystroke state variables, and _replay_ the key events
-      // by running them through this `handleKeyboardEvent` function again. The
-      // replay acts exactly as if a user were typing the keys, but with a disabled
-      // binding. Because the original binding is disabled, the replayed keystrokes
-      // will match other, shorter bindings, and in this case, dispatch commands
-      // for our `ctrl-a` and then our `b d` bindings.
-      //
-      // Because the replay is calling this `handleKeyboardEvent` function again,
-      // it can get into another pending state, and again call
-      // `terminatePendingState`. The 2nd call to `terminatePendingState` might
-      // disable other bindings, and do another replay, which might call this
-      // function again ... and on and on. It will recurse until the KeymapManager
-      // is no longer in a pending state with no partial matches from the most
-      // recent event.
-      //
-      // Godspeed.
-
-      // When a keyboard event is part of IME composition, the keyCode is always
-      // 229, which is the "composition key code". This API is deprecated, but this
-      // is the most simple and reliable way we found to ignore keystrokes that are
-      // part of IME compositions.
-      let binding, exactMatchCandidate;
-      if (param == null) {
-        param = {};
-      }
-      const { replay, disabledBindings } = param;
-      if (event.keyCode === 229 && event.key !== "Dead") {
-        return;
-      }
-
-      // keystroke is the lumine keybind syntax, e.g. 'ctrl-a'
-      const keystroke = this.keystrokeForKeyboardEvent(event);
-
-      // We dont care about bare modifier keys in the bindings. e.g. `ctrl y` isnt going to work.
-      if (
-        event.type === "keydown" &&
-        this.queuedKeystrokes.length > 0 &&
-        isBareModifier(keystroke)
-      ) {
-        event.preventDefault();
-        return;
-      }
-
-      this.queuedKeystrokes.push(keystroke);
-      this.queuedKeyboardEvents.push(event);
-      const keystrokes = this.queuedKeystrokes.join(" ");
-
-      // If the event's target is document.body, assign it to defaultTarget instead
-      // to provide a catch-all element when nothing is focused.
-      let { target } = event;
-      if (event.target === document.body)
-        target = this.defaultTargetForDocument(document) ?? target;
-
-      // First screen for any bindings that match the current keystrokes,
-      // regardless of their current selector. Matching strings is cheaper than
-      // matching selectors.
-      let { partialMatchCandidates, pendingKeyupMatchCandidates, exactMatchCandidates } =
-        this.findMatchCandidates(this.queuedKeystrokes, disabledBindings);
-      let dispatchedExactMatch = null;
-      const partialMatches = this.findPartialMatches(partialMatchCandidates, target);
-
-      // If any partial match *was* pending but has now failed to match, add it to
-      // the list of bindings to disable so we don't attempt to match it again
-      // during a subsequent event replay by `terminatePendingState`.
-      if (this.pendingPartialMatches != null) {
-        const liveMatches = new Set(partialMatches.concat(exactMatchCandidates));
-        for (binding of Array.from(this.pendingPartialMatches)) {
-          if (!liveMatches.has(binding)) {
-            this.bindingsToDisable.push(binding);
-          }
-        }
-      }
-
-      const hasPartialMatches = partialMatches.length > 0;
-      let shouldUsePartialMatches = hasPartialMatches;
-
-      if (isKeyup(keystroke)) {
-        exactMatchCandidates = exactMatchCandidates.concat(
-          this.pendingKeyupMatcher.getMatches(keystroke),
+      if (typeof keyBindings !== "object") {
+        console.warn(
+          `Encountered an invalid key binding when adding key bindings from '${source}' '${keyBindings}'`,
         );
+        continue;
       }
 
-      // Determine if the current keystrokes match any bindings *exactly*. If we
-      // do find an exact match, the next step depends on whether we have any
-      // partial matches. If we have no partial matches, we dispatch the command
-      // immediately. Otherwise we break and allow ourselves to enter the pending
-      // state with a timeout.
-      if (exactMatchCandidates.length > 0) {
-        let currentTarget = target;
-        let eventHandled = false;
-        while (!eventHandled && currentTarget != null && currentTarget !== document) {
-          var exactMatches = this.findExactMatches(exactMatchCandidates, currentTarget);
-          for (exactMatchCandidate of Array.from(exactMatches)) {
-            if (exactMatchCandidate.command === "native!") {
-              shouldUsePartialMatches = false;
-              // `break` breaks out of this loop, `eventHandled = true` breaks out of the parent loop
-              eventHandled = true;
-              break;
-            }
+      for (const keystrokes in keyBindings) {
+        const value = keyBindings[keystrokes];
+        const command = typeof value?.toString === "function" ? (value.toString() ?? "") : "";
 
-            if (exactMatchCandidate.command === "abort!") {
-              event.preventDefault();
-              eventHandled = true;
-              break;
-            }
-
-            if (exactMatchCandidate.command === "unset!") {
-              break;
-            }
-
-            if (hasPartialMatches) {
-              // When there is a set of bindings like `'ctrl-y', 'ctrl-y ^ctrl'`,
-              // and a `ctrl-y` comes in, this will allow the `ctrl-y` command to be
-              // dispatched without waiting for any other keystrokes.
-              var allPartialMatchesContainKeyupRemainder = true;
-              for (var partialMatch of Array.from(partialMatches)) {
-                if (pendingKeyupMatchCandidates.indexOf(partialMatch) < 0) {
-                  allPartialMatchesContainKeyupRemainder = false;
-                  // We found one partial match with unmatched keydowns.
-                  // We can stop looking.
-                  break;
-                }
-              }
-              // Don't dispatch this exact match. There are partial matches left
-              // that have keydowns.
-              if (allPartialMatchesContainKeyupRemainder === false) {
-                break;
-              }
-            } else {
-              shouldUsePartialMatches = false;
-            }
-
-            if (this.dispatchCommandEvent(exactMatchCandidate.command, target, event)) {
-              dispatchedExactMatch = exactMatchCandidate;
-              eventHandled = true;
-              for (var pendingKeyupMatch of Array.from(pendingKeyupMatchCandidates)) {
-                this.pendingKeyupMatcher.addPendingMatch(pendingKeyupMatch, target);
-              }
-              break;
-            }
-          }
-          currentTarget = currentTarget.parentElement;
-        }
-      }
-
-      // Emit events. These are done on their own for clarity.
-
-      if (dispatchedExactMatch != null) {
-        this.emitter.emit("did-match-binding", {
-          keystrokes,
-          eventType: event.type,
-          binding: dispatchedExactMatch,
-          keyboardEventTarget: target,
-        });
-      } else if (hasPartialMatches && shouldUsePartialMatches) {
-        event.preventDefault();
-        this.emitter.emit("did-partially-match-binding", {
-          keystrokes,
-          eventType: event.type,
-          partiallyMatchedBindings: partialMatches,
-          keyboardEventTarget: target,
-        });
-      } else if (dispatchedExactMatch == null && !hasPartialMatches) {
-        this.emitter.emit("did-fail-to-match-binding", {
-          keystrokes,
-          eventType: event.type,
-          keyboardEventTarget: target,
-        });
-        // Some of the queued keyboard events might have inserted characters had
-        // we not prevented their default action. If we're replaying a keystroke
-        // whose default action was prevented and no binding is matched, we'll
-        // simulate the text input event that was previously prevented to insert
-        // the missing characters.
-        if (event.defaultPrevented && event.type === "keydown") {
-          this.simulateTextInput(event);
-        }
-      }
-
-      // Manage the keystroke queue state. State is updated separately for clarity.
-
-      if (dispatchedExactMatch) {
-        this.bindingsToDisable.push(dispatchedExactMatch);
-      }
-      if (hasPartialMatches && shouldUsePartialMatches) {
-        let enableTimeout =
-          this.pendingStateTimeoutHandle != null ||
-          exactMatchCandidate != null ||
-          characterForKeyboardEvent(this.queuedKeyboardEvents[0]) != null;
-        if (replay) {
-          enableTimeout = false;
-        }
-        return this.enterPendingState(partialMatches, enableTimeout);
-      } else if (
-        dispatchedExactMatch == null &&
-        !hasPartialMatches &&
-        this.pendingPartialMatches != null
-      ) {
-        // There are partial matches from a previous event, but none from this
-        // event. This means the current event has removed any hope that the queued
-        // key events will ever match any binding. So we will clear the state and
-        // start over after replaying the events in `terminatePendingState`.
-        return this.terminatePendingState();
-      } else {
-        return this.clearQueuedKeystrokes();
-      }
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Translate a keydown event to a keystroke string.
-     *
-     * @param {KeyboardEvent} event - A `KeyboardEvent` of type 'keydown'
-     * @returns {String} describing the keystroke.
-     */
-    keystrokeForKeyboardEvent(event) {
-      return keystrokeForKeyboardEvent(event, this.customKeystrokeResolvers);
-    }
-
-    /**
-     * @public
-     * @status extended
-     *
-     * Determine whether an iframe bridge should relay a pending chord event for
-     * its host target. This query does not dispatch, prevent default or advance
-     * matching state. Relay wrong suffixes too so they can end a pending chord;
-     * ordinary editable input stays native when this returns false. A retained
-     * keyup rule only requests its next matching keyup, even after a timeout.
-     * @param {KeyboardEvent} event - A keydown or keyup KeyboardEvent from the embedded document.
-     * @param {Object} [options]
-     * @param {HTMLElement} [options.target] - Stable host element used when relaying events. Defaults to event.target.
-     * @returns {Boolean} Whether this event belongs to that target's pending keyboard sequence.
-     */
-    shouldContinuePendingKeyboardEvent(event, { target = event?.target } = {}) {
-      const document = target?.ownerDocument ?? globalThis.document;
-      if (
-        !target ||
-        !["keydown", "keyup"].includes(event?.type) ||
-        event.isComposing ||
-        (event.keyCode === 229 && event.key !== "Dead")
-      )
-        return false;
-      const logicalTarget = (value) =>
-        value === document.body ? (this.defaultTargetForDocument(document) ?? value) : value;
-      target = logicalTarget(target);
-      if (
-        this.pendingPartialMatches != null &&
-        logicalTarget(this.queuedKeyboardEvents[0]?.target) === target
-      )
-        return true;
-      return (
-        event.type === "keyup" &&
-        this.pendingKeyupMatcher.canMatchForTarget(this.keystrokeForKeyboardEvent(event), target)
-      );
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Customize translation of raw keyboard events to keystroke strings.
-     * This API is useful for working around Chrome bugs or changing how the editor
-     * resolves certain key combinations. If multiple resolvers are installed,
-     * the most recently-added resolver returning a string for a given keystroke
-     * takes precedence.
-     *
-     * @param {String} resolver - A `Function` that returns a keystroke `String` and is called with an object containing the following keys:
-     * @param {String} resolver.keystroke - The currently resolved keystroke string. A falsy resolver result keeps this value.
-     * @param {KeyboardEvent} resolver.event - The raw DOM 3 `KeyboardEvent` being resolved. See the DOM API documentation for more details.
-     * @param {String} resolver.layoutName - The OS-specific name of the current keyboard layout.
-     * @param {Object} resolver.keymap - An object mapping DOM 3 `KeyboardEvent.code` values to objects with the typed character for that key in each modifier state, based on the current operating system layout.
-     * @returns {Disposable} A disposable that removes the resolver.
-     */
-    addKeystrokeResolver(resolver) {
-      this.customKeystrokeResolvers.push(resolver);
-      this.updateFrameKeyboardBridges();
-      return new Disposable(() => {
-        const index = this.customKeystrokeResolvers.indexOf(resolver);
-        if (index >= 0) {
-          this.customKeystrokeResolvers.splice(index, 1);
-          this.updateFrameKeyboardBridges();
-        }
-      });
-    }
-
-    /**
-     * @public
-     * @status public
-     *
-     * Get the number of milliseconds allowed before pending states caused
-     * by partial matches of multi-keystroke bindings are terminated.
-     *
-     * @returns {Number}
-     */
-    getPartialMatchTimeout() {
-      return this.partialMatchTimeout;
-    }
-
-    /**
-     * @public
-     * @status extended
-     *
-     * Register iframe descendants of a pane item host for native directional
-     * pane shortcuts. The parent iframe element supplies the keymap scope;
-     * child scripts do not send commands or keyboard messages. Dispose before
-     * retaining a retired frame outside its host. Custom keystroke resolvers
-     * disable native routing because their functions cannot cross processes.
-     * @param {HTMLElement} root - Host element in the workspace document.
-     * @returns {Disposable} Registration to dispose before retiring the host.
-     */
-    registerFrameHost(root) {
-      const bridge = [this.frameKeyboardBridge, ...this.additionalFrameKeyboardBridges].find(
-        (bridge) => bridge?.document === root?.ownerDocument,
-      );
-      if (!bridge) throw new Error("The workspace keyboard bridge is not initialized.");
-      return bridge.registerHost(root);
-    }
-
-    /** @private Register a physical window's native frame input bridge. */
-    addFrameKeyboardBridge(bridge) {
-      this.additionalFrameKeyboardBridges.add(bridge);
-      return new Disposable(() => this.additionalFrameKeyboardBridges.delete(bridge));
-    }
-
-    /** @private Refresh or clear every physical presentation's embedded keymap snapshot. */
-    updateFrameKeyboardBridges(action = "refresh") {
-      for (const bridge of new Set([
-        this.frameKeyboardBridge,
-        ...(this.additionalFrameKeyboardBridges ?? []),
-      ]))
-        bridge?.[action]();
-    }
-
-    /** @private A body event falls back to its own workspace root. */
-    defaultTargetForDocument(document) {
-      if (this.documentTargets.has(document)) return this.documentTargets.get(document);
-      if (!this.defaultTarget?.ownerDocument || this.defaultTarget.ownerDocument === document)
-        return this.defaultTarget;
-      return document.querySelector("lumine-workspace") ?? document.body;
-    }
-
-    /** @private Associate body events with a presentation's own editor root. */
-    addDocumentTarget(document, target) {
-      this.documentTargets.set(document, target);
-      return new Disposable(() => {
-        if (this.documentTargets.get(document) === target) this.documentTargets.delete(document);
-      });
-    }
-
-    /**
-     * @category Private
-     */
-
-    simulateTextInput(keydownEvent) {
-      const document = keydownEvent.target?.ownerDocument ?? globalThis.document;
-      const window = document.defaultView;
-      let character;
-      if ((character = characterForKeyboardEvent(keydownEvent))) {
-        const textInputEvent = document.createEvent("TextEvent");
-        textInputEvent.initTextEvent("textInput", true, true, window, character);
-        return keydownEvent.target.dispatchEvent(textInputEvent);
-      }
-    }
-
-    // For testing purposes
-    getOtherPlatforms() {
-      return OtherPlatforms;
-    }
-
-    // Finds all key bindings whose keystrokes match the given keystrokes. Returns
-    // both partial and exact matches.
-    findMatchCandidates(keystrokeArray, disabledBindings) {
-      const partialMatchCandidates = [];
-      const exactMatchCandidates = [];
-      const pendingKeyupMatchCandidates = [];
-      const disabledBindingSet = new Set(disabledBindings);
-
-      // The matcher can skip an unmatched release before a later stroke,
-      // but it cannot skip the first press or match a lone unrelated release.
-      const firstKeystroke =
-        keystrokeArray.length > 1 && isKeyup(keystrokeArray[0]) ? undefined : keystrokeArray[0];
-      for (const binding of Array.from(this.keyBindings)) {
-        if (
-          (firstKeystroke !== undefined && binding.keystrokeArray[0] !== firstKeystroke) ||
-          disabledBindingSet.has(binding)
-        )
+        if (command.length === 0) {
+          console.warn(`Empty command for binding: \`${selector}\` \`${keystrokes}\` in ${source}`);
           continue;
+        }
 
-        const match = binding.matchesKeystrokes(keystrokeArray);
-        if (match === MATCH_TYPES.EXACT) {
-          exactMatchCandidates.push(binding);
-        } else if (match === MATCH_TYPES.PARTIAL) {
-          partialMatchCandidates.push(binding);
-        } else if (match === MATCH_TYPES.PENDING_KEYUP) {
-          partialMatchCandidates.push(binding);
-          pendingKeyupMatchCandidates.push(binding);
+        const normalizedKeystrokes = normalizeKeystrokes(keystrokes);
+        if (normalizedKeystrokes) {
+          bindings.push(new KeyBinding(source, command, normalizedKeystrokes, selector, priority));
+        } else {
+          console.warn(
+            `Invalid keystroke sequence for binding: \`${keystrokes}: ${command}\` in ${source}`,
+          );
         }
       }
-      return { partialMatchCandidates, pendingKeyupMatchCandidates, exactMatchCandidates };
+    }
+    return bindings;
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Add sets of key bindings grouped by CSS selector.
+   *
+   * @param {String} source - A `String` (usually a path) uniquely identifying the given bindings so they can be removed later.
+   * @param {Object} keyBindingsBySelector - Bindings grouped by CSS selector,
+   *   with each value mapping keystroke patterns to commands.
+   * @param {Number} [priority=0] - A `Number` used to sort keybindings which have the same specificity. Defaults to `0`.
+   * @param {Boolean} [throwOnInvalidSelector=true] - Whether invalid selectors
+   *   should throw.
+   * @returns {Disposable} A disposable that removes the bindings.
+   */
+  add(source, keyBindingsBySelector, priority, throwOnInvalidSelector) {
+    if (priority == null) {
+      priority = 0;
+    }
+    if (throwOnInvalidSelector == null) {
+      throwOnInvalidSelector = true;
+    }
+    const addedKeyBindings = this.build(
+      source,
+      keyBindingsBySelector,
+      priority,
+      throwOnInvalidSelector,
+    );
+    this.keyBindings.push(...addedKeyBindings);
+    this.updateFrameKeyboardBridges();
+    return new Disposable(() => this.#removeBindings(new Set(addedKeyBindings)));
+  }
+
+  removeBindingsFromSource(source) {
+    this.#removeBindings(new Set(this.keyBindings.filter((binding) => binding.source === source)));
+  }
+
+  #removeBindings(removed) {
+    if (!removed.size) return;
+    this.keyBindings = this.keyBindings.filter((binding) => !removed.has(binding));
+    this.#sequence.removeBindings(removed);
+    this.updateFrameKeyboardBridges();
+  }
+
+  /**
+   * @category Accessing Bindings
+   */
+
+  /**
+   * @public
+   * @status public
+   *
+   * Get all current key bindings.
+   *
+   * @returns {Array<KeyBinding>} of `KeyBindings`.
+   */
+  getKeyBindings() {
+    return this.keyBindings.slice();
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Get registered key bindings matching a command and optional target.
+   * Results include overridden bindings and keymap directives; matching a
+   * selector does not mean that binding wins its keystroke.
+   *
+   * @param {Object} [params] - An `Object` whose keys constrain the binding search:
+   * @param {String} [params.keystrokes] - A `String` representing one or more keystrokes, such as 'ctrl-x ctrl-s'
+   * @param {String} [params.command] - A `String` representing the name of a command, such as 'editor:backspace'
+   * @param {Element} [params.target] - An optional DOM element constraining the search to selectors matching that element or its ancestors, in keymap precedence order.
+   * @returns {Array<KeyBinding>} of key bindings.
+   */
+  findKeyBindings(params) {
+    if (params == null) {
+      params = {};
+    }
+    const { keystrokes, command, target, keyBindings } = params;
+    const document = target?.ownerDocument ?? globalThis.document;
+
+    let bindings = keyBindings != null ? keyBindings : this.keyBindings;
+
+    if (command != null) {
+      bindings = bindings.filter((binding) => binding.command === command);
     }
 
-    // Determine which of the given bindings have selectors matching the target or
-    // one of its ancestors. This is used by {@link #handleKeyboardEvent} to determine
-    // if there are any partial matches for the keyboard event.
-    findPartialMatches(partialMatchCandidates, target) {
-      const document = target?.ownerDocument ?? globalThis.document;
-      const partialMatches = [];
-      const ignoreKeystrokes = new Set();
+    if (keystrokes != null) {
+      bindings = bindings.filter((binding) => binding.keystrokes === keystrokes);
+    }
 
-      partialMatchCandidates.forEach(function (binding) {
-        if (binding.command === "unset!") {
-          return ignoreKeystrokes.add(binding.keystrokes);
+    if (target != null) {
+      const candidateBindings = bindings;
+      bindings = [];
+      let element = target;
+      while (element != null && element !== document) {
+        const matchingBindings = candidateBindings
+          .filter((binding) => element.webkitMatchesSelector(binding.selector))
+          .sort((a, b) => a.compare(b));
+        bindings.push(...matchingBindings);
+        element = element.parentElement;
+      }
+    }
+    return bindings;
+  }
+
+  /**
+   * @category Managing Keymap Files
+   */
+
+  /**
+   * @public
+   * @status public
+   *
+   * Load the key bindings from the given path.
+   *
+   * @param {String} bindingsPath - A keymap file or directory. Directories load
+   *   every contained JSON or JSONC keymap.
+   * @param {Object} [options] - An `Object` containing the following optional keys:
+   * @param {Boolean} [options.watch] - If `true`, the keymap will also reload the file at the given path whenever it changes. This option cannot be used with directory paths.
+   * @param {Number} [options.priority] - A `Number` used to sort keybindings which have the same specificity.
+   */
+  loadKeymap(bindingsPath, options) {
+    if ((options?.checkIfDirectory ?? true) && fs.isDirectorySync(bindingsPath)) {
+      for (const filePath of fs.listSync(bindingsPath, [".json", ".jsonc"])) {
+        if (this.filePathMatchesPlatform(filePath))
+          this.loadKeymap(filePath, { checkIfDirectory: false });
+      }
+      return;
+    }
+    this.add(
+      bindingsPath,
+      this.readKeymap(bindingsPath, options?.suppressErrors),
+      options?.priority,
+    );
+    if (options?.watch) this.watchKeymap(bindingsPath, options);
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Cause the keymap to reload the key bindings file at the given path
+   * whenever it changes.
+   *
+   * This method doesn't perform the initial load of the key bindings file. If
+   * that's what you're looking for, call {@link #loadKeymap} with `watch: true`.
+   *
+   * @param {String} filePath - The keymap file to watch.
+   * @param {Object} [options] - An `Object` containing the following optional keys:
+   * @param {Number} [options.priority] - A `Number` used to sort keybindings which have the same specificity.
+   */
+  watchKeymap(filePath, options) {
+    if (this.watchSubscriptions[filePath] == null || this.watchSubscriptions[filePath].disposed) {
+      const handle = this.fileWatchClient
+        ? this.fileWatchClient.watchFile(filePath)
+        : watchFile(filePath);
+      const subscription = new Disposable(() => handle.dispose());
+      const reload = () => {
+        if (this.watchSubscriptions[filePath] === subscription && !subscription.disposed) {
+          this.reloadKeymap(filePath, options);
         }
-      });
-
-      while (partialMatchCandidates.length > 0 && target != null && target !== document) {
-        partialMatchCandidates = partialMatchCandidates.filter(function (binding) {
-          if (
-            !ignoreKeystrokes.has(binding.keystrokes) &&
-            target.webkitMatchesSelector(binding.selector)
-          ) {
-            partialMatches.push(binding);
-            return false;
-          } else {
-            return true;
-          }
-        });
-        target = target.parentElement;
-      }
-      return partialMatches.sort((a, b) => b.keystrokeCount - a.keystrokeCount);
-    }
-
-    // Find the matching bindings among the given candidates for the given target,
-    // ordered by specificity. Does not traverse up the target's ancestors. This is
-    // used by {@link #handleKeyboardEvent} to find a matching binding when there are no
-    // partially-matching bindings.
-    findExactMatches(exactMatchCandidates, target) {
-      return exactMatchCandidates
-        .filter((binding) => target.webkitMatchesSelector(binding.selector))
-        .sort((a, b) => a.compare(b));
-    }
-
-    clearQueuedKeystrokes() {
-      this.queuedKeyboardEvents = [];
-      this.queuedKeystrokes = [];
-      return (this.bindingsToDisable = []);
-    }
-
-    enterPendingState(pendingPartialMatches, enableTimeout) {
-      if (this.pendingStateTimeoutHandle != null) {
-        this.cancelPendingState();
-      }
-      this.pendingPartialMatches = pendingPartialMatches;
-      if (enableTimeout) {
-        return (this.pendingStateTimeoutHandle = setTimeout(
-          this.terminatePendingState.bind(this, true),
-          this.partialMatchTimeout,
-        ));
-      }
-    }
-
-    cancelPendingState() {
-      clearTimeout(this.pendingStateTimeoutHandle);
-      this.pendingStateTimeoutHandle = null;
-      return (this.pendingPartialMatches = null);
-    }
-
-    // This is called by {@link #handleKeyboardEvent} when no matching bindings are
-    // found for the currently queued keystrokes or by the pending state timeout.
-    // It disables the longest of the pending partially matching bindings, then
-    // replays the queued keyboard events to allow any bindings with shorter
-    // keystroke sequences to be matched unambiguously.
-    //
-    // Note that replaying events has a recursive behavior. Replaying will set
-    // member state (e.g. @queuedKeyboardEvents) just like real events, and will
-    // likely result in another call to this function. The replay process will
-    // potentially replay the events (or a subset of events) several times, while
-    // disabling bindings here and there. See any spec that handles multiple
-    // keystrokes failures to match a binding.
-    terminatePendingState(fromTimeout) {
-      let bindingsToDisable = this.pendingPartialMatches.concat(this.bindingsToDisable);
-      const eventsToReplay = this.queuedKeyboardEvents;
-
-      this.cancelPendingState();
-      this.clearQueuedKeystrokes();
-
-      const keyEventOptions = {
-        replay: true,
-        disabledBindings: bindingsToDisable,
       };
-
-      for (var event of Array.from(eventsToReplay)) {
-        keyEventOptions.disabledBindings = bindingsToDisable;
-        this.handleKeyboardEvent(event, keyEventOptions);
-
-        // We can safely re-enable the bindings when we no longer have any partial matches
-        if (bindingsToDisable != null && this.pendingPartialMatches == null) {
-          bindingsToDisable = null;
-        }
-      }
-
-      if (fromTimeout && this.pendingPartialMatches != null) {
-        this.terminatePendingState(true);
-      }
+      handle.onDidChange(reload);
+      handle.onDidInvalidate(reload);
+      handle.onDidError((error) => {
+        if (error.code !== "ABORT_ERR")
+          this.emitter.emit("did-fail-to-read-file", { path: filePath, error });
+      });
+      this.watchStartPromises ??= {};
+      this.watchStartPromises[filePath] = handle.ready;
+      handle.ready.then(reload, () => {});
+      this.watchSubscriptions[filePath] = subscription;
     }
 
-    // Dispatch one keydown binding without entering or advancing a keyboard
-    // sequence. Pointer activation can share keymap resolution with Enter while
-    // retaining its original mouse event and leaving pending chords untouched.
-    dispatchKeystroke(keystroke, target, originalEvent) {
-      keystroke = normalizeKeystrokes(keystroke);
-      if (!target || !keystroke || keystroke.includes(" ") || isKeyup(keystroke)) {
+    return undefined;
+  }
+
+  // Called by the path watcher callback to reload a file at the given path. If
+  // we can't read the file cleanly, we don't proceed with the reload.
+  reloadKeymap(filePath, options) {
+    if (fs.isFileSync(filePath)) {
+      const bindings = this.readKeymap(filePath, true);
+
+      if (typeof bindings !== "undefined") {
+        this.removeBindingsFromSource(filePath);
+        this.add(filePath, bindings, options?.priority);
+        return this.emitter.emit("did-reload-keymap", { path: filePath });
+      }
+    } else {
+      // A single delete/rename can surface as several native events (parcel on
+      // Linux in particular coalesces poorly), so only unload — and notify
+      // observers — when this source actually had bindings loaded. This keeps
+      // `did-unload-keymap` single-fire, matching the original File watcher.
+      const hadBindings = this.keyBindings.some((keyBinding) => keyBinding.source === filePath);
+      if (!hadBindings) return undefined;
+      this.removeBindingsFromSource(filePath);
+      return this.emitter.emit("did-unload-keymap", { path: filePath });
+    }
+  }
+
+  readKeymap(filePath, suppressErrors) {
+    if (suppressErrors) {
+      try {
+        return CSON.readFileSync(filePath, { allowDuplicateKeys: false });
+      } catch (error) {
+        console.warn(
+          `Failed to reload key bindings file: ${filePath}`,
+          error.stack != null ? error.stack : error,
+        );
+        this.emitter.emit("did-fail-to-read-file", error);
+        return undefined;
+      }
+    } else {
+      return CSON.readFileSync(filePath, { allowDuplicateKeys: false });
+    }
+  }
+
+  // Determine if the given path should be loaded on this platform. If the
+  // filename has the pattern '<platform>.<extension>' or
+  // 'foo.<platform>.<extension>' and
+  // <platform> does not match the current platform, returns false. Otherwise
+  // returns true.
+  filePathMatchesPlatform(filePath) {
+    const otherPlatforms = this.getOtherPlatforms();
+    for (const component of path.basename(filePath).split(".").slice(0, -1)) {
+      if (otherPlatforms.includes(component)) {
         return false;
       }
+    }
+    return true;
+  }
 
-      const document = target.ownerDocument ?? globalThis.document;
-      if (target === document.body) target = this.defaultTargetForDocument(document) ?? target;
-      const candidates = this.keyBindings.filter((binding) => binding.keystrokes === keystroke);
+  /**
+   * @category Managing Keyboard Events
+   */
 
-      let currentTarget = target;
-      while (currentTarget != null && currentTarget !== document) {
-        for (const binding of this.findExactMatches(candidates, currentTarget)) {
-          if (binding.command === "native!") return false;
-          if (binding.command === "abort!") {
-            originalEvent.preventDefault();
-            return true;
-          }
-          if (binding.command === "unset!") break;
-          if (this.dispatchCommandEvent(binding.command, target, originalEvent)) return true;
-        }
-        currentTarget = currentTarget.parentElement;
+  /**
+   * @public
+   * @status public
+   *
+   * Dispatch a custom event associated with the matching key binding for
+   * the given `KeyboardEvent` if one can be found.
+   *
+   * If a matching binding is found on the event's target or one of its
+   * ancestors, `.preventDefault()` is called on the keyboard event and the
+   * binding's command is emitted as a custom event on the matching element.
+   *
+   * If the matching binding's command is 'native!', the method will terminate
+   * without calling `.preventDefault()` on the keyboard event, allowing the
+   * browser to handle it as normal.
+   *
+   * If the matching binding's command is 'unset!', the search will continue from
+   * the current element's parent.
+   *
+   * If the matching binding's command is 'abort!', the search will terminate
+   * without dispatching a command event.
+   *
+   * If the event's target is `document.body`, it will be treated as if its
+   * target is `.defaultTarget` if that property is assigned on the keymap.
+   *
+   * @param {KeyboardEvent} event - A keydown or keyup `KeyboardEvent`.
+   * @param {Object} [param] - Internal event replay options; omit for ordinary keyboard events.
+   * @param {Boolean} [param.replay=false] - Process a replay without arming a new chord timeout.
+   * @param {Array<KeyBinding>} [param.disabledBindings] - Bindings excluded during replay.
+   */
+  handleKeyboardEvent(event, param) {
+    return this.#sequence.handle(event, param ?? {});
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Translate a keydown event to a keystroke string.
+   *
+   * @param {KeyboardEvent} event - A `KeyboardEvent` of type 'keydown'
+   * @returns {String} describing the keystroke.
+   */
+  keystrokeForKeyboardEvent(event) {
+    return keystrokeForKeyboardEvent(event, this.customKeystrokeResolvers);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Determine whether an iframe bridge should relay a pending chord event for
+   * its host target. This query does not dispatch, prevent default or advance
+   * matching state. Relay wrong suffixes too so they can end a pending chord;
+   * ordinary editable input stays native when this returns false. A retained
+   * keyup rule only requests its next matching keyup, even after a timeout.
+   * @param {KeyboardEvent} event - A keydown or keyup KeyboardEvent from the embedded document.
+   * @param {Object} [options]
+   * @param {HTMLElement} [options.target] - Stable host element used when relaying events. Defaults to event.target.
+   * @returns {Boolean} Whether this event belongs to that target's pending keyboard sequence.
+   */
+  shouldContinuePendingKeyboardEvent(event, { target = event?.target } = {}) {
+    const document = target?.ownerDocument ?? globalThis.document;
+    if (
+      !target ||
+      !["keydown", "keyup"].includes(event?.type) ||
+      event.isComposing ||
+      (event.keyCode === 229 && event.key !== "Dead")
+    )
+      return false;
+    const logicalTarget = (value) =>
+      value === document.body ? (this.defaultTargetForDocument(document) ?? value) : value;
+    target = logicalTarget(target);
+    if (
+      this.pendingPartialMatches != null &&
+      logicalTarget(this.queuedKeyboardEvents[0]?.target) === target
+    )
+      return true;
+    return (
+      event.type === "keyup" &&
+      this.pendingKeyupMatcher.canMatchForTarget(this.keystrokeForKeyboardEvent(event), target)
+    );
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Customize translation of raw keyboard events to keystroke strings.
+   * This API is useful for working around Chrome bugs or changing how the editor
+   * resolves certain key combinations. If multiple resolvers are installed,
+   * the most recently-added resolver returning a string for a given keystroke
+   * takes precedence.
+   *
+   * @param {String} resolver - A `Function` that returns a keystroke `String` and is called with an object containing the following keys:
+   * @param {String} resolver.keystroke - The currently resolved keystroke string. A falsy resolver result keeps this value.
+   * @param {KeyboardEvent} resolver.event - The raw DOM 3 `KeyboardEvent` being resolved. See the DOM API documentation for more details.
+   * @param {String} resolver.layoutName - The OS-specific name of the current keyboard layout.
+   * @param {Object} resolver.keymap - An object mapping DOM 3 `KeyboardEvent.code` values to objects with the typed character for that key in each modifier state, based on the current operating system layout.
+   * @returns {Disposable} A disposable that removes the resolver.
+   */
+  addKeystrokeResolver(resolver) {
+    this.customKeystrokeResolvers.push(resolver);
+    this.updateFrameKeyboardBridges();
+    return new Disposable(() => {
+      const index = this.customKeystrokeResolvers.indexOf(resolver);
+      if (index >= 0) {
+        this.customKeystrokeResolvers.splice(index, 1);
+        this.updateFrameKeyboardBridges();
       }
+    });
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Get the number of milliseconds allowed before pending states caused
+   * by partial matches of multi-keystroke bindings are terminated.
+   *
+   * @returns {Number}
+   */
+  getPartialMatchTimeout() {
+    return this.partialMatchTimeout;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Register iframe descendants of a pane item host for native directional
+   * pane shortcuts. The parent iframe element supplies the keymap scope;
+   * child scripts do not send commands or keyboard messages. Dispose before
+   * retaining a retired frame outside its host. Custom keystroke resolvers
+   * disable native routing because their functions cannot cross processes.
+   * @param {HTMLElement} root - Host element in the workspace document.
+   * @returns {Disposable} Registration to dispose before retiring the host.
+   */
+  registerFrameHost(root) {
+    const bridge = [this.frameKeyboardBridge, ...this.additionalFrameKeyboardBridges].find(
+      (bridge) => bridge?.document === root?.ownerDocument,
+    );
+    if (!bridge) throw new Error("The workspace keyboard bridge is not initialized.");
+    return bridge.registerHost(root);
+  }
+
+  /** @private Register a physical window's native frame input bridge. */
+  addFrameKeyboardBridge(bridge) {
+    this.additionalFrameKeyboardBridges.add(bridge);
+    return new Disposable(() => this.additionalFrameKeyboardBridges.delete(bridge));
+  }
+
+  /** @private Refresh or clear every physical presentation's embedded keymap snapshot. */
+  updateFrameKeyboardBridges(action = "refresh") {
+    for (const bridge of new Set([
+      this.frameKeyboardBridge,
+      ...(this.additionalFrameKeyboardBridges ?? []),
+    ]))
+      bridge?.[action]();
+  }
+
+  /** @private A body event falls back to its own workspace root. */
+  defaultTargetForDocument(document) {
+    if (this.documentTargets.has(document)) return this.documentTargets.get(document);
+    if (!this.defaultTarget?.ownerDocument || this.defaultTarget.ownerDocument === document)
+      return this.defaultTarget;
+    return document.querySelector("lumine-workspace") ?? document.body;
+  }
+
+  /** @private Associate body events with a presentation's own editor root. */
+  addDocumentTarget(document, target) {
+    this.documentTargets.set(document, target);
+    return new Disposable(() => {
+      if (this.documentTargets.get(document) === target) this.documentTargets.delete(document);
+    });
+  }
+
+  /**
+   * @category Private
+   */
+
+  simulateTextInput(keydownEvent) {
+    const document = keydownEvent.target?.ownerDocument ?? globalThis.document;
+    const window = document.defaultView;
+    let character;
+    if ((character = characterForKeyboardEvent(keydownEvent))) {
+      const textInputEvent = document.createEvent("TextEvent");
+      textInputEvent.initTextEvent("textInput", true, true, window, character);
+      return keydownEvent.target.dispatchEvent(textInputEvent);
+    }
+  }
+
+  // For testing purposes
+  getOtherPlatforms() {
+    return OtherPlatforms;
+  }
+
+  // The main-process keyboard broker overrides these DOM-specific steps.
+  findMatchCandidates(strokes, disabledBindings) {
+    return resolver.findMatchCandidates(this.keyBindings, strokes, disabledBindings);
+  }
+
+  findPartialMatches(candidates, target) {
+    return resolver.findPartialMatches(candidates, target);
+  }
+
+  findExactMatches(candidates, target) {
+    return resolver.findExactMatches(candidates, target);
+  }
+
+  get pendingKeyupMatcher() {
+    return this.#sequence.releases;
+  }
+
+  get queuedKeyboardEvents() {
+    return this.#sequence.events;
+  }
+
+  get queuedKeystrokes() {
+    return this.#sequence.strokes;
+  }
+
+  set queuedKeystrokes(value) {
+    this.#sequence.strokes = value;
+  }
+
+  get pendingPartialMatches() {
+    return this.#sequence.partials;
+  }
+
+  set pendingPartialMatches(value) {
+    this.#sequence.partials = value;
+  }
+
+  get pendingStateTimeoutHandle() {
+    return this.#sequence.timeout;
+  }
+
+  clearPendingKeyboardEvents() {
+    this.#sequence.reset();
+  }
+
+  clearQueuedKeystrokes() {
+    this.#sequence.clearQueue();
+  }
+
+  cancelPendingState() {
+    this.#sequence.cancel();
+  }
+
+  terminatePendingState(fromTimeout) {
+    this.#sequence.terminate(fromTimeout);
+  }
+
+  // Dispatch one keydown binding without entering or advancing a keyboard
+  // sequence. Pointer activation can share keymap resolution with Enter while
+  // retaining its original mouse event and leaving pending chords untouched.
+  dispatchKeystroke(keystroke, target, originalEvent) {
+    keystroke = normalizeKeystrokes(keystroke);
+    if (!target || !keystroke || keystroke.includes(" ") || isKeyup(keystroke)) {
       return false;
     }
 
-    // After we match a binding, we call this method to dispatch a custom event
-    // based on the binding's command.
-    dispatchCommandEvent(command, target, keyboardEvent) {
-      const document = target?.ownerDocument ?? globalThis.document;
-      // Here we use prototype chain injection to add CommandEvent methods to this
-      // custom event to support aborting key bindings and simulated bubbling for
-      // detached targets.
-      const commandEvent = new document.defaultView.CustomEvent(command, {
-        bubbles: true,
-        cancelable: true,
-      });
-      commandEvent.__proto__ = CommandEvent.prototype;
-      commandEvent.originalEvent = keyboardEvent;
+    const document = target.ownerDocument ?? globalThis.document;
+    if (target === document.body) target = this.defaultTargetForDocument(document) ?? target;
+    const candidates = this.keyBindings.filter((binding) => binding.keystrokes === keystroke);
 
-      if (document.contains(target)) {
-        target.dispatchEvent(commandEvent);
-      } else {
-        this.simulateBubblingOnDetachedTarget(target, commandEvent);
-      }
-
-      const { keyBindingAborted } = commandEvent;
-      if (!keyBindingAborted) {
-        keyboardEvent.preventDefault();
-      }
-      return !keyBindingAborted;
-    }
-
-    // Chromium does not bubble events dispatched on detached targets, which makes
-    // testing a pain in the ass. This method simulates bubbling manually.
-    simulateBubblingOnDetachedTarget(target, commandEvent) {
-      const window = target?.ownerDocument?.defaultView ?? globalThis.window;
-      Object.defineProperty(commandEvent, "target", {
-        get() {
-          return target;
-        },
-      });
-      Object.defineProperty(commandEvent, "currentTarget", {
-        get() {
-          return currentTarget;
-        },
-      });
-      var currentTarget = target;
-      while (currentTarget != null) {
-        currentTarget.dispatchEvent(commandEvent);
-        if (commandEvent.propagationStopped) {
-          break;
-        }
-        if (currentTarget === window) {
-          break;
-        }
-        currentTarget = currentTarget.parentNode != null ? currentTarget.parentNode : window;
-      }
-    }
-  };
-  KeymapManager.initClass();
-  return KeymapManager;
-})();
-
-function __guardMethod__(obj, methodName, transform) {
-  if (typeof obj !== "undefined" && obj !== null && typeof obj[methodName] === "function") {
-    return transform(obj, methodName);
-  } else {
-    return undefined;
+    const result = resolver.dispatchExact(this, candidates, target, originalEvent);
+    return Boolean(result.binding || result.aborted);
   }
-}
+
+  // After we match a binding, we call this method to dispatch a custom event
+  // based on the binding's command.
+  dispatchCommandEvent(command, target, keyboardEvent) {
+    const document = target?.ownerDocument ?? globalThis.document;
+    // Here we use prototype chain injection to add CommandEvent methods to this
+    // custom event to support aborting key bindings and simulated bubbling for
+    // detached targets.
+    const commandEvent = new document.defaultView.CustomEvent(command, {
+      bubbles: true,
+      cancelable: true,
+    });
+    commandEvent.__proto__ = CommandEvent.prototype;
+    commandEvent.originalEvent = keyboardEvent;
+
+    if (document.contains(target)) {
+      target.dispatchEvent(commandEvent);
+    } else {
+      this.simulateBubblingOnDetachedTarget(target, commandEvent);
+    }
+
+    const { keyBindingAborted } = commandEvent;
+    if (!keyBindingAborted) {
+      keyboardEvent.preventDefault();
+    }
+    return !keyBindingAborted;
+  }
+
+  // Relay events from detached targets through their original window.
+  simulateBubblingOnDetachedTarget(target, commandEvent) {
+    const window = target?.ownerDocument?.defaultView ?? globalThis.window;
+    Object.defineProperty(commandEvent, "target", {
+      get() {
+        return target;
+      },
+    });
+    Object.defineProperty(commandEvent, "currentTarget", {
+      get() {
+        return currentTarget;
+      },
+    });
+    let currentTarget = target;
+    while (currentTarget != null) {
+      currentTarget.dispatchEvent(commandEvent);
+      if (commandEvent.propagationStopped) {
+        break;
+      }
+      if (currentTarget === window) {
+        break;
+      }
+      currentTarget = currentTarget.parentNode != null ? currentTarget.parentNode : window;
+    }
+  }
+};

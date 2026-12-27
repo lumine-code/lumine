@@ -5,6 +5,20 @@ const PartialKeyupMatcher = require("../../../src/commands/keymaps/partial-keyup
 const { KeyBinding } = require("../../../src/commands/keymaps/key-binding");
 
 describe("PartialKeyupMatcher", () => {
+  it("keeps release progress independent for two matchers using the same binding", () => {
+    const first = new PartialKeyupMatcher();
+    const second = new PartialKeyupMatcher();
+    const binding = makeBinding("ctrl-shift-tab ^ctrl ^shift");
+    first.addPendingMatch(binding);
+    second.addPendingMatch(binding);
+    assert.deepEqual(first.getMatches("^ctrl"), []);
+    assert.deepEqual(second.getMatches("^shift"), []);
+    assert.deepEqual(first.getMatches("^shift"), [binding]);
+    assert.deepEqual(second.getMatches("^ctrl"), []);
+    second.removeBindings(new Set([binding]));
+    assert.deepEqual(second.getMatches("^shift"), []);
+  });
+
   it("queries the next keyup and exact owner without consuming the pending match", () => {
     const matcher = new PartialKeyupMatcher();
     const binding = makeBinding("ctrl-shift-tab ^ctrl ^shift");
