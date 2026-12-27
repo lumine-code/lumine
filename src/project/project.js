@@ -1010,6 +1010,7 @@ module.exports = class Project extends Model {
    *
    * @param {Object} [options]
    * @param {Function} [options.didFindPaths] - called with an `Array` of absolute paths as they are found. Called several times over the life of one crawl.
+   * @param {Function} [options.didSkipLink] - Called with the absolute path of a symbolic link that could not be followed.
    * @param {Array<String>} [options.directoryPaths] - an `Array` of `String` paths to crawl. Defaults to the project's root directories.
    * @param {String} [options.inclusion] - glob scoping the crawl. `**` means "everything".
    * @param {Array<String>} [options.ignoredNames] - an `Array` of additional `String` globs to exclude.
@@ -1033,6 +1034,7 @@ module.exports = class Project extends Model {
 
     return this.fileCrawler.crawl(directoryPaths, {
       didFindPaths: options.didFindPaths,
+      didSkipLink: options.didSkipLink,
       inclusion: options.inclusion,
       ignoredNames: ignoredNames.patterns,
       followSymlinks: options.followSymlinks ?? config?.get("core.followSymlinks"),

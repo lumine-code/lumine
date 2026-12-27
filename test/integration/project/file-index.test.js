@@ -1281,6 +1281,137 @@ describe("FileIndex with a real crawl and watcher", () => {
     assert.ok(!added.includes(ignored));
   });
 
+  it(
+    "observes broken, new and restored file links across project boundaries",
+    { timeout: 60000 },
+    async (t) => {
+      clock.useRealClock();
+      lumine.config.set("core.followSymlinks", true);
+      const external = path.join(
+        globalThis.createTempDirectory("index-target-"),
+        "absent",
+        "a.txt",
+      );
+      const internal = path.join(dir, "visible.txt");
+      const folder = path.join(dir, "links only");
+      fs.mkdirSync(folder);
+      const first = path.join(folder, "[a].link");
+      const second = path.join(dir, "second.link");
+      const watched = t.mock.method(lumine.fileWatchClient, "watchFile");
+      try {
+        fs.symlinkSync(external, first, "file");
+      } catch (error) {
+        if (process.platform === "win32" && error.code === "EPERM")
+          return t.skip("File symlinks require Developer Mode or elevation");
+        throw error;
+      }
+      await indexOnce();
+      await lumine.project.getWatcherPromise(dir);
+      const has = (file) => lumine.project.hasFilePath(file);
+      assert.ok(has(internal));
+      assert.ok(!has(first));
+      fs.mkdirSync(path.dirname(external));
+      fs.writeFileSync(external, "");
+      await conditionPromise(() => has(first), "an initially dangling link to recover");
+      fs.symlinkSync(internal, second, "file");
+      await conditionPromise(() => has(second), "a newly created link to enter the index");
+      fs.unlinkSync(external);
+      fs.unlinkSync(internal);
+      await conditionPromise(
+        () => !has(first) && !has(second),
+        "both missing targets to leave the index",
+      );
+      assert.ok(has(path.join(dir, "sub", "nested.txt")));
+      fs.writeFileSync(external, "");
+      fs.writeFileSync(internal, "");
+      await conditionPromise(() => has(first) && has(second), "both aliases to return");
+      lumine.config.set("core.followSymlinks", false);
+      await conditionPromise(() => !has(first) && !has(second), "link tracking to stop");
+      assert.ok(has(internal));
+      for (const link of [first, second]) {
+        const handles = watched.mock.calls.filter((call) => call.arguments[0] === link);
+        assert.ok(handles.length > 0);
+        for (const { result } of handles) assert.ok(result.isDisposed);
+      }
+    },
+  );
+
+  it(
+    "keeps a linked directory observable across target removal and recreation",
+    { timeout: 45000 },
+    async (t) => {
+      clock.useRealClock();
+      lumine.config.set("core.followSymlinks", true);
+      const external = fs.realpathSync.native(globalThis.createTempDirectory("index-dir-target-"));
+      const watched = t.mock.method(lumine.fileWatchClient, "watchDirectory");
+      const folder = path.join(external, "folder");
+      const target = path.join(folder, "child.txt");
+      const alias = path.join(dir, "linked");
+      const child = path.join(alias, "child.txt");
+      fs.mkdirSync(folder);
+      fs.writeFileSync(target, "");
+      fs.symlinkSync(folder, alias, process.platform === "win32" ? "junction" : "dir");
+      await indexOnce();
+      await lumine.project.getWatcherPromise(dir);
+      await conditionPromise(() => !lumine.project.isIndexing(), "the initial crawl to finish");
+      await lumine.project.fileIndex.whenIdle();
+      assert.ok(lumine.project.hasFilePath(child));
+      fs.unlinkSync(target);
+      fs.rmdirSync(folder);
+      await conditionPromise(
+        () => !lumine.project.hasFilePath(child),
+        "the linked directory to disappear",
+      );
+      fs.mkdirSync(folder);
+      fs.writeFileSync(target, "");
+      await conditionPromise(
+        () => lumine.project.hasFilePath(child),
+        "the linked directory to return",
+      );
+      await lumine.project.fileIndex.whenIdle();
+      fs.unlinkSync(target);
+      await conditionPromise(
+        () => !lumine.project.hasFilePath(child),
+        "the linked directory to empty",
+      );
+      await lumine.project.fileIndex.whenIdle();
+      fs.writeFileSync(target, "");
+      await conditionPromise(
+        () => lumine.project.hasFilePath(child),
+        "a file to return in the linked directory",
+      );
+      lumine.project.setPaths([]);
+      const handles = watched.mock.calls.filter((call) => call.arguments[0] === alias);
+      assert.ok(handles.length > 0);
+      for (const { result } of handles) assert.ok(result.isDisposed);
+    },
+  );
+
+  it("retains the last good listing if ripgrep cannot start and allows another refresh", async (t) => {
+    clock.useRealClock();
+    await indexOnce();
+    await lumine.project.getWatcherPromise(dir);
+    await lumine.project.refreshFilePaths();
+    const original = lumine.project.getFilePaths();
+    assert.ok(original.length);
+    const warning = t.mock.method(lumine.notifications, "addWarning", () => {});
+    const crawler = lumine.project.fileCrawler;
+    const executable = crawler.rgPath;
+    try {
+      crawler.rgPath = path.join(dir, "missing-rg");
+      await lumine.project.refreshFilePaths();
+      assert.equal(lumine.project.isIndexing(), false);
+      assert.deepEqual(lumine.project.getFilePaths(), original);
+      assert.equal(warning.mock.callCount(), 1);
+      assert.match(warning.mock.calls[0].arguments[1].detail, /missing-rg/);
+    } finally {
+      crawler.rgPath = executable;
+    }
+    await lumine.project.refreshFilePaths();
+    assert.deepEqual(new Set(lumine.project.getFilePaths()), new Set(original));
+    assert.equal(warning.mock.callCount(), 1);
+  });
+
   // POSIX only: creating a symlink on Windows needs elevation or Developer Mode,
   // so the fixture cannot be built there reliably.
   if (process.platform !== "win32") {

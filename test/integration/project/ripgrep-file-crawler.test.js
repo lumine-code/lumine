@@ -158,4 +158,30 @@ describe("RipgrepFileCrawler", () => {
 
     assert.deepEqual(found, []);
   });
+
+  it("reports a broken junction without dropping either root or the final batch", async () => {
+    const other = fs.realpathSync.native(globalThis.createTempDirectory("crawler-other-"));
+    const target = path.join(other, "target");
+    const alias = path.join(dir, "linked");
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+    fs.rmdirSync(target);
+    fs.writeFileSync(path.join(other, "other.txt"), "");
+    for (const sort of [false, true]) {
+      const skipped = [];
+      const found = await crawl([dir, other], {
+        followSymlinks: true,
+        sort,
+        didSkipLink: (file) => skipped.push(file),
+      });
+      assert.deepEqual(skipped, [alias]);
+      assert.ok(found.includes(path.join(dir, "visible.txt")));
+      assert.ok(found.includes(path.join(other, "other.txt")));
+      assert.ok(!found.includes(alias));
+    }
+  });
+
+  it("rejects an invalid glob even with link following enabled", async () => {
+    await assert.rejects(crawl([dir], { inclusion: "[z-a]", followSymlinks: true }), /glob/);
+  });
 });

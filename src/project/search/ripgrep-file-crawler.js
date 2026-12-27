@@ -1,4 +1,5 @@
 const { spawn } = require("child_process");
+const { lstat, stat } = require("node:fs/promises");
 const path = require("path");
 const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("../ignored-names");
 const RipgrepProcessQueue = require("./ripgrep-process-queue");
@@ -7,6 +8,33 @@ const RipgrepProcessQueue = require("./ripgrep-process-queue");
 // in batches keeps a crawl of a large project from turning into one callback
 // per file while still letting consumers render results before the crawl ends.
 const PathsChunkSize = 100;
+const DiagnosticLimit = 1024 * 1024;
+
+// Unlike --json, --files has no final summary. Exit 2 also covers invalid
+// arguments and inaccessible directories, so accept only link diagnostics
+// that we can verify on disk. Never use a diagnostic as an absolute path.
+async function skippedLinks(root, diagnostics, cancelled) {
+  const links = new Set();
+  for (const line of diagnostics.split(/\r?\n/)) {
+    if (cancelled()) return;
+    if (line.startsWith("rg: File system loop found: ")) continue;
+    const match = /^rg: \.[/\\](.+?): /.exec(line);
+    if (!match) return;
+    const file = path.resolve(root, match[1]);
+    const relative = path.relative(root, file);
+    if (
+      !relative ||
+      path.isAbsolute(relative) ||
+      relative === ".." ||
+      relative.startsWith(".." + path.sep)
+    )
+      return;
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isSymbolicLink()) return;
+    links.add(file);
+  }
+  return links;
+}
 
 /**
  * Lists the files under a set of directories.
@@ -104,13 +132,18 @@ module.exports = class RipgrepFileCrawler {
     const prefix = path.join(directoryPath, path.sep);
     let cancelled = false;
     const child = spawn(this.rgPath, args, { cwd: directoryPath });
-    // Failure to start a walk (for example a missing root) should not
-    // suppress other roots. Drain diagnostics without buffering them.
-    const exited = new Promise((resolve) => {
-      child.once("close", resolve);
-      child.on("error", resolve);
+    let processError;
+    let diagnostics = "";
+    const exited = new Promise((resolve) => child.once("close", resolve));
+    child.on("error", (error) => (processError = error));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      if (cancelled || processError) return;
+      if (diagnostics.length + chunk.length > DiagnosticLimit) {
+        processError = new Error("File discovery produced more than 1 MiB of diagnostics.");
+        child.kill();
+      } else diagnostics += chunk;
     });
-    child.stderr.resume();
     child.stdout.setEncoding("utf8");
 
     const promise = (async () => {
@@ -136,7 +169,7 @@ module.exports = class RipgrepFileCrawler {
         // Pulling chunks gives the process pipe backpressure while the UI
         // handles input, rather than buffering the whole tree in JS.
         for await (const chunk of child.stdout) {
-          if (cancelled) break;
+          if (cancelled || processError) break;
           const paths = (remainder + chunk).split("\0");
           remainder = paths.pop();
           for (const relativePath of paths) {
@@ -150,7 +183,29 @@ module.exports = class RipgrepFileCrawler {
             }
           }
         }
-        if (!cancelled) found(remainder);
+        const code = await exited;
+        if (cancelled) return;
+        if (processError) {
+          // A removed root is empty. ENOENT for the executable itself is a
+          // failed refresh and must not replace the last known listing.
+          if (
+            processError.code === "ENOENT" &&
+            !(await stat(directoryPath, { throwIfNoEntry: false }))
+          )
+            return;
+          throw processError;
+        }
+        if (remainder) throw new Error("File discovery ended with a truncated path.");
+        if (code !== 0 && code !== 1) {
+          const detail = diagnostics.trimEnd();
+          const links =
+            code === 2 && options.followSymlinks && detail
+              ? await skippedLinks(directoryPath, detail, () => cancelled)
+              : null;
+          if (cancelled) return;
+          if (!links) throw new Error(detail || "File discovery ended unexpectedly.");
+          for (const link of links) options.didSkipLink?.(link);
+        }
         if (!cancelled && batch.length) didFindPaths(batch);
       } catch (error) {
         child.kill();

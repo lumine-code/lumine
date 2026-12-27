@@ -4,6 +4,7 @@ const fs = require("@lumine-code/fs-plus");
 const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
 const { AlwaysIgnoredNames, compile } = require("./ignored-names");
 const FileIndexDirectoryTree = require("./file-index-directory-tree");
+const FileIndexLinks = require("./file-index-links");
 
 // ripgrep hands over 100 paths at a time, so a 100k-file crawl would fire a
 // thousand callbacks. Deltas are coalesced into one emission per window. The
@@ -264,6 +265,8 @@ module.exports = class FileIndex {
       pendingTree: new FileIndexDirectoryTree(rootPath),
       admissionWork: new Set(),
       finishWork: null,
+      links: null,
+      linkWork: null,
       dirty: false,
       reconcileTimer: null,
     };
@@ -303,6 +306,8 @@ module.exports = class FileIndex {
 
   teardownEntry(entry) {
     entry.generation += 1;
+    entry.links?.dispose();
+    entry.links = null;
     if (entry.crawl) entry.crawl.cancel();
     entry.crawl = null;
     entry.staging = null;
@@ -341,10 +346,22 @@ module.exports = class FileIndex {
     entry.dirty = false;
     entry.truncated = false;
 
+    const skipped = new Set();
+    if (!this.getConfig()?.get("core.followSymlinks")) {
+      entry.links?.dispose();
+      entry.links = null;
+    } else if (!entry.links && this.project.fileWatchClient) {
+      entry.links = new FileIndexLinks(this.project.fileWatchClient, () => this.markDirty(entry));
+    }
+
     // The crawler schedules child processes across calls. Keep one request
     // per root for independent cancellation and membership under nested roots.
     const crawl = this.project.crawl({
       directoryPaths: [entry.rootPath],
+      didSkipLink: (link) => {
+        if (entry.links && !this.isIgnoredRelativePath(path.relative(entry.rootPath, link)))
+          skipped.add(link);
+      },
       didFindPaths: (paths) => {
         // A callback queued by a previous provider must not mutate this crawl.
         if (entry.generation !== generation || !entry.staging || entry.truncated) return;
@@ -372,7 +389,7 @@ module.exports = class FileIndex {
     return crawl.then(
       () => {
         if (entry.generation !== generation) return;
-        entry.finishWork = this.runWork(this.finishCrawl(entry, generation));
+        entry.finishWork = this.runWork(this.finishCrawl(entry, generation, skipped));
         return entry.finishWork;
       },
       (error) => {
@@ -392,7 +409,7 @@ module.exports = class FileIndex {
     );
   }
 
-  *finishCrawl(entry, generation) {
+  *finishCrawl(entry, generation, skipped) {
     const staging = entry.staging ?? new Set();
 
     if (staging !== entry.paths) {
@@ -417,6 +434,15 @@ module.exports = class FileIndex {
     entry.stagingTree = null;
     entry.seeded = true;
     this.clearSuppressionIfIdle(entry);
+    // Discovery runs in the background so the finder can use the completed
+    // listing immediately, without waiting for native subscriptions.
+    entry.linkWork = entry.links?.reconcile(entry, skipped, generation).catch((error) => {
+      if (entry.generation !== generation) return;
+      this.project?.notificationManager?.addWarning("Unable to observe project link", {
+        detail: `${entry.rootPath}\n${error.message}`,
+        dismissable: true,
+      });
+    });
 
     // Flush rather than schedule, so `indexing` going false always arrives with
     // an emission and a consumer's spinner clears in exactly one place.
@@ -684,13 +710,19 @@ module.exports = class FileIndex {
           return null;
         }
         if (
-          !stats.isFile() ||
           this.destroyed ||
           entry.generation !== generation ||
           entry.pendingAdmissions.get(indexPath) !== token
         ) {
           return null;
         }
+        if (stats.isSymbolicLink() && this.getConfig()?.get("core.followSymlinks")) {
+          // Ask the crawler to apply ignore rules and follow directory links
+          // exactly as it did during initial discovery.
+          needsRecrawl = true;
+          return null;
+        }
+        if (!stats.isFile()) return null;
 
         // ripgrep always honors `.ignore` and `.rgignore`, independently of the
         // VCS setting. Repository APIs cannot answer for those files, so retain
@@ -981,6 +1013,7 @@ module.exports = class FileIndex {
         ...this.rootRemovalWork,
         ...Array.from(this.entries.values()).flatMap((entry) => [
           entry.finishWork,
+          entry.linkWork,
           ...entry.admissionWork,
         ]),
       ].filter(Boolean);
