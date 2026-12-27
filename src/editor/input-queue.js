@@ -11,14 +11,12 @@ function isApplyingTextInput(editor) {
   );
 }
 
-function runTextInput(editor, input, operation) {
-  if (textInputs.has(editor) || !editor.emitter.listenerCountForEventName("did-settle-text-input"))
-    return operation();
+function observeTextInput(editor, input) {
+  if (!editor.emitter.listenerCountForEventName("did-settle-text-input")) return;
   const buffer = editor.getBuffer();
   const beforeRevision = buffer.getTextRevision();
   const changes = [];
   let interrupted = false;
-  textInputs.set(editor, {});
   const subscription = buffer.onDidChangeText((event) => {
     if (event.origin === "edit" && isApplyingTextInput(editor)) {
       for (const change of event.changes) changes.push(change);
@@ -26,13 +24,9 @@ function runTextInput(editor, input, operation) {
       interrupted = true;
     }
   });
-  const cleanup = () => {
-    textInputs.delete(editor);
+  return (succeeded) => {
     subscription.dispose();
-  };
-  const finish = (result) => {
-    cleanup();
-    if (!interrupted && !editor.isDestroyed() && changes.length) {
+    if (succeeded && !interrupted && !editor.isDestroyed() && changes.length) {
       editor.emitter.emit("did-settle-text-input", {
         ...input,
         beforeRevision,
@@ -40,10 +34,23 @@ function runTextInput(editor, input, operation) {
         changes,
       });
     }
+  };
+}
+
+function runTextInput(editor, input, operation) {
+  if (textInputs.has(editor)) return operation();
+  // Publication and queue ordering belong to the input even when no package
+  // needs the change payload. Nested advice shares the outer input's identity.
+  const settleEvent = observeTextInput(editor, input);
+  textInputs.set(editor, {});
+  const finish = (result) => {
+    textInputs.delete(editor);
+    settleEvent?.(true);
     return result;
   };
   const fail = (error) => {
-    cleanup();
+    textInputs.delete(editor);
+    settleEvent?.(false);
     throw error;
   };
   const settle = (result) => {
