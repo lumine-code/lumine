@@ -8,6 +8,20 @@ const realpath = promisify(fs.realpath);
 const list = promisify(fs.list);
 const readAssetData = promisify(require("@lumine-code/season").readFile);
 
+// Node's native lookup avoids a JavaScript walk of every path component.
+// Only reuse its spelling for an unchanged path or an exact direct link.
+// Nested links, different casing and Windows 8.3 aliases still go through
+// the same realpath implementation as CommonJS module resolution.
+async function resolveModuleRoot(directory) {
+  try {
+    const native = await fs.promises.realpath(directory);
+    if (native === directory || native === (await fs.promises.readlink(directory))) return native;
+  } catch {
+    // The parent can be the link, or native resolution may be unavailable.
+  }
+  return realpath(directory);
+}
+
 // A batch has at most one open file per package and asset type. Keep the
 // load order from fs.list, including for packages with many stylesheets.
 async function readAssets(directory, kind, signal) {
@@ -32,7 +46,7 @@ async function preparePackageResources(pack, entries, signal) {
   // per-package diagnostics. A failed prefetch must not cancel the fleet.
   const retryOnLoad = () => undefined;
   const [moduleRoot, keymaps, menus, styles, grammarPaths, settingsPaths] = await Promise.all([
-    realpath(directory).catch(retryOnLoad),
+    resolveModuleRoot(directory).catch(retryOnLoad),
     entries.has("keymaps") && !metadata.keymaps
       ? readAssets(directory, "keymaps", signal).catch(retryOnLoad)
       : undefined,

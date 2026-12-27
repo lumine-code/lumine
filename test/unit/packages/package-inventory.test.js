@@ -102,6 +102,35 @@ test("broken input keeps per-package error handling and valid sibling resources"
   assert.deepEqual(result.styles, [[path.join(link, "styles", "main.css"), "ok {}"]]);
 });
 
+test("native path normalization cannot change the CommonJS root of a linked package", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"linked"}');
+  const expected = fs.realpathSync(link);
+  const physical = fs.promises.realpath;
+  t.mock.method(fs.promises, "realpath", async (file, ...args) => {
+    if (file === link) return expected.toUpperCase() + "-different-spelling";
+    return physical(file, ...args);
+  });
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  assert.equal(initialResources.get(index.get("linked")).moduleRoot, expected);
+});
+
+test("a package below a linked parent keeps its own canonical path", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"linked"}');
+  const root = path.dirname(path.dirname(link));
+  const physical = path.join(root, "other-packages");
+  fs.mkdirSync(path.join(physical, "ordinary"), { recursive: true });
+  const parent = path.join(root, "packages");
+  fs.symlinkSync(physical, parent, process.platform === "win32" ? "junction" : "dir");
+  const plain = path.join(parent, "ordinary");
+  fs.writeFileSync(path.join(plain, "package.json"), '{"name":"ordinary"}');
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  assert.equal(initialResources.get(index.get("ordinary")).moduleRoot, fs.realpathSync(plain));
+});
+
 test("explicit resource declarations and root stylesheets take precedence over scanned paths", async (t) => {
   const { inventory, link, write } = fixture(t);
   write('{"name":"linked","menus":["chosen"],"keymaps":["chosen"]}');
