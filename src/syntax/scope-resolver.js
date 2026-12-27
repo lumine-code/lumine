@@ -3,47 +3,18 @@ const Point = require("../text/point");
 const ScopeDescriptor = require("./scope-descriptor");
 const { rangeIsBlank } = require("../text/text-source");
 const matchScopePattern = require("./scope-regex-match");
+const {
+  comparePoints,
+  resolveNodeDescriptor,
+  resolveNodePosition,
+} = require("./tree-sitter/node-helpers");
 
 const EMPTY_PROPERTIES = Object.freeze({});
 const MAX_ANCESTOR_RESULTS = 4096;
 
-// TODO: These utility functions are duplicated between this file and
-// `tree-sitter-language-mode.js`. Eventually they might need to be moved
-// into a `utils` file somewhere.
-
-// Compares “informal” points like the ones in a tree-sitter tree; saves us
-// from having to convert them to actual `Point`s.
-function comparePoints(a, b) {
-  const rows = a.row - b.row;
-  if (rows === 0) {
-    return a.column - b.column;
-  } else {
-    return rows;
-  }
-}
-
 function rangeSpecToString(range) {
   let [sp, ep] = [range.startPosition, range.endPosition];
   return `(${sp.row}, ${sp.column}) - (${ep.row}, ${ep.column})`;
-}
-
-function resolveNodeDescriptor(node, descriptor) {
-  let result = node;
-  for (const part of descriptor.split(".")) {
-    result = result?.[part];
-    if (!result) return null;
-  }
-  return result;
-}
-
-function resolveNodePosition(node, descriptor) {
-  let parts = descriptor.split(".");
-  let lastPart = parts.pop();
-  let result = parts.length === 0 ? node : resolveNodeDescriptor(node, parts.join("."));
-  if (!result) {
-    return null;
-  }
-  return result[lastPart];
 }
 
 function interpretPredicateValue(value) {

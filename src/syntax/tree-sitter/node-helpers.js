@@ -16,26 +16,19 @@ function rangeForNode(node) {
 }
 
 function resolveNodeDescriptor(node, descriptor) {
-  let parts = descriptor.split(".");
   let result = node;
-  while (result !== null && parts.length > 0) {
-    let part = parts.shift();
-    if (!result[part]) {
-      return null;
-    }
-    result = result[part];
+  for (const part of descriptor.split(".")) {
+    result = result?.[part];
+    if (!result) return null;
   }
   return result;
 }
 
 function resolveNodePosition(node, descriptor) {
-  let parts = descriptor.split(".");
-  let lastPart = parts.pop();
-  let result = parts.length === 0 ? node : resolveNodeDescriptor(node, parts.join("."));
-  if (!result) {
-    return null;
-  }
-  return result[lastPart];
+  const dot = descriptor.lastIndexOf(".");
+  const target = dot < 0 ? node : resolveNodeDescriptor(node, descriptor.slice(0, dot));
+  // The final property can be zero, unlike a missing intermediate node.
+  return target ? target[descriptor.slice(dot + 1)] : null;
 }
 
 function nodeBreadth(node) {
@@ -54,6 +47,7 @@ const matchesAnyNode = () => true;
 module.exports = {
   comparePoints,
   rangeForNode,
+  resolveNodeDescriptor,
   resolveNodePosition,
   nodeBreadth,
   isBetweenPoints,
