@@ -26,6 +26,98 @@ function needsStreamingJoin(editor, selections) {
   );
 }
 
+// Joining ordinary rows only changes the separator between each pair.
+// A row containing just indentation can also consume the preceding join's
+// space. Keep the cursor path for those dependent edits.
+function planJoins(source, range) {
+  const read = source.lineReader();
+  const edits = [];
+  let previous = read(range.start.row);
+  let nonempty = false;
+  for (let row = range.start.row; row < range.end.row; row++) {
+    let end = previous.length;
+    while (end && (previous[end - 1] === " " || previous[end - 1] === "\t")) end--;
+    if (!end && previous.length) return null;
+    nonempty ||= end > 0;
+    const next = read(row + 1);
+    const leading = Math.max(0, next.search(/\S/));
+    edits.push({
+      range: new Range([row, end], [row + 1, leading]),
+      text: nonempty && next.length ? " " : "",
+      trailing: previous.length - end,
+    });
+    previous = next;
+  }
+  return edits;
+}
+
+// Store one replacement per boundary, but publish the same sequence of
+// edits as the cursor command. In particular a marker at the join must see
+// the separating space before the line ending and indentation disappear.
+function joinSplices(changes, edits) {
+  const splices = [];
+  function splice(start, oldEnd, newEnd, startIndex, oldText, newText) {
+    splices.push({
+      oldStart: start,
+      oldEnd,
+      newStart: start,
+      newEnd,
+      startIndex,
+      oldEndIndex: startIndex + oldText.length,
+      newEndIndex: startIndex + newText.length,
+      oldText,
+      newText,
+    });
+  }
+  for (const [i, change] of changes.entries()) {
+    const { oldStart, oldEnd, newEnd, startIndex, newEndIndex, oldText, newText } = change;
+    const { trailing } = edits[i];
+    if (trailing)
+      splice(
+        oldStart,
+        oldStart.translate([0, trailing]),
+        oldStart,
+        startIndex,
+        oldText.slice(0, trailing),
+        "",
+      );
+    if (newText) splice(oldStart, oldStart, newEnd, startIndex, "", newText);
+    splice(newEnd, oldEnd, newEnd, newEndIndex, oldText.slice(trailing), "");
+  }
+  return splices;
+}
+
+function tryJoinBlock(selection, range, options) {
+  const { editor } = selection;
+  const { buffer } = editor;
+  if (
+    range.end.row - range.start.row < 8 ||
+    !buffer.transactCallDepth ||
+    buffer.presentationTransfer ||
+    editor.isSoftWrapped() ||
+    editor.displayLayer.foldsMarkerLayer.getMarkerCount() ||
+    options.select ||
+    options.undo === "skip" ||
+    buffer.getTextSnapshot().hasLoneCarriageReturn
+  )
+    return false;
+  const edits = planJoins(buffer.getTextSnapshot(), range);
+  if (!edits) return false;
+  buffer.assertCanEdit();
+  const { tryApplyIndependentEdits } = require("../../buffer/edits/independent-edits");
+  const joined = tryApplyIndependentEdits(buffer, edits, true, "edit", {
+    orderedSplices: ({ changes }) => joinSplices(changes, edits),
+  });
+  if (!joined) return false;
+
+  // The selection's own marker followed the exact splices. Only move the
+  // cursor to the end of the resulting range once, after the complete edit.
+  selection.cursor.goalColumn = null;
+  selection.goalScreenRange = null;
+  selection.setBufferRange(selection.getBufferRange(), { reversed: false });
+  return true;
+}
+
 async function* joinEdits(source, ranges, check = () => {}) {
   let deadline = performance.now() + 4;
   const pause = async () => {
@@ -156,4 +248,4 @@ async function joinSelections(editor, selections, options = {}) {
   }
 }
 
-module.exports = { joinSelections, needsStreamingJoin, joinEdits };
+module.exports = { joinSelections, needsStreamingJoin, joinEdits, tryJoinBlock };

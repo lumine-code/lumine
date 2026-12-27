@@ -1092,6 +1092,7 @@ module.exports = class Selection {
       return operations.joinSelections(this.editor, [this], options);
     let joinMarker;
     const selectedRange = this.getBufferRange();
+    if (operations.tryJoinBlock(this, selectedRange, options)) return;
     if (selectedRange.isEmpty()) {
       if (selectedRange.start.row === this.editor.buffer.getLastRow()) return;
     } else {

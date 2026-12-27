@@ -158,9 +158,12 @@ function tryApplyIndependentEdits(
   const { source, changes, canonicalChanges, storageEdits, firstIndex, endIndex, offset } = plan;
   owner.emitWillChangeEvent();
   if (requiresIntermediateText()) return false;
+  // The parser receives the original splices. A single storage replacement
+  // may stand for several ordered edits at the same line boundary.
+  const published = orderedSplices ? orderedSplices(plan) : changes;
   const batchLanguageMode =
     typeof owner.languageMode.bufferDidChangeBatch === "function" &&
-    owner.languageMode.canBatchTextChanges?.(changes.length)
+    owner.languageMode.canBatchTextChanges?.(published.length)
       ? owner.languageMode
       : null;
   if (
@@ -180,7 +183,6 @@ function tryApplyIndependentEdits(
       change.oldStart.row === change.newEnd.row &&
       (!i || changes[i - 1].oldStart.row < change.oldStart.row),
   );
-  const published = orderedSplices ? orderedSplices(plan) : changes;
   const edit = owner.buffer.prepareEdits(storageEdits, column ? changes : null);
   const wasApplying = owner.applyingEdit;
   try {
