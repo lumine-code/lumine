@@ -19,7 +19,9 @@ module.exports = function mergeRanges(ordered, displayLayer) {
       if (intersects) {
         previous.range = a.union(b);
         previous.merged = true;
+        // Column selection plans also contain ranges without live selections.
         entry.removed = true;
+        entry.mergedInto = previous.selection;
         continue;
       }
     }

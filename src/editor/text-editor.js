@@ -4516,7 +4516,8 @@ module.exports = class TextEditor {
    * @public
    * @status essential
    *
-   * Add a cursor at the given position in buffer coordinates.
+   * Add a cursor at the given position in buffer coordinates. If it merges
+   * with an existing selection, return and reveal the surviving cursor.
    *
    * @param {Point|Array<Number>|Object} bufferPosition - A {@link Point} or `Array` of `[row, column]`
    * @param {Object} [options] - Options for this operation.
@@ -4525,19 +4526,19 @@ module.exports = class TextEditor {
    * @returns {Cursor}
    */
   addCursorAtBufferPosition(bufferPosition, options) {
-    this.selectionsMarkerLayer.markBufferPosition(bufferPosition, {
-      invalidate: "never",
-    });
-    if (!options || options.autoscroll !== false)
-      this.getLastSelection().cursor.autoscroll({ mode: options?.mode });
-    return this.getLastSelection().cursor;
+    const { cursor } = this.createSelection(() =>
+      this.selectionsMarkerLayer.markBufferPosition(bufferPosition, { invalidate: "never" }),
+    );
+    if (options?.autoscroll !== false) cursor.autoscroll({ mode: options?.mode });
+    return cursor;
   }
 
   /**
    * @public
    * @status essential
    *
-   * Add a cursor at the position in screen coordinates.
+   * Add a cursor at the position in screen coordinates. If it merges with
+   * an existing selection, return and reveal the surviving cursor.
    *
    * @param {Point|Array<Number>|Object} screenPosition - A {@link Point} or `Array` of `[row, column]`
    * @param {Object} [options] - Options for this operation.
@@ -4546,12 +4547,11 @@ module.exports = class TextEditor {
    * @returns {Cursor}
    */
   addCursorAtScreenPosition(screenPosition, options) {
-    this.selectionsMarkerLayer.markScreenPosition(screenPosition, {
-      invalidate: "never",
-    });
-    if (!options || options.autoscroll !== false)
-      this.getLastSelection().cursor.autoscroll({ mode: options?.mode });
-    return this.getLastSelection().cursor;
+    const { cursor } = this.createSelection(() =>
+      this.selectionsMarkerLayer.markScreenPosition(screenPosition, { invalidate: "never" }),
+    );
+    if (options?.autoscroll !== false) cursor.autoscroll({ mode: options?.mode });
+    return cursor;
   }
 
   /**
@@ -5205,7 +5205,8 @@ module.exports = class TextEditor {
    * @public
    * @status essential
    *
-   * Add a selection for the given range in buffer coordinates.
+   * Add a selection for the given range in buffer coordinates. If it merges
+   * with an existing selection, return and reveal the surviving selection.
    *
    * @param {Range|Array|Object} bufferRange - A {@link Range}
    * @param {Object} [options] - An `Object` of options:
@@ -5223,19 +5224,22 @@ module.exports = class TextEditor {
         true,
       );
     }
-    this.selectionsMarkerLayer.markBufferRange(bufferRange, {
-      invalidate: "never",
-      reversed: options.reversed != null ? options.reversed : false,
-    });
-    if (options.autoscroll !== false) this.getLastSelection().autoscroll({ mode: options.mode });
-    return this.getLastSelection();
+    const selection = this.createSelection(() =>
+      this.selectionsMarkerLayer.markBufferRange(bufferRange, {
+        invalidate: "never",
+        reversed: options.reversed ?? false,
+      }),
+    );
+    if (options.autoscroll !== false) selection.autoscroll({ mode: options.mode });
+    return selection;
   }
 
   /**
    * @public
    * @status essential
    *
-   * Add a selection for the given range in screen coordinates.
+   * Add a selection for the given range in screen coordinates. If it merges
+   * with an existing selection, return and reveal the surviving selection.
    *
    * @param {Range|Array|Object} screenRange - A {@link Range}
    * @param {Object} [options] - An `Object` of options:
@@ -5951,8 +5955,12 @@ module.exports = class TextEditor {
         mergeRanges(plan, sameRows ? this.displayLayer : null);
         const removed = [];
         for (const entry of plan) {
-          if (entry.removed) removed.push(entry.selection);
-          else if (entry.merged && !entry.selection.destroyed) {
+          if (entry.removed) {
+            for (let request = this.selectionRequest; request; request = request.parent) {
+              if (request.owner === entry.selection) request.owner = entry.mergedInto;
+            }
+            removed.push(entry.selection);
+          } else if (entry.merged && !entry.selection.destroyed) {
             entry.selection.setBufferRange(entry.range, { autoscroll: false, ...options });
           }
         }
@@ -5967,6 +5975,20 @@ module.exports = class TextEditor {
     });
   }
 
+  // Marker creation synchronously calls addSelection. A merge can destroy the
+  // new marker before it returns, and observers can add more selections. Keep
+  // the surviving owner of each in-flight request separate from creation order.
+  createSelection(createMarker) {
+    const request = { parent: this.selectionRequest, owner: null };
+    this.selectionRequest = request;
+    try {
+      createMarker();
+    } finally {
+      this.selectionRequest = request.parent;
+    }
+    return request.owner && !request.owner.destroyed ? request.owner : this.getLastSelection();
+  }
+
   // Add a {@link Selection} based on the given {@link DisplayMarker}.
   //
   // * `marker` The {@link DisplayMarker} to highlight
@@ -5975,27 +5997,23 @@ module.exports = class TextEditor {
   // Returns the new {@link Selection}.
   addSelection(marker, options = {}) {
     const cursor = this.addCursor(marker);
-    let selection = new Selection(Object.assign({ editor: this, marker, cursor }, options));
+    const selection = new Selection(Object.assign({ editor: this, marker, cursor }, options));
+    const request = this.selectionRequest;
+    if (request) request.owner ??= selection;
     if (this.selections.length && this.selections.at(-1).marker.id > marker.id)
       this.selectionOrderNeedsRestore = true;
     this.selections.push(selection);
     this.selectionListGeneration++;
-    let selectionBufferRange;
     if (!this.suppressSelectionMerging) {
-      selectionBufferRange = selection.getBufferRange();
       this.mergeIntersectingSelections({ preserveFolds: options.preserveFolds });
     }
 
-    if (selection.destroyed) {
-      for (selection of this.getSelections()) {
-        if (selection.intersectsBufferRange(selectionBufferRange)) return selection;
-      }
-    } else {
+    if (!selection.destroyed) {
       this.emitter.emit("did-add-cursor", cursor);
       this.emitter.emit("did-add-selection", selection);
       this.selectionSetChanged();
-      return selection;
     }
+    return request?.owner ?? selection;
   }
 
   // Remove the given selection.
