@@ -1,16 +1,16 @@
 const NullLanguageMode = require("../null-language-mode");
+const completeCleanup = require("../../base/complete-cleanup");
 const HighlightCache = require("./highlighting/highlight-cache");
 const ScopeDescriptor = require("../scopes/scope-descriptor");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const RangeList = require("./range-list");
 const SyntaxPaintRetries = require("../painting/paint-retries");
-const { paintWindows, rangeKey } = require("../painting/paint-window");
-const {
-  PAINT_TILE_ROWS: TILE_ROWS,
-  PREVIEW_DOCUMENT_UNITS,
-  SNAPSHOT_PACKET_UNITS,
-} = require("../worker/protocol");
+const { SNAPSHOT_PACKET_UNITS } = require("../worker/protocol");
+const requests = require("./highlighting/paint-requests");
+const { primaryRequest, requestIntersects } = requests;
+const { publishFolds } = require("./highlighting/paint-publication");
+const paint = require("./highlighting/paint-stream");
 const {
   setTimeout: scheduleInitialPaint,
   clearTimeout: cancelInitialPaint,
@@ -26,28 +26,6 @@ const STREAMED_BUILTINS = new Set([
   "suggestedIndentForPastedRanges",
 ]);
 const rangeFromData = (range) => range && Range.fromObject(range);
-const primaryRequest = (request) => (request.priority ?? 1) <= 1;
-const intersectsRows = (snapshot, first, last) =>
-  snapshot.start.row <= last &&
-  (snapshot.end.row > first || (snapshot.end.row === first && snapshot.end.column > 0));
-const boundedPaint = (snapshot) => snapshot.bounded !== false;
-const currentPaint = (snapshot) => snapshot.quality !== "provisional";
-const boundedCurrentPaint = (snapshot) => boundedPaint(snapshot) && currentPaint(snapshot);
-const requestIntersects = (request, tile) =>
-  request.windows
-    ? request.windows.some(
-        (range) => range.start.compare(tile.end) < 0 && tile.start.compare(range.end) < 0,
-      )
-    : request.ranges.some(([first, last]) => intersectsRows(tile, first, last));
-const paintCovered = (mode, range, stamp = null) =>
-  Array.isArray(range)
-    ? mode.cache.covers(
-        mode.buffer.clipPosition([range[0], 0]),
-        mode.buffer.clipPosition([range[1] + 1, 0]),
-        stamp,
-        stamp ? currentPaint : null,
-      )
-    : mode.cache.covers(range.start, range.end, stamp, stamp ? boundedCurrentPaint : boundedPaint);
 
 class TreeSitterWorkerLanguageMode extends NullLanguageMode {
   constructor({ buffer, grammar, service, onDeferredStart = null }) {
@@ -157,31 +135,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
 
   receive(event) {
     if (this.destroyed) return;
-    if (event.event === "paint-folds") {
-      if (
-        event.revision !== this.buffer.getTextRevision() ||
-        event.generation !== this.session.generation ||
-        event.presentation !== this.presentationVersion
-      )
-        return;
-      const changedRows = new Set();
-      const visible = event.deferred ? [...this.requests].filter(primaryRequest) : null;
-      for (const [row, fold] of event.folds) {
-        const start = new Point(row, 0),
-          end = this.buffer.clipPosition([row + 1, 0]);
-        if (!this.cache.covers(start, end)) continue;
-        const changed = Boolean(this.folds.get(row)) !== Boolean(fold);
-        if (fold) this.folds.set(row, Range.fromObject(fold));
-        else this.folds.delete(row);
-        if (
-          changed &&
-          (!visible || visible.some((request) => requestIntersects(request, { start, end })))
-        )
-          changedRows.add(row);
-      }
-      if (changedRows.size) this.emitter.emit("did-change-foldability", changedRows);
-      return;
-    }
+    if (event.event === "paint-folds") return publishFolds(this, event);
     if (event.event === "unavailable") {
       this.error = event.failure;
       if (this.buffer.getLanguageMode() !== this) return;
@@ -303,47 +257,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
   }
 
   getHighlightingStatus() {
-    if (!this.session)
-      return { state: "pending", revision: this.buffer.getTextRevision(), reasons: [] };
-    this.cache.rebase();
-    const visible = [...this.requests].filter(primaryRequest);
-    const stamp = {
-      revision: this.buffer.getTextRevision(),
-      generation: this.session.generation,
-      presentation: this.presentationVersion,
-    };
-    const reasons = new Set();
-    let provisional = false;
-    let retained = false;
-    for (const snapshot of this.cache.snapshots) {
-      if (!visible.some((request) => requestIntersects(request, snapshot))) continue;
-      if (
-        snapshot.stamp?.revision !== stamp.revision ||
-        snapshot.stamp?.generation !== stamp.generation ||
-        snapshot.stamp?.presentation !== stamp.presentation
-      ) {
-        retained = true;
-        continue;
-      }
-      if (snapshot.quality === "provisional") provisional = true;
-      if (snapshot.reason) reasons.add(snapshot.reason);
-    }
-    const covered = visible.every((request) =>
-      (request.windows ?? request.ranges).every((range) => paintCovered(this, range, stamp)),
-    );
-    return {
-      state: provisional
-        ? "provisional"
-        : covered
-          ? reasons.size
-            ? "limited"
-            : "ready"
-          : retained
-            ? "retained"
-            : "pending",
-      revision: stamp.revision,
-      reasons: [...reasons],
-    };
+    return requests.getHighlightingStatus(this);
   }
 
   bufferDidChange(change, dirtyRanges) {
@@ -648,223 +562,20 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return result;
   }
 
-  requestHighlighting(
-    owner,
-    ranges,
-    schedule = true,
-    { priority = 1, prefetch = true, background = false, windows = null } = {},
-  ) {
-    if (this.destroyed) return;
-    if (this.onDeferredStart && priority <= 1 && ranges.length) this.startSyntax();
-    this.updateCacheAllowance();
-    if (owner !== this.defaultOwner) {
-      const initial = this.requestsByOwner.get(this.defaultOwner);
-      if (initial) this.requests.delete(initial);
-      this.requestsByOwner.delete(this.defaultOwner);
-    }
-    let request = this.requestsByOwner.get(owner);
-    if (!request) {
-      request = { owner: new WeakRef(owner), ranges: [] };
-      this.requestsByOwner.set(owner, request);
-      this.requests.add(request);
-    }
-    const nextWindows =
-      windows?.flatMap((range) => paintWindows(this.buffer, range.start, range.end)) ?? null;
-    const changed =
-      (request.windows?.map(rangeKey).join(";") ?? "") !==
-        (nextWindows?.map(rangeKey).join(";") ?? "") ||
-      request.ranges.length !== ranges.length ||
-      request.ranges.some(
-        ([first, last], index) => first !== ranges[index]?.[0] || last !== ranges[index]?.[1],
-      );
-    if (priority <= 1 && changed) {
-      this.warmupPaused = false;
-      this.service?.noteInteraction?.();
-    }
-    const previous = request.ranges[0]?.[0];
-    const start = ranges[0]?.[0];
-    if (previous != null && start != null && previous !== start) {
-      const now = performance.now();
-      const elapsed = Math.max(16, now - (request.movedAt ?? now));
-      const direction = Math.sign(start - previous);
-      request.direction = direction;
-      // Cover about 120 ms of travel, with a hard spatial cap. Slow scrolling
-      // needs one tile; Alt-wheel needs enough lead to survive a busy worker.
-      request.leadRows = Math.min(
-        1024,
-        Math.max(
-          TILE_ROWS,
-          Math.ceil(((Math.abs(start - previous) / elapsed) * 120) / TILE_ROWS) * TILE_ROWS,
-        ),
-      );
-      request.movedAt = now;
-    }
-    request.ranges = ranges.map(([first, last]) => [first, last]);
-    request.windows = nextWindows;
-    request.priority = priority;
-    request.prefetch = prefetch;
-    request.background = background;
-    if (changed && primaryRequest(request) && this.activePaint) {
-      const work = this.activePaint;
-      // A complete packet already being delivered can acknowledge the new
-      // viewport directly. Cancel only if that packet did not retarget work.
-      queueMicrotask(() => {
-        if (this.activePaint !== work) return;
-        const { range, optional } = work;
-        const tile = Array.isArray(range)
-          ? { start: new Point(range[0], 0), end: this.buffer.clipPosition([range[1] + 1, 0]) }
-          : range;
-        if (
-          optional ||
-          ![...this.requests].some((view) => primaryRequest(view) && requestIntersects(view, tile))
-        )
-          this.refreshController?.abort();
-      });
-    }
-    this.paintRetries?.update();
-    if (schedule) this.schedule();
-    return (request.windows ?? ranges).every((range) => paintCovered(this, range));
+  requestHighlighting(owner, ranges, schedule = true, options) {
+    return requests.requestHighlighting(this, owner, ranges, schedule, options);
   }
 
   wantedRanges() {
-    const last = this.buffer.getLastRow();
-    const views = [];
-    for (const request of this.requests) {
-      const owner = request.owner.deref();
-      if (!owner || owner.destroyed) {
-        this.requests.delete(request);
-        continue;
-      }
-      if (this.warmupPaused && !primaryRequest(request)) continue;
-      const ranges = [];
-      let size = 0;
-      for (const [start, end] of request.ranges) {
-        size += end - start + 1;
-        if (!request.windows)
-          for (let row = Math.max(0, start); row <= Math.min(last, end); row += TILE_ROWS)
-            ranges.push([row, Math.min(last, end, row + TILE_ROWS - 1)]);
-      }
-      if (request.windows) ranges.push(...request.windows);
-      const visibleCount = ranges.length;
-      if (!this.warmupPaused && request.prefetch && visibleCount) {
-        const first = Math.floor(request.ranges[0][0] / TILE_ROWS) * TILE_ROWS;
-        const final = Math.floor(request.ranges.at(-1)[1] / TILE_ROWS) * TILE_ROWS;
-        const direction = request.direction || 1;
-        const add = (row) => {
-          if (row >= 0 && row <= last) ranges.push([row, Math.min(last, row + TILE_ROWS - 1)]);
-        };
-        // A folded view requests only visible fragments, never hidden interiors.
-        if (request.ranges.length === 1) {
-          if (direction > 0) for (let row = first; row <= final; row += TILE_ROWS) add(row);
-          else for (let row = final; row >= first; row -= TILE_ROWS) add(row);
-        }
-        for (
-          let distance = TILE_ROWS;
-          distance <= (request.leadRows ?? TILE_ROWS);
-          distance += TILE_ROWS
-        )
-          add(direction > 0 ? final + distance : first - distance);
-        add(direction > 0 ? first - TILE_ROWS : final + TILE_ROWS);
-      }
-      views.push({ ranges, visibleCount, size, priority: request.priority });
-    }
-    views.sort((a, b) => a.priority - b.priority || a.size - b.size);
-    const wanted = new Map();
-    const add = (range, optional) => {
-      const key = rangeKey(range);
-      if (!wanted.has(key)) wanted.set(key, { range, optional });
-    };
-    for (const view of views)
-      if (primaryRequest(view))
-        for (let i = 0; i < view.visibleCount; i++) add(view.ranges[i], false);
-    // Every visible split precedes the lead of another split. Minimap and
-    // measurement owners cannot put auxiliary reads ahead of editor text.
-    for (const priority of new Set(views.map((view) => view.priority))) {
-      const group = views.filter((view) => view.priority === priority);
-      if (priority > 1)
-        for (const view of group)
-          for (let i = 0; i < view.visibleCount; i++) add(view.ranges[i], false);
-      for (const view of group)
-        for (let i = view.visibleCount; i < view.ranges.length; i++) add(view.ranges[i], true);
-    }
-    return [...wanted.values()];
+    return requests.wantedRanges(this);
   }
 
-  updateCacheAllowance(active = this.service.focusedBuffer?.deref() === this.buffer) {
-    const maxBytes = (active ? 32 : 8) * 1024 * 1024;
-    if (this.cache.maxBytes === maxBytes) return;
-    this.cache.maxBytes = maxBytes;
-    this.cache.maxCheckpointBytes = Math.floor(maxBytes / 4);
-    this.cache.maxEvents = active ? 512000 : 128000;
-    this.warmupPaused = false;
-    if (!active) this.cache.evictColdSnapshots();
-    else if (this.session) this.schedule();
+  updateCacheAllowance(active) {
+    return requests.updateCacheAllowance(this, active);
   }
 
   backgroundRange(stamp) {
-    if (this.warmupPaused) return;
-    // Spend spare worker time on nearby unvisited text, retaining it within
-    // the existing event allowance. Keep headroom for new visible windows.
-    const requests = [...this.requests]
-      .filter((request) => request.background && request.ranges.length && request.owner.deref())
-      .filter(primaryRequest)
-      .sort((a, b) => a.priority - b.priority);
-    const request = requests[0];
-    if (!request || request.ranges.length !== 1) return;
-    const center = request.ranges[0][0];
-    const first = Math.max(0, Math.floor(center / TILE_ROWS) * TILE_ROWS - 16384);
-    const end = this.buffer.clipPosition([center + 16384, 0]);
-    const gaps = this.cache.uncoveredRanges(new Point(first, 0), end, stamp);
-    gaps.sort(
-      (a, b) =>
-        Math.max(a[0].row - center, center - a[1].row, 0) -
-        Math.max(b[0].row - center, center - b[1].row, 0),
-    );
-    const gap = gaps[0];
-    if (!gap) return;
-    if (
-      this.cache.snapshots.length >= this.cache.maxSnapshots * 0.75 ||
-      this.cache.snapshots.reduce((sum, item) => sum + item.events.length, 0) >=
-        this.cache.maxEvents * 0.75 ||
-      this.cache.estimatedBytes >= this.cache.maxBytes * 0.75
-    ) {
-      // A full cache must follow a new viewport instead of staying frozen
-      // around the first one. Replace only a strictly more distant fragment,
-      // with two tiles of hysteresis to avoid work oscillating at the edge.
-      const protectedRanges = [...this.requests]
-        .filter(primaryRequest)
-        .flatMap((request) => request.ranges);
-      let distance = Math.max(gap[0].row - center, center - gap[1].row, 0) + 2 * TILE_ROWS;
-      let index = -1;
-      for (let i = 0; i < this.cache.snapshots.length; i++) {
-        const snapshot = this.cache.snapshots[i];
-        const candidate = Math.max(snapshot.start.row - center, center - snapshot.end.row, 0);
-        if (
-          candidate <= distance ||
-          protectedRanges.some(([first, last]) => intersectsRows(snapshot, first, last))
-        )
-          continue;
-        distance = candidate;
-        index = i;
-      }
-      if (index < 0) return;
-      const removed = this.cache.removeSnapshot(index);
-      for (const row of this.folds.keys())
-        if (
-          row >= removed.start.row &&
-          (row < removed.end.row || (row === removed.end.row && removed.end.column > 0))
-        )
-          this.folds.delete(row);
-    }
-    const last = gap[1].row - (gap[1].column === 0 ? 1 : 0);
-    const row = Math.max(
-      gap[0].row,
-      Math.min(
-        Math.floor(last / TILE_ROWS) * TILE_ROWS,
-        Math.floor(center / TILE_ROWS) * TILE_ROWS,
-      ),
-    );
-    return [row, Math.min(last, row + TILE_ROWS - 1)];
+    return requests.backgroundRange(this, stamp);
   }
 
   canRefresh() {
@@ -889,238 +600,11 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
 
   async refresh() {
     if (!this.canRefresh()) return;
-    if (this.refreshPromise) return this.refreshPromise;
-    this.refreshPromise = (async () => {
-      for (;;) {
-        if (!this.canRefresh()) return;
-        const revision = this.buffer.getTextRevision();
-        const generation = this.session.generation;
-        const presentation = this.presentationVersion;
-        const stamp = { revision, generation, presentation };
-        const needsMetadata = () =>
-          this.tokenized && this.publicationPending && this.reconciledPresentation === presentation;
-        const current = () =>
-          !this.destroyed &&
-          revision === this.buffer.getTextRevision() &&
-          generation === this.session.generation &&
-          presentation === this.presentationVersion;
-        const nextPaint = () => {
-          const first = this.wantedRanges().find(({ range }) => !paintCovered(this, range, stamp));
-          if (first && !first.optional) return first;
-          const retry = this.paintRetries.next();
-          if (retry) {
-            const { start, end } = retry;
-            const range = retry.window
-              ? { start, end }
-              : [start.row, end.row - (end.column === 0 ? 1 : 0)];
-            return { range, optional: false };
-          }
-          if (first) return first;
-          const range = this.backgroundRange(stamp);
-          if (range) return { range, optional: true };
-        };
-        const first = nextPaint();
-        if (!first) {
-          if (needsMetadata()) await this.settle();
-          return;
-        }
-        const ids = new Map();
-        let tile;
-        const controller = (this.refreshController = new AbortController());
-        this.activePaint = first;
-        try {
-          const metadata = await this.service.request(
-            this.session,
-            "view",
-            {
-              ranges: [first.range],
-              stream: true,
-              follow: true,
-              optional: first.optional,
-              // Retained, edit-adjusted colors are preferable to parsing an
-              // isolated fragment without its surrounding syntax context.
-              allowPreview:
-                !first.optional &&
-                Array.isArray(first.range) &&
-                (this.buffer.getLength() <= PREVIEW_DOCUMENT_UNITS ||
-                  (!this.tokenized &&
-                    this.buffer.getTextSnapshot().lineStart(first.range[0]) <
-                      PREVIEW_DOCUMENT_UNITS)) &&
-                !paintCovered(this, first.range),
-              presentation,
-            },
-            {
-              revision,
-              signal: controller.signal,
-              onChunk: (packet) => {
-                controller.signal.throwIfAborted();
-                if (!current())
-                  throw Object.assign(new Error("Obsolete syntax paint"), { name: "AbortError" });
-                for (const [id, name] of packet.names) ids.set(id, this.grammar.idForScope(name));
-                if (packet.start) {
-                  tile = {
-                    start: Point.fromObject(packet.start),
-                    end: Point.fromObject(packet.end),
-                    scopes: packet.scopes.map((id) => ids.get(id)),
-                    events: [],
-                    quality: packet.quality ?? "exact",
-                    reason: packet.reason ?? null,
-                    window: packet.window ?? false,
-                    bounded: Boolean(packet.window) || packet.reason !== "source-window",
-                  };
-                }
-                for (const event of packet.events)
-                  tile.events.push({
-                    position: Point.fromObject(event.position),
-                    open: event.open.map((id) => ids.get(id)),
-                    close: event.close.map((id) => ids.get(id)),
-                  });
-                if (packet.kind === "end") {
-                  const range = new Range(tile.start, tile.end);
-                  // A fragment preview may lack the enclosing string/comment
-                  // context. Fill cold gaps only; never downgrade retained paint.
-                  // Budget-limited prefetch can overlap an exact viewport of
-                  // this same version. Preserve its already-complete colors.
-                  const tiles =
-                    tile.quality === "provisional"
-                      ? this.cache.uncoveredSnapshots(tile)
-                      : tile.quality === "limited"
-                        ? this.cache.uncoveredSnapshots(tile, { ...stamp, quality: "exact" })
-                        : [tile];
-                  const updates = new RangeList();
-                  const candidates = new RangeList();
-                  // Screen lines are the invalidation unit. Merge changed
-                  // tokens in one batch rather than emitting per-token events
-                  // or repeatedly sorting a dense tile's boundary list.
-                  updates.addAll(
-                    tiles.flatMap((replacement) =>
-                      this.cache
-                        .changedRanges(replacement, [
-                          this.grammar.idForScope(this.grammar.scopeName),
-                        ])
-                        .map(
-                          ([start, end]) =>
-                            new Range(
-                              [start.row, 0],
-                              end.column === 0 ? end : this.buffer.clipPosition([end.row + 1, 0]),
-                            ),
-                        ),
-                    ),
-                  );
-                  if (this.invalidateAll) {
-                    this.dirtyRanges.add(this.buffer.getRange());
-                    this.invalidateAll = false;
-                  }
-                  for (const [start, end] of this.cache.uncoveredRanges(tile.start, tile.end))
-                    candidates.add(new Range(start, end));
-                  if (this.dirtyFromRow != null) {
-                    this.dirtyRanges.add(
-                      new Range([this.dirtyFromRow, 0], this.buffer.getEndPosition()),
-                    );
-                    this.dirtyRanges.remove(
-                      new Range(this.buffer.getEndPosition(), Point.INFINITY),
-                    );
-                    this.dirtyFromRow = null;
-                  }
-                  for (const dirty of tile.quality === "provisional" ? [] : this.dirtyRanges)
-                    if (range.intersectsWith(dirty, true))
-                      candidates.add(
-                        new Range(
-                          range.start.isGreaterThan(dirty.start) ? range.start : dirty.start,
-                          range.end.isLessThan(dirty.end) ? range.end : dirty.end,
-                        ),
-                      );
-                  // A viewport may have already published the middle of a
-                  // larger prefetch tile. Do not invalidate those fresh rows
-                  // again just to fill its offscreen prefix and suffix.
-                  for (const candidate of candidates)
-                    for (const [start, end] of this.cache.uncoveredRanges(
-                      candidate.start,
-                      candidate.end,
-                      stamp,
-                    ))
-                      updates.add(new Range(start, end));
-                  const visible = [...this.requests].filter(primaryRequest);
-                  const evicted = this.cache.replace(tiles, stamp, (snapshot) =>
-                    visible.some((request) => requestIntersects(request, snapshot)),
-                  );
-                  this.paintRetries.observe(
-                    this.cache.covers(tile.start, tile.end, { ...stamp, quality: "exact" })
-                      ? { ...tile, quality: "exact", reason: null }
-                      : tile,
-                    stamp,
-                  );
-                  // Optional coverage must not repeatedly evict and request its
-                  // neighbours. Required primary viewports still finish even
-                  // when their protected coverage alone exceeds the allowance.
-                  if (evicted || this.cache.estimatedBytes > this.cache.maxBytes)
-                    this.warmupPaused = true;
-                  // Completing the current viewport does not repair retained
-                  // paint elsewhere. Keep those invalidations until their own
-                  // tiles arrive, including after scrolling or a file reload.
-                  if (tile.quality !== "provisional") this.dirtyRanges.remove(range);
-                  for (const [row, fold] of packet.folds ?? []) {
-                    if (Boolean(this.folds.get(row)) !== Boolean(fold))
-                      updates.add(new Range([row, 0], this.buffer.clipPosition([row, Infinity])));
-                    if (fold) this.folds.set(row, Range.fromObject(fold));
-                    else this.folds.delete(row);
-                  }
-                  if (evicted) {
-                    const coverage = this.cache.getOrderedSnapshots();
-                    for (const row of this.folds.keys()) {
-                      let low = 0,
-                        high = coverage.length;
-                      while (low < high) {
-                        const middle = (low + high) >>> 1;
-                        if (coverage[middle].start.row <= row) low = middle + 1;
-                        else high = middle;
-                      }
-                      const end = coverage[low - 1]?.end;
-                      if (!end || row > end.row || (row === end.row && end.column === 0))
-                        this.folds.delete(row);
-                    }
-                  }
-                  // A complete tile is useful immediately. Later packets may
-                  // belong to a minimap or a viewport that has already moved.
-                  for (const update of updates) {
-                    if (!current()) break;
-                    // Display invalidation includes the endpoint's row. A
-                    // half-open paint gap must not also dirty its fresh neighbor.
-                    const end =
-                      update.end.column === 0 && update.end.row > update.start.row
-                        ? this.buffer.clipPosition([update.end.row - 1, Infinity])
-                        : update.end;
-                    this.emitter.emit("did-change-highlighting", new Range(update.start, end));
-                  }
-                  if (current() && tile.quality !== "provisional") {
-                    const next = nextPaint();
-                    this.activePaint = next;
-                    return next;
-                  }
-                }
-              },
-            },
-          );
-          if (current()) {
-            if (metadata.optionalPaintPaused) this.warmupPaused = true;
-            if (metadata.syntaxReady === false) {
-              if (needsMetadata()) await this.settle();
-              return;
-            }
-            this.receiveMetadata(metadata);
-            this.publicationPending = false;
-          }
-        } catch (error) {
-          if (error.name === "AbortError" && !this.destroyed) continue;
-          throw error;
-        } finally {
-          this.activePaint = null;
-          if (this.refreshController === controller) this.refreshController = null;
-        }
-      }
-    })().finally(() => {
-      this.refreshPromise = null;
-    });
+    if (!this.refreshPromise) {
+      this.refreshPromise = paint(this).finally(() => {
+        this.refreshPromise = null;
+      });
+    }
     return this.refreshPromise;
   }
 
@@ -1312,18 +796,26 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.dormantPathSubscription?.dispose();
-    this.focusSubscription?.dispose();
     clearTimeout(this.timer);
-    this.refreshController?.abort();
-    if (this.session) this.service.release(this.session);
+    this.timer = null;
     this.onDeferredStart = null;
-    this.paintRetries.clear();
-    this.requests.clear();
-    this.cache.clear();
-    this.folds.clear();
-    this.dirtyRanges.clear();
-    super.destroy();
+    completeCleanup(
+      [
+        () => this.dormantPathSubscription?.dispose(),
+        () => this.focusSubscription?.dispose(),
+        () => this.refreshController?.abort(),
+        () => {
+          if (this.session) this.service.release(this.session);
+        },
+        () => this.paintRetries.clear(),
+        () => this.requests.clear(),
+        () => this.cache.clear(),
+        () => this.folds.clear(),
+        () => this.dirtyRanges.clear(),
+        () => super.destroy(),
+      ],
+      "Unable to release all worker language mode resources",
+    );
   }
 }
 

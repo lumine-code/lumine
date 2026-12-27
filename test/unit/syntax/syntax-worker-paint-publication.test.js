@@ -65,6 +65,66 @@ async function fixture() {
   };
 }
 
+test("a tokenization listener can invalidate a completed tile without losing the next publication", async () => {
+  const state = await fixture();
+  const events = [];
+  const { mode, service } = state;
+  const request = service.request;
+  service.request = async (...args) => ({ ...(await request(...args)), softTabs: true });
+  mode.onDidChangeHighlighting((range) => {
+    events.push(["highlight", range.serialize()]);
+  });
+  mode.onDidTokenize(() => {
+    events.push(["tokenize"]);
+    mode.receive({ event: "pending" });
+  });
+  try {
+    const version = mode.presentationVersion;
+    await state.publish(1, 3, "exact", [1, 2, 3]);
+    assert.deepEqual(events, [
+      [
+        "highlight",
+        [
+          [1, 0],
+          [3, 15],
+        ],
+      ],
+      ["tokenize"],
+    ]);
+    assert.equal(mode.presentationVersion, version + 1);
+    assert.equal(mode.publicationPending, true);
+    await state.publish(1, 3, "exact", [1, 2, 3]);
+    assert.equal(mode.publicationPending, false);
+    assert.equal(events.filter(([name]) => name === "tokenize").length, 1);
+  } finally {
+    state.dispose();
+  }
+});
+
+test("a failed worker release still clears its local paint, requests and subscriptions", async () => {
+  const state = await fixture();
+  const { mode, service } = state;
+  const failure = new Error("release failed");
+  const subscription = mode.onDidChangeHighlighting(() => {});
+  try {
+    await state.publish(0, 3, "exact", [1]);
+    assert.ok(mode.cache.snapshots.length > 0);
+    service.release = () => {
+      throw failure;
+    };
+    assert.throws(
+      () => mode.destroy(),
+      (error) => error === failure,
+    );
+    assert.ok(subscription.disposed);
+    assert.equal(mode.cache.snapshots.length, 0);
+    assert.equal(mode.requests.size, 0);
+    assert.doesNotThrow(() => mode.destroy());
+  } finally {
+    state.dispose();
+  }
+});
+
 test("a due timeout retry replaces limited screen lines without a source edit", async () => {
   const state = await fixture();
   let now = 0;
