@@ -1,5 +1,6 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const BufferPathObserver = require("./buffer-path-observer");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 
 function append(groups, key, entry) {
   let group = groups.get(key);
@@ -91,7 +92,10 @@ module.exports = class ProjectBufferIndex {
         this.add(buffer);
       }
     }
-    for (const entry of previous.values()) entry.subscriptions.dispose();
+    const failures = [];
+    for (const entry of previous.values())
+      captureLifecycleError(failures, () => entry.subscriptions.dispose());
+    throwLifecycleErrors(failures, "Unable to release all retired buffer subscriptions");
   }
 
   forPath(path) {

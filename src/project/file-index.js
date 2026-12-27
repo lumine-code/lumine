@@ -2,6 +2,7 @@ const path = require("path");
 
 const fs = require("@lumine-code/fs-plus");
 const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 const { AlwaysIgnoredNames, compile } = require("./ignored-names");
 const FileIndexDirectoryTree = require("./file-index-directory-tree");
 const FileIndexLinks = require("./file-index-links");
@@ -129,18 +130,22 @@ module.exports = class FileIndex {
   }
 
   destroy() {
+    if (this.destroyed) return;
     this.destroyed = true;
-    this.projectSubscriptions.dispose();
+    const failures = [];
+    captureLifecycleError(failures, () => this.projectSubscriptions.dispose());
     this.clearEmitTimer();
-    for (const entry of this.entries.values()) this.teardownEntry(entry);
+    for (const entry of this.entries.values())
+      captureLifecycleError(failures, () => this.teardownEntry(entry));
     this.entries.clear();
     this.refCounts.clear();
     this.cachedPaths = null;
     this.pendingAdded.clear();
     this.pendingRemoved.clear();
-    this.emitter.dispose();
+    captureLifecycleError(failures, () => this.emitter.dispose());
     this.project = null;
     this.fileEventQueue.length = 0;
+    throwLifecycleErrors(failures, "Unable to release the file index");
   }
 
   getConfig() {
@@ -308,11 +313,13 @@ module.exports = class FileIndex {
 
   teardownEntry(entry) {
     entry.generation += 1;
-    entry.links?.dispose();
+    const failures = [];
+    captureLifecycleError(failures, () => entry.links?.dispose());
     entry.links = null;
-    entry.linkCrawl?.cancel();
+    captureLifecycleError(failures, () => entry.linkCrawl?.cancel());
+    entry.linkCrawl = null;
     entry.linkChanges.clear();
-    if (entry.crawl) entry.crawl.cancel();
+    captureLifecycleError(failures, () => entry.crawl?.cancel());
     entry.crawl = null;
     entry.staging = null;
     entry.stagingTree = null;
@@ -324,6 +331,7 @@ module.exports = class FileIndex {
       clearTimeout(entry.reconcileTimer);
       entry.reconcileTimer = null;
     }
+    throwLifecycleErrors(failures, "Unable to release the indexed project root");
   }
 
   /**

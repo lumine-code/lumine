@@ -1,5 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 
 // Logical watches share physical sources in the file-watch worker. Bound the
 // number of native subscriptions being armed, even during overlapping scans.
@@ -18,8 +19,12 @@ module.exports = class FileIndexLinks {
 
   dispose() {
     this.pending.clear();
-    for (const { handle } of this.watches.values()) handle.dispose();
-    this.watches.clear();
+    const retired = this.watches;
+    this.watches = new Map();
+    const failures = [];
+    for (const { handle } of retired.values())
+      captureLifecycleError(failures, () => handle.dispose());
+    throwLifecycleErrors(failures, "Unable to release all file index link watches");
   }
 
   reconcile(wanted, scopes) {

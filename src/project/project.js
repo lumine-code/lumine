@@ -4,6 +4,8 @@ const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../buffer/text-buffer");
 const ProjectBufferIndex = require("./buffer-index");
+const ProjectServices = require("./project-services");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 const { BufferLoad, BufferOpening } = require("./buffer-load");
 const waitWithSignal = require("../base/wait-with-signal");
 const ProjectWrites = require("./writes");
@@ -23,6 +25,8 @@ const { compile: compileIgnoredNames, merge: mergeIgnoredNames } = require("./ig
  * An instance of this class is always available as the `lumine.project` global.
  */
 module.exports = class Project extends Model {
+  #services = new ProjectServices(this);
+
   /**
    * @category Construction and Destruction
    */
@@ -66,72 +70,81 @@ module.exports = class Project extends Model {
     this.retiredBufferIDs = new Set();
     this.retiredBufferPaths = new Set();
     this.restoredBufferAliases = new Map();
-    this.repositoryRegistry.attachProject(this);
-    this.consumeServices(packageManager);
+    try {
+      this.repositoryRegistry.attachProject(this);
+      this.#services.connect(packageManager);
+    } catch (error) {
+      const failures = [error];
+      captureLifecycleError(failures, () => this.destroy());
+      throwLifecycleErrors(failures, "Unable to initialize the project");
+    }
   }
 
   cancelBufferLoads() {
     const loads = this.loadPromisesByPath;
     this.loadPromisesByPath = Object.create(null);
-    for (const load of Object.values(loads)) load.cancel();
+    const failures = [];
+    for (const load of Object.values(loads)) captureLifecycleError(failures, () => load.cancel());
+    throwLifecycleErrors(failures, "Unable to cancel all project reads");
   }
 
   destroyed() {
-    this.cancelBufferLoads();
-    for (const buffer of this.buffers) {
-      buffer.destroy();
-    }
-    this.buffers = [];
+    const failures = [];
+    this.#releaseResources(failures);
+    throwLifecycleErrors(failures, "Unable to release all project resources");
+  }
+
+  #releaseResources(failures) {
+    const release = (callback) => captureLifecycleError(failures, callback);
+    release(() => this.#services.dispose());
+    release(() => this.cancelBufferLoads());
+    release(() => this.destroyFileIndex());
+    for (const buffer of this.buffers) release(() => buffer.destroy());
+    release(() => this.bufferIndex.replace([]));
     this.restoredBufferAliases.clear();
-    this.repositoryRegistry.detachProject(this);
-    this.clearRepositoryPathCache({ invalidateProviders: true });
-    this.destroyFileIndex();
-    this.disposeFileWatchers();
+    release(() => this.repositoryRegistry.detachProject(this));
+    release(() => this.clearRepositoryPathCache({ invalidateProviders: true }));
+    release(() => this.disposeFileWatchers());
     this.rootDirectories = [];
+    release(() => this.emitter.dispose());
   }
 
   disposeFileWatchers() {
     this.directoryLookup = null;
     const previous = this.watchersByPath;
     this.watchersByPath = new Map();
-    for (const { handle } of previous.values()) handle?.dispose();
+    const failures = [];
+    for (const { handle } of previous.values())
+      captureLifecycleError(failures, () => handle?.dispose());
+    throwLifecycleErrors(failures, "Unable to dispose all project watches");
   }
 
   reset(packageManager) {
-    this.cancelBufferLoads();
-    // Reset is the test environment's reusable lifecycle boundary. A project
-    // destroyed by a preceding spec must become destroyable again; otherwise
-    // every later destroy is a no-op and any watchers created after the reset
-    // outlive their owner.
+    const failures = [];
+    // A reset can follow explicit destruction. Block new reads while retiring
+    // the old subscriptions, then reconnect against a fresh event emitter.
+    this.alive = false;
+    this.#releaseResources(failures);
     this.alive = true;
-
-    // Dropped rather than re-attached: a window that used the index once and was
-    // then reset is back to paying nothing for it, and there is no long-lived
-    // subscription to go stale against the emitter replaced below — the next
-    // request rebuilds against the new one.
-    this.destroyFileIndex();
-
-    this.emitter.dispose();
+    this.packageManager = packageManager;
     this.emitter = new Emitter();
-
-    for (const buffer of this.buffers) buffer.destroy();
-    this.buffers = [];
-    this.clearRepositoryPathCache({ invalidateProviders: true });
-    // Destroying detached this project from the repository registry, so
-    // re-attach before any root or buffer bookkeeping runs (attaching also
-    // resets the registry's project subscriptions against the fresh emitter).
-    if (!this.repositoryRegistry.destroyed) this.repositoryRegistry.attachProject(this);
-    this.setPaths([]);
     this.retiredBufferIDs = new Set();
     this.retiredBufferPaths = new Set();
     this.restoredBufferAliases = new Map();
-    this.consumeServices(packageManager);
+    if (!this.repositoryRegistry.destroyed) {
+      captureLifecycleError(failures, () => this.repositoryRegistry.attachProject(this));
+      captureLifecycleError(failures, () => this.repositoryRegistry.setProjectRoots([]));
+    }
+    captureLifecycleError(failures, () => this.#services.connect(packageManager));
+    throwLifecycleErrors(failures, "Unable to reset the project cleanly");
   }
 
   destroyUnretainedBuffers() {
-    for (let buffer of this.getBuffers()) {
-      if (!buffer.isRetained()) buffer.destroy();
+    const failures = [];
+    for (const buffer of this.getBuffers()) {
+      if (!buffer.isRetained()) captureLifecycleError(failures, () => buffer.destroy());
     }
+    throwLifecycleErrors(failures, "Unable to destroy all unretained project buffers");
   }
 
   // Layers the contents of a project's file's config
@@ -1234,24 +1247,9 @@ module.exports = class Project extends Model {
   }
 
   destroyFileIndex() {
-    if (!this.fileIndex) return;
-    this.fileIndex.destroy();
+    const index = this.fileIndex;
     this.fileIndex = null;
-  }
-
-  consumeServices({ serviceHub }) {
-    serviceHub.consume("project.directory-provider", "^1.0.0", (provider) => {
-      this.directoryProviders.unshift(provider);
-      return new Disposable(() => {
-        return this.directoryProviders.splice(this.directoryProviders.indexOf(provider), 1);
-      });
-    });
-
-    return serviceHub.consume("project.repository-provider", "^1.0.0", (provider) => {
-      const registration = this.repositoryDiscovery.addProvider(provider);
-      this.repositoryRegistry.rescan();
-      return registration;
-    });
+    index?.destroy();
   }
 
   // Retrieves all the {@link TextBuffer TextBuffers} in the project; that is, the
@@ -1513,32 +1511,9 @@ module.exports = class Project extends Model {
     if (offset < entries.size) return this.removeBuffer(entries.keys().drop(offset).next().value);
   }
 
-  eachBuffer(...args) {
-    let subscriber;
-    if (args.length > 1) {
-      subscriber = args.shift();
-    }
-    const callback = args.shift();
-
-    for (let buffer of this.getBuffers()) {
-      callback(buffer);
-    }
-    if (subscriber) {
-      return subscriber.subscribe(this, "buffer-created", (buffer) => callback(buffer));
-    } else {
-      return this.on("buffer-created", (buffer) => callback(buffer));
-    }
-  }
-
   subscribeToBuffer(buffer, subscriptions) {
     const delegate = this.applicationDelegate;
-    buffer.projectWrites = this.writes;
-    subscriptions.add(
-      new Disposable(() => {
-        if (buffer.projectWrites === this.writes) buffer.projectWrites = null;
-      }),
-    );
-    buffer.prepareSaveRecovery = async (path) => {
+    const prepareSaveRecovery = async (path) => {
       const lease = await delegate.emitWillSavePath(path);
       if (lease == null) return;
       return async () => {
@@ -1549,7 +1524,13 @@ module.exports = class Project extends Model {
         }
       };
     };
+    buffer.projectWrites = this.writes;
+    buffer.prepareSaveRecovery = prepareSaveRecovery;
     subscriptions.add(
+      new Disposable(() => {
+        if (buffer.projectWrites === this.writes) buffer.projectWrites = null;
+        if (buffer.prepareSaveRecovery === prepareSaveRecovery) buffer.prepareSaveRecovery = null;
+      }),
       buffer.onDidChangePath(() => {
         if (subscriptions.disposed || this.rootDirectories.length) return;
         const filePath = buffer.getPath();

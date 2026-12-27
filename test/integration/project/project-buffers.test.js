@@ -124,7 +124,7 @@ describe("Project buffers", () => {
     });
 
     describe("when not passed a path", () => {
-      it("returns a new edit session and emits 'buffer-created'", async () => {
+      it("returns a new edit session and notifies onDidAddBuffer observers", async () => {
         let editor = await lumine.workspace.open();
 
         assert.equal(editor.buffer.getPath(), undefined);

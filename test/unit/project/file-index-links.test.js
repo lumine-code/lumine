@@ -58,6 +58,31 @@ test("arms a bounded group of links concurrently and retires superseded work", a
   }
 });
 
+test("a broken link disposer cannot strand a sibling or publish late watch events", async (t) => {
+  const { links, handles, changed } = fixture(t);
+  const pending = links.reconcile(
+    new Map([
+      ["a", "directory"],
+      ["b", "directory"],
+    ]),
+  );
+  for (const handle of handles.values()) handle.resolve();
+  await pending;
+  changed.mock.resetCalls();
+  const failure = new Error("failed to release a");
+  handles.get("a").dispose.mock.mockImplementation(() => {
+    throw failure;
+  });
+  assert.throws(
+    () => links.dispose(),
+    (error) => error === failure,
+  );
+  handles.get("a").emit([{ action: "created", path: "late.txt" }]);
+  assert.equal(handles.get("b").dispose.mock.callCount(), 1);
+  assert.equal(changed.mock.callCount(), 0);
+  assert.equal(links.watches.size, 0);
+});
+
 test("scoped reconciliation keeps siblings and watches through a missing target", async (t) => {
   const { links, handles, changed } = fixture(t);
   const nested = path.join("link", "child");

@@ -38,6 +38,35 @@ function fixture(t, roots = [root], aliases = new Map()) {
   return { index, handles, finish };
 }
 
+test("destroy cancels every crawl even when a subscription and a link disposer fail", (t) => {
+  const { index, handles } = fixture(t, [root, root + "-other"]);
+  const first = new Error("project listener");
+  const second = new Error("watch");
+  index.projectSubscriptions.add(
+    new Disposable(() => {
+      throw first;
+    }),
+  );
+  index.entries.get(root).links = {
+    dispose() {
+      throw second;
+    },
+  };
+  const cancels = [...handles.values()].map(({ promise }) => t.mock.method(promise, "cancel"));
+  assert.throws(
+    () => index.destroy(),
+    (error) => {
+      assert.deepEqual(error.errors, [first, second]);
+      return true;
+    },
+  );
+  assert.equal(cancels.length, 2);
+  assert.ok(cancels.every((cancel) => cancel.mock.callCount() === 1));
+  assert.equal(index.entries.size, 0);
+  assert.equal(index.project, null);
+  assert.equal(index.emitter.disposed, true);
+});
+
 test("loads, enumerates and prunes a deep tree without recursion", () => {
   const tree = new FileIndexDirectoryTree(root);
   const deepest = under("d/".repeat(9000));
