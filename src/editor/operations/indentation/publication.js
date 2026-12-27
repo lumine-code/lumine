@@ -2,16 +2,6 @@
 
 const { TextChangeMap } = require("../../../text/model/text-model");
 
-function restoreFolds(editor, folds) {
-  const desired = new Map(folds.map((range) => [range.toString(), range]));
-  for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers()) {
-    const key = marker.getRange().toString();
-    if (desired.has(key)) desired.delete(key);
-    else marker.destroy();
-  }
-  for (const range of desired.values()) editor.foldBufferRange(range);
-}
-
 // Record the live owner of every surviving selection before replacing the
 // source. All ranges, folds and insertion notifications refer to the final draft.
 function collectPublication(editor, staged, data, request, plan) {
@@ -42,7 +32,10 @@ function collectPublication(editor, staged, data, request, plan) {
       : null;
   const restoreSelections = () => {
     editor.avoidMergingSelections(() => {
-      if (folds) restoreFolds(editor, folds);
+      // Reconcile by occurrence so independently owned folds with the same
+      // range survive publication without losing their marker identities.
+      if (folds && (folds.length || editor.displayLayer.foldsMarkerLayer.getMarkerCount()))
+        editor.displayLayer.replaceFoldRanges(folds, () => !editor.isDestroyed());
       for (const { owner, range, reversed } of finalSelections)
         owner.setBufferRange(range, {
           reversed,

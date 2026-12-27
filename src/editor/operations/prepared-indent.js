@@ -119,9 +119,15 @@ function beginDraft(editor, staged, draft, data, { selections, subscriptions, ca
   staged.emitWillPublishTextInsertion = (event) =>
     editor.emitWillPublishTextInsertion(event, staged);
   if (data.move || data.mutation) {
-    subscriptions.add(editor.displayLayer.foldsMarkerLayer.onDidUpdate(cancel));
-    for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers())
-      staged.foldBufferRange(marker.getRange());
+    const folds = editor.displayLayer.foldsMarkerLayer;
+    subscriptions.add(folds.onDidUpdate(cancel));
+    // Install the complete layout before the draft receives selections.
+    // Rebuilding the spatial index once per fold blocks the next input.
+    if (folds.getMarkerCount())
+      staged.displayLayer.replaceFoldRanges(
+        folds.getMarkers().map((marker) => marker.getRange()),
+        () => !staged.isDestroyed(),
+      );
   }
   staged.selectionSet.deferDraftMerges();
   const owners = new Map();
