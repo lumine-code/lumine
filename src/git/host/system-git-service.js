@@ -15,8 +15,8 @@ const {
   parseCommitRecords,
   parseNameStatusTokens,
 } = require("../repository-history");
-const { parseHead, parseRefsSnapshot, parseRemotes } = require("../refs-snapshot");
-const { parseStatusSnapshot } = require("../status-snapshot");
+const { parseHead, parseRefsSnapshot, parseRemotes } = require("../snapshots/refs");
+const { parseStatusSnapshot } = require("../snapshots/status");
 const GitLineDiffWorker = require("../diff/line-diff-worker-client");
 const { AUTO_FALLBACK } = require("../diff/diff-options");
 const { assertGitRevision } = require("../revision");

@@ -4,7 +4,7 @@ const clock = useTestClock();
 const assert = require("node:assert/strict");
 const path = require("path");
 const CoreGitRepository = require("../../../src/git/git-repository");
-const { parseStatusSnapshot } = require("../../../src/git/status-snapshot");
+const { parseStatusSnapshot } = require("../../../src/git/snapshots/status");
 
 function nextTurn() {
   return new Promise((resolve) => setImmediate(resolve));

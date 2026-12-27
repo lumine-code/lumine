@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../../spec/helpers/mock-results");
 const GitRepositoryStatusProvider = require("../../../src/git/providers/status-provider");
-const { EMPTY_STATUS_SNAPSHOT, parseStatusSnapshot } = require("../../../src/git/status-snapshot");
+const { EMPTY_STATUS_SNAPSHOT, parseStatusSnapshot } = require("../../../src/git/snapshots/status");
 
 describe("Repository status snapshots", () => {
   it("starts with an immutable uninitialized snapshot", () => {

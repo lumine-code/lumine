@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../../src/git/refs-snapshot");
+const { EMPTY_REFS_SNAPSHOT, parseRefsSnapshot } = require("../../../src/git/snapshots/refs");
 const GitRepositoryRefsProvider = require("../../../src/git/providers/refs-provider");
 const GitRepositoryOperationProvider = require("../../../src/git/providers/operation-provider");
 const GitRepository = require("../../../src/git/git-repository");

@@ -9,8 +9,8 @@ const CoreGitRepository = require("../../../src/git/git-repository");
 const { discoverRepositoryDescriptorAsync } = require("../../../src/git/git-repository-descriptor");
 const Project = require("../../../src/project/project");
 const RepositoryRegistry = require("../../../src/git/repository-registry");
-const { parseRefsSnapshot } = require("../../../src/git/refs-snapshot");
-const { parseStatusSnapshot } = require("../../../src/git/status-snapshot");
+const { parseRefsSnapshot } = require("../../../src/git/snapshots/refs");
+const { parseStatusSnapshot } = require("../../../src/git/snapshots/status");
 
 async function createGitRepository(filePath, options) {
   return new CoreGitRepository(await discoverRepositoryDescriptorAsync(filePath), options);

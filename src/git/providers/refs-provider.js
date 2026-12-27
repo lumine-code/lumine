@@ -114,7 +114,7 @@ function tagObjectInput(objectIds) {
   return objectIds.flatMap((oid) => [`${oid} raw:${oid}`, `${oid}^{} peeled:${oid}`]).join("\n");
 }
 
-// Collects the raw command outputs that repository-refs-snapshot.js parses.
+// Collects the raw command outputs processed by snapshots/refs.js.
 // Field separators are NUL and records are newline-terminated: refnames can
 // never contain newlines or NUL, so both delimiters are unambiguous.
 module.exports = class GitRepositoryRefsProvider {

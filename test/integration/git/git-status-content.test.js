@@ -5,7 +5,7 @@ const path = require("path");
 
 const GitRunner = require("../../../src/git/host/git-runner");
 const GitRepositoryStatusProvider = require("../../../src/git/providers/status-provider");
-const { parseStatusSnapshot } = require("../../../src/git/status-snapshot");
+const { parseStatusSnapshot } = require("../../../src/git/snapshots/status");
 
 describe("Git status content verification", () => {
   async function fixture(names = ["LICENSE"], { attributes, autocrlf = "true" } = {}) {
