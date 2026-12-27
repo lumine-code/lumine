@@ -390,7 +390,7 @@ module.exports = class RepositoryRegistry {
           () => entry.destroySubscription.dispose(),
           () => entry.unavailableSubscription.dispose(),
           () => entry.cachedStateSubscription.dispose(),
-          () => this.disposeOperationImplementations(entry),
+          () => this.operationManager.disposeOperationImplementations(entry),
           () => entry.repository.setOperations?.(null),
           () => {
             if (!entry.repository.isDestroyed?.()) entry.repository.destroy();
@@ -1208,34 +1208,6 @@ module.exports = class RepositoryRegistry {
     return this.operationManager.clone(remoteUrl, destinationPath, options);
   }
 
-  async registerCreatedRepository(directoryPath, operationName) {
-    return this.operationManager.registerCreatedRepository(directoryPath, operationName);
-  }
-
-  performWorkspaceOperation(operationName, workingDirectory, args) {
-    return this.operationManager.performWorkspaceOperation(operationName, workingDirectory, args);
-  }
-
-  assertWorkspaceOperationAvailable() {
-    return this.operationManager.assertWorkspaceOperationAvailable();
-  }
-
-  async executeWorkspaceOperation(operationName, args, operation) {
-    return this.operationManager.executeWorkspaceOperation(operationName, args, operation);
-  }
-
-  hasOperationProvider(provider) {
-    return this.operationManager.hasOperationProvider(provider);
-  }
-
-  findWorkspaceOperationProvider(operationName) {
-    return this.operationManager.findWorkspaceOperationProvider(operationName);
-  }
-
-  findGitCommandProvider() {
-    return this.operationManager.findGitCommandProvider();
-  }
-
   performOperation(repository, operationName, args = []) {
     return this.operationManager.performOperation(repository, operationName, args);
   }
@@ -1275,82 +1247,6 @@ module.exports = class RepositoryRegistry {
    */
   performRemoteOperation(repository, name, options = {}) {
     return this.operationManager.performRemoteOperation(repository, name, options);
-  }
-
-  assertOperationEntry(entry, operationName) {
-    return this.operationManager.assertOperationEntry(entry, operationName);
-  }
-
-  executeRepositoryOperation(entry, operationName, args) {
-    return this.operationManager.executeRepositoryOperation(entry, operationName, args);
-  }
-
-  async executeRepositoryWorkflow(entry, operationName, [callback, options = {}]) {
-    return this.operationManager.executeRepositoryWorkflow(entry, operationName, [
-      callback,
-      options,
-    ]);
-  }
-
-  async invokeRepositoryOperation(
-    entry,
-    operationName,
-    args,
-    workflowOptions = {},
-    refresh = false,
-  ) {
-    return this.operationManager.invokeRepositoryOperation(
-      entry,
-      operationName,
-      args,
-      workflowOptions,
-      refresh,
-    );
-  }
-
-  operationSnapshot(operation) {
-    return this.operationManager.operationSnapshot(operation);
-  }
-
-  findOperationImplementation(repository, operationName) {
-    return this.operationManager.findOperationImplementation(repository, operationName);
-  }
-
-  operationImplementationSupports(record, operationName) {
-    return this.operationManager.operationImplementationSupports(record, operationName);
-  }
-
-  getOperationImplementation(repository, provider) {
-    return this.operationManager.getOperationImplementation(repository, provider);
-  }
-
-  disposeOperationImplementation(record) {
-    return this.operationManager.disposeOperationImplementation(record);
-  }
-
-  disposeOperationImplementations(entry) {
-    return this.operationManager.disposeOperationImplementations(entry);
-  }
-
-  // Ask the operation implementation which snapshots the operation can have
-  // invalidated. Implementations declare this through the optional
-  // `getOperationRefreshHint(name, args)` member; anything absent, unknown, or
-  // throwing refreshes both snapshots — the behavior every operation had
-  // before hints existed.
-  operationRefreshHint(implementation, operationName, args) {
-    return this.operationManager.operationRefreshHint(implementation, operationName, args);
-  }
-
-  async refreshRepositoryAfterOperation(repository, hint = "both", { peers = true } = {}) {
-    return this.operationManager.refreshRepositoryAfterOperation(repository, hint, { peers });
-  }
-
-  reportRefreshFailure(repository, error) {
-    return this.operationManager.reportRefreshFailure(repository, error);
-  }
-
-  emitOperationProviderChange(collectError) {
-    return this.operationManager.emitOperationProviderChange(collectError);
   }
 
   /**
@@ -2235,7 +2131,7 @@ module.exports = class RepositoryRegistry {
         () => entry.destroySubscription.dispose(),
         () => entry.unavailableSubscription.dispose(),
         () => entry.cachedStateSubscription.dispose(),
-        () => this.disposeOperationImplementations(entry),
+        () => this.operationManager.disposeOperationImplementations(entry),
         () => entry.repository.setOperations?.(null),
         ...activeCleanup,
         () => {

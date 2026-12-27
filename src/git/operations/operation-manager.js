@@ -30,7 +30,7 @@ module.exports = class RepositoryOperationManager {
       nextId: () => this.nextOperationId++,
       snapshot: (operation) => this.operationSnapshot(operation),
       emit: (event, operation) => {
-        if (!this.destroyed) this.emitter.emit(event, operation);
+        if (!this.registry.destroyed) this.registry.emitter.emit(event, operation);
       },
       execute: (name, args, operation) => this.executeWorkspaceOperation(name, args, operation),
     });
@@ -47,7 +47,7 @@ module.exports = class RepositoryOperationManager {
       nextId: () => this.nextOperationId++,
       snapshot: (operation) => this.operationSnapshot(operation),
       emit: (event, operation) => {
-        if (!this.destroyed) this.emitter.emit(event, operation);
+        if (!this.registry.destroyed) this.registry.emitter.emit(event, operation);
       },
       acquire: () => {
         this.assertOperationEntry(entry);
@@ -58,58 +58,16 @@ module.exports = class RepositoryOperationManager {
           if (released) return;
           released = true;
           entry.operationOwners.delete(token);
-          this.prune(entry);
+          this.registry.prune(entry);
         };
       },
       execute: (name, args) => this.executeRepositoryOperation(entry, name, args),
     });
   }
 
-  get destroyed() {
-    return this.registry.destroyed;
-  }
-  get entryByRepository() {
-    return this.registry.entryByRepository;
-  }
-  get entriesById() {
-    return this.registry.entriesById;
-  }
-  get project() {
-    return this.registry.project;
-  }
-  get config() {
-    return this.registry.config;
-  }
-  get notificationManager() {
-    return this.registry.notificationManager;
-  }
-  get emitter() {
-    return this.registry.emitter;
-  }
-  getForPath(...args) {
-    return this.registry.getForPath(...args);
-  }
-  register(...args) {
-    return this.registry.register(...args);
-  }
-  add(...args) {
-    return this.registry.add(...args);
-  }
-  getRepositories(...args) {
-    return this.registry.getRepositories(...args);
-  }
-  emitChange(...args) {
-    return this.registry.emitChange(...args);
-  }
-  removeUnavailableEntry(...args) {
-    return this.registry.removeUnavailableEntry(...args);
-  }
-  prune(...args) {
-    return this.registry.prune(...args);
-  }
-
   addOperationProvider(provider, { fallback = false } = {}) {
-    if (this.destroyed) throw new Error("Cannot add a provider to a destroyed RepositoryRegistry");
+    if (this.registry.destroyed)
+      throw new Error("Cannot add a provider to a destroyed RepositoryRegistry");
     if (
       !provider ||
       (typeof provider.createRepositoryOperations !== "function" &&
@@ -143,7 +101,7 @@ module.exports = class RepositoryOperationManager {
       // Registrations of the same provider share implementations. Removing one
       // registration must preserve the records owned by the remaining ones.
       if (!this.hasOperationProvider(provider)) {
-        for (const entry of this.entriesById.values()) {
+        for (const entry of this.registry.entriesById.values()) {
           if (entry.operationImplementations.has(provider)) {
             records.push(entry.operationImplementations.get(provider));
             entry.operationImplementations.delete(provider);
@@ -169,7 +127,7 @@ module.exports = class RepositoryOperationManager {
   }
 
   getOperations(repository) {
-    return this.entryByRepository.get(repository)?.operations || null;
+    return this.registry.entryByRepository.get(repository)?.operations || null;
   }
 
   canPerformOperation(repository, operationName) {
@@ -188,11 +146,11 @@ module.exports = class RepositoryOperationManager {
   }
 
   operationProviderCapabilities(repository, provider) {
-    const entry = this.entryByRepository.get(repository);
+    const entry = this.registry.entryByRepository.get(repository);
     if (
       !entry ||
       entry.removing ||
-      this.entriesById.get(entry.id) !== entry ||
+      this.registry.entriesById.get(entry.id) !== entry ||
       repository.isDestroyed?.()
     )
       return [];
@@ -226,8 +184,8 @@ module.exports = class RepositoryOperationManager {
 
   getPendingOperations(repository) {
     const entries = repository
-      ? [this.entryByRepository.get(repository)].filter(Boolean)
-      : Array.from(this.entriesById.values());
+      ? [this.registry.entryByRepository.get(repository)].filter(Boolean)
+      : Array.from(this.registry.entriesById.values());
     const operations = entries.flatMap((entry) => entry.operationQueue.getPendingOperations());
     if (!repository) {
       operations.push(...this.workspaceOperationQueue.getPendingOperations());
@@ -251,7 +209,7 @@ module.exports = class RepositoryOperationManager {
   }
 
   async executeGit(args, workingDirectory, options) {
-    if (this.destroyed) {
+    if (this.registry.destroyed) {
       throw new Error("Cannot execute Git with a destroyed RepositoryRegistry");
     }
     if (!Array.isArray(args)) {
@@ -292,7 +250,7 @@ module.exports = class RepositoryOperationManager {
 
   async registerCreatedRepository(directoryPath, operationName) {
     this.assertWorkspaceOperationAvailable();
-    const registration = await this.add(directoryPath);
+    const registration = await this.registry.add(directoryPath);
     this.assertWorkspaceOperationAvailable();
     if (registration) return registration.repository;
 
@@ -315,7 +273,7 @@ module.exports = class RepositoryOperationManager {
   }
 
   assertWorkspaceOperationAvailable() {
-    if (this.destroyed) {
+    if (this.registry.destroyed) {
       throw new Error("Cannot run an operation on a destroyed RepositoryRegistry");
     }
   }
@@ -389,8 +347,9 @@ module.exports = class RepositoryOperationManager {
       return Promise.reject(new TypeError("Repository operation name must be a non-empty string"));
     }
     try {
-      if (this.destroyed) this.assertOperationEntry(null, operationName);
-      const entry = this.entryByRepository.get(repository) || this.register(repository);
+      if (this.registry.destroyed) this.assertOperationEntry(null, operationName);
+      const entry =
+        this.registry.entryByRepository.get(repository) || this.registry.register(repository);
       this.assertOperationEntry(entry, operationName);
       return entry.operationQueue.enqueue(operationName, args);
     } catch (error) {
@@ -428,10 +387,10 @@ module.exports = class RepositoryOperationManager {
 
   assertOperationEntry(entry, operationName) {
     if (
-      this.destroyed ||
+      this.registry.destroyed ||
       !entry ||
       entry.removing ||
-      this.entriesById.get(entry.id) !== entry ||
+      this.registry.entriesById.get(entry.id) !== entry ||
       entry.repository.isDestroyed?.()
     ) {
       throw Object.assign(new Error("Repository has been destroyed"), {
@@ -572,7 +531,7 @@ module.exports = class RepositoryOperationManager {
         args = args.slice();
         args[optionIndex] = {
           ...args[optionIndex],
-          rebase: this.config?.get("git.pullRebase") === true,
+          rebase: this.registry.config?.get("git.pullRebase") === true,
         };
       }
       args[optionIndex]?.signal?.throwIfAborted();
@@ -603,7 +562,7 @@ module.exports = class RepositoryOperationManager {
           if (typeof repository.signalRepositoryUnavailable === "function") {
             repository.signalRepositoryUnavailable(error);
           } else {
-            this.removeUnavailableEntry(entry);
+            this.registry.removeUnavailableEntry(entry);
           }
         } catch (unavailableError) {
           failures.push(unavailableError);
@@ -660,7 +619,8 @@ module.exports = class RepositoryOperationManager {
         this.operationImplementationSupports(record, operationName) &&
         !record.disposed &&
         this.hasOperationProvider(provider) &&
-        this.entryByRepository.get(repository)?.operationImplementations.get(provider) === record
+        this.registry.entryByRepository.get(repository)?.operationImplementations.get(provider) ===
+          record
       )
         return record;
     }
@@ -674,11 +634,11 @@ module.exports = class RepositoryOperationManager {
   }
 
   getOperationImplementation(repository, provider) {
-    const entry = this.entryByRepository.get(repository);
+    const entry = this.registry.entryByRepository.get(repository);
     if (
       !entry ||
       entry.removing ||
-      this.entriesById.get(entry.id) !== entry ||
+      this.registry.entriesById.get(entry.id) !== entry ||
       repository.isDestroyed?.() ||
       !this.hasOperationProvider(provider)
     )
@@ -702,9 +662,9 @@ module.exports = class RepositoryOperationManager {
     // A synchronous factory can remove its provider or repository. Its returned
     // implementation must not escape the registration that owned its creation.
     if (
-      this.destroyed ||
+      this.registry.destroyed ||
       entry.removing ||
-      this.entriesById.get(entry.id) !== entry ||
+      this.registry.entriesById.get(entry.id) !== entry ||
       repository.isDestroyed?.() ||
       !this.hasOperationProvider(provider)
     ) {
@@ -767,7 +727,7 @@ module.exports = class RepositoryOperationManager {
         const domain = normalizePath(commonDirectory);
         // The primary snapshots gate completion. Peer worktrees share the
         // metadata but can coalesce their updates without holding the write turn.
-        for (const other of this.getRepositories()) {
+        for (const other of this.registry.getRepositories()) {
           if (other === repository) continue;
           const directory = other.getCommonDirectory?.() || other.getPath?.();
           if (!directory || normalizePath(directory) !== domain) continue;
@@ -827,19 +787,22 @@ module.exports = class RepositoryOperationManager {
       }
       // The Git command has already succeeded. Never report it as failed (and
       // invite a dangerous retry) merely because the read cache did not refresh.
-      this.notificationManager?.addWarning("Repository refresh failed after Git operation", {
-        detail: error.message,
-        dismissable: true,
-      });
+      this.registry.notificationManager?.addWarning(
+        "Repository refresh failed after Git operation",
+        {
+          detail: error.message,
+          dismissable: true,
+        },
+      );
     } catch (reportError) {
       console.error("Unable to report a repository refresh failure", error, reportError);
     }
   }
 
   emitOperationProviderChange(collectError) {
-    if (this.destroyed) return;
-    const repositories = this.getRepositories();
-    this.emitChange(
+    if (this.registry.destroyed) return;
+    const repositories = this.registry.getRepositories();
+    this.registry.emitChange(
       {
         added: [],
         removed: [],

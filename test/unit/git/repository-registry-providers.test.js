@@ -219,7 +219,7 @@ describe("RepositoryRegistry providers", () => {
         subscription.dispose();
         // The public facade reserves a microtask queue slot. Enter the real
         // provider adapter directly to cover an already-active record rollback.
-        execution = registry.executeRepositoryOperation(
+        execution = registry.operationManager.executeRepositoryOperation(
           registry.entryByRepository.get(repository),
           "commit",
           ["internal execution", undefined],
@@ -421,7 +421,7 @@ describe("consumeServices", () => {
     const provider = fakeProvider();
 
     serviceHub.provide("repositories.operations-provider", "1.0.0", provider);
-    assert.equal(registry.findWorkspaceOperationProvider("initialize"), provider);
+    assert.equal(registry.operationManager.findWorkspaceOperationProvider("initialize"), provider);
   });
 
   it("reconnects after the hub has been cleared", (t) => {
@@ -434,6 +434,6 @@ describe("consumeServices", () => {
     registry.consumeServices({ serviceHub });
     serviceHub.provide("repositories.operations-provider", "1.0.0", provider);
 
-    assert.equal(registry.findWorkspaceOperationProvider("initialize"), provider);
+    assert.equal(registry.operationManager.findWorkspaceOperationProvider("initialize"), provider);
   });
 });
