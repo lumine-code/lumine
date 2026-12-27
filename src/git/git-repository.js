@@ -8,7 +8,12 @@ const { EMPTY_REFS_SNAPSHOT } = require("./refs-snapshot");
 const { relativize: relativizePath } = require("./repository-paths");
 const { assertGitRevision } = require("./revision");
 const { configuredDiffAlgorithm } = require("./diff/diff-options");
-const { isRepositoryUnavailableError } = require("./git-error");
+const {
+  isRepositoryUnavailableError,
+  repositoryDestroyedError,
+  snapshotAbortError,
+} = require("./git-error");
+const SnapshotRefreshQueue = require("./snapshots/refresh-queue");
 const completeCleanup = require("../base/complete-cleanup");
 
 // A missing executable is shared by every repository in a window. Key the
@@ -47,19 +52,6 @@ function cachedHeadsEqual(left, right) {
       Boolean(left?.detached) === Boolean(right?.detached) &&
       Boolean(left?.unborn) === Boolean(right?.unborn))
   );
-}
-
-function snapshotAbortError() {
-  const error = new Error("The Git snapshot refresh was aborted");
-  error.name = "AbortError";
-  error.code = "ABORT_ERR";
-  return error;
-}
-
-function repositoryDestroyedError() {
-  const error = new Error("Repository has been destroyed");
-  error.code = "ERR_GIT_REPOSITORY_DESTROYED";
-  return error;
 }
 
 // All repositories in this renderer share one turn. Giving each its own
@@ -189,6 +181,8 @@ function summaryFromStatusEntry(entry) {
  * ```
  */
 module.exports = class GitRepository {
+  #refreshes = new SnapshotRefreshQueue(this);
+
   /**
    * @category Construction and Destruction
    */
@@ -269,10 +263,6 @@ module.exports = class GitRepository {
     this.refsSnapshotFingerprint = null;
     this.refsSnapshotSubscriberCount = 0;
     this.refsSnapshotDebounceMs = options.refsSnapshotDebounceMs ?? 150;
-    this.snapshotRefreshCoalescer = { flight: null, trailing: null };
-    this.snapshotRefreshTimer = null;
-    this.scheduledSnapshotKinds = new Set();
-    this.debouncedSnapshotWaiters = new Map();
     this.backgroundSnapshotWarningShown = false;
     this.repositoryUnavailableError = null;
     this.repositoryReadControllers = new Set();
@@ -300,11 +290,7 @@ module.exports = class GitRepository {
     const pendingError = this.repositoryUnavailableError || snapshotAbortError();
     for (const controller of this.repositoryReadControllers) controller.abort(pendingError);
     this.repositoryReadControllers.clear();
-    this.cancelSnapshotRequest(this.snapshotRefreshCoalescer.flight, pendingError);
-    this.cancelSnapshotRequest(this.snapshotRefreshCoalescer.trailing, pendingError);
-    for (const kind of this.debouncedSnapshotWaiters.keys()) {
-      for (const waiter of this.takeDebouncedSnapshotWaiters(kind)) waiter.reject(pendingError);
-    }
+    this.#refreshes.close(pendingError);
     this.descriptor = null;
     this.operations = null;
     this.gitHostClient = null;
@@ -313,12 +299,6 @@ module.exports = class GitRepository {
     this.ignoredFileKeys.clear();
     this.ignoredDirKeys.clear();
     this.submodulePathKeys.clear();
-    if (this.snapshotRefreshTimer != null) {
-      clearTimeout(this.snapshotRefreshTimer);
-      this.snapshotRefreshTimer = null;
-    }
-    this.scheduledSnapshotKinds.clear();
-
     if (this.emitter) {
       const emitter = this.emitter;
       this.emitter = null;
@@ -469,7 +449,7 @@ module.exports = class GitRepository {
       if (disposed) return;
       disposed = true;
       this.statusSnapshotSubscriberCount--;
-      if (this.statusSnapshotSubscriberCount === 0) this.cancelScheduledSnapshotRefresh("status");
+      if (this.statusSnapshotSubscriberCount === 0) this.#refreshes.unschedule("status");
       subscription.dispose();
     });
   }
@@ -495,7 +475,7 @@ module.exports = class GitRepository {
       if (disposed) return;
       disposed = true;
       this.refsSnapshotSubscriberCount--;
-      if (this.refsSnapshotSubscriberCount === 0) this.cancelScheduledSnapshotRefresh("refs");
+      if (this.refsSnapshotSubscriberCount === 0) this.#refreshes.unschedule("refs");
       subscription.dispose();
     });
   }
@@ -1132,13 +1112,7 @@ module.exports = class GitRepository {
    */
   async ensureStatusSnapshot(options = {}) {
     if (this.statusSnapshot.initialized) return this.statusSnapshot;
-    // Any initialized snapshot satisfies an ensure, so the in-flight run is
-    // shared instead of queueing a trailing one behind it.
-    const flight = this.snapshotRefreshCoalescer.flight;
-    if (flight?.mask.has("status") && !flight.controller.signal.aborted) {
-      return this.waitForSnapshotRequest(flight, "status", options.signal);
-    }
-    return this.refreshStatusSnapshot(options);
+    return this.#refreshes.join("status", options) ?? this.refreshStatusSnapshot(options);
   }
 
   // Schedule a background snapshot refresh. Calls within the debounce window
@@ -1146,7 +1120,7 @@ module.exports = class GitRepository {
   // repeated calls, so a continuous event stream cannot starve the refresh.
   scheduleStatusSnapshotRefresh() {
     if (this.isDestroyed() || this.statusSnapshotSubscriberCount === 0) return;
-    this.scheduleSnapshotRefresh("status", this.statusSnapshotDebounceMs);
+    this.#refreshes.schedule("status", this.statusSnapshotDebounceMs);
   }
 
   /**
@@ -1165,254 +1139,8 @@ module.exports = class GitRepository {
     return this.statusEntriesByPath.get(statusPathKey(relativePath)) || null;
   }
 
-  // Merge status and refs refreshes through one single-flight-plus-trailing
-  // coordinator. Synchronous callers share a microtask-sized dispatch window,
-  // which lets status and refs requests issued together become one snapshot.
-  // Once work has started, later callers join one trailing request whose mask
-  // is the union of everything that arrived.
-  coalesceSnapshotRefresh(kind, options = {}) {
-    if (options.signal?.aborted) return Promise.reject(snapshotAbortError());
-    const state = this.snapshotRefreshCoalescer;
-
-    const begin = (request) => {
-      state.flight = request;
-      request.promise = Promise.resolve()
-        .then(() => {
-          request.started = true;
-          if (request.waiters.size === 0) return;
-          return this.executeSnapshotRefresh(request.mask, {
-            ...request.options,
-            signal: request.controller.signal,
-          });
-        })
-        .then(
-          () => this.settleSnapshotRequest(request),
-          (error) => this.settleSnapshotRequest(request, error),
-        )
-        .finally(() => {
-          if (state.flight === request) state.flight = null;
-          const trailing = state.trailing;
-          if (trailing) {
-            state.trailing = null;
-            begin(trailing);
-          }
-        })
-        .catch((error) => console.error("Git snapshot coordinator failed", error));
-    };
-
-    if (!state.flight) {
-      const requestOptions = { ...options };
-      delete requestOptions.signal;
-      const request = {
-        mask: new Set([kind]),
-        options: requestOptions,
-        statusIncludeIgnored: kind === "status" ? options.includeIgnored !== false : null,
-        controller: new AbortController(),
-        waiters: new Set(),
-        started: false,
-        promise: null,
-      };
-      const result = this.waitForSnapshotRequest(request, kind, options.signal);
-      this.absorbScheduledSnapshotRefresh(request, kind);
-      begin(request);
-      return result;
-    }
-
-    if (!state.flight.started) {
-      this.mergeSnapshotRefreshOptions(state.flight, kind, options);
-      const result = this.waitForSnapshotRequest(state.flight, kind, options.signal);
-      this.absorbScheduledSnapshotRefresh(state.flight, kind);
-      return result;
-    }
-
-    if (!state.trailing) {
-      const trailingOptions = { ...options };
-      delete trailingOptions.signal;
-      state.trailing = {
-        mask: new Set([kind]),
-        options: trailingOptions,
-        statusIncludeIgnored: kind === "status" ? options.includeIgnored !== false : null,
-        controller: new AbortController(),
-        waiters: new Set(),
-        started: false,
-        promise: null,
-      };
-    } else {
-      this.mergeSnapshotRefreshOptions(state.trailing, kind, options);
-    }
-
-    const result = this.waitForSnapshotRequest(state.trailing, kind, options.signal);
-    this.absorbScheduledSnapshotRefresh(state.trailing, kind);
-    return result;
-  }
-
-  mergeSnapshotRefreshOptions(request, kind, options) {
-    request.mask.add(kind);
-    if (kind === "status") {
-      const includeIgnored = options.includeIgnored !== false;
-      request.statusIncludeIgnored =
-        request.statusIncludeIgnored == null
-          ? includeIgnored
-          : request.statusIncludeIgnored || includeIgnored;
-      request.options.includeIgnored = request.statusIncludeIgnored;
-    }
-    if (options.priority === "interactive") request.options.priority = "interactive";
-  }
-
-  debounceSnapshotRefresh(kind, options) {
-    if (options.signal?.aborted) return Promise.reject(snapshotAbortError());
-    if (this.repositoryUnavailableError) return Promise.reject(this.repositoryUnavailableError);
-    if (this.isDestroyed()) return Promise.reject(repositoryDestroyedError());
-    return new Promise((resolve, reject) => {
-      let waiters = this.debouncedSnapshotWaiters.get(kind);
-      if (!waiters) {
-        waiters = new Set();
-        this.debouncedSnapshotWaiters.set(kind, waiters);
-      }
-      const { debounce: _debounce, signal, ...requestOptions } = options;
-      const waiter = { resolve, reject, signal, options: requestOptions, onAbort: null };
-      waiter.onAbort = () => {
-        if (!waiters.delete(waiter)) return;
-        signal.removeEventListener("abort", waiter.onAbort);
-        if (waiters.size === 0) this.debouncedSnapshotWaiters.delete(kind);
-        this.cancelUnneededSnapshotRefreshTimer();
-        reject(snapshotAbortError());
-      };
-      waiters.add(waiter);
-      signal?.addEventListener("abort", waiter.onAbort, { once: true });
-      this.ensureSnapshotRefreshTimer(
-        kind === "status" ? this.statusSnapshotDebounceMs : this.refsSnapshotDebounceMs,
-      );
-    });
-  }
-
-  takeDebouncedSnapshotWaiters(kind) {
-    const waiters = this.debouncedSnapshotWaiters.get(kind);
-    if (!waiters) return new Set();
-    this.debouncedSnapshotWaiters.delete(kind);
-    for (const waiter of waiters) {
-      waiter.signal?.removeEventListener("abort", waiter.onAbort);
-    }
-    return waiters;
-  }
-
-  dispatchDebouncedSnapshotRefresh(kind) {
-    const waiters = this.debouncedSnapshotWaiters.get(kind);
-    const waiter = waiters?.values().next().value;
-    if (!waiter) return;
-    waiters.delete(waiter);
-    if (waiters.size === 0) this.debouncedSnapshotWaiters.delete(kind);
-    waiter.signal?.removeEventListener("abort", waiter.onAbort);
-    // The first caller starts or joins the coordinator; it absorbs the other
-    // deferred callers synchronously, before worker dispatch can begin.
-    this.coalesceSnapshotRefresh(kind, { ...waiter.options, signal: waiter.signal }).then(
-      waiter.resolve,
-      waiter.reject,
-    );
-  }
-
-  // An explicit refresh already starts after the pending background trigger,
-  // so it can fulfill that trigger without another run when the timer fires.
-  // Keep background interest as its own waiter: aborting the explicit caller
-  // must not cancel the update that existing snapshot subscribers requested.
-  absorbScheduledSnapshotRefresh(request, kind) {
-    const backgroundRequested = this.scheduledSnapshotKinds.has(kind);
-    const waiters = this.takeDebouncedSnapshotWaiters(kind);
-    if (!backgroundRequested && waiters.size === 0) return;
-    this.cancelScheduledSnapshotRefresh(kind);
-    if (backgroundRequested && kind === "status") {
-      this.mergeSnapshotRefreshOptions(request, kind, { includeIgnored: true });
-    }
-    for (const waiter of waiters) {
-      this.mergeSnapshotRefreshOptions(request, kind, waiter.options);
-      this.waitForSnapshotRequest(request, kind, waiter.signal).then(waiter.resolve, waiter.reject);
-    }
-    if (backgroundRequested) {
-      this.waitForSnapshotRequest(request, kind).catch((error) => {
-        if (request.backgroundErrorReported) return;
-        request.backgroundErrorReported = true;
-        this.reportBackgroundSnapshotError(error);
-      });
-    }
-  }
-
-  cancelScheduledSnapshotRefresh(kind) {
-    this.scheduledSnapshotKinds.delete(kind);
-    this.cancelUnneededSnapshotRefreshTimer();
-  }
-
-  cancelUnneededSnapshotRefreshTimer() {
-    if (
-      this.scheduledSnapshotKinds.size === 0 &&
-      this.debouncedSnapshotWaiters.size === 0 &&
-      this.snapshotRefreshTimer != null
-    ) {
-      clearTimeout(this.snapshotRefreshTimer);
-      this.snapshotRefreshTimer = null;
-    }
-  }
-
-  waitForSnapshotRequest(request, kind, signal) {
-    if (signal?.aborted) return Promise.reject(snapshotAbortError());
-    return new Promise((resolve, reject) => {
-      const waiter = { kind, signal, resolve, reject, onAbort: null };
-      waiter.onAbort = () => {
-        if (!request.waiters.delete(waiter)) return;
-        signal.removeEventListener("abort", waiter.onAbort);
-        reject(snapshotAbortError());
-        if (request.started && request.waiters.size === 0) request.controller.abort();
-      };
-      if (signal) signal.addEventListener("abort", waiter.onAbort, { once: true });
-      request.waiters.add(waiter);
-    });
-  }
-
-  settleSnapshotRequest(request, error = null) {
-    for (const waiter of request.waiters) {
-      if (waiter.signal) waiter.signal.removeEventListener("abort", waiter.onAbort);
-      if (error) waiter.reject(error);
-      else waiter.resolve(waiter.kind === "status" ? this.statusSnapshot : this.refsSnapshot);
-    }
-    request.waiters.clear();
-  }
-
-  cancelSnapshotRequest(request, error = snapshotAbortError()) {
-    if (!request) return;
-    request.controller.abort();
-    if (globalThis.window?.lumine?.unloading) {
-      for (const waiter of request.waiters) {
-        if (waiter.signal) waiter.signal.removeEventListener("abort", waiter.onAbort);
-      }
-      request.waiters.clear();
-      return;
-    }
-    this.settleSnapshotRequest(request, error);
-  }
-
-  scheduleSnapshotRefresh(kind, debounceMs) {
-    this.scheduledSnapshotKinds.add(kind);
-    this.ensureSnapshotRefreshTimer(debounceMs);
-  }
-
-  ensureSnapshotRefreshTimer(debounceMs) {
-    if (this.snapshotRefreshTimer != null) return;
-    this.snapshotRefreshTimer = setTimeout(() => {
-      this.snapshotRefreshTimer = null;
-      if (this.isDestroyed()) return;
-      const kinds = new Set([
-        ...this.scheduledSnapshotKinds,
-        ...this.debouncedSnapshotWaiters.keys(),
-      ]);
-      const refreshes = [];
-      for (const kind of kinds) {
-        if (this.scheduledSnapshotKinds.delete(kind)) {
-          refreshes.push(this.coalesceSnapshotRefresh(kind));
-        } else {
-          this.dispatchDebouncedSnapshotRefresh(kind);
-        }
-      }
-      Promise.all(refreshes).catch((error) => this.reportBackgroundSnapshotError(error));
-    }, debounceMs);
+  get snapshotRefreshTimer() {
+    return this.#refreshes.timer;
   }
 
   async executeSnapshotRefresh(mask, options = {}) {
@@ -1735,8 +1463,7 @@ module.exports = class GitRepository {
    * @returns {Promise<Object>} The refreshed immutable status snapshot.
    */
   refreshStatusSnapshot(options = {}) {
-    if (options.debounce) return this.debounceSnapshotRefresh("status", options);
-    return this.coalesceSnapshotRefresh("status", options);
+    return this.#refreshes.refresh("status", options);
   }
 
   /**
@@ -1816,20 +1543,14 @@ module.exports = class GitRepository {
    */
   async ensureRefsSnapshot(options = {}) {
     if (this.refsSnapshot.initialized) return this.refsSnapshot;
-    // Any initialized snapshot satisfies an ensure, so the in-flight run is
-    // shared instead of queueing a trailing one behind it.
-    const flight = this.snapshotRefreshCoalescer.flight;
-    if (flight?.mask.has("refs") && !flight.controller.signal.aborted) {
-      return this.waitForSnapshotRequest(flight, "refs", options.signal);
-    }
-    return this.refreshRefsSnapshot(options);
+    return this.#refreshes.join("refs", options) ?? this.refreshRefsSnapshot(options);
   }
 
   // Schedule a background refs refresh with the same coalescing rules as
   // {@link #scheduleStatusSnapshotRefresh}.
   scheduleRefsSnapshotRefresh() {
     if (this.isDestroyed() || this.refsSnapshotSubscriberCount === 0) return;
-    this.scheduleSnapshotRefresh("refs", this.refsSnapshotDebounceMs);
+    this.#refreshes.schedule("refs", this.refsSnapshotDebounceMs);
   }
 
   /**
@@ -1844,8 +1565,7 @@ module.exports = class GitRepository {
    * @returns {Promise<Object>} The refreshed immutable refs snapshot.
    */
   refreshRefsSnapshot(options = {}) {
-    if (options.debounce) return this.debounceSnapshotRefresh("refs", options);
-    return this.coalesceSnapshotRefresh("refs", options);
+    return this.#refreshes.refresh("refs", options);
   }
 
   /**

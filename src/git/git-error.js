@@ -73,7 +73,22 @@ function normalizeGitOperationError(error, { operation = null } = {}) {
   return error;
 }
 
+function snapshotAbortError() {
+  const error = new Error("The Git snapshot refresh was aborted");
+  error.name = "AbortError";
+  error.code = "ABORT_ERR";
+  return error;
+}
+
+function repositoryDestroyedError() {
+  const error = new Error("Repository has been destroyed");
+  error.code = "ERR_GIT_REPOSITORY_DESTROYED";
+  return error;
+}
+
 module.exports = {
+  repositoryDestroyedError,
+  snapshotAbortError,
   GitError,
   LargeRepoError,
   isRepositoryUnavailableError,
