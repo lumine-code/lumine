@@ -1066,6 +1066,15 @@ describe("InputDialog", () => {
     });
 
     it("exposes pending state, shows progress, and deduplicates primary submission", async (t) => {
+      // The spinner and the ellipsis run separate, opposite animations.
+      // Freeze both at creation so an overdue frame cannot advance either
+      // side of the handoff while the test waits for the pending action.
+      const clock = lumine.styles.addStyleSheet(
+        `.item-actions-indicator.is-pending.icon-ellipsis::before,
+         .item-actions-indicator .action-pending-spinner { animation-play-state: paused !important; }`,
+      );
+      t.after(() => clock.dispose());
+
       let finish;
       const command = t.mock.fn(() => new Promise((resolve) => (finish = resolve)));
       createHostedInputDialog({
@@ -1093,13 +1102,16 @@ describe("InputDialog", () => {
       const indicator = view.getElement().querySelector(".item-actions-indicator");
       assert.ok(indicator.classList.contains("icon-ellipsis"));
       const spinner = indicator.querySelector(".action-pending-spinner");
-      const reveal = spinner
-        .getAnimations()
-        .find((animation) => animation.animationName === "lumine-loading-delay");
-      reveal.pause();
-      reveal.currentTime = 100;
+      const handoff = indicator
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.animationName === "lumine-loading-delay");
+      assert.equal(handoff.length, 2);
+      for (const animation of handoff) animation.currentTime = 100;
       assert.equal(getComputedStyle(spinner).opacity, "0");
       assert.equal(getComputedStyle(indicator, "::before").opacity, "1");
+      for (const animation of handoff) animation.currentTime = 350;
+      assert.equal(getComputedStyle(spinner).opacity, "1");
+      assert.equal(getComputedStyle(indicator, "::before").opacity, "0");
 
       finish();
       await Promise.all([first, second]);
