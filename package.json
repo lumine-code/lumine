@@ -92,7 +92,7 @@
     "launcher": "github:lumine-code/launcher#1e552d8d2114af23c4fcd6a9050ab308cc8d2039",
     "line-ending": "github:lumine-code/line-ending#d8f1ebef4b231a4940808a20655682dbbab89cf2",
     "lumine-updater": "github:lumine-code/lumine-updater#a807139c3cfbf418991de7fe186772587f262ec8",
-    "markdown-it": "^15.2.1",
+    "markdown-it": "^15.2.2",
     "markdown-it-emoji": "^3.1.0",
     "metadata": "github:lumine-code/metadata#046649eca7e774cc8b39e05ead947ad6ae565c88",
     "normalize-package-data": "9.0.0",
@@ -107,7 +107,7 @@
     "status-bar": "github:lumine-code/status-bar#09ce0e9305a4f09ac3591014efdb8a1ff9ede835",
     "styleguide": "github:lumine-code/styleguide#7e57068a6ccc1c81b7144d94a847c7ff5539d602",
     "tabs": "github:lumine-code/tabs#04d756c161db5fff82a819a1a27927505c8ab0a9",
-    "tar": "8.2.1",
+    "tar": "8.2.2",
     "timecop": "github:lumine-code/timecop#1243826d5bfd47df426b42f9ea48343f0863f846",
     "tinyglobby": "^0.2.17",
     "title-bar": "github:lumine-code/title-bar#3cb7652f3140a01875f0a6e40507492b21374129",
@@ -204,7 +204,7 @@
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-n": "^18.6.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "prettier": "^3.10.3"
   },
   "overrides": {
