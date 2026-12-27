@@ -6,6 +6,8 @@ Use InputDialog for text prompts and forms with several text fields. Use the sha
 
 Create the prompt with `lumine.workspace.addInputDialog()`. Supply `headerElement` for a label above the mini editor, `infoMessage` for instructions and `contentElement` for a preview or explicit buttons. Report validation through `setStatus()` and pending work through `setLoadingState()`. The host owns focus, cancellation, modal flow and teardown; destroy the host when the prompt is no longer needed.
 
+An explicit loading message and its badge take precedence over progress from a dialog source. Finishing or cancelling the source leaves that message in place. Call `clearLoadingState()` when the package operation ends. If a source is still loading, its progress becomes visible again. A select list with rows already on screen shows source progress beside the query so those rows stay in place.
+
 Plain InputDialog models carry `dialog-form`, and their modal hosts carry `dialog-panel`. Forms and select lists inherit the same modal width from the active theme. Forms use the full `--ui-panel-padding` around their fields, rather than the denser padding used by pickers. Do not introduce separate sizes for individual forms.
 
 ## Named fields
