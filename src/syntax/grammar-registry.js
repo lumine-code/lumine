@@ -166,25 +166,39 @@ module.exports = class GrammarRegistry {
       tokens: new Set([maintenanceToken]),
       pathChangeSubscription: null,
     };
+    const alreadyTracked = this.syntaxPoliciesByBuffer.has(buffer);
+    const previousScore = this.grammarScoresByBuffer.get(buffer);
+    const languageOverride = this.languageOverridesByBufferId.get(buffer.id);
     this.languageModeMaintenanceByBuffer.set(buffer, maintenance);
-    this.grammarScoresByBuffer.set(buffer, null);
-    this.trackDocumentSyntax(buffer);
-
-    maintenance.pathChangeSubscription = buffer.onDidChangePath(() => {
-      if (!this.languageOverridesByBufferId.has(buffer.id)) {
+    try {
+      this.grammarScoresByBuffer.set(buffer, null);
+      this.trackDocumentSyntax(buffer);
+      maintenance.pathChangeSubscription = buffer.onDidChangePath(() => {
+        if (!this.languageOverridesByBufferId.has(buffer.id)) this.autoAssignLanguageMode(buffer);
+      });
+      this.subscriptions.add(maintenance.pathChangeSubscription);
+      if (languageOverride) {
+        if (!this.assignLanguageMode(buffer, languageOverride))
+          this.assignFallbackLanguageMode(buffer);
+      } else {
         this.autoAssignLanguageMode(buffer);
       }
-    });
-
-    this.subscriptions.add(maintenance.pathChangeSubscription);
-
-    const languageOverride = this.languageOverridesByBufferId.get(buffer.id);
-    if (languageOverride) {
-      if (!this.assignLanguageMode(buffer, languageOverride)) {
-        this.assignFallbackLanguageMode(buffer);
+    } catch (error) {
+      const failures = [error];
+      // A synchronous grammar hook may already have retired this registration.
+      if (this.languageModeMaintenanceByBuffer.get(buffer) === maintenance) {
+        maintenance.tokens.delete(maintenanceToken);
+        if (!maintenance.tokens.size) {
+          captureLifecycleError(failures, () => this.#removeMaintenance(buffer, maintenance));
+          if (!alreadyTracked)
+            captureLifecycleError(failures, () => this.untrackDocumentSyntax(buffer));
+          if (previousScore === undefined) this.grammarScoresByBuffer.delete(buffer);
+          else this.grammarScoresByBuffer.set(buffer, previousScore);
+          if (languageOverride != null)
+            this.languageOverridesByBufferId.set(buffer.id, languageOverride);
+        }
       }
-    } else {
-      this.autoAssignLanguageMode(buffer);
+      throwLifecycleErrors(failures, "Failed to initialize grammar maintenance");
     }
 
     return new Disposable(() =>
@@ -330,12 +344,12 @@ module.exports = class GrammarRegistry {
   trackDocumentSyntax(buffer) {
     if (this.syntaxPoliciesByBuffer.has(buffer)) return;
     if (!this.observingSyntaxLoadLimit) {
-      this.observingSyntaxLoadLimit = true;
       this.syntaxLoadLimit = this.config?.get("core.grammarLoadLimit");
       this.syntaxLoadLimitSubscription = this.config?.onDidChange?.(
         "core.grammarLoadLimit",
         this.#didChangeSyntaxLoadLimit.bind(this),
       );
+      this.observingSyntaxLoadLimit = true;
     }
 
     const policy = new DocumentSyntaxPolicy();
@@ -349,16 +363,20 @@ module.exports = class GrammarRegistry {
     this.subscriptions.add(subscriptions);
   }
 
+  #removeMaintenance(buffer, maintenance) {
+    maintenance.tokens.clear();
+    this.languageModeMaintenanceByBuffer.delete(buffer);
+    if (maintenance.pathChangeSubscription) {
+      this.subscriptions.remove(maintenance.pathChangeSubscription);
+      maintenance.pathChangeSubscription.dispose();
+    }
+  }
+
   untrackDocumentSyntax(buffer) {
     const entry = this.syntaxPoliciesByBuffer.get(buffer);
     if (!entry) return;
     const maintenance = this.languageModeMaintenanceByBuffer.get(buffer);
-    if (maintenance) {
-      maintenance.tokens.clear();
-      this.languageModeMaintenanceByBuffer.delete(buffer);
-      maintenance.pathChangeSubscription.dispose();
-      this.subscriptions.remove(maintenance.pathChangeSubscription);
-    }
+    if (maintenance) this.#removeMaintenance(buffer, maintenance);
     this.syntaxPoliciesByBuffer.delete(buffer);
     this.grammarScoresByBuffer.delete(buffer);
     this.languageOverridesByBufferId.delete(buffer.id);

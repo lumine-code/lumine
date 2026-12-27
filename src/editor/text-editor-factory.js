@@ -1,4 +1,5 @@
 const valuesEqual = require("../base/values-equal");
+const completeCleanup = require("../base/complete-cleanup");
 const { Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const TextEditor = require("./text-editor");
 const ScopeDescriptor = require("../syntax/scope-descriptor");
@@ -67,12 +68,22 @@ module.exports = class TextEditorFactory {
     }
     Object.assign(params, this.textEditorParamsForScope(scope));
     const editor = new TextEditor(params);
-    if (this.grammarRegistry) {
-      const grammarMaintenance = this.grammarRegistry.maintainLanguageMode(editor.getBuffer());
+    if (!this.grammarRegistry) return editor;
+    let grammarMaintenance;
+    try {
+      grammarMaintenance = this.grammarRegistry.maintainLanguageMode(editor.getBuffer());
       const destroySubscription = editor.onDidDestroy(() => {
         destroySubscription.dispose();
         grammarMaintenance.dispose();
       });
+    } catch (error) {
+      // The editor already retained the buffer and allocated its own layers.
+      // Only this attempt owns them until build returns.
+      completeCleanup(
+        [() => grammarMaintenance?.dispose(), () => editor.destroy()],
+        "Failed to clean up an unfinished text editor",
+        [error],
+      );
     }
     return editor;
   }
