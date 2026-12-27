@@ -3,10 +3,7 @@
 const Range = require("../../text/range");
 const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
 const { boundedQueryRange } = require("./query/query-budget");
-const {
-  collectIndentationInjectionCandidates,
-  canOmitStaticInjections,
-} = require("./injection-candidates");
+const { canOmitStaticInjections } = require("./injection-candidates");
 
 // Keep the synchronous fast path. Requests arriving during a chunked scan
 // share its drain and run against the union of their most recent ranges.
@@ -108,34 +105,9 @@ function takePendingInjectionPopulationRequest(layer) {
   return { range, nodeRangeSet };
 }
 
-function performPopulateInjections(layer, range, nodeRangeSet, skipEditedProbe = false) {
+function performPopulateInjections(layer, range, nodeRangeSet) {
   if (!layer.tree || layer.destroyed || layer.languageMode.grammarRegistry?.windowUnloading) {
     return;
-  }
-
-  // Resolve the prospective root's local ownership before parsing embedded
-  // languages. A no-op proof needs only the edited rows; a real correction
-  // falls back to full discovery, including distant combined members.
-  if (
-    !skipEditedProbe &&
-    layer.depth === 0 &&
-    layer.languageMode.editedIndentationRows?.length &&
-    layer.childLayerMarkers.size === 0 &&
-    layer.queries.injectionsQuery?.injectionDescriptors &&
-    Object.keys(layer.grammar.injectionPointsByType).length === 0
-  ) {
-    const tree = layer.tree,
-      version = layer.injectionPointVersion;
-    return collectIndentationInjectionCandidates(layer, tree, range, version).then((records) => {
-      if (!records || !layer._injectionCandidateScanIsCurrent(tree, version)) return;
-      const grammars = new Set(
-        records
-          .map(({ languageName }) => layer.languageMode.grammarForLanguageString(languageName))
-          .filter(Boolean),
-      );
-      if (layer.canSkipEditedIndentation(grammars)) return;
-      return layer._performPopulateInjections(range, nodeRangeSet, true);
-    });
   }
 
   const affected = affectedInjections(layer, range);

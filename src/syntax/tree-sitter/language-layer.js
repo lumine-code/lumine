@@ -1749,8 +1749,8 @@ class LanguageLayer {
     );
   }
 
-  _performPopulateInjections(range, nodeRangeSet, skipEditedProbe = false) {
-    return performPopulateInjections(this, range, nodeRangeSet, skipEditedProbe);
+  _performPopulateInjections(range, nodeRangeSet) {
+    return performPopulateInjections(this, range, nodeRangeSet);
   }
 
   _injectionCandidateScanIsCurrent(tree, injectionPointVersion) {

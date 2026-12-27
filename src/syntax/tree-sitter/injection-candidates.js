@@ -141,21 +141,24 @@ function collectStaticInjectionCandidates(layer, tree, range, injectionPointVers
     )
   )
     return [];
-  const indentationRanges = layer.languageMode.indentationRanges;
-  if (
-    layer.depth === 0 &&
-    indentationRanges &&
-    !state &&
-    query.injectionDescriptors &&
-    [...query.injectionDescriptors.values()].every((descriptor) => !descriptor.combined)
-  ) {
-    // A private indentation document only needs layers controlling the
-    // requested rows and their comparison row. Query the complete tree in
-    // that window: enclosing owners retain their full content and syntax.
-    // Combined injections need global discovery; callback-based topology is
-    // scanned separately, and nested languages keep their full context.
-    return collectIndentationInjectionCandidates(layer, tree, range, injectionPointVersion);
+  const mode = layer.languageMode;
+  if (layer.depth === 0 && mode.indentationRanges && !state && query.injectionDescriptors) {
+    const combined = [...query.injectionDescriptors.values()].some((point) => point.combined);
+    const probe =
+      mode.editedIndentationRows?.length &&
+      layer.childLayerMarkers.size === 0 &&
+      Object.keys(layer.grammar.injectionPointsByType).length === 0;
+    if (!combined || probe)
+      return collectIndentationInjectionCandidates(layer, tree, range, injectionPointVersion, {
+        probe,
+        combined,
+      });
   }
+  return collectStaticWindow(layer, tree, range, injectionPointVersion, state);
+}
+
+function collectStaticWindow(layer, tree, range, injectionPointVersion, state = null) {
+  const query = layer.queries.injectionsQuery;
   const treeRange = rangeForNode(tree.rootNode);
   const start = Point.max(range.start, treeRange.start);
   const end = Point.min(range.end, treeRange.end);
@@ -200,7 +203,15 @@ function collectStaticInjectionCandidates(layer, tree, range, injectionPointVers
   return collectChunks();
 }
 
-async function collectIndentationInjectionCandidates(layer, tree, range, injectionPointVersion) {
+// Query each requested window once, keeping the complete enclosing owners.
+// Only a combined parser may also need members outside these windows.
+async function collectIndentationInjectionCandidates(
+  layer,
+  tree,
+  range,
+  injectionPointVersion,
+  { probe, combined },
+) {
   const state = { records: [], patterns: new Map() };
   let deadline = performance.now() + 4;
   for (const context of layer.languageMode.indentationRanges) {
@@ -209,12 +220,7 @@ async function collectIndentationInjectionCandidates(layer, tree, range, injecti
       Point.max(range.start, context.start),
       Point.min(range.end, context.end),
     );
-    const result = await layer._collectStaticInjectionCandidates(
-      tree,
-      window,
-      injectionPointVersion,
-      state,
-    );
+    const result = await collectStaticWindow(layer, tree, window, injectionPointVersion, state);
     if (result === null || !layer._injectionCandidateScanIsCurrent(tree, injectionPointVersion))
       return null;
     if (performance.now() >= deadline) {
@@ -222,6 +228,15 @@ async function collectIndentationInjectionCandidates(layer, tree, range, injecti
       if (!layer._injectionCandidateScanIsCurrent(tree, injectionPointVersion)) return null;
       deadline = performance.now() + 4;
     }
+  }
+  if (probe) {
+    const grammars = new Set(
+      state.records
+        .map(({ languageName }) => layer.languageMode.grammarForLanguageString(languageName))
+        .filter(Boolean),
+    );
+    if (layer.canSkipEditedIndentation(grammars)) return [];
+    if (combined) return collectStaticWindow(layer, tree, range, injectionPointVersion);
   }
   return state.records;
 }
@@ -520,7 +535,6 @@ module.exports = {
   collectStaticInjectionCandidates,
   queryStaticInjectionCandidates,
   queryInjectionCandidateNodes,
-  collectIndentationInjectionCandidates,
   canOmitStaticInjections,
   collectStaticInjectionCandidatesInChunks,
   collectInjectionCandidateNodesInChunks,
