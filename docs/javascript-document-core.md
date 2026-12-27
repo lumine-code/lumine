@@ -71,6 +71,10 @@ File loading streams decoded chunks into pieces using `iconv-lite`; saving strea
 
 History serialization is version 8 and accepts version 7 on restore. Persistent marker layers share range and property blocks across history entries within a [session snapshot](session-state.md). JS patch serialization is version 2. Saved-base digests use SHA-256 over UTF-16LE chunks. Restoring incompatible native history retains the text and discards the old undo entries.
 
+When opening a native file of at least 8 MiB, the editor allows up to 64 ms for observation to start before reading. This lets one read cover the startup race even when arming takes several timer ticks. If observation starts later or the file changes during the read, the editor checks the file again. Cancellation releases the wait immediately.
+
+Large initial reads keep the decoded chunks for incremental hashing after the text becomes available. Session capture waits asynchronously for the retained documents' saved digests and checks for newly pending work before serialization. Replacing a saved base or closing a document releases its waiters. Direct synchronous serialization still computes any remaining portion on demand.
+
 ## Parsing and search
 
 The Tree-sitter journal requires `getTextSnapshot()` and retains one immutable PieceTree per source revision. It does not fall back to a flattened `getText()` string. WASM input callbacks consume bounded strings, and published syntax nodes retain their own revision's source. Explicit `tree.input` access still returns a complete string for existing consumers; it is not used by the incremental parser path.

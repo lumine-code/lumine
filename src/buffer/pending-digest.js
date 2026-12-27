@@ -25,6 +25,14 @@ class PendingDigest {
   #hash = crypto.createHash("sha256");
   #value;
   #error;
+  #waiting;
+
+  // Only session capture has to wait. Replacing the saved base or closing
+  // the buffer releases the waiter so it can check the current documents.
+  whenPending() {
+    if (!jobs.has(this)) return null;
+    return (this.#waiting ??= Promise.withResolvers()).promise;
+  }
 
   update(text) {
     this.#parts.push(text);
@@ -37,6 +45,7 @@ class PendingDigest {
 
   stop() {
     jobs.delete(this);
+    this.#waiting?.resolve();
     if (!jobs.size && timer) {
       timers.clearImmediate(timer);
       timer = null;
@@ -58,6 +67,7 @@ class PendingDigest {
     }
     this.#hash = null;
     this.#parts = null;
+    this.#waiting?.resolve();
     return true;
   }
 

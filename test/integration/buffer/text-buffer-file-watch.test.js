@@ -158,6 +158,44 @@ describe("TextBuffer deferred file observation", () => {
     assert.equal(advance.mock.callCount(), 0);
   });
 
+  it("arms a large file across multiple timer ticks without a second read", async (t) => {
+    const file = path.join(directory, "arming.txt");
+    fs.writeFileSync(file, "first");
+    const arm = Promise.withResolvers();
+    watchReady = arm.promise;
+    const read = t.mock.method(fs, "createReadStream");
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const opening = TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    t.mock.timers.tick(32);
+    await new Promise(setImmediate);
+    assert.ok(!read.mock.calls.some((call) => call.arguments[0] === file));
+    fs.writeFileSync(file, "later");
+    arm.resolve();
+    buffer = await opening;
+    await buffer.getFileWatchStartPromise();
+    assert.equal(buffer.getText(), "later");
+    assert.equal(read.mock.calls.filter((call) => call.arguments[0] === file).length, 1);
+  });
+
+  it("cancels a large opening while the watcher is still starting", async (t) => {
+    const file = path.join(directory, "cancelled.txt");
+    fs.writeFileSync(file, "first");
+    const arm = Promise.withResolvers();
+    watchReady = arm.promise;
+    const read = t.mock.method(fs, "createReadStream");
+    const controller = new AbortController();
+    const opening = TextBuffer.load(file, {
+      initialFileSize: 16 * 1024 * 1024,
+      signal: controller.signal,
+    });
+    controller.abort();
+    await assert.rejects(opening, { name: "AbortError" });
+    arm.resolve();
+    await new Promise(setImmediate);
+    assert.equal(handles.length, 1);
+    assert.ok(!read.mock.calls.some((call) => call.arguments[0] === file));
+  });
+
   it("reconciles an invalidation that arrives during the first watched read", async (t) => {
     const file = path.join(directory, "during.txt");
     fs.writeFileSync(file, "before");

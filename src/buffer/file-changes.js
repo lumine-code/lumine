@@ -115,7 +115,6 @@ function applyFileChanges(owner, oldText, newText, changes) {
   const currentText = owner.getTextSnapshot();
   if (currentText.equals(newText)) {
     owner.buffer.reset(newText);
-    owner.baseTextDigestCache = null;
     owner.digestWhenLastPersisted = owner.buffer.baseTextDigest();
     owner.updateFileStateFromBuffer({ resolveStickyState: true });
     owner.emitter.emit("did-reload");
@@ -257,7 +256,6 @@ function applyFileChanges(owner, oldText, newText, changes) {
       const mergedText = owner.getTextSnapshot();
       owner.buffer.reset(newText);
       owner.buffer.setText(mergedText);
-      owner.baseTextDigestCache = null;
       owner.digestWhenLastPersisted = owner.buffer.baseTextDigest();
       owner.updateFileStateFromBuffer({ resolveStickyState: true });
     }

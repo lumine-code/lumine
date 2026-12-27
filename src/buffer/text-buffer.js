@@ -49,7 +49,9 @@ const preparedDiff = Symbol("prepared diff");
 const BLANK_ROW_READ_UNITS = 4096;
 
 const LARGE_FILE_READ_BYTES = 8 * 1024 * 1024;
-const WATCH_START_BUDGET_MS = 12;
+// Native subscriptions can need more than one Windows timer tick. Give the
+// watcher a bounded head start while the foreground syntax worker warms up.
+const WATCH_START_BUDGET_MS = 64;
 
 function isHorizontalBlankRowRange(source, start, end) {
   if (end - start <= BLANK_ROW_READ_UNITS) return false;
@@ -262,7 +264,7 @@ class TextBuffer {
       if (observed) {
         buffer.#setFile(new File(source), params.initialFileSize >= 0);
         if (readAhead && buffer.nativeFileWatcher) {
-          await buffer.#startWatchedRead();
+          await buffer.#startWatchedRead(signal);
           signal?.throwIfAborted();
         }
       } else if (typeof source === "string") {
@@ -289,10 +291,10 @@ class TextBuffer {
   // If the watcher is already armed when we open the stream, this read
   // covers the startup race. Later events still request a fresh check.
   // Never wait on a stalled watcher or skip its eventual reconciliation.
-  async #startWatchedRead() {
+  async #startWatchedRead(signal) {
     let timer;
     try {
-      const armed = await Promise.race([
+      const readiness = Promise.race([
         this.fileWatchStartPromise.then(
           () => true,
           () => false,
@@ -301,6 +303,7 @@ class TextBuffer {
           timer = timers.setTimeout(resolve, WATCH_START_BUDGET_MS, false);
         }),
       ]);
+      const armed = await require("../base/wait-with-signal")(readiness, signal);
       if (armed) this.pendingFileReconcile = false;
     } finally {
       timers.clearTimeout(timer);
@@ -546,7 +549,6 @@ class TextBuffer {
 
     const filePath = this.getPath();
     if (filePath) {
-      if (this.baseTextDigestCache == null) this.baseTextDigestCache = this.buffer.baseTextDigest();
       result.filePath = filePath;
       result.digestWhenLastPersisted = this.#recoveredBaseDigest ?? this.digestWhenLastPersisted;
       // Session snapshots pass through JSON; keep binary patches out of its byte-array form.
@@ -4538,6 +4540,14 @@ class TextBuffer {
 
   getNextMarkerId() {
     return this.nextMarkerId++;
+  }
+
+  /** @private Await the saved digest only if serialization needs it. */
+  pendingSessionDigest() {
+    if (this.#recoveredBaseDigest != null || !this.getPath()) return null;
+    return this.#persistedDigest instanceof PendingDigest
+      ? this.#persistedDigest.whenPending()
+      : null;
   }
 }
 

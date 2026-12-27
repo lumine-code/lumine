@@ -3,6 +3,51 @@ const assert = require("node:assert/strict");
 const Package = require("../../../src/packages/package");
 
 describe("workspace state capture", () => {
+  it("waits for the saved digest without blocking edits or finishing the hash synchronously", async (t) => {
+    const TextBuffer = require("../../../src/buffer/text-buffer");
+    const directory = require("../../helpers/temp-directory")(t);
+    const file = require("node:path").join(directory, "saved.txt");
+    const source = "a".repeat(65535) + "😀\r\n";
+    require("node:fs").writeFileSync(file, source);
+    const buffer = await TextBuffer.load(file, {
+      initialFileSize: 16 * 1024 * 1024,
+      fileWatchClient: lumine.project.fileWatchClient,
+    });
+    buffer.retain();
+    try {
+      lumine.project.addBuffer(buffer);
+      const digest = buffer.buffer.captureBaseDigest();
+      const advance = digest.advance.bind(digest);
+      const waiting = Promise.withResolvers();
+      let blocked = true;
+      t.mock.method(digest, "advance", (deadline) => {
+        assert.ok(Number.isFinite(deadline));
+        if (blocked) return false;
+        return advance(deadline);
+      });
+      const pending = digest.whenPending.bind(digest);
+      t.mock.method(digest, "whenPending", () => {
+        waiting.resolve();
+        return pending();
+      });
+      const capture = lumine.captureState({ retainTextSnapshots: true });
+      await Promise.race([
+        waiting.promise,
+        capture.then(() => assert.fail("captured before digest readiness")),
+      ]);
+      buffer.append("draft");
+      blocked = false;
+      const state = (await capture).project.buffers.find((entry) => entry.id === buffer.id);
+      assert.equal(state.textSnapshot.toString(), source + "draft");
+      assert.equal(
+        state.digestWhenLastPersisted,
+        require("node:crypto").createHash("sha256").update(source, "utf16le").digest("hex"),
+      );
+    } finally {
+      buffer.release();
+    }
+  });
+
   it("keeps public JSON exports portable while internal captures retain text roots", async (t) => {
     const editor = await lumine.workspace.open();
     editor.setText("first\nsecond\n");

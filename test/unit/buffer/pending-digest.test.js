@@ -16,6 +16,23 @@ function digest(text) {
   return crypto.createHash("sha256").update(Buffer.from(text, "utf16le")).digest("hex");
 }
 
+test("session waiters follow completion, synchronous reads and cancellation without forcing work", async (t) => {
+  t.mock.timers.enable({ apis: ["setImmediate"] });
+  for (const action of ["complete", "finish", "stop"]) {
+    const pending = new PendingDigest();
+    pending.update("base");
+    pending.start();
+    const first = pending.whenPending();
+    assert.ok(first instanceof Promise);
+    assert.equal(pending.whenPending(), first);
+    if (action === "complete") t.mock.timers.tick(1);
+    else pending[action]();
+    await first;
+    assert.equal(pending.whenPending(), null);
+    assert.equal(pending.finish(), digest("base"));
+  }
+});
+
 test("a synchronous digest read resumes the background hash exactly once", (t) => {
   const part = "a".repeat(65535);
   const expected = digest(part + "😀\r\nend");

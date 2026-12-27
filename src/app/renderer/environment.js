@@ -1520,7 +1520,7 @@ class Environment {
       if (transitions.length) await Promise.all(transitions);
       await this.workspace.whenFileMovesSettled();
       const prepared = new Map();
-      const preparations = [];
+      const preparations = this.#pendingSessionDigests();
       const failures = [];
       for (const pack of this.packages.getLoadedPackages()) {
         if (!pack.mainInitialized) continue;
@@ -1550,8 +1550,19 @@ class Environment {
     throw new Error("The workspace changed while its snapshot was being prepared.");
   }
 
+  #pendingSessionDigests() {
+    const pending = [];
+    for (const buffer of this.project.getBuffers()) {
+      if (!buffer.isRetained()) continue;
+      const digest = buffer.pendingSessionDigest();
+      if (digest) pending.push(digest);
+    }
+    return pending;
+  }
+
   #canCapture(prepared) {
-    if (this.workspace.hasPendingFileMoves()) return false;
+    // A file can appear or change its saved base during package preparation.
+    if (this.workspace.hasPendingFileMoves() || this.#pendingSessionDigests().length) return false;
     let count = 0;
     for (const pack of this.packages.getLoadedPackages()) {
       const record = this.packages.getPackageLifecycleRecord(pack.name);
@@ -2023,7 +2034,11 @@ class Environment {
   #verifyCloseSnapshot(state, options) {
     // Text edits are still possible until the window commits to unloading.
     // Recheck synchronously after SQLite prepares the snapshot's text nodes.
-    if (!this.workspace.hasPendingFileMoves() && !this.project.writes.pending) {
+    if (
+      !this.workspace.hasPendingFileMoves() &&
+      !this.project.writes.pending &&
+      !this.#pendingSessionDigests().length
+    ) {
       const current = cloneSessionSnapshot(this.serialize(options));
       if (
         !this.workspace.hasPendingFileMoves() &&
