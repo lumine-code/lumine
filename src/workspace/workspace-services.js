@@ -3,12 +3,15 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const completeCleanup = require("../base/complete-cleanup");
 
-function editorProvider(workspace, registrations) {
+const LAUNCHER = "launcher.provider";
+
+function editorProvider(workspace, hub, owner) {
   // A package can retain a factory past reset. Drop the workspace reference
   // before notifying any consumer that its registration is being removed.
-  registrations.add(
+  owner.registrations.add(
     new Disposable(() => {
       workspace = null;
+      hub = null;
     }),
   );
   return {
@@ -17,7 +20,7 @@ function editorProvider(workspace, registrations) {
     order: 0,
     create({ signal } = {}) {
       signal?.throwIfAborted();
-      if (!workspace?.isAlive())
+      if (!workspace?.isAlive() || !hub.isPublishedBy(LAUNCHER, owner))
         throw new Error("The workspace launcher provider is no longer active.");
       return workspace.buildTextEditor();
     },
@@ -39,13 +42,17 @@ module.exports = class WorkspaceServices {
       previous?.dispose();
       if (registrations.disposed) return;
       hub.provideForActivation(
-        "launcher.provider",
+        LAUNCHER,
         {
-          "1.0.0": editorProvider(workspace, registrations),
+          "1.0.0": editorProvider(workspace, hub, owner),
         },
         owner,
       );
-      if (registrations.disposed) return;
+      if (!hub.isPublishedBy(LAUNCHER, owner)) {
+        if (this.#current === registrations) this.#current = null;
+        registrations.dispose();
+        return;
+      }
       hub.consumeForActivation(
         "workspace.search-provider",
         {

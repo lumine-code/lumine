@@ -232,6 +232,15 @@ module.exports = class ServiceHub {
       this.#provide(keyPath, servicesByVersion, publications);
   }
 
+  // A factory captured by a consumer can outlive clear(). A new activation
+  // publishing the same service name must not make the old factory live again.
+  isPublishedBy(keyPath, publications) {
+    for (const provider of this.providersByKeyPath.get(keyPath) ?? []) {
+      if (provider.publications === publications && provider.isLive(this)) return true;
+    }
+    return false;
+  }
+
   #provide(keyPath, servicesByVersion, publications) {
     const provider = new Provider(keyPath, servicesByVersion, publications);
     const subscription = new Disposable(() => {

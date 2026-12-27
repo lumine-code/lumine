@@ -94,3 +94,35 @@ test("a provider retiring during a directory check cannot claim a new search", a
   assert.equal(retired.mock.callCount(), 0);
   assert.equal(earlier.mock.callCount(), 1);
 });
+
+test("clearing the hub revokes the exact workspace factory before cleanup", (t) => {
+  const { services, hub, workspace, search } = setup(t);
+  const replacement = { id: "text-editor", create: t.mock.fn() };
+  let factory;
+  let active;
+  hub.consume("launcher.provider", "^1", (provider) => {
+    factory = provider;
+    return new Disposable(() => {
+      assert.throws(() => provider.create(), /no longer active/);
+      hub.provide("launcher.provider", "1.0.0", replacement);
+    });
+  });
+  services.connect(hub, workspace, search);
+  hub.clear();
+  hub.consume("launcher.provider", "^1", (provider) => {
+    active = provider;
+  });
+  assert.equal(active, replacement);
+  active.create();
+  assert.equal(replacement.create.mock.callCount(), 1);
+  assert.throws(() => factory.create(), /no longer active/);
+  assert.equal(workspace.buildTextEditor.mock.callCount(), 0);
+});
+
+test("clearing during publication cannot attach search to the cleared hub", (t) => {
+  const { services, hub, workspace, search } = setup(t);
+  hub.consume("launcher.provider", "^1", () => hub.clear());
+  services.connect(hub, workspace, search);
+  assert.equal(hub.providers.size, 0);
+  assert.equal(hub.consumers.size, 0);
+});
