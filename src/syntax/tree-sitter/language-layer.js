@@ -1,17 +1,14 @@
-const { advanceInjectionPlan, finishInjectionPlanInChunks } = require("./injection-plan");
+const { advanceInjectionPlan } = require("./injection-plan");
+const { populateInjections, performPopulateInjections } = require("./injection-population");
+const { reconcileInjections, commitInjectionPlan } = require("./injection-reconciliation");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 const {
   collectInjectionCandidateNodes,
   collectStaticInjectionCandidates,
   queryStaticInjectionCandidates,
   queryInjectionCandidateNodes,
-  collectIndentationInjectionCandidates,
-  canOmitStaticInjections,
 } = require("./injection-candidates");
-const {
-  prepareCombinedInjectionMember,
-  commitCombinedInjections,
-  discardPreparedCombinedMembers,
-} = require("./combined-injections");
+const { prepareCombinedInjectionMember } = require("./combined-injections");
 const { collectSyntaxBoundaries } = require("./highlighting/syntax-boundaries");
 const {
   runQuery,
@@ -298,11 +295,13 @@ class LanguageLayer {
       return;
     }
     this.destroyed = true;
-    this.languageMode.invalidateSyntaxSnapshot();
-    this.parseAbort?.abort();
+    const failures = [];
+    const release = (callback) => captureLifecycleError(failures, callback);
+    release(() => this.languageMode.invalidateSyntaxSnapshot());
+    release(() => this.parseAbort?.abort());
     this.backgroundTree = null;
     this.errorFreeTree = null;
-    this.cancelAncillaryQueryLoad?.();
+    release(() => this.cancelAncillaryQueryLoad?.());
     this.cancelAncillaryQueryLoad = null;
     this.injectionPointVersion++;
     this.pendingInjectionPopulationRequests.length = 0;
@@ -318,20 +317,21 @@ class LanguageLayer {
 
     this.injectionTopologyTree = null;
     this.marker?.parentLanguageLayer?.childLayerMarkers.delete(this.marker);
-    this.marker?.destroy();
-    this.currentRangesLayer?.destroy();
-    this.combinedInjectionMembersLayer?.destroy();
+    release(() => this.marker?.destroy());
+    release(() => this.currentRangesLayer?.destroy());
+    release(() => this.combinedInjectionMembersLayer?.destroy());
     this.combinedInjectionGroups.clear();
-    this.foldResolver?.reset();
-    this.scopeResolver?.destroy();
-    this.subscriptions.dispose();
+    release(() => this.foldResolver?.reset());
+    release(() => this.scopeResolver?.destroy());
+    release(() => this.subscriptions.dispose());
     this.queries = {};
 
     const childLayerMarkers = [...this.childLayerMarkers];
     this.childLayerMarkers.clear();
     for (const marker of childLayerMarkers) {
-      marker.languageLayer.destroy();
+      release(() => marker.languageLayer.destroy());
     }
+    throwLifecycleErrors(failures, "Unable to release all language layer resources");
   }
 
   // Start ancillary work only after this layer has published its first tree.
@@ -1719,80 +1719,7 @@ class LanguageLayer {
   // to be created and where to create them, ideally reusing as many layers as
   // possible from previous updates.
   _populateInjections(range, nodeRangeSet) {
-    if (!this.tree || this.destroyed || this.languageMode.grammarRegistry?.windowUnloading) {
-      return;
-    }
-    if (!this.hasInjectionDescendants()) {
-      this.markInjectionTopology();
-      return;
-    }
-    this.injectionTopologyTree = null;
-
-    if (!nodeRangeSet && this.depth === 0 && this.rootRangesRestricted) {
-      nodeRangeSet = this.rootRangeSet;
-    } else if (!nodeRangeSet && this.depth > 0) {
-      // Grammar and registration changes do not carry the parent update's
-      // range set. Preserve this layer's current included ranges when its
-      // descendants are rebuilt outside a buffer transaction.
-      nodeRangeSet = {
-        rootRangeSet: this.languageMode.rootLanguageLayer.rootRangesRestricted
-          ? this.languageMode.rootLanguageLayer.rootRangeSet
-          : undefined,
-        getRanges: (buffer) =>
-          (this.getCurrentRanges() ?? []).map((current) =>
-            rangeToTreeSitterRangeSpec(current, buffer),
-          ),
-      };
-    }
-    if (this.languageMode.shouldParseSynchronously() && !this.injectionPopulationDrainPromise) {
-      const result = this._performPopulateInjections(range, nodeRangeSet);
-      if (!result?.then) return result;
-      const finish = () => {
-        if (!this.destroyed && this.pendingInjectionPopulationRequests.length > 0)
-          return this._drainInjectionPopulationRequests().then(finish);
-      };
-      const pending = result.then(finish).finally(() => {
-        if (this.injectionPopulationDrainPromise === pending)
-          this.injectionPopulationDrainPromise = null;
-        if (!this.destroyed) this.languageMode.publishCurrentLayers();
-      });
-      this.injectionPopulationDrainPromise = pending;
-      return pending;
-    }
-    this.pendingInjectionPopulationRequests.push({ range, nodeRangeSet });
-    if (this.injectionPopulationDrainPromise) {
-      return this.injectionPopulationDrainPromise;
-    }
-
-    let resolveDrain;
-    let rejectDrain;
-    const drainPromise = new Promise((resolve, reject) => {
-      resolveDrain = resolve;
-      rejectDrain = reject;
-    });
-    this.injectionPopulationDrainPromise = drainPromise;
-
-    const finishDrain = () => {
-      if (!this.destroyed && this.pendingInjectionPopulationRequests.length > 0) {
-        this._drainInjectionPopulationRequests().then(finishDrain, failDrain);
-        return;
-      }
-      if (this.injectionPopulationDrainPromise === drainPromise) {
-        this.injectionPopulationDrainPromise = null;
-      }
-      resolveDrain();
-      if (!this.destroyed) this.languageMode.publishCurrentLayers();
-    };
-    const failDrain = (error) => {
-      this.pendingInjectionPopulationRequests.length = 0;
-      if (this.injectionPopulationDrainPromise === drainPromise) {
-        this.injectionPopulationDrainPromise = null;
-      }
-      rejectDrain(error);
-    };
-
-    this._drainInjectionPopulationRequests().then(finishDrain, failDrain);
-    return drainPromise;
+    return populateInjections(this, range, nodeRangeSet);
   }
 
   hasInjectionDescendants() {
@@ -1802,28 +1729,6 @@ class LanguageLayer {
       this.queries.injectionsQuery ||
       Object.keys(this.grammar.injectionPointsByType).length,
     );
-  }
-
-  async _drainInjectionPopulationRequests() {
-    while (!this.destroyed && this.pendingInjectionPopulationRequests.length > 0) {
-      const { range, nodeRangeSet } = this._takePendingInjectionPopulationRequest();
-      await this._performPopulateInjections(range, nodeRangeSet);
-    }
-    if (this.destroyed) {
-      this.pendingInjectionPopulationRequests.length = 0;
-    }
-  }
-
-  _takePendingInjectionPopulationRequest() {
-    const requests = this.pendingInjectionPopulationRequests.splice(0);
-    let range = requests[0].range;
-    let nodeRangeSet = requests[0].nodeRangeSet;
-    for (let index = 1; index < requests.length; index++) {
-      const request = requests[index];
-      range = range.union(request.range);
-      if (request.nodeRangeSet) nodeRangeSet = request.nodeRangeSet;
-    }
-    return { range, nodeRangeSet };
   }
 
   canSkipEditedIndentation(grammars) {
@@ -1841,205 +1746,7 @@ class LanguageLayer {
   }
 
   _performPopulateInjections(range, nodeRangeSet, skipEditedProbe = false) {
-    if (!this.tree || this.destroyed || this.languageMode.grammarRegistry?.windowUnloading) {
-      return;
-    }
-
-    // Resolve the prospective root's local ownership before parsing embedded
-    // languages. A no-op proof needs only the edited rows; a real correction
-    // falls back to full discovery, including distant combined members.
-    if (
-      !skipEditedProbe &&
-      this.depth === 0 &&
-      this.languageMode.editedIndentationRows?.length &&
-      this.childLayerMarkers.size === 0 &&
-      this.queries.injectionsQuery?.injectionDescriptors &&
-      Object.keys(this.grammar.injectionPointsByType).length === 0
-    ) {
-      const tree = this.tree,
-        version = this.injectionPointVersion;
-      return collectIndentationInjectionCandidates(this, tree, range, version).then((records) => {
-        if (!records || !this._injectionCandidateScanIsCurrent(tree, version)) return;
-        const grammars = new Set(
-          records
-            .map(({ languageName }) => this.languageMode.grammarForLanguageString(languageName))
-            .filter(Boolean),
-        );
-        if (this.canSkipEditedIndentation(grammars)) return;
-        return this._performPopulateInjections(range, nodeRangeSet, true);
-      });
-    }
-
-    // We won't touch _all_ injections, but we will touch any injection that
-    // could possibly have been affected by this layer's update.
-    const childMarkerRanges = Array.from(this.childLayerMarkers)
-      .filter((marker) => !marker.combinedInjectionGroup)
-      .map((marker) => ({
-        marker,
-        range: marker.getRange(),
-      }));
-    let existingInjectionMarkerEntries = childMarkerRanges.filter((entry) =>
-      entry.range.intersectsWith(range),
-    );
-
-    if (existingInjectionMarkerEntries.length > 0) {
-      // Enlarge our range to contain all of the injection zones in the
-      // affected buffer range.
-      let earliest = range.start,
-        latest = range.end;
-      for (const entry of existingInjectionMarkerEntries) {
-        if (entry.range.start.compare(earliest) === -1) {
-          earliest = entry.range.start;
-        }
-        if (entry.range.end.compare(latest) === 1) {
-          latest = entry.range.end;
-        }
-      }
-
-      range = range.union(new Range(earliest, latest));
-    }
-
-    let existingCombinedMembers =
-      this.combinedInjectionMembersLayer
-        ?.findMarkers({ intersectsRange: range })
-        .filter((marker) => marker.combinedInjectionMember)
-        .map((marker) => marker.combinedInjectionMember) ?? [];
-    for (const member of existingCombinedMembers) {
-      range = range.union(member.marker.getRange());
-    }
-    // Widening to a member's owner node can catch more members (for example,
-    // content subranges from overlapping registrations on the same owner).
-    existingCombinedMembers =
-      this.combinedInjectionMembersLayer
-        ?.findMarkers({ intersectsRange: range })
-        .filter((marker) => marker.combinedInjectionMember)
-        .map((marker) => marker.combinedInjectionMember) ?? [];
-    const affectedCombinedGroups = [];
-    for (const byLanguage of this.combinedInjectionGroups.values()) {
-      for (const pool of byLanguage.values()) {
-        for (const group of pool.groups) {
-          // Joined newline/whitespace ranges can be affected without touching
-          // an owner. Rebuild their included ranges, but keep discovery local.
-          if (
-            group.marker?.languageLayer.currentRangesLayer.findMarkers({ intersectsRange: range })
-              .length
-          ) {
-            affectedCombinedGroups.push(group);
-          }
-        }
-      }
-    }
-
-    // Why do we have to do this explicitly? Because `descendantsOfType` will
-    // incorrectly return nodes if the range runs from (0, 0) to (0, 0). All
-    // other empty ranges seem not to have this problem. Upon cursory
-    // inspection, this bug doesn't seem to be limited to `web-tree-sitter`.
-    if (
-      range.isEmpty() &&
-      existingInjectionMarkerEntries.length === 0 &&
-      existingCombinedMembers.length === 0 &&
-      affectedCombinedGroups.length === 0
-    ) {
-      this.markInjectionTopology();
-      return;
-    }
-
-    // Imagine our original range touched the outer boundaries of some
-    // injection markers. Above, we widened the range so that it covered the
-    // full bounds of all those markers. But now that we've widened the range,
-    // we should look for markers again. It's possible there are some new ones
-    // that weren't caught in the first pass.
-    //
-    // This time, though, we check for containment rather than intersection
-    // so that we don't have to enlarge the range again.
-    existingInjectionMarkerEntries = childMarkerRanges.filter((entry) =>
-      range.containsRange(entry.range),
-    );
-    existingInjectionMarkerEntries.sort((a, b) => a.range.compare(b.range));
-    const existingInjectionMarkers = existingInjectionMarkerEntries.map((entry) => entry.marker);
-    const rangesByInjectionMarker = new Map(
-      existingInjectionMarkerEntries.map((entry) => [entry.marker, entry.range]),
-    );
-
-    const tree = this.tree;
-    const injectionPointVersion = this.injectionPointVersion;
-    const injectionPointsByType = {};
-    for (const [type, injectionPoints] of Object.entries(this.grammar.injectionPointsByType)) {
-      const needed = this.languageMode.indentationOnly
-        ? injectionPoints.filter(
-            (point) =>
-              typeof point.language !== "string" ||
-              this.languageMode.injectionCanAffectIndentation(
-                this.languageMode.grammarForLanguageString(point.language),
-              ),
-          )
-        : injectionPoints.slice();
-      if (needed.length) injectionPointsByType[type] = needed;
-    }
-
-    // Query for all the nodes within the original range that could possibly
-    // prompt the creation of injection points. A large range is collected in
-    // bounded row windows so the query cannot monopolize one task.
-    const nodes = this._collectInjectionCandidateNodes(
-      tree,
-      Object.keys(injectionPointsByType),
-      range,
-      injectionPointVersion,
-    );
-    let staticCandidates;
-    try {
-      staticCandidates =
-        nodes?.length === 0 && canOmitStaticInjections(this)
-          ? []
-          : this._collectStaticInjectionCandidates(tree, range, injectionPointVersion);
-    } catch (error) {
-      // A dynamic window may already be yielding for its bounded retry. Its
-      // rejection still needs an owner if static discovery fails synchronously
-      // before both operations can be joined by Promise.all below.
-      if (nodes?.then) Promise.resolve(nodes).catch(() => {});
-      throw error;
-    }
-    if (nodes?.then || staticCandidates?.then) {
-      return Promise.all([nodes, staticCandidates]).then(
-        ([resolvedNodes, resolvedStaticCandidates]) => {
-          if (
-            resolvedNodes === null ||
-            resolvedStaticCandidates === null ||
-            !this._injectionCandidateScanIsCurrent(tree, injectionPointVersion)
-          ) {
-            return;
-          }
-          return this._reconcileInjections(
-            resolvedNodes,
-            nodeRangeSet,
-            existingInjectionMarkers,
-            rangesByInjectionMarker,
-            injectionPointsByType,
-            tree,
-            injectionPointVersion,
-            existingCombinedMembers,
-            affectedCombinedGroups,
-            resolvedStaticCandidates,
-          );
-        },
-      );
-    }
-
-    if (!this._injectionCandidateScanIsCurrent(tree, injectionPointVersion)) {
-      return;
-    }
-    return this._reconcileInjections(
-      nodes,
-      nodeRangeSet,
-      existingInjectionMarkers,
-      rangesByInjectionMarker,
-      injectionPointsByType,
-      tree,
-      injectionPointVersion,
-      existingCombinedMembers,
-      affectedCombinedGroups,
-      staticCandidates,
-    );
+    return performPopulateInjections(this, range, nodeRangeSet, skipEditedProbe);
   }
 
   _injectionCandidateScanIsCurrent(tree, injectionPointVersion) {
@@ -2084,68 +1791,8 @@ class LanguageLayer {
     );
   }
 
-  _reconcileInjections(
-    nodes,
-    nodeRangeSet,
-    existingInjectionMarkers,
-    rangesByInjectionMarker,
-    injectionPointsByType,
-    tree,
-    injectionPointVersion,
-    existingCombinedMembers = [],
-    affectedCombinedGroups = [],
-    staticCandidates = [],
-  ) {
-    const plan = {
-      nodes,
-      nodeRangeSet,
-      injectionPointsByType,
-      tree,
-      injectionPointVersion,
-      nodeIndex: 0,
-      injectionPointIndex: 0,
-      staticCandidates,
-      staticCandidateIndex: 0,
-      candidates: [],
-      combinedCandidates: [],
-      existingCombinedMembers,
-      affectedCombinedGroups,
-      recognizedLanguageNames: new Set(),
-      unrecognizedLanguageNames: new Set(),
-      grammarsByLanguageName: new Map(),
-      phase: "static-candidates",
-      candidateIndex: 0,
-      existingInjectionMarkers,
-      rangesByInjectionMarker,
-      existingInjectionMarkerIndex: 0,
-      claimedMarkers: new Set(),
-      assignments: [],
-    };
-    const chunkSize = this.languageMode.shouldParseSynchronously()
-      ? Infinity
-      : Math.max(1, this.languageMode.injectionReconcileChunkSize);
-
-    const commit = (completedPlan) => {
-      if (!completedPlan || !this._injectionCandidateScanIsCurrent(tree, injectionPointVersion)) {
-        discardPreparedCombinedMembers(plan);
-        return;
-      }
-      return this._commitInjectionPlan(completedPlan);
-    };
-    try {
-      if (this._advanceInjectionPlan(plan, chunkSize, tree, injectionPointVersion)) {
-        return commit(plan);
-      }
-    } catch (error) {
-      discardPreparedCombinedMembers(plan);
-      throw error;
-    }
-    return finishInjectionPlanInChunks(this, plan, chunkSize, tree, injectionPointVersion)
-      .then(commit)
-      .catch((error) => {
-        discardPreparedCombinedMembers(plan);
-        throw error;
-      });
+  _reconcileInjections(...args) {
+    return reconcileInjections(this, ...args);
   }
 
   _advanceInjectionPlan(plan, chunkSize, tree, injectionPointVersion) {
@@ -2159,75 +1806,7 @@ class LanguageLayer {
   }
 
   _commitInjectionPlan(plan) {
-    if (plan.stale) {
-      discardPreparedCombinedMembers(plan);
-      return;
-    }
-
-    const createdMarkers = [];
-    const markersToUpdate = new Map();
-
-    try {
-      for (const assignment of plan.assignments) {
-        const { candidate } = assignment;
-        let { marker } = assignment;
-        const { grammar, injectionPoint, languageName, injectionRange, nodeRangeSet } = candidate;
-
-        if (!marker) {
-          marker = this.languageMode.injectionsMarkerLayer.markRange(injectionRange);
-          createdMarkers.push(marker);
-          marker.languageLayer = this.createChildLayer(marker, grammar, injectionPoint);
-          marker.parentLanguageLayer = this;
-          marker.languageString = languageName;
-          this.childLayerMarkers.add(marker);
-        }
-
-        markersToUpdate.set(marker, nodeRangeSet);
-      }
-      commitCombinedInjections(this, plan, markersToUpdate, createdMarkers);
-    } catch (error) {
-      for (const marker of createdMarkers) {
-        this.childLayerMarkers.delete(marker);
-        if (marker.languageLayer) {
-          marker.languageLayer.destroy();
-        } else {
-          marker.destroy();
-        }
-      }
-      throw error;
-    }
-
-    const staleRanges = [];
-    for (const marker of plan.existingInjectionMarkers) {
-      if (!plan.claimedMarkers.has(marker)) {
-        staleRanges.push(marker.getRange());
-        this.childLayerMarkers.delete(marker);
-        marker.languageLayer.destroy();
-      }
-    }
-
-    for (const languageName of plan.recognizedLanguageNames) {
-      this.unrecognizedLanguageStrings.delete(languageName);
-      this.recognizedLanguageStrings.add(languageName);
-    }
-    for (const languageName of plan.unrecognizedLanguageNames) {
-      this.unrecognizedLanguageStrings.add(languageName);
-      this.recognizedLanguageStrings.delete(languageName);
-    }
-
-    for (const staleRange of staleRanges) {
-      this.languageMode.emitRangeUpdate(staleRange);
-    }
-
-    const promises = [];
-    for (const [marker, ranges] of markersToUpdate) {
-      const result = marker.languageLayer.update(ranges);
-      if (result?.then) promises.push(result);
-    }
-
-    if (this._injectionCandidateScanIsCurrent(plan.tree, plan.injectionPointVersion))
-      this.markInjectionTopology(true);
-    return promises.length > 0 ? Promise.all(promises) : undefined;
+    return commitInjectionPlan(this, plan);
   }
 
   _prepareCombinedInjectionMember(candidate) {
