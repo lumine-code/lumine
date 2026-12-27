@@ -183,6 +183,50 @@ describe("Workspace.scan with a literal directory scope", () => {
     assert.deepEqual(await findPaths({ pathScope }), [path.join(link, "nested", "match.txt")]);
   });
 
+  it("keeps matches across roots when following a broken link outside the file glob", async () => {
+    const first = writeMatch(projectRoot, "first.ipy");
+    const second = writeMatch(otherRoot, "second.ipy");
+    writeMatch(projectRoot, "other.py");
+    const target = path.join(directory, "removed");
+    fs.mkdirSync(target);
+    fs.symlinkSync(
+      target,
+      path.join(projectRoot, "broken.cdb.link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    fs.rmdirSync(target);
+    const options = { paths: ["**/*.ipy"], prepareReplacement: true };
+    const matches = [];
+    const errors = [];
+    const collect = (result, error) => {
+      if (error) {
+        assert.equal(result, null);
+        errors.push(error);
+      } else matches.push(result.filePath);
+    };
+
+    lumine.config.set("core.followSymlinks", true);
+    await lumine.workspace.scan(/word/, options, collect);
+    assert.deepEqual(matches.sort(), [first, second].sort());
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].message.includes(projectRoot));
+    assert.match(errors[0].message, /broken\.cdb\.link/);
+
+    errors.length = matches.length = 0;
+    await lumine.workspace.scan(/absent/, options, collect);
+    assert.deepEqual(matches, []);
+    assert.equal(errors.length, 1);
+
+    lumine.config.set("core.followSymlinks", false);
+    assert.deepEqual(await findPaths(options), [first, second].sort());
+  });
+
+  it("rejects invalid ripgrep globs instead of reporting a partial scan", async (t) => {
+    const collect = t.mock.fn();
+    await assert.rejects(lumine.workspace.scan(/word/, { paths: ["[z-a]"] }, collect), /glob/);
+    assert.equal(collect.mock.callCount(), 0);
+  });
+
   it("cancels the scope check before delivering results", async (t) => {
     writeMatch(projectRoot, path.join("selected", "match.txt"));
     const didMatch = t.mock.fn();

@@ -57,7 +57,7 @@ type DirectorySearcher = {
 | `leadingContextLineCount`, `trailingContextLineCount` | Context lines the caller asked for.                                                        |
 | `PCRE2`                                               | Whether the caller wants PCRE2 semantics.                                                  |
 | `didMatch(result)`                                    | Call with `{ filePath, matches }` for each file that matched.                              |
-| `didError(error)`                                     | Call on failure.                                                                           |
+| `didError(error)`                                     | Report skipped paths while keeping completed results. Reject the search on fatal failure.  |
 | `didSearchPaths(count)`                               | Call with a running count so the UI can show progress.                                     |
 
 ## Minimal example

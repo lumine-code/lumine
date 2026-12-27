@@ -4927,7 +4927,7 @@ module.exports = class Workspace extends Model {
    * @param {Number} options.leadingContextLineCount - default `0`; The number of lines before the matched line to include in the results object.
    * @param {Number} options.trailingContextLineCount - default `0`; The number of lines after the matched line to include in the results object.
    * @param {Boolean} [options.prepareReplacement] - Have the built-in searcher capture file revisions and matches for `replaceSearchResults`.
-   * @param {Function} iterator - callback on each file found.
+   * @param {Function} iterator - Called with a result for each matching file. A search that skips inaccessible paths calls `iterator(null, error)` and continues. Fatal failures reject the promise.
    * @returns {Promise} with a `cancel()` method that will cancel all of the underlying searches that were started as part of this scan.
    */
   scan(regex, options = {}, iterator) {

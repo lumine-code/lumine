@@ -347,6 +347,7 @@ module.exports = class RipgrepDirectorySearcher {
       child.stderr.setEncoding("utf8");
 
       let bufferError = "";
+      let receivedSummary = false;
       let pendingEvent;
       let pendingPlan;
       let pendingLeadingContext;
@@ -469,6 +470,8 @@ module.exports = class RipgrepDirectorySearcher {
             } else if (message.type === "end") {
               completed.push({ result: pendingEvent, plan: pendingPlan, end: message.data });
               pendingEvent = null;
+            } else if (message.type === "summary") {
+              receivedSummary = true;
             }
 
             updateLeadingContext(message, pendingLeadingContext, options);
@@ -493,10 +496,19 @@ module.exports = class RipgrepDirectorySearcher {
           completed.length = 0;
         }
         const code = await exited;
-        // Code 1 means no results. A signal is expected only on cancellation.
-        if (!cancelled && (processError || (code !== 0 && code !== 1))) {
-          throw processError ?? new Error(bufferError || "Project search ended unexpectedly.");
+        if (cancelled) return;
+        if (processError) throw processError;
+        if (code === 0 || code === 1) return;
+
+        // Both invalid queries and unreadable paths exit with 2. Only a
+        // completed walk emits a JSON summary, even when it found no matches.
+        // Keep its complete files and let the other roots finish.
+        const detail = bufferError.trimEnd();
+        if (code === 2 && receivedSummary && !pendingEvent && detail && options.didError) {
+          options.didError(new Error(`${directoryPath}\n${detail}`));
+          return;
         }
+        throw new Error(detail || "Project search ended unexpectedly.");
       } catch (error) {
         child.kill();
         await exited;
