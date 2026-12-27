@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const GutterContainerComponent = require("../../../../src/editor/view/gutter-container-component");
+const GutterContainerComponent = require("../../../../src/editor/view/rendering/gutter-container-component");
 
 describe("Gutter row replacement", () => {
   let container, gutter, tile, model;

@@ -59,7 +59,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function measureInput(editor, input, plan, probe, trial) {
   const buffer = editor.getBuffer();
-  const dispatch = require(coreSource(sourcePath, "editor/input-queue.js"));
+  const dispatch = require(coreSource(sourcePath, "editor/input/input-queue.js"));
   const controller = new AbortController();
   const sample = { trial, actions: [] };
   const publications = [];

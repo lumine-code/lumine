@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const NodePool = require("../../../../src/editor/view/node-pool");
+const NodePool = require("../../../../src/editor/view/rendering/node-pool");
 
 describe("NodePool styles", () => {
   it("resets arbitrary inline styles and custom properties before reusing a node", () => {

@@ -1,5 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
-const completeCleanup = require("../base/complete-cleanup");
+const completeCleanup = require("../../base/complete-cleanup");
 const Decoration = require("./decoration");
 const LayerDecoration = require("./layer-decoration");
 

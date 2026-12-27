@@ -1,4 +1,4 @@
-const { ZERO_WIDTH_NBSP_CHARACTER } = require("./component-helpers");
+const { ZERO_WIDTH_NBSP_CHARACTER } = require("../component-helpers");
 
 function buildPlan({ displayLayer, screenLine, textDecorations }) {
   const { lineText, tags } = screenLine;

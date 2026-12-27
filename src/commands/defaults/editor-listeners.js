@@ -26,7 +26,7 @@ function stopEventPropagation(notificationManager, commandListeners) {
         function (event) {
           event.stopPropagation();
           if (scrollbarNavigation) this.getComponent?.()?.revealScrollbars();
-          return require("../../editor/settle-editor-command")(
+          return require("../../editor/input/settle-editor-command")(
             () => {
               const model = this.getModel();
               const component = model.component;
@@ -47,7 +47,7 @@ function stopEventPropagation(notificationManager, commandListeners) {
               };
               return newline
                 ? model.dispatchTextInput({ kind: "insert", text: "\n" }, operation)
-                : require("../../editor/input-queue")(model, operation);
+                : require("../../editor/input/input-queue")(model, operation);
             },
             notificationManager,
             commandName,
@@ -70,7 +70,7 @@ function stopEventPropagationAndGroupUndo(notificationManager, commandListeners)
         function (event) {
           event.stopPropagation();
           const model = this.getModel();
-          return require("../../editor/settle-editor-command")(
+          return require("../../editor/input/settle-editor-command")(
             () => {
               if (paste) return didDispatch.call(model, event);
               const operation = () =>
@@ -79,7 +79,7 @@ function stopEventPropagationAndGroupUndo(notificationManager, commandListeners)
                 );
               return remove
                 ? model.dispatchTextInput({ kind: "delete" }, operation)
-                : require("../../editor/input-queue")(model, operation);
+                : require("../../editor/input/input-queue")(model, operation);
             },
             notificationManager,
             commandName,

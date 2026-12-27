@@ -11,11 +11,11 @@ const { constants: bufferConstants } = require("node:buffer");
 const documentCostPolicy = require("./document-cost-policy");
 const Point = require("../text/point");
 const Range = require("../text/range");
-const PendingScrollAnchor = require("./pending-scroll-anchor");
-const DecorationManager = require("./decoration-manager");
-const Cursor = require("./cursor");
-const Selection = require("./selection");
-const mergeRanges = require("./selection-merge");
+const PendingScrollAnchor = require("./state/pending-scroll-anchor");
+const DecorationManager = require("./decorations/decoration-manager");
+const Cursor = require("./selections/cursor");
+const Selection = require("./selections/selection");
+const mergeRanges = require("./selections/selection-merge");
 const mutateSelections = require("./operations/multicursor");
 const { rowBounds, inspectRows, indentSource } = require("../text/indentation");
 const RowOperations = require("./operations/rows");
@@ -34,7 +34,7 @@ const {
   setTimeout: scheduleBackgroundWork,
   clearTimeout: cancelBackgroundWork,
 } = require("node:timers");
-const GutterContainer = require("./gutter-container");
+const GutterContainer = require("./decorations/gutter-container");
 let TextEditorComponent = null;
 
 const {
@@ -1081,7 +1081,7 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   isApplyingTextInput() {
-    return require("./input-queue").isApplyingTextInput(this);
+    return require("./input/input-queue").isApplyingTextInput(this);
   }
 
   /**
@@ -1095,7 +1095,7 @@ module.exports = class TextEditor {
    * @returns {*} The operation's result, or a promise for it.
    */
   dispatchTextInput(input, operation) {
-    return require("./input-queue")(this, operation, input);
+    return require("./input/input-queue")(this, operation, input);
   }
 
   /**
@@ -3268,7 +3268,7 @@ module.exports = class TextEditor {
    */
   beginColumnSelection(anchor, options) {
     if (!this.isAlive()) throw new Error("Cannot select in a destroyed editor");
-    const ColumnSelection = require("./column-selection");
+    const ColumnSelection = require("./selections/column-selection");
     const previous = this.columnSelection;
     const session = new ColumnSelection(this, anchor, options);
     // Install first. If an end observer starts a newer gesture, it retires
@@ -7781,7 +7781,7 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   hasPendingTextInput() {
-    return Boolean(this.hasPendingIndentation() || require("./input-queue").pendingFor(this));
+    return Boolean(this.hasPendingIndentation() || require("./input/input-queue").pendingFor(this));
   }
 
   /**
@@ -7800,7 +7800,7 @@ module.exports = class TextEditor {
   whenPendingTextInputSettled({ signal } = {}) {
     if (this.isDestroyed() || signal?.aborted) return Promise.resolve(false);
     const prepared = require("./operations/prepared-indent");
-    const queued = require("./input-queue").pendingFor(this);
+    const queued = require("./input/input-queue").pendingFor(this);
     const textTask = prepared.pendingTask(this);
     if (!queued && !this.hasPendingIndentation())
       return Promise.resolve(!this.isDestroyed() && !signal?.aborted);

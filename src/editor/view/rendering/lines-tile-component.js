@@ -1,6 +1,6 @@
-const TextEditor = require("../text-editor");
+const TextEditor = require("../../text-editor");
 const LineComponent = require("./line-component");
-const { arraysEqual, textDecorationsEqual } = require("./component-helpers");
+const { arraysEqual, textDecorationsEqual } = require("../component-helpers");
 
 // Decoration arrays can be sparse or stop before the last mounted row.
 function matchesSlice(previous, source, start, end) {

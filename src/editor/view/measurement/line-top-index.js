@@ -1,5 +1,5 @@
 const Iterator = require("./line-top-index/iterator");
-const xorshift32 = require("../../base/xorshift32");
+const xorshift32 = require("../../../base/xorshift32");
 const {
   add: addLogicalPositions,
   subtract: subtractLogicalPositions,

@@ -189,7 +189,7 @@ describe("Keyboard scrolling", () => {
   for (const released of [false, true]) {
     it(`lets wheel input supersede a queued page command with released=${released}`, async () => {
       const { editor, component, animator, start, page, release } = buildPageEditor();
-      require("../../../../src/editor/input-queue")(editor, () => Promise.resolve());
+      require("../../../../src/editor/input/input-queue")(editor, () => Promise.resolve());
       page("PageDown");
       if (released) release("PageDown");
       component.didMouseWheel({ deltaY: 90, preventDefault() {} });
@@ -395,7 +395,7 @@ describe("Keyboard scrolling", () => {
       replacement.setText("replacement\n".repeat(100));
       replacement.setCursorScreenPosition([10, 2]);
       editors.push(replacement);
-      require("../../../../src/editor/input-queue")(editor, () => Promise.resolve());
+      require("../../../../src/editor/input/input-queue")(editor, () => Promise.resolve());
       component.getHiddenInput().dispatchEvent(
         new KeyboardEvent("keydown", {
           key,
@@ -594,7 +594,7 @@ describe("Keyboard scrolling", () => {
 
   it("preserves one precise tap released while the previous command is still queued", async () => {
     const { editor, component, animator, start, page, release } = buildPageEditor();
-    require("../../../../src/editor/input-queue")(editor, () => Promise.resolve());
+    require("../../../../src/editor/input/input-queue")(editor, () => Promise.resolve());
     page("PageDown", false, true);
     page("PageDown", true, true);
     release("PageDown");
@@ -689,7 +689,7 @@ describe("Keyboard scrolling", () => {
 
   it("does not start scrolling after a queued keydown loses its window", async () => {
     const { editor, component, animator, start, page } = buildPageEditor();
-    require("../../../../src/editor/input-queue")(editor, () => Promise.resolve());
+    require("../../../../src/editor/input/input-queue")(editor, () => Promise.resolve());
     page("PageDown");
     window.dispatchEvent(new Event("blur"));
     await editor.whenPendingTextInputSettled();
@@ -914,7 +914,7 @@ describe("Keyboard scrolling", () => {
   it("executes a queued arrow repeat only once after keyup and types on the intended row", async () => {
     const { editor, component, animator, arrow } = buildArrowEditor(1);
     arrow(false);
-    require("../../../../src/editor/input-queue")(editor, () => Promise.resolve());
+    require("../../../../src/editor/input/input-queue")(editor, () => Promise.resolve());
     arrow();
     component
       .getHiddenInput()

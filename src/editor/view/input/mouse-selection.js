@@ -1,10 +1,10 @@
-const Point = require("../../text/point");
-const Range = require("../../text/range");
-const AnimationFrame = require("../../ui/animation-frame");
+const Point = require("../../../text/point");
+const Range = require("../../../text/range");
+const AnimationFrame = require("../../../ui/animation-frame");
 const {
   ceilToPhysicalPixelBoundary,
   floorToPhysicalPixelBoundary,
-} = require("./component-helpers");
+} = require("../component-helpers");
 
 const MOUSE_DRAG_AUTOSCROLL_MARGIN = 40;
 function scaleMouseDragAutoscrollDelta(delta) {

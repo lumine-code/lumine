@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextEditor = require("../../../src/editor/text-editor");
 const TextBuffer = require("../../../src/buffer/text-buffer");
-const dispatch = require("../../../src/editor/input-queue");
+const dispatch = require("../../../src/editor/input/input-queue");
 const prepared = require("../../../src/editor/operations/prepared-indent");
 
 function fixture(t) {

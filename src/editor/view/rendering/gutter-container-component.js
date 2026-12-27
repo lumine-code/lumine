@@ -5,7 +5,7 @@ const {
   roundToPhysicalPixelBoundary,
   NBSP_CHARACTER,
   UPDATE_MODE_SCROLL_TILES,
-} = require("./component-helpers");
+} = require("../component-helpers");
 
 module.exports = class GutterContainerComponent {
   constructor(props) {

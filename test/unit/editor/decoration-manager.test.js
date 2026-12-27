@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { createBuffer } = require("../../helpers/text-buffer");
-const DecorationManager = require("../../../src/editor/decoration-manager");
+const DecorationManager = require("../../../src/editor/decorations/decoration-manager");
 
 function fixture(t) {
   const buffer = createBuffer(t, { text: "hello" });

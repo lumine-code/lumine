@@ -1,7 +1,7 @@
-const Point = require("../text/point");
-const Range = require("../text/range");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
 const { Emitter } = require("@lumine-code/event-kit");
-const Model = require("../base/model");
+const Model = require("../../base/model");
 
 /**
  * @public
@@ -302,7 +302,7 @@ module.exports = class Cursor extends Model {
       const source = this.editor.buffer.getTextSnapshot();
       const start = source.lineStart(row);
       const end = start + this.editor.buffer.lineLengthForRow(row);
-      const { characterClasses, runBoundary } = require("./cursor-word-navigation");
+      const { characterClasses, runBoundary } = require("./word-navigation");
       if (
         column < end - start &&
         characterClasses(this).classify(source.slice(start + column, start + column + 1))
@@ -371,7 +371,7 @@ module.exports = class Cursor extends Model {
     const position = this.getBufferPosition();
     const source = this.editor.buffer.getTextSnapshot();
     const start = source.lineStart(position.row);
-    return !require("../text/text-source").rangeIsBlank(source, start, start + position.column);
+    return !require("../../text/text-source").rangeIsBlank(source, start, start + position.column);
   }
 
   /**
@@ -760,7 +760,7 @@ module.exports = class Cursor extends Model {
     const scanRange = Range(Point(previousNonBlankRow || 0, 0), currentBufferPosition);
 
     let range;
-    const navigation = require("./cursor-word-navigation");
+    const navigation = require("./word-navigation");
     if (navigation.isSubwordRegex(options.wordRegex)) {
       range = navigation.lastSubwordRange(this, scanRange, options.wordRegex);
     } else
@@ -794,7 +794,7 @@ module.exports = class Cursor extends Model {
     const currentBufferPosition = this.getBufferPosition();
     const scanRange = Range(currentBufferPosition, this.editor.getEofBufferPosition());
 
-    const navigation = require("./cursor-word-navigation");
+    const navigation = require("./word-navigation");
     const range = navigation.isSubwordRegex(options.wordRegex)
       ? navigation.subwordRanges(this, scanRange, options.wordRegex).next().value
       : options.wordRegex
@@ -836,7 +836,7 @@ module.exports = class Cursor extends Model {
 
     const ranges = options.wordRegex
       ? this.editor.buffer.findAllInRangeSync(options.wordRegex, scanRange)
-      : require("./cursor-word-navigation").wordRanges(this, scanRange, options, true);
+      : require("./word-navigation").wordRanges(this, scanRange, options, true);
     if (!options.wordRegex) {
       for (const range of ranges) {
         if (
@@ -880,7 +880,7 @@ module.exports = class Cursor extends Model {
 
     const ranges = options.wordRegex
       ? this.editor.buffer.findAllInRangeSync(options.wordRegex, scanRange)
-      : require("./cursor-word-navigation").wordRanges(this, scanRange, options);
+      : require("./word-navigation").wordRanges(this, scanRange, options);
 
     for (let range of ranges) {
       if (position.isLessThan(range.start) && !allowNext) break;
@@ -908,9 +908,7 @@ module.exports = class Cursor extends Model {
     const scanRange = [start, this.editor.getEofBufferPosition()];
 
     if (!options.wordRegex) {
-      const match = require("./cursor-word-navigation")
-        .wordRanges(this, scanRange, options)
-        .next().value;
+      const match = require("./word-navigation").wordRanges(this, scanRange, options).next().value;
       return match ? Point.fromObject(match.start) : currentBufferPosition;
     }
     let beginningOfNextWordPosition;
@@ -937,8 +935,7 @@ module.exports = class Cursor extends Model {
    * @returns {Range} buffer Range occupied by the word located under the cursor.
    */
   getCurrentWordBufferRange(options = {}) {
-    if (!options.wordRegex)
-      return require("./cursor-word-navigation").currentWordRange(this, options);
+    if (!options.wordRegex) return require("./word-navigation").currentWordRange(this, options);
     const position = this.getBufferPosition();
     const ranges = this.editor.buffer.findAllInRangeSync(
       options.wordRegex || this.wordRegExp(options),
@@ -1078,7 +1075,7 @@ module.exports = class Cursor extends Model {
       segments.push(`\\s*[${RegExp.escape(nonWordCharacters ?? "")}]+`);
     }
     segments.push("_+");
-    return require("./cursor-word-navigation").markSubwordRegex(
+    return require("./word-navigation").markSubwordRegex(
       new RegExp(segments.join("|"), "g"),
       nonWordCharacters,
       options.backwards === true,
@@ -1112,10 +1109,10 @@ module.exports = class Cursor extends Model {
   }
 
   getBeginningOfNextParagraphBufferPosition() {
-    return Point.fromObject(require("./cursor-word-navigation").paragraphBoundary(this, 1));
+    return Point.fromObject(require("./word-navigation").paragraphBoundary(this, 1));
   }
 
   getBeginningOfPreviousParagraphBufferPosition() {
-    return Point.fromObject(require("./cursor-word-navigation").paragraphBoundary(this, -1));
+    return Point.fromObject(require("./word-navigation").paragraphBoundary(this, -1));
   }
 };

@@ -1,6 +1,6 @@
 const pending = new WeakMap();
 const textInputs = new WeakMap();
-const prepared = require("./operations/prepared-indent");
+const prepared = require("../operations/prepared-indent");
 
 function isApplyingTextInput(editor) {
   return (

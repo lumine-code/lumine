@@ -1,7 +1,7 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const dispatchInput = require("../../../src/editor/input-queue");
+const dispatchInput = require("../../../src/editor/input/input-queue");
 
 const fixtures = [
   {

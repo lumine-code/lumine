@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const PasteProviderRegistry = require("../../../src/editor/paste-provider-registry");
+const PasteProviderRegistry = require("../../../src/editor/input/paste-provider-registry");
 
 describe("PasteProviderRegistry", () => {
   let registry;

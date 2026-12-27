@@ -20,14 +20,14 @@ function checkout(t, names) {
 test("source fingerprints cover newly extracted modules in the measured domains", (t) => {
   const root = checkout(t, [
     "editor/text-editor.js",
-    "editor/view/line-tiles.js",
+    "editor/view/rendering/line-tiles.js",
     "editor/view/notes.md",
     "syntax/tree-sitter/language-layer.js",
     "workspace/workspace.js",
   ]);
   assert.deepEqual(coreModules(root, ["editor", "syntax"]), [
     "editor/text-editor.js",
-    "editor/view/line-tiles.js",
+    "editor/view/rendering/line-tiles.js",
     "syntax/tree-sitter/language-layer.js",
   ]);
   assert.equal(
@@ -47,4 +47,16 @@ test("a flat baseline keeps its own source names when compared with a grouped ch
     coreSource(root, "syntax/tree-sitter/parser.js"),
     path.join(root, "src/tree-sitter-parser.js"),
   );
+  assert.equal(
+    coreSource(root, "editor/input/input-queue.js"),
+    path.join(root, "src/text-editor-input-queue.js"),
+  );
+});
+
+test("input benchmarks select the measured checkout's editor layout", (t) => {
+  const name = "editor/input/input-queue.js";
+  for (const file of ["editor/input-queue.js", name]) {
+    const root = checkout(t, [file]);
+    assert.equal(coreSource(root, name), path.join(root, "src", file));
+  }
 });

@@ -1,6 +1,6 @@
-const Point = require("../../text/point");
-const { mayReorderText } = require("../../text/unicode");
-const { roundToPhysicalPixelBoundary } = require("./component-helpers");
+const Point = require("../../../text/point");
+const { mayReorderText } = require("../../../text/unicode");
+const { roundToPhysicalPixelBoundary } = require("../component-helpers");
 const {
   boundingClientRectForTextNodes,
   clientRectForRange,

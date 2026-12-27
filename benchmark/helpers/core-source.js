@@ -10,7 +10,7 @@ const renamed = {
   "text/unicode": "text-utils",
   "buffer/text-changes": "helpers",
   "buffer/history-provider": "default-history-provider",
-  "editor/input-queue": "text-editor-input-queue",
+  "editor/input/input-queue": "text-editor-input-queue",
   "editor/operations/prepared-indent": "text-editor-prepared-indent",
   "syntax/tree-sitter/highlighting/presentation": "tree-sitter-presentation",
 };
@@ -22,8 +22,17 @@ function isFlat(root) {
 }
 
 function sourceName(root, name) {
-  if (!isFlat(root)) return name;
   const moduleName = name.replace(/\.js$/, "");
+  if (!isFlat(root)) {
+    // The first grouped sources predate the editor's input directory.
+    if (
+      moduleName === "editor/input/input-queue" &&
+      !fs.existsSync(path.resolve(root, "src/editor/input")) &&
+      fs.existsSync(path.resolve(root, "src/editor/input-queue.js"))
+    )
+      return name.replace("editor/input/", "editor/");
+    return name;
+  }
   const old =
     renamed[moduleName] ??
     (moduleName.startsWith("syntax/tree-sitter/") || moduleName.startsWith("syntax/worker/")

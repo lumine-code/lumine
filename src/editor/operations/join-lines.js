@@ -126,7 +126,7 @@ async function joinSelections(editor, selections, options = {}) {
       const row = item.selection.getBufferRange().start.row;
       const start = source.lineStart(row),
         end = start + buffer.lineLengthForRow(row);
-      const { runBoundary } = require("../cursor-word-navigation");
+      const { runBoundary } = require("../selections/word-navigation");
       item.cursorColumn = runBoundary(source, end, start, "[ \t]", -1) - start;
     }
   try {

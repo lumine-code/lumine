@@ -1,4 +1,4 @@
-const { textDecorationsEqual, ZERO_WIDTH_NBSP_CHARACTER } = require("./component-helpers");
+const { textDecorationsEqual, ZERO_WIDTH_NBSP_CHARACTER } = require("../component-helpers");
 
 const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\r": "&#13;" };
 const escapeHTML = (text) => text.replace(/[&<>"\r]/g, (character) => HTML_ESCAPES[character]);

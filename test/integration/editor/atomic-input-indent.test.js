@@ -5,7 +5,7 @@ const path = require("node:path");
 const { ipcRenderer } = require("electron");
 const Service = require("../../../src/syntax/worker/service");
 const WorkerMode = require("../../../src/syntax/tree-sitter/worker-language-mode");
-const dispatchInput = require("../../../src/editor/input-queue");
+const dispatchInput = require("../../../src/editor/input/input-queue");
 
 describe("Atomic input indentation", () => {
   let editor, service;

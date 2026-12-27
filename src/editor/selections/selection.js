@@ -1,9 +1,9 @@
-const Point = require("../text/point");
-const Range = require("../text/range");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
 const { Emitter } = require("@lumine-code/event-kit");
 
-const { rangeIsBlank, leadingIndentation } = require("../text/text-source");
-const completeCleanup = require("../base/complete-cleanup");
+const { rangeIsBlank, leadingIndentation } = require("../../text/text-source");
+const completeCleanup = require("../../base/complete-cleanup");
 const NonWhitespaceRegExp = /\S/;
 let nextId = 0;
 
@@ -1087,7 +1087,7 @@ module.exports = class Selection {
    */
   joinLines(options = {}) {
     if (!this.ensureWritable("joinLines", options)) return;
-    const operations = require("./operations/join-lines");
+    const operations = require("../operations/join-lines");
     if (operations.needsStreamingJoin(this.editor, [this]))
       return operations.joinSelections(this.editor, [this], options);
     let joinMarker;
@@ -1155,8 +1155,8 @@ module.exports = class Selection {
   outdentSelectedRows(options = {}) {
     if (!this.ensureWritable("outdentSelectedRows", options)) return;
     const [start, end] = this.getBufferRowRange();
-    if (end - start + 1 >= require("./operations/rows").BULK_ROWS)
-      return require("./operations/rows").indentRows(this.editor, [this], options, true);
+    if (end - start + 1 >= require("../operations/rows").BULK_ROWS)
+      return require("../operations/rows").indentRows(this.editor, [this], options, true);
     const { buffer } = this.editor;
     const leadingTabRegex = new RegExp(`^( {1,${this.editor.getTabLength()}}|\t)`);
     for (let row = start; row <= end; row++) {
@@ -1446,8 +1446,8 @@ module.exports = class Selection {
   indentSelectedRows(options = {}) {
     if (!this.ensureWritable("indentSelectedRows", options)) return;
     const [start, end] = this.getBufferRowRange();
-    if (end - start + 1 >= require("./operations/rows").BULK_ROWS)
-      return require("./operations/rows").indentRows(this.editor, [this], options);
+    if (end - start + 1 >= require("../operations/rows").BULK_ROWS)
+      return require("../operations/rows").indentRows(this.editor, [this], options);
     for (let row = start; row <= end; row++) {
       if (this.editor.buffer.lineLengthForRow(row) !== 0) {
         this.editor.buffer.insert([row, 0], this.editor.getTabText());

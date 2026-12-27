@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const LineTopIndex = require("../../../../src/editor/view/line-top-index");
+const LineTopIndex = require("../../../../src/editor/view/measurement/line-top-index");
 
 describe("LineTopIndex row geometry version", () => {
   let index;

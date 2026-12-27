@@ -1,39 +1,39 @@
 const {
   measureHorizontalPositionsOnLine,
   screenPositionForPixelPosition,
-} = require("./line-measurement");
+} = require("./measurement/line-measurement");
 const {
   didMouseDownOnContent,
   didMouseDownOnLineNumberGutter,
   handleMouseDragUntilMouseUp,
   autoscrollOnMouseDrag,
-} = require("./mouse-selection");
-const { updateOverlaysToRender } = require("./overlay-layout");
-const { collectTextDecoration, renderTextDecorations } = require("./text-decorations");
-const { syncLineTiles } = require("./line-tiles");
+} = require("./input/mouse-selection");
+const { updateOverlaysToRender } = require("./overlays/overlay-layout");
+const { collectTextDecoration, renderTextDecorations } = require("./rendering/text-decorations");
+const { syncLineTiles } = require("./rendering/line-tiles");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const debounce = require("../../base/debounce");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
-const LineTopIndex = require("./line-top-index");
+const LineTopIndex = require("./measurement/line-top-index");
 const TextEditor = require("../text-editor");
-const PendingScrollAnchor = require("../pending-scroll-anchor");
+const PendingScrollAnchor = require("../state/pending-scroll-anchor");
 const ScrollAnimator = require("../../ui/scroll/scroll-animator");
 const WheelInput = require("../../ui/scroll/wheel-input");
 const KeyboardScroll = require("../../ui/scroll/keyboard-scroll");
-const { originForOffset, physicalExtent } = require("./scroll-coordinate-space");
+const { originForOffset, physicalExtent } = require("./scrolling/scroll-coordinate-space");
 const { idleDisposals } = require("../../base/idle-disposal-queue");
-const NodePool = require("./node-pool");
-const EditorScrollbarComponent = require("./scrollbar-component");
+const NodePool = require("./rendering/node-pool");
+const EditorScrollbarComponent = require("./scrolling/scrollbar-component");
 const {
   ScrollbarActivity,
   scrollbarSize,
   scrollbarPresentation,
 } = require("../../ui/scroll/overlay-scrollbar");
-const GutterContainerComponent = require("./gutter-container-component");
-const CursorsAndInputComponent = require("./cursors-and-input-component");
-const HighlightsComponent = require("./highlights-component");
-const OverlayComponent = require("./overlay-component");
+const GutterContainerComponent = require("./rendering/gutter-container-component");
+const CursorsAndInputComponent = require("./input/cursors-and-input-component");
+const HighlightsComponent = require("./overlays/highlights-component");
+const OverlayComponent = require("./overlays/overlay-component");
 const { isLayoutResizeActive, onDidEndLayoutResize } = require("../../ui/layout-resize");
 const {
   roundToPhysicalPixelBoundary,
@@ -45,7 +45,7 @@ const {
   boundingClientRectForTextNodes,
   clientRectsForTextNodes,
   rectRelativeToOrigin,
-} = require("./dom-measurement");
+} = require("./measurement/dom-measurement");
 
 const DEFAULT_ROWS_PER_TILE = 6;
 const NORMAL_WIDTH_CHARACTER = "x";
@@ -3242,7 +3242,7 @@ module.exports = class TextEditorComponent {
     const { skipPasteProviders, ...editorOptions } = options;
     const model = this.props.model;
     return model.dispatchTextInput({ kind: "paste" }, () => {
-      const publish = require("../input-queue").capturePublication(model);
+      const publish = require("../input/input-queue").capturePublication(model);
       const isCurrent = model.captureTextMutationGuard(editorOptions);
       return model.transact(model.getUndoGroupingInterval(), () => {
         const handledByProvider =
@@ -3314,7 +3314,7 @@ module.exports = class TextEditorComponent {
     );
     const operation = this.pendingClipboardOperation;
 
-    const result = require("../settle-editor-command")(
+    const result = require("../input/settle-editor-command")(
       () => {
         if (isCut) return this.props.model.cutSelectedText({ clipboard });
         if (operation?.onlySelectedText) return this.props.model.copyOnlySelectedText(clipboard);
@@ -3504,7 +3504,7 @@ module.exports = class TextEditorComponent {
   }
 
   didCompositionUpdate(event) {
-    require("../input-queue")(this.props.model, () =>
+    require("../input/input-queue")(this.props.model, () =>
       this.props.model.insertText(event.data, { select: true }),
     );
   }

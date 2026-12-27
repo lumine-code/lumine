@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const LinesTileComponent = require("../../../../src/editor/view/lines-tile-component");
-const NodePool = require("../../../../src/editor/view/node-pool");
+const LinesTileComponent = require("../../../../src/editor/view/rendering/lines-tile-component");
+const NodePool = require("../../../../src/editor/view/rendering/node-pool");
 
 describe("LinesTileComponent row replacement", () => {
   let tile,

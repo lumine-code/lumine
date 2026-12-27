@@ -4,7 +4,7 @@ const TextBuffer = require("../../../src/buffer/text-buffer");
 const {
   paragraphBoundary,
   currentWordRange,
-} = require("../../../src/editor/cursor-word-navigation");
+} = require("../../../src/editor/selections/word-navigation");
 const Point = require("../../../src/text/point");
 
 test("paragraph source navigation preserves LF/CRLF native match sequence", () => {
@@ -54,8 +54,11 @@ test("paragraph source navigation preserves LF/CRLF native match sequence", () =
 });
 
 test("source subword grammar agrees with native matches at every clipped range", () => {
-  const Cursor = require("../../../src/editor/cursor");
-  const { subwordRanges, lastSubwordRange } = require("../../../src/editor/cursor-word-navigation");
+  const Cursor = require("../../../src/editor/selections/cursor");
+  const {
+    subwordRanges,
+    lastSubwordRange,
+  } = require("../../../src/editor/selections/word-navigation");
   const texts = [
     "HTTPServer_foo2_bar __XML9 .. tail\n\tcamelCase  \r\nUPPER\n",
     "  ____ words123! \n\nAéABCdZ_Éà𐐀😀",
@@ -103,8 +106,8 @@ test("source subword grammar agrees with native matches at every clipped range",
 });
 
 test("default word runs and inclusive current-word edges agree with native matching", () => {
-  const Cursor = require("../../../src/editor/cursor");
-  const { wordRanges } = require("../../../src/editor/cursor-word-navigation");
+  const Cursor = require("../../../src/editor/selections/cursor");
+  const { wordRanges } = require("../../../src/editor/selections/word-navigation");
   const texts = ["one(two) a-b\n  \r\n😀é_2.. ", " word\n\n\t\nlast", "A.B  C-D"];
   for (const text of texts)
     for (const nonWord of [".()-", "", " _"])
@@ -160,8 +163,8 @@ test("default word runs and inclusive current-word edges agree with native match
 });
 
 test("backward subword restart is exact across randomized class and newline transitions", () => {
-  const Cursor = require("../../../src/editor/cursor");
-  const { lastSubwordRange } = require("../../../src/editor/cursor-word-navigation");
+  const Cursor = require("../../../src/editor/selections/cursor");
+  const { lastSubwordRange } = require("../../../src/editor/selections/word-navigation");
   let seed = 7613;
   const symbols = [
     "a",

@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const DecorationManager = require("../../../src/editor/decoration-manager");
+const DecorationManager = require("../../../src/editor/decorations/decoration-manager");
 const TextEditor = require("../../../src/editor/text-editor");
 
 describe("DecorationManager", function () {

@@ -1,7 +1,7 @@
 // Shared between the renderer smoke test and the normal application launcher.
 const { createHash } = require("node:crypto");
 const TextBuffer = require("../src/buffer/text-buffer");
-const { MAX_DOM_EXTENT } = require("../src/editor/view/scroll-coordinate-space");
+const { MAX_DOM_EXTENT } = require("../src/editor/view/scrolling/scroll-coordinate-space");
 
 const SPARSE_TOKEN = "__LUMINE_LARGE_DOCUMENT_BENCHMARK__";
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));

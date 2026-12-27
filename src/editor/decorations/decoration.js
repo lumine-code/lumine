@@ -1,5 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
-const completeCleanup = require("../base/complete-cleanup");
+const completeCleanup = require("../../base/complete-cleanup");
 
 let idCounter = 0;
 const nextId = () => idCounter++;

@@ -1,6 +1,6 @@
 "use strict";
 
-const PendingScrollAnchor = require("../pending-scroll-anchor");
+const PendingScrollAnchor = require("./pending-scroll-anchor");
 
 function isNonNegativeFiniteNumber(value) {
   return Number.isFinite(value) && value >= 0;

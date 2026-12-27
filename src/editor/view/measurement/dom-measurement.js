@@ -1,4 +1,4 @@
-const { isPairedCharacter } = require("../../text/unicode");
+const { isPairedCharacter } = require("../../../text/unicode");
 
 // Each range belongs to the document that owns the measured nodes.
 const measurementRanges = new WeakMap();

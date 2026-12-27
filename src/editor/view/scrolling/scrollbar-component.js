@@ -1,4 +1,4 @@
-const { OverlayScrollbar } = require("../../ui/scroll/overlay-scrollbar");
+const { OverlayScrollbar } = require("../../../ui/scroll/overlay-scrollbar");
 
 // The editor owns logical geometry and syntax publication. This adapter only
 // projects that state onto the shared custom rail, without a native scroller

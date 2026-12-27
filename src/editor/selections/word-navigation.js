@@ -1,4 +1,4 @@
-const Range = require("../text/range");
+const Range = require("../../text/range");
 
 function characterClasses(cursor, options = {}) {
   const nonWord = cursor.getNonWordCharacters();

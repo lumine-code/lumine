@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const mockResults = require("../../../spec/helpers/mock-results");
 const TextEditor = require("../../../src/editor/text-editor");
 const TextBuffer = require("../../../src/buffer/text-buffer");
-const { MAX_DOM_EXTENT } = require("../../../src/editor/view/scroll-coordinate-space");
+const { MAX_DOM_EXTENT } = require("../../../src/editor/view/scrolling/scroll-coordinate-space");
 
 function random(seed) {
   return () => {

@@ -240,7 +240,7 @@ function pasteText(editor, options = {}) {
 
   const clipboardData = clipboard.readWithMetadata();
   if (typeof clipboardData?.then !== "function") return paste(clipboardData);
-  const publish = require("../input-queue").capturePublication(editor);
+  const publish = require("../input/input-queue").capturePublication(editor);
   return clipboardData.then((data) => {
     if (isCurrent()) return publish(() => paste(data));
   });
