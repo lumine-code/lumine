@@ -140,7 +140,8 @@
     "symbol-tree-sitter"
   ],
   "scripts": {
-    "build": "electron-rebuild",
+    "build": "npm run build:file-walker && electron-rebuild",
+    "build:file-walker": "cargo build --release --locked --manifest-path native/file-walker/Cargo.toml --target-dir out/file-walker",
     "benchmark:display": "node script/benchmark-display.js",
     "benchmark:multicursor-input": "node script/benchmark-multicursor-input.js",
     "benchmark:injection-routing": "node script/benchmark-injection-routing.js",
@@ -155,7 +156,7 @@
     "benchmark:grammar-query-locality": "node script/test-renderer.js benchmark/tree-sitter-query-locality.test.js",
     "benchmark:tree-sitter": "node script/test-renderer.js benchmark/tree-sitter.test.js",
     "start": "electron --no-sandbox --enable-logging . -f --dev",
-    "dist": "node script/electron-builder.js",
+    "dist": "npm run build:file-walker && node script/electron-builder.js",
     "full": "npm install && npm run build && npm run dist",
     "install:silent": "node script/install-silent.js",
     "lint": "eslint . --max-warnings 0",

@@ -270,17 +270,26 @@ function windowsSevenZip() {
 
 function verifyWindowsDeliveries(archive, binaries, manifest, scratch, sevenZip) {
   const { productName, version } = manifest;
-  const expected = fileHash(archive);
+  const expected = {
+    "app.asar": fileHash(archive),
+    "lumine-file-walker.exe": fileHash(path.join(path.dirname(archive), "lumine-file-walker.exe")),
+  };
+  const members = Object.keys(expected).map((name) => `resources/${name}`);
+  function verifyResources(directory, format) {
+    for (const [name, hash] of Object.entries(expected)) {
+      assert.equal(
+        fileHash(path.join(directory, "resources", name)),
+        hash,
+        `${format} has different ${name} bytes`,
+      );
+    }
+  }
   const zip = path.join(binaries, `${productName}-${version}-win.zip`);
   const installer = path.join(binaries, `${productName} Setup ${version}.exe`);
   const portable = path.join(scratch, "portable");
   fs.mkdirSync(portable);
-  run("tar", ["-xf", zip, "-C", portable, "resources/app.asar", ".lumine-portable"]);
-  assert.equal(
-    fileHash(path.join(portable, "resources", "app.asar")),
-    expected,
-    "ZIP has different app.asar bytes",
-  );
+  run("tar", ["-xf", zip, "-C", portable, ...members, ".lumine-portable"]);
+  verifyResources(portable, "ZIP");
   const installerHash = fileHash(installer);
   if (sevenZip) {
     const destination = path.join(scratch, "installer");
@@ -291,20 +300,17 @@ function verifyWindowsDeliveries(archive, binaries, manifest, scratch, sevenZip)
     const member = payloads[0][0];
     run(sevenZip, ["x", "-y", `-o${destination}`, installer, member]);
     const payload = path.join(destination, ...member.split(/[\\/]/));
-    run(sevenZip, ["x", "-y", `-o${destination}`, payload, "resources/app.asar"]);
+    run(sevenZip, ["x", "-y", `-o${destination}`, payload, ...members]);
     assert.doesNotMatch(
       run(sevenZip, ["l", "-ba", payload, ".lumine-portable"]),
       /\.lumine-portable/,
       "NSIS contains the portable ZIP marker",
     );
-    assert.equal(
-      fileHash(path.join(destination, "resources", "app.asar")),
-      expected,
-      "NSIS has different app.asar bytes",
-    );
+    verifyResources(destination, "NSIS");
   }
   return {
-    appAsar: expected,
+    appAsar: expected["app.asar"],
+    fileWalker: expected["lumine-file-walker.exe"],
     portableZip: fileHash(zip),
     installer: installerHash,
     nsisPayloadVerified: Boolean(sevenZip),

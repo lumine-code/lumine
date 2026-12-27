@@ -230,6 +230,12 @@ async function fixture(
   const header = nativeHeader(platform, arch);
   const executable = executableForArchive(archive, platform);
   write(path.dirname(executable), path.basename(executable), header);
+  const walker = path.join(
+    resources,
+    platform === "win32" ? "lumine-file-walker.exe" : "lumine-file-walker",
+  );
+  write(resources, path.basename(walker), header);
+  fs.chmodSync(walker, 0o755);
   write(source, nativeFile, header);
   write(source, rgFile, header);
   for (const [entry, value] of Object.entries(add)) write(source, entry, value);
@@ -264,7 +270,7 @@ async function fixture(
       write(path.dirname(resources), entry, "resource");
     }
   }
-  return { archive, repoRoot, buildDir, executable, nativeFile, rgFile };
+  return { archive, repoRoot, buildDir, executable, walker, nativeFile, rgFile };
 }
 
 test("rejects a Windows package with a missing crash helper", async (t) => {
@@ -288,6 +294,18 @@ test("packages exactly one shell launcher for each target platform", () => {
       ...config[platform].fileOptions.extraResources,
     ].filter((entry) => entry.to === "lumine.sh");
     assert.deepEqual(launchers, [{ from: source, to: "lumine.sh" }]);
+  }
+});
+
+test("ships only the target file walker from Cargo's output outside the archive", () => {
+  const config = whatToBuild();
+  for (const platform of ["linux", "mac", "win"]) {
+    const name = platform === "win" ? "lumine-file-walker.exe" : "lumine-file-walker";
+    const walkers = [
+      ...config.fileOptions.extraResources,
+      ...config[platform].fileOptions.extraResources,
+    ].filter((entry) => entry.from.startsWith("out/file-walker/"));
+    assert.deepEqual(walkers, [{ from: `out/file-walker/release/${name}`, to: name }]);
   }
 });
 
@@ -495,8 +513,17 @@ for (const platform of ["linux", "win32", "darwin"]) {
     const result = checkBuiltApp(app.archive, { repoRoot: app.repoRoot });
     assert.equal(result.bundledPackages, 1);
     assert.equal(result.unpackedFiles, 2);
-    assert.equal(result.nativeBinaries, 3);
+    assert.equal(result.nativeBinaries, 4);
     assert.deepEqual(result.architectures, ["x64"]);
+  });
+
+  test(`rejects a ${platform} build missing its file walker`, async (t) => {
+    const app = await fixture(t, { platform });
+    fs.unlinkSync(app.walker);
+    assert.throws(
+      () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
+      /Cannot read native binary lumine-file-walker/,
+    );
   });
 
   test(`rejects a ${platform} build missing its shared launcher`, async (t) => {
@@ -524,6 +551,7 @@ test("reports mismatched launcher, native binding, and ripgrep headers on the ta
   const app = await fixture(t, { platform: "linux", arch: "arm64" });
   for (const [file, header] of [
     [app.executable, nativeHeader("linux", "x64")],
+    [app.walker, nativeHeader("linux", "x64")],
     [path.join(`${app.archive}.unpacked`, app.nativeFile), nativeHeader("linux", "x64")],
     [path.join(`${app.archive}.unpacked`, app.rgFile), nativeHeader("win32", "arm64")],
   ]) {
@@ -533,6 +561,7 @@ test("reports mismatched launcher, native binding, and ripgrep headers on the ta
     () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
     (error) =>
       error.message.includes("architecture for lumine: expected arm64, found x64") &&
+      error.message.includes("architecture for lumine-file-walker: expected arm64, found x64") &&
       error.message.includes(`architecture for ${app.nativeFile}: expected arm64, found x64`) &&
       error.message.includes(`format for ${app.rgFile}: expected ELF, found PE`),
   );
@@ -561,7 +590,7 @@ test("checks only the fswin prebuild selected by the packaged Windows executable
     },
   });
   const result = checkBuiltApp(app.archive, { repoRoot: app.repoRoot });
-  assert.equal(result.nativeBinaries, 4);
+  assert.equal(result.nativeBinaries, 5);
   fs.writeFileSync(path.join(`${app.archive}.unpacked`, selected), nativeHeader("win32", "x64"));
   assert.throws(
     () => checkBuiltApp(app.archive, { repoRoot: app.repoRoot }),
@@ -584,7 +613,7 @@ test("validates the Mach-O headers inside a fat binary", async (t) => {
   const fat = Buffer.concat([table, arm64, x64]);
   const entry = "node_modules/@lumine-code/native/build/Release/native.node";
   const app = await fixture(t, { platform: "darwin", arch: "arm64", add: { [entry]: fat } });
-  assert.equal(checkBuiltApp(app.archive, { repoRoot: app.repoRoot }).nativeBinaries, 3);
+  assert.equal(checkBuiltApp(app.archive, { repoRoot: app.repoRoot }).nativeBinaries, 4);
   x64.copy(fat, table.length);
   fs.writeFileSync(path.join(`${app.archive}.unpacked`, entry), fat);
   assert.throws(

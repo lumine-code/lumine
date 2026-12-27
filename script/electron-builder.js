@@ -53,6 +53,10 @@ const ICONS = {
   icns: `resources/app-icons/${iconName}.icns`,
 };
 
+function fileWalkerResource(name) {
+  return { from: `out/file-walker/release/${name}`, to: name };
+}
+
 let options = {
   appId,
   nativeModules: { npmRebuild: false },
@@ -314,6 +318,7 @@ let options = {
       // Keep its JS and legal files, but omit inactive PE binaries on Unix.
       files: ["!**/node_modules/fswin/**/*.node"],
       extraResources: [
+        fileWalkerResource("lumine-file-walker"),
         { from: "lumine.sh", to: `${baseName}.sh` },
         {
           // Extra SVG icon included in the resources folder to give a chance to
@@ -358,7 +363,10 @@ let options = {
     fileOptions: {
       // fswin only loads its native binary on Windows.
       files: ["!**/node_modules/fswin/**/*.node"],
-      extraResources: [{ from: "lumine.sh", to: `${baseName}.sh` }],
+      extraResources: [
+        fileWalkerResource("lumine-file-walker"),
+        { from: "lumine.sh", to: `${baseName}.sh` },
+      ],
     },
   },
 
@@ -374,6 +382,7 @@ let options = {
     sign: false,
     fileOptions: {
       extraResources: [
+        fileWalkerResource("lumine-file-walker.exe"),
         // Unpacked so the Windows shell integration (src/platform/os/win-shell.js) can point
         // a registry DefaultIcon at a real path; files inside app.asar can't.
         { from: "resources/win/file.ico", to: "file.ico" },
