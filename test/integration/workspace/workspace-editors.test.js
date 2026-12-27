@@ -668,6 +668,23 @@ describe("Workspace", () => {
       assert.equal(changeCallbacks.length, 0);
     });
 
+    it("stops observing both notebook editors if a text editor hook switches views", async (t) => {
+      await lumine.packages.activatePackage("language-javascript");
+      const next = copyableElement("div");
+      const used = t.mock.fn();
+      lumine.hooks.on("language-javascript:grammar-used", used);
+      lumine.hooks.on("core:text-editor-used", () => pane.activateItem(next));
+      pane.activateItem(item);
+      assert.equal(pane.getActiveItem(), next);
+
+      for (const editor of [fileEditor, cellEditorA]) {
+        lumine.grammars.assignLanguageMode(editor, "source.js");
+        assert.equal(used.mock.callCount(), 0);
+      }
+      pane.activateItem(item);
+      assert.equal(used.mock.callCount(), 1);
+    });
+
     it("follows the item's change signal and dedupes each resolution", () => {
       pane.activateItem(item);
 

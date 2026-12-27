@@ -300,6 +300,7 @@ module.exports = class Workspace extends Model {
   #itemOpenRequests;
   #textFileProbe = new TextFileProbe();
   #editorBufferObservers;
+  #activeGrammarUpdate = 0;
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
@@ -1006,6 +1007,7 @@ module.exports = class Workspace extends Model {
       }
       for (const lease of this.activeItemGrammarUsageLeases.values()) lease.dispose();
       this.activeItemGrammarUsageLeases.clear();
+      this.#activeGrammarUpdate++;
 
       this.paneContainers.center.destroy();
       this.paneContainers.left.destroy();
@@ -1668,17 +1670,9 @@ module.exports = class Workspace extends Model {
   subscribeToRegisteredTextEditorGrammarUsage() {
     if (this.registeredTextEditorGrammarSubscription) return;
 
-    this.registeredTextEditorGrammarSubscription = new CompositeDisposable(
-      this.textEditorRegistry.observe((editor) => {
-        const role = this.textEditorRegistry.roleFor(editor);
-        // Pane documents attach only after Workspace::onDidAddTextEditor has
-        // fired (see subscribeToAddedItems above). That ordering prevents a
-        // newly activated package from observing the same pane editor twice.
-        if (role === "input" || this.paneDocumentsAwaitingGrammarObservation.has(editor)) return;
-        if (role !== "document" && role !== "fragment" && role !== "viewer") return;
-        if (this.registeredGrammarUsageLeases.has(editor)) return;
-        this.registeredGrammarUsageLeases.set(editor, this.acquireGrammarUsageObservation(editor));
-      }),
+    // observe() replays existing editors synchronously. A hook can remove
+    // the very registration being delivered or reset the workspace.
+    const subscriptions = new CompositeDisposable(
       this.textEditorRegistry.onDidRemoveEditor((editor) => {
         const lease = this.registeredGrammarUsageLeases.get(editor);
         if (!lease) return;
@@ -1686,17 +1680,30 @@ module.exports = class Workspace extends Model {
         lease.dispose();
       }),
     );
+    this.registeredTextEditorGrammarSubscription = subscriptions;
+    const added = this.textEditorRegistry.observe((editor) => {
+      if (subscriptions.disposed) return;
+      const role = this.textEditorRegistry.roleFor(editor);
+      // Pane documents attach only after Workspace::onDidAddTextEditor has
+      // fired (see subscribeToAddedItems above). That ordering prevents a
+      // newly activated package from observing the same pane editor twice.
+      if (role === "input" || this.paneDocumentsAwaitingGrammarObservation.has(editor)) return;
+      if (role !== "document" && role !== "fragment" && role !== "viewer") return;
+      if (this.registeredGrammarUsageLeases.has(editor)) return;
+      this.acquireGrammarUsageObservation(editor, this.registeredGrammarUsageLeases);
+    });
+    if (subscriptions.disposed) added.dispose();
+    else subscriptions.add(added);
   }
 
-  acquireGrammarUsageObservation(editor) {
+  acquireGrammarUsageObservation(editor, owners) {
     if (!(editor instanceof TextEditor) || editor.isDestroyed() || editor.isMini()) {
       return new Disposable();
     }
 
-    this.packageManager.hooks.trigger("core:text-editor-used");
-
     let entry = this.grammarUsageEntries.get(editor);
-    if (!entry) {
+    const first = !entry;
+    if (first) {
       entry = {
         leases: 0,
         disposed: false,
@@ -1718,6 +1725,18 @@ module.exports = class Workspace extends Model {
       };
       entry.dispose = disposeEntry;
       entry.destroySubscription = editor.onDidDestroy(disposeEntry);
+    }
+
+    // Publish ownership before either hook can change the active view or
+    // unregister this editor. Other owners may still need the same observer.
+    entry.leases++;
+    const lease = new Disposable(() => {
+      if (entry.disposed) return;
+      if (--entry.leases === 0) entry.dispose();
+    });
+    owners?.set(editor, lease);
+    this.packageManager.hooks.trigger("core:text-editor-used");
+    if (first && !entry.disposed) {
       entry.grammarSubscription = editor.observeGrammar((grammar) => {
         entry.injectionSubscription?.dispose();
         entry.injectionSubscription = null;
@@ -1730,6 +1749,7 @@ module.exports = class Workspace extends Model {
         }
 
         this.handleGrammarUsed(grammar, { root: true });
+        if (entry.disposed) return;
 
         // A surface may register after its buffer has already tokenized (for
         // example a restored viewer). Replay only the injection grammars that
@@ -1747,15 +1767,7 @@ module.exports = class Workspace extends Model {
       }
     }
 
-    entry.leases++;
-    let disposed = false;
-    return new Disposable(() => {
-      if (disposed) return;
-      disposed = true;
-      if (entry.disposed) return;
-      entry.leases--;
-      if (entry.leases === 0) entry.dispose();
-    });
+    return lease;
   }
 
   // Project transitions close center items. A document shown both in the
@@ -1776,6 +1788,7 @@ module.exports = class Workspace extends Model {
 
   updateActiveItemGrammarUsage(fileTextEditor, embeddedTextEditor) {
     const activeItem = this.getCenter().getActivePaneItem();
+    const update = ++this.#activeGrammarUpdate;
     const desiredEditors = new Set();
 
     // Ordinary pane TextEditors already own a document-role lease. Composite
@@ -1796,7 +1809,8 @@ module.exports = class Workspace extends Model {
     }
     for (const editor of desiredEditors) {
       if (this.activeItemGrammarUsageLeases.has(editor)) continue;
-      this.activeItemGrammarUsageLeases.set(editor, this.acquireGrammarUsageObservation(editor));
+      this.acquireGrammarUsageObservation(editor, this.activeItemGrammarUsageLeases);
+      if (update !== this.#activeGrammarUpdate) return;
     }
   }
 
@@ -3958,6 +3972,7 @@ module.exports = class Workspace extends Model {
     this.registeredGrammarUsageLeases.clear();
     for (const lease of this.activeItemGrammarUsageLeases.values()) capture(() => lease.dispose());
     this.activeItemGrammarUsageLeases.clear();
+    this.#activeGrammarUpdate++;
     capture(() => this.fileDocumentObservation?.dispose());
     capture(() => this.#editorBufferObservers?.dispose());
     capture(() => this.fileDocuments.dispose());

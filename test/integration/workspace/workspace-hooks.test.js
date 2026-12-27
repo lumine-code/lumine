@@ -246,6 +246,26 @@ describe("Workspace", () => {
   });
 
   describe("the grammar-used hook", () => {
+    it("honors unregistration during the initial replay of registered editors", async (t) => {
+      await lumine.packages.activatePackage("language-javascript");
+      const env = new Environment({ applicationDelegate: lumine.applicationDelegate });
+      t.after(() => env.destroy());
+      const editor = workspace.buildTextEditor();
+      t.after(() => editor.destroy());
+      const registration = env.textEditors.add(editor, { role: "viewer" });
+      const used = t.mock.fn();
+      env.hooks.on("language-javascript:grammar-used", used);
+      env.hooks.on("core:text-editor-used", () => registration.dispose());
+      env.workspace.initialize({ configDirPath: lumine.getConfigDirPath() });
+      assert.equal(env.textEditors.roleFor(editor), null);
+      lumine.grammars.assignLanguageMode(editor, "source.js");
+      assert.equal(used.mock.callCount(), 0);
+
+      const replacement = env.textEditors.add(editor, { role: "viewer" });
+      assert.equal(used.mock.callCount(), 1);
+      replacement.dispose();
+    });
+
     it("emits the core, root-scope, and package hooks in order and only once", async () => {
       await lumine.packages.activatePackage("language-javascript");
 
