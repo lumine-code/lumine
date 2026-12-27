@@ -63,6 +63,38 @@ When a consumer starts deactivating, Lumine stops delivering new services to tha
 
 Order does not matter. Lumine connects providers and consumers whichever activates first, and connects late arrivals as they load.
 
+### Choosing one provider
+
+When an operation needs one provider, keep a `ServiceSelection` for the activation. Pass both arguments from the consumer method to `add` and return the resulting disposable. Declare `delivery` as a second parameter without a default value so Lumine supplies it. Its `live` flag turns false as soon as either endpoint retires, even before your cleanup runs.
+
+```js
+const { ServiceSelection } = require("lumine");
+
+module.exports = {
+  activate() {
+    this.tree = new ServiceSelection({
+      onDidChange: () => lumine.commands.invalidateAvailability(),
+    });
+  },
+
+  consumeTreeViewSelection(service, delivery) {
+    return this.tree.add(service, delivery);
+  },
+
+  selectedPaths() {
+    return this.tree.current?.selectedPaths() ?? [];
+  },
+
+  deactivate() {
+    this.tree.dispose();
+  },
+};
+```
+
+Declare `tree-view.selection` in `consumedServices` with `consumeTreeViewSelection` as the handler. Read `current` when the operation starts. It selects the latest live registration and falls back to the previous one when a provider disappears. Registrations of the same object have independent lifetimes.
+
+The optional `onDidChange` callback runs synchronously when the selected value changes. It receives the service or `undefined` when the last provider disappears. If the callback throws while adding a provider, the selection rolls back that registration. Disposing the selection stops notifications.
+
 ### Bootstrap and lazy work
 
 Packages bootstrap synchronously. A provider publishes its declared service during `activate()`, and a consumer connects to providers that are already available; consuming a service never activates another package. Keep expensive provider implementation behind an `ensure` function or an asynchronous service method, and let the consumer await that method when it performs the operation.

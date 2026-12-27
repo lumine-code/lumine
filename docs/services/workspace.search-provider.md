@@ -6,10 +6,10 @@ Replaces the built-in project search for directories a package understands bette
 | ----------- | ------------------------------------------------------- |
 | Version     | `1.0.0`                                                 |
 | Provided by | `provideWorkspaceSearchProvider()` returning a searcher |
-| Consumed by | core, in `src/workspace/workspace.js`                   |
+| Consumed by | core, in `src/workspace/workspace-services.js`          |
 | Owner       | the editor itself                                       |
 
-**Nothing provides this today.** It is an open extension point: a remote filesystem, a database-backed project, or an index a package maintains can answer `lumine.workspace.scan` for its own directories while ripgrep keeps handling the rest.
+A remote filesystem, a database-backed project or a package index can answer `lumine.workspace.scan` for its own directories while ripgrep handles the rest.
 
 ## Registration
 
@@ -42,10 +42,10 @@ type DirectorySearcher = {
 };
 ```
 
-| Member                                | Description                                                                              |
-| ------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `canSearchDirectory(directory)`       | Whether you claim this directory. Called once per project root, per search.              |
-| `search(directories, regex, options)` | Runs the search. Returns a promise that resolves when finished and carries a `cancel()`. |
+| Member                                | Description                                                                               |
+| ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `canSearchDirectory(directory)`       | Whether you claim this directory. Called at most once per registration per eligible root. |
+| `search(directories, regex, options)` | Runs the search. Returns a promise that resolves when finished and carries a `cancel()`.  |
 
 `options` as core builds it:
 
@@ -62,7 +62,11 @@ type DirectorySearcher = {
 
 ## Minimal example
 
+Here `walk` is the package's own asynchronous iterator. It applies the supplied search options and yields files with a `path` and a `match(regex)` method.
+
 ```js
+const walk = require("./walk");
+
 module.exports = {
   provideWorkspaceSearchProvider() {
     return {
@@ -70,15 +74,16 @@ module.exports = {
       search(directories, regex, options) {
         let cancelled = false;
         const promise = (async () => {
+          let searched = 0;
           for (const directory of directories) {
-            for await (const file of this.walk(directory)) {
+            for await (const file of walk(directory, options)) {
               if (cancelled) return;
               const matches = this.match(file, regex);
               if (matches.length) options.didMatch({ filePath: file.path, matches });
-              options.didSearchPaths(1);
+              options.didSearchPaths(++searched);
             }
           }
-        })().catch(options.didError);
+        })();
         promise.cancel = () => (cancelled = true);
         return promise;
       },
@@ -89,19 +94,19 @@ module.exports = {
 
 ## Behavior
 
-Providers are consulted in **reverse registration order** — the most recently registered is asked first — and the first one whose `canSearchDirectory` returns `true` claims that directory. Ripgrep is the fallback for everything unclaimed, so a search across a mixed project runs several searchers at once and core unifies their results.
+Each scan takes a snapshot of provider registrations. For each eligible project root, core asks the most recent live provider first and uses the first one that accepts the directory and remains registered. New registrations participate in the next scan. Ripgrep handles unclaimed directories and all literal `pathScope` and `pathScopes` searches.
 
-`search` is called **once per directory**, not once per searcher, because each root may carry different `inclusions`. Do not assume a single call covers your whole claim.
+`search` is called **once per directory** because each root may carry different `inclusions`. Core starts searches in project order and combines their results.
 
-Core filters your matches: a result for a file with unsaved changes is dropped and re-searched against the buffer instead, so you do not need to know about modified buffers.
+`Workspace.scan` searches files on disk. It does not merge results from unsaved buffers.
 
 `exclusions` already contains the normalized union of `scan`'s additional `ignoredNames`, the editor's always-on technical VCS-metadata exclusions, and `core.ignoredNames` unless the caller disables that core list. `excludeVcsIgnores` likewise contains the resolved value of `scan`'s `excludeVcsIgnoredPaths` option or its core default. A provider should apply these values as given rather than reading configuration itself.
 
-The returned promise **must carry a `cancel()`**. Core calls it when the user cancels a search, and a promise without it leaves work running.
+The returned promise **must carry a `cancel()`**. Stop the underlying work and settle the promise when cancellation finishes. Core requests cancellation for all started searches when the caller cancels or a root fails, including when a provider throws while starting another root.
 
 ## Teardown
 
-Core keeps a plain array of searchers and does not currently dispose them, so a provider is registered for the life of the window. Nothing is torn down on your behalf.
+Withdrawing a provider or resetting the workspace retires its registration. A scan already in progress skips that registration for any remaining roots, even if the package immediately publishes the same object again. Keep each search already started usable until it settles or finishes cancellation. The package owns its provider resources.
 
 ## Versioning
 

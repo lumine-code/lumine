@@ -1,5 +1,6 @@
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 const { AlwaysIgnoredNames, compile, merge } = require("../directories/ignored-names");
 const { plans } = require("./project-search-replacements");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
@@ -45,25 +46,38 @@ function countSearchedPaths(onPathsSearched) {
   };
 }
 
-function cancellableSearch(searches) {
+function cancellableSearch(targets, start) {
+  const searches = [];
   let cancelled = false;
-  const cancelSearches = () => {
-    for (const search of searches) search.cancel();
-  };
-  const result = Promise.all(searches).then(
-    () => (cancelled ? "cancelled" : null),
-    async (error) => {
-      cancelSearches();
-      // Cancellation requests termination. Wait for sibling processes to
-      // release their working directories before reporting the failure.
-      await Promise.allSettled(searches);
-      throw error;
-    },
-  );
-  result.cancel = () => {
+
+  function cancel() {
+    if (cancelled) return;
     cancelled = true;
-    cancelSearches();
-  };
+    const failures = [];
+    for (const search of searches) captureLifecycleError(failures, () => search.cancel());
+    throwLifecycleErrors(failures, "Unable to cancel all directory searches");
+  }
+
+  async function run() {
+    try {
+      for (const target of targets) searches.push(start(target));
+      await Promise.all(searches);
+      return cancelled ? "cancelled" : null;
+    } catch (error) {
+      // Starting a later root can throw before Promise.all sees the first
+      // jobs. Observe them all, even if a provider fails to cancel.
+      const settled = Promise.allSettled(searches);
+      const failures = [error];
+      captureLifecycleError(failures, cancel);
+      // Wait for sibling processes to release their working directories.
+      // A broken cancellation may leave a provider pending indefinitely.
+      if (failures.length === 1) await settled;
+      throwLifecycleErrors(failures, "Search and cancellation failed");
+    }
+  }
+
+  const result = run();
+  result.cancel = cancel;
   return result;
 }
 
@@ -175,17 +189,15 @@ module.exports = class WorkspaceSearch {
         };
       }
       // The v1 provider contract only understands globs and can widen a literal scope.
-      return cancellableSearch(
-        targets.map(({ directory, relativeDirectory }) =>
-          this.#fallback.search([directory], regex, {
-            ...searchOptions,
-            inclusions,
-            relativeDirectory,
-            didMatch,
-            didSearchPaths:
-              targets.length > 1 ? () => {} : (count) => didSearchPaths(directory, count),
-          }),
-        ),
+      return cancellableSearch(targets, ({ directory, relativeDirectory }) =>
+        this.#fallback.search([directory], regex, {
+          ...searchOptions,
+          inclusions,
+          relativeDirectory,
+          didMatch,
+          didSearchPaths:
+            targets.length > 1 ? () => {} : (count) => didSearchPaths(directory, count),
+        }),
       );
     }
 
@@ -196,14 +208,19 @@ module.exports = class WorkspaceSearch {
       rootPatterns = options.paths.map((pattern) => rootPattern(pattern, rootBasenames));
     }
     const onlyExclusions = rootPatterns?.every(([, pattern]) => pattern.startsWith("!"));
-    const directoriesBySearcher = new Map();
-    const providers = this.#providers.slice();
+    const targets = [];
     for (const directory of projectDirectories) {
       const inclusions = rootPatterns
         ? pathsForDirectory(directory, rootPatterns, onlyExclusions)
         : undefined;
-      if (inclusions === null) continue;
+      if (inclusions !== null)
+        targets.push({ directory, inclusions: inclusions ?? (options.paths || []) });
+    }
 
+    // Keep the original registrations, but choose the live provider just
+    // before dispatch. Starting one root can retire a provider for the next.
+    const providers = this.#providers.slice();
+    return cancellableSearch(targets, ({ directory, inclusions }) => {
       let searcher = this.#fallback;
       for (const { searcher: provider, delivery } of providers) {
         if (delivery?.live === false) continue;
@@ -212,25 +229,12 @@ module.exports = class WorkspaceSearch {
           break;
         }
       }
-      let directories = directoriesBySearcher.get(searcher);
-      if (!directories) directoriesBySearcher.set(searcher, (directories = []));
-      directories.push({ directory, inclusions });
-    }
-
-    const searches = [];
-    for (const [searcher, directories] of directoriesBySearcher) {
-      for (const { directory, inclusions } of directories) {
-        searches.push(
-          searcher.search([directory], regex, {
-            ...searchOptions,
-            inclusions: inclusions ?? (options.paths || []),
-            didSearchPaths: (count) => didSearchPaths(directory, count),
-          }),
-        );
-      }
-    }
-
-    return cancellableSearch(searches);
+      return searcher.search([directory], regex, {
+        ...searchOptions,
+        inclusions,
+        didSearchPaths: (count) => didSearchPaths(directory, count),
+      });
+    });
   }
 
   replace(regex, replacementText, filePaths, iterator) {
