@@ -56,8 +56,11 @@ test("recreating the first member preserves source order when the range cache is
   assert.equal(state().ranges.length, 1);
   assert.ok(buffer.undo());
   await mode.atGrammarSettlement();
-  assert.equal(regex(), layer);
-  assert.equal(layer.currentRangesLayer.getMarkers()[0], second);
+  assert.ok(regex() === layer, "Undo replaced the combined parser");
+  assert.ok(
+    layer.currentRangesLayer.getMarkers()[0] === second,
+    "The later member should still be first in marker insertion order",
+  );
   assert.deepEqual(state(), original);
   const ordered = layer.getCurrentRanges().map((range) => range.serialize());
   layer.currentRangesCache = undefined;

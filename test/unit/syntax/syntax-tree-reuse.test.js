@@ -51,8 +51,10 @@ test("typing after nested scripts advances each tree without rediscovering its c
     scans.reduce((sum, f) => sum + f.mock.callCount(), 0),
     0,
   );
-  for (const [i, layer] of layers("source.css").entries()) {
-    assert.equal(layer, styles[i]);
+  const updated = layers("source.css");
+  assert.equal(updated.length, styles.length);
+  for (const [i, layer] of updated.entries()) {
+    assert.ok(layer === styles[i], `CSS layer ${i} was replaced`);
     assert.equal(layer.tree.rootNode.text, retained[i].text);
     assert.equal(retained[i].hasChanges, false);
   }
@@ -100,14 +102,14 @@ test("editing a previously retained script replaces its child language and keeps
   const [style] = layers("source.css");
   const before = style.tree.rootNode;
   await edit(text.length, text.length, "!");
-  assert.equal(layers("source.css")[0], style);
+  assert.ok(layers("source.css")[0] === style, "An unrelated edit replaced the CSS layer");
   const tag = text.indexOf("css");
   await edit(tag, tag + 3, "unregistered");
   assert.equal(layers("source.css").length, 0);
   assert.equal(style.destroyed, true);
   await edit(tag, tag + "unregistered".length, "css");
   const [replacement] = layers("source.css");
-  assert.notEqual(replacement, style);
+  assert.ok(replacement && replacement !== style, "The restored tag needs a fresh CSS layer");
   assert.equal(replacement.tree.rootNode.text, before.text);
   assert.equal(before.hasChanges, false);
 });

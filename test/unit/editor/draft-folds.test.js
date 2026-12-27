@@ -42,7 +42,7 @@ test("an unrelated prepared edit preserves nested and duplicate folds through un
   const verify = () => {
     assert.equal(layer.getMarkerCount(), ranges.length);
     for (const [index, marker] of markers.entries()) {
-      assert.equal(layer.getMarker(marker.id), marker);
+      assert.ok(layer.getMarker(marker.id) === marker, `Fold ${marker.id} was replaced`);
       assert.deepEqual(marker.getRange().serialize(), ranges[index]);
     }
   };
@@ -72,7 +72,7 @@ test("a private draft imports many folds without rebuilding layout for each mark
   });
   const listener = editor.onWillPublishTextInsertion(({ editor: draft }) => {
     observed++;
-    assert.notEqual(draft, editor);
+    assert.ok(draft !== editor, "The mutation reached the live editor before publication");
     assert.deepEqual(
       draft.displayLayer.foldsMarkerLayer.getMarkers().map((m) => m.getRange().serialize()),
       ranges,
