@@ -331,52 +331,11 @@ module.exports = class TextEditor {
   }
 
   finishUpdate(displayLayerParams = {}) {
-    const componentBeforeReset = this.component;
-    const pendingUpdatePromise = componentBeforeReset?.nextUpdatePromise;
-    // Capture the anchor in the old screen-row geometry. Queue it before
-    // reset listeners run so it follows any edits until the new layout paints.
-    const changedParams = Object.keys(displayLayerParams);
-    const wrapColumn = displayLayerParams.softWrapColumn;
-    const normalizedWrapColumn = wrapColumn != null ? Math.max(1, wrapColumn) : Infinity;
-    const canResetGeometry =
-      changedParams.length > 0 &&
-      (changedParams.length !== 1 ||
-        changedParams[0] !== "softWrapColumn" ||
-        normalizedWrapColumn !== this.displayLayer.softWrapColumn);
-    const anchor = canResetGeometry && componentBeforeReset?.willResetDisplayLayer();
-    if (
-      !this.displayLayer.reset(displayLayerParams) &&
-      anchor &&
-      componentBeforeReset.pendingReflowScrollAnchor === anchor
-    ) {
-      componentBeforeReset.pendingReflowScrollAnchor = null;
-    }
-
-    if (this.component) {
-      const component = this.component;
-      const updatePromise = component.getNextUpdatePromise();
-      // An unchanged wrapping column can leave the view entirely idle, and a
-      // synchronous view may have completed its reset already. Keep the same
-      // public next-update promise through this call stack, then settle it
-      // without waiting for a frame unless another update has been scheduled.
-      if (
-        !component.updateScheduled &&
-        !component.pendingScheduledUpdates &&
-        updatePromise !== pendingUpdatePromise
-      ) {
-        queueMicrotask(() => {
-          if (
-            !component.updateScheduled &&
-            !component.pendingScheduledUpdates &&
-            component.nextUpdatePromise === updatePromise
-          )
-            component.resolveNextUpdatePromise();
-        });
-      }
-      return updatePromise;
-    } else {
-      return Promise.resolve();
-    }
+    const view = this.component;
+    const previous = view?.prepareModelUpdate(displayLayerParams);
+    if (!this.displayLayer.reset(displayLayerParams)) view?.cancelModelReset(previous);
+    // Reset observers can replace the presentation synchronously.
+    return this.component?.finishModelUpdate(previous) ?? Promise.resolve();
   }
 
   updateAutoIndent(value, finish) {
@@ -542,10 +501,10 @@ module.exports = class TextEditor {
         () => this.emitter.emit("did-destroy"),
         () => this.emitter.clear(),
         () => {
-          const element = this.component?.element;
+          const view = this.component;
           this.component = null;
           this.lineNumberGutter.element = null;
-          if (element) element.component = null;
+          view?.releaseModel(this);
         },
       ],
       "Text editor destruction failed",
@@ -7116,12 +7075,7 @@ module.exports = class TextEditor {
     }
     this.languageModeSubscription = this.subscribeToLanguageMode(languageMode);
     if (this.languageModeSubscription) this.disposables.add(this.languageModeSubscription);
-    if (this.component) {
-      const scope = languageMode.grammar?.scopeName;
-      if (scope) this.component.element.dataset.grammar = scope.replace(/\./g, " ");
-      else delete this.component.element.dataset.grammar;
-      this.component.scheduleUpdate();
-    }
+    this.component?.didChangeGrammar(languageMode.grammar);
     if (!sizeTransition) this.emitter.emit("did-change-grammar", languageMode.grammar);
   }
 
@@ -7350,13 +7304,7 @@ module.exports = class TextEditor {
    * @returns {Range[]} Ordered, non-overlapping buffer ranges with exclusive ends.
    */
   getRenderedBufferRanges() {
-    const component = this.component;
-    if (!component?.attached || !component.visible || !component.hasInitialMeasurements) return [];
-    return this.displayLayer
-      .highlightingWindows(component.getRenderedStartRow(), component.getRenderedEndRow(), {
-        columnsForRow: (row, length) => component.viewportWindowRange(row, length),
-      })
-      .map(({ start, end }) => new Range(start, end));
+    return this.component?.getRenderedBufferRanges() ?? [];
   }
 
   // Use setScrollLeftColumn instead of this method
@@ -7369,7 +7317,7 @@ module.exports = class TextEditor {
   }
 
   getScrollTopRow() {
-    return this.getElement().component.getScrollTopRow();
+    return this.component?.getScrollTopRow() ?? this.initialScrollTopRow ?? 0;
   }
 
   setScrollTopRow(scrollTopRow) {
@@ -7379,16 +7327,11 @@ module.exports = class TextEditor {
   }
 
   getScrollIntent() {
-    const component = this.component;
-    if (!component) return;
-    return {
-      version: component.scrollIntentVersion,
-      pendingReveal: component.pendingAutoscroll != null,
-    };
+    return this.component?.getScrollIntent();
   }
 
   getScrollLeftColumn() {
-    return this.getElement().component.getScrollLeftColumn();
+    return this.component?.getScrollLeftColumn() ?? this.initialScrollLeftColumn ?? 0;
   }
 
   setScrollLeftColumn(scrollLeftColumn) {

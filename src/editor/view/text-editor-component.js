@@ -11,6 +11,7 @@ const {
 const { updateOverlaysToRender } = require("./overlays/overlay-layout");
 const { collectTextDecoration, renderTextDecorations } = require("./rendering/text-decorations");
 const { syncLineTiles } = require("./rendering/line-tiles");
+const { prepareModelUpdate, finishModelUpdate } = require("./rendering/model-update");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const debounce = require("../../base/debounce");
 const Point = require("../../text/point");
@@ -345,6 +346,48 @@ module.exports = class TextEditorComponent {
       this.props = props;
     }
     this.scheduleUpdate();
+  }
+
+  prepareModelUpdate(params) {
+    return prepareModelUpdate(this, params);
+  }
+
+  cancelModelReset({ anchor }) {
+    if (anchor && this.pendingReflowScrollAnchor === anchor) this.pendingReflowScrollAnchor = null;
+  }
+
+  finishModelUpdate(previous) {
+    return finishModelUpdate(this, previous);
+  }
+
+  didChangeReadOnly(value) {
+    this.element.toggleAttribute("readonly", Boolean(value));
+    this.scheduleUpdate();
+  }
+
+  didChangeGrammar(grammar) {
+    const scope = grammar?.scopeName;
+    if (scope) this.element.dataset.grammar = scope.replace(/\./g, " ");
+    else delete this.element.dataset.grammar;
+    this.scheduleUpdate();
+  }
+
+  releaseModel(model) {
+    if (this.props.model === model && this.element.component === this)
+      this.element.component = null;
+  }
+
+  getScrollIntent() {
+    return { version: this.scrollIntentVersion, pendingReveal: this.pendingAutoscroll != null };
+  }
+
+  getRenderedBufferRanges() {
+    if (!this.attached || !this.visible || !this.hasInitialMeasurements) return [];
+    return this.props.model.displayLayer
+      .highlightingWindows(this.getRenderedStartRow(), this.getRenderedEndRow(), {
+        columnsForRow: (row, length) => this.viewportWindowRange(row, length),
+      })
+      .map(({ start, end }) => new Range(start, end));
   }
 
   pixelPositionForScreenPosition({ row, column }) {

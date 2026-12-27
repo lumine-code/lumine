@@ -77,8 +77,7 @@ function didChangeSetting(editor, name, value, layer) {
       editor.scheduleComponentUpdate();
       break;
     case "readOnly":
-      editor.component?.element.toggleAttribute("readonly", Boolean(value));
-      editor.scheduleComponentUpdate();
+      editor.component?.didChangeReadOnly(value);
       editor.emitter.emit("did-change-read-only", value);
       break;
     case "keyboardInputEnabled":
