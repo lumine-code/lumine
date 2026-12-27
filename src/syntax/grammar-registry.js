@@ -1,6 +1,5 @@
 const CSON = require("@lumine-code/season");
 const { Disposable, CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
-const TreeSitterLanguageMode = require("./tree-sitter/language-mode");
 const TreeSitterGrammar = require("./tree-sitter/grammar");
 const NullLanguageMode = require("./null-language-mode");
 const NullGrammar = require("./null-grammar");
@@ -500,6 +499,7 @@ module.exports = class GrammarRegistry {
         onDeferredStart: deferred ? () => this.deferredRestoredSyntax.delete(buffer) : null,
       });
     } else {
+      const TreeSitterLanguageMode = require("./tree-sitter/language-mode");
       mode = new TreeSitterLanguageMode({
         grammar,
         buffer,

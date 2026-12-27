@@ -8,14 +8,16 @@
 // Each is documented where it is defined: the Markdown functions and
 // `removeDiacritics` under Functions in the API reference, and `fuzzyMatcher`
 // in `fuzzy-matcher.js`.
-const markdown = require("./markdown");
 const { highlightText } = require("./highlight-text");
 const fuzzyMatcher = require("./fuzzy-matcher");
 const { removeDiacritics } = require("./diacritics");
 const { createQuery } = require("./completion-matcher");
 
+let markdown;
 module.exports = {
-  markdown,
+  get markdown() {
+    return (markdown ??= require("./markdown"));
+  },
   highlightText,
   fuzzyMatcher,
   completionMatcher: { createQuery },

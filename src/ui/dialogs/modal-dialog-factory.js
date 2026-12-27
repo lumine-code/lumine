@@ -1,9 +1,5 @@
 "use strict";
 
-const InputDialog = require("./input-dialog");
-const SelectList = require("../lists/select-list");
-const InputDialogHost = require("./input-dialog-host");
-const SelectListHost = require("../lists/select-list-host");
 const ModalActionService = require("./modal-action-service");
 
 const MODAL_MODEL_OPTIONS = new Set([
@@ -36,6 +32,7 @@ module.exports = class ModalDialogFactory {
   buildInputDialog(options = {}) {
     this.assertAlive();
     validateModelOptions(options);
+    const InputDialog = require("./input-dialog");
     const model = new InputDialog(options, this.services);
     this.models.add(model);
     return model;
@@ -45,26 +42,34 @@ module.exports = class ModalDialogFactory {
     this.assertAlive();
     validateModelOptions(options);
     if ("fields" in options) throw new TypeError("SelectList accepts a single query, not fields.");
+    const SelectList = require("../lists/select-list");
     const model = new SelectList(options, this.services);
     this.models.add(model);
     return model;
   }
 
   addInputDialog(modelOrOptions, hostOptions = {}) {
-    if (modelOrOptions instanceof SelectList) {
-      throw new TypeError("addInputDialog requires an InputDialog model, not a SelectList.");
+    const InputDialog = require("./input-dialog");
+    const existing = modelOrOptions instanceof InputDialog;
+    if (existing) {
+      const SelectList = require("../lists/select-list");
+      if (modelOrOptions instanceof SelectList) {
+        throw new TypeError("addInputDialog requires an InputDialog model, not a SelectList.");
+      }
     }
-    const existing =
-      modelOrOptions instanceof InputDialog && !(modelOrOptions instanceof SelectList);
+    const InputDialogHost = require("./input-dialog-host");
     const model = existing ? modelOrOptions : this.buildInputDialog(modelOrOptions);
     return this.addHost(model, InputDialogHost, hostOptions, !existing);
   }
 
   addSelectList(modelOrOptions, hostOptions = {}) {
+    const InputDialog = require("./input-dialog");
+    const SelectList = require("../lists/select-list");
     if (modelOrOptions instanceof InputDialog && !(modelOrOptions instanceof SelectList)) {
       throw new TypeError("addSelectList requires a SelectList model, not an InputDialog.");
     }
     const existing = modelOrOptions instanceof SelectList;
+    const SelectListHost = require("../lists/select-list-host");
     const model = existing ? modelOrOptions : this.buildSelectList(modelOrOptions);
     return this.addHost(model, SelectListHost, hostOptions, !existing);
   }
