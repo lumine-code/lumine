@@ -10,6 +10,7 @@ const {
   readStartupSnapshot,
   summarizeStartup,
   summarizePackages,
+  summarizePackageLimit,
   linkDevelopmentPackages,
 } = require("./drive");
 
@@ -202,4 +203,26 @@ test("activation matches Timecop and skips themes and inactive packages", async 
     sample.packages.map((p) => p.activateTime),
     [7, null, null],
   );
+});
+
+test("the fleet summary counts both slow phases but only one occurrence per package and run", () => {
+  const summary = summarizePackageLimit(
+    [
+      {
+        packages: [
+          { name: "one", bootstrapTime: 6, activateTime: 8 },
+          { name: "two", bootstrapTime: 5, activateTime: 7 },
+        ],
+      },
+      {
+        packages: [
+          { name: "one", bootstrapTime: 5, activateTime: 5 },
+          { name: "theme", bootstrapTime: null, activateTime: null },
+        ],
+      },
+      { packages: [{ name: "one", bootstrapTime: 7, activateTime: 0 }] },
+    ],
+    5,
+  );
+  assert.deepEqual(summary, { runs: 3, cleanRuns: 1, loading: 2, activation: 2, packageRuns: 3 });
 });

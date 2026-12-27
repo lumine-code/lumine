@@ -14,10 +14,11 @@ function fixture(t, name) {
   return prepareFixture(home, name, ["excluded"]);
 }
 
-function renderer(profile) {
+function renderer(profile, { beforeInput = true } = {}) {
   const editors = [];
   const sends = [];
-  const document = { activeElement: null };
+  const document = new EventTarget();
+  let change;
   const view = {
     ownerDocument: document,
     focus() {
@@ -39,6 +40,16 @@ function renderer(profile) {
         getFileState: () => (editor.text === source ? "unmodified" : "modified"),
         setCursorBufferPosition() {},
         getElement: () => view,
+        getBuffer: () => ({
+          onDidChangeText(callback) {
+            change = callback;
+            return {
+              dispose() {
+                change = undefined;
+              },
+            };
+          },
+        }),
         undo() {
           editor.text = source;
         },
@@ -57,7 +68,9 @@ function renderer(profile) {
     async send(method, { text }) {
       sends.push(method);
       const editor = workspace.getActiveTextEditor();
+      if (beforeInput) document.dispatchEvent(new Event("beforeinput"));
       editor.text = text + editor.text;
+      change();
     },
     sends,
     editors,
@@ -80,6 +93,16 @@ test("an empty window is measured without creating an editor", async (t) => {
   assert.deepEqual(client.editors, []);
 });
 
+test("a missing browser event leaves buffer timing unavailable without hiding the verified edit", async (t) => {
+  const profile = fixture(t, "file");
+  const client = renderer(profile, { beforeInput: false });
+  const editor = client.workspace.open(profile.files[0]);
+  const timing = await probeFirstEdit(client, profile, false, performance.now());
+  assert.equal(timing.firstEditBuffer, null);
+  assert.ok(Number.isFinite(timing.firstEditWall));
+  assert.equal(editor.getFileState(), "unmodified");
+});
+
 test("only the seed opens project tabs and warm runs verify and undo a real input request", async (t) => {
   const profile = fixture(t, "project");
   const client = renderer(profile);
@@ -89,6 +112,8 @@ test("only the seed opens project tabs and warm runs verify and undo a real inpu
   assert.deepEqual(client.sends, []);
   const metrics = await probeFirstEdit(client, profile, false, performance.now());
   assert.ok(metrics.firstEditWall >= metrics.firstEditLatency);
+  assert.ok(Number.isFinite(metrics.firstEditBuffer));
+  assert.ok(metrics.firstEditBuffer <= metrics.firstEditLatency);
   assert.deepEqual(client.sends, ["Input.insertText"]);
   assert.equal(client.editors.at(-1).getText(), profile.text);
   client.editors.shift();

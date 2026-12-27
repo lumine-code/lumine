@@ -412,6 +412,7 @@ const STARTUP_METRICS = [
   "wall",
   "firstEditWall",
   "firstEditLatency",
+  "firstEditBuffer",
   "windowLoadTime",
   "shellLoadTime",
   ...STARTUP_STAGES.map(({ name }) => name),
@@ -475,6 +476,26 @@ function summarizePackages(samples, timeKey, threshold) {
       breaches,
     }))
     .sort((a, b) => b.median - a.median || b.max - a.max || a.name.localeCompare(b.name));
+}
+
+// Timecop shows two lists. A package can appear on both in the same launch.
+function summarizePackageLimit(samples, threshold) {
+  let loading = 0;
+  let activation = 0;
+  let packageRuns = 0;
+  let cleanRuns = 0;
+  for (const sample of samples) {
+    const before = packageRuns;
+    for (const pack of sample.packages) {
+      const slowLoad = Number.isFinite(pack.bootstrapTime) && pack.bootstrapTime > threshold;
+      const slowActivation = Number.isFinite(pack.activateTime) && pack.activateTime > threshold;
+      if (slowLoad) loading++;
+      if (slowActivation) activation++;
+      if (slowLoad || slowActivation) packageRuns++;
+    }
+    if (packageRuns === before) cleanRuns++;
+  }
+  return { runs: samples.length, cleanRuns, loading, activation, packageRuns };
 }
 
 // Sent to the renderer over CDP. The window can be ready before package
@@ -786,6 +807,7 @@ async function benchmark({ positional, options }) {
     ]),
   );
   result.packageThreshold = packageThreshold;
+  result.packageLimit = summarizePackageLimit(summarySamples, packageThreshold);
   if (options.record || options.baseline) {
     const { compareStartup } = require("./startup-regression");
     if (options.record) {
@@ -805,6 +827,7 @@ async function benchmark({ positional, options }) {
   console.log(`home  ${home}`);
   console.log(`log   ${logPath}`);
   console.log(`mode  ${devMode ? "dev" : "normal"}`);
+  if (fixture) console.log(`scenario  ${fixture.name}`);
   if (options.record) console.log(`reference  ${path.resolve(options.record)}`);
   if (result.comparison) {
     console.log("warm median comparison (ms)");
@@ -826,7 +849,10 @@ async function benchmark({ positional, options }) {
         `ready ${formatTime(sample.totalToEditorReady)}  ` +
         `require ${formatTime(sample.mainRequire)}  core ${formatTime(sample.coreLoad)}  ` +
         `load ${formatTime(sample.packageLoad)}  sync ${formatTime(sample.packageActivationSync)}  ` +
-        `activate ${formatTime(sample.packageActivation)}  restore ${formatTime(sample.restore)} ms`,
+        `activate ${formatTime(sample.packageActivation)}  restore ${formatTime(sample.restore)} ms` +
+        (sample.firstEditWall == null
+          ? ""
+          : `  first edit ${formatTime(sample.firstEditWall)} ms  input ${formatTime(sample.firstEditLatency)} ms  buffer ${formatTime(sample.firstEditBuffer)} ms`),
     );
     if (sample.moduleCache) {
       const { analysisHits, analysisMisses, v8Enabled } = sample.moduleCache;
@@ -844,6 +870,11 @@ async function benchmark({ positional, options }) {
       : "n/a";
     console.log(`  ${name.padEnd(31)} ${stats}`);
   }
+  const { runs: measuredRuns, cleanRuns, loading, activation, packageRuns } = result.packageLimit;
+  console.log(
+    `Timecop ${summaryKind} limit ${packageThreshold} ms  ${cleanRuns}/${measuredRuns} runs within limit  ` +
+      `${loading} loading and ${activation} activation overruns across ${packageRuns} package runs`,
+  );
   for (const [stage, packages] of Object.entries(result.slowPackages)) {
     console.log(
       `${stage} ${summaryKind} samples above ${packageThreshold} ms (${packages.length} packages)`,
@@ -1239,5 +1270,6 @@ module.exports = {
   readStartupSnapshot,
   summarizeStartup,
   summarizePackages,
+  summarizePackageLimit,
   linkDevelopmentPackages,
 };
