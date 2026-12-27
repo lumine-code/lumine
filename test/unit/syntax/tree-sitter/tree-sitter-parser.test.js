@@ -1083,7 +1083,7 @@ test("resumed leading edits preserve Python external-scanner state", async () =>
   }
 });
 
-test("a deadline inside checkpoint error recovery preserves the uninterrupted tree", (t) => {
+test("one or two deadlines at the same recovery point preserve the uninterrupted tree", (t) => {
   const { Tree } = require("web-tree-sitter");
   const parser = new DocumentParser(language),
     reference = new DocumentParser(language),
@@ -1110,7 +1110,8 @@ test("a deadline inside checkpoint error recovery preserves the uninterrupted tr
     const parse = parser.parser.parse.bind(parser.parser);
     const compare = t.mock.method(Tree.prototype, "getChangedRanges");
     let now = 0,
-      interrupted = false;
+      remaining,
+      extraChecks;
     t.mock.method(performance, "now", () => now);
     t.mock.method(parser.parser, "parse", (input, old, config) =>
       parse(input, old, {
@@ -1118,23 +1119,37 @@ test("a deadline inside checkpoint error recovery preserves the uninterrupted tr
         progressCallback(state) {
           // With this prefix the first native progress check lands in the
           // ambiguous statement following the inserted identifiers.
-          if (!interrupted && state.currentOffset >= start * 2) {
-            interrupted = true;
+          if (now >= options.deadline) extraChecks++;
+          else if (remaining > 0 && state.currentOffset >= start * 2) {
+            remaining--;
             now = options.deadline;
           }
           return config.progressCallback(state);
         },
       }),
     );
-    assert.equal(parser.tryParseSync(text, options), null);
-    assert.equal(interrupted, true);
-    assert.equal(compare.mock.callCount(), 0);
-    const result = parser.parseSync(text, options);
-    assert.ok(result.rootNode.toString() === expected.rootNode.toString(), "checkpoint AST");
-    assert.equal(result.incremental, true);
-    assert.equal(result.changedRangesBaseRevision, displayed.revision);
-    assert.equal(compare.mock.callCount(), 1);
-    assert.equal(parser.pending, null);
+    for (const deadlines of [1, 2]) {
+      remaining = deadlines;
+      extraChecks = 0;
+      compare.mock.resetCalls();
+      for (let i = 0; i < deadlines; i++) {
+        now = 0;
+        assert.equal(parser.tryParseSync(text, options), null);
+      }
+      assert.equal(remaining, 0);
+      assert.equal(compare.mock.callCount(), 0);
+      now = 0;
+      const result = parser.parseSync(text, options);
+      assert.ok(
+        result.rootNode.toString() === expected.rootNode.toString(),
+        `checkpoint AST after ${deadlines} deadline(s)`,
+      );
+      assert.equal(extraChecks, deadlines - 1);
+      assert.equal(result.incremental, true);
+      assert.equal(result.changedRangesBaseRevision, displayed.revision);
+      assert.equal(compare.mock.callCount(), 1);
+      assert.equal(parser.pending, null);
+    }
   } finally {
     parser.close();
     reference.close();
@@ -1162,18 +1177,21 @@ test("checkpoint replay restarts at most once and only on a changed line", (t) =
       deadline: 4,
     };
     const reset = t.mock.method(parser.parser, "reset");
+    const controller = new AbortController();
     let now = 0,
-      offset;
+      offset,
+      cancel = false;
     t.mock.method(performance, "now", () => now);
     const parse = t.mock.method(parser.parser, "parse", (_input, _seed, config) => {
       now = options.deadline;
+      if (cancel) controller.abort();
       assert.equal(config.progressCallback({ currentOffset: offset * 2 }), true);
       return null;
     });
-    const pauseAt = (index) => {
+    const pauseAt = (index, signal) => {
       now = 0;
       offset = index;
-      assert.equal(parser.tryParseSync(text, options), null);
+      assert.equal(parser.tryParseSync(text, { ...options, signal }), null);
     };
     pauseAt(text.lineStart(45));
     const seed = parser.pending.oldTree;
@@ -1181,9 +1199,17 @@ test("checkpoint replay restarts at most once and only on a changed line", (t) =
     assert.equal(reset.mock.callCount(), 0);
     pauseAt(text.lineStart(46) + 4);
     assert.equal(reset.mock.callCount(), 1);
+    // At the original interruption point a resource stop is unconditional.
+    const runtime = require("../../../../src/syntax/tree-sitter/runtime");
+    const stop = t.mock.method(runtime, "shouldStopParse", () => true);
+    pauseAt(text.lineStart(46) + 4);
+    stop.mock.restore();
     pauseAt(text.lineStart(46) + 5);
     assert.equal(reset.mock.callCount(), 1);
     assert.ok(parser.pending.oldTree === seed);
+    cancel = true;
+    assert.throws(() => pauseAt(text.lineStart(46) + 4, controller.signal), { name: "AbortError" });
+    assert.equal(parser.pending, null);
     parse.mock.restore();
     assert.equal(parser.parseSync(text, options).incremental, true);
     assert.equal(parser.pending, null);

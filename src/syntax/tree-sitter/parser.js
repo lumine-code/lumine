@@ -486,6 +486,14 @@ class TreeSitterParser {
           if (this.closed || signal?.aborted || runtime.shouldStopParse(slice)) return true;
           if (performance.now() < deadline) return false;
           pauseOffset = info?.currentOffset;
+          const retry = job.checkpointRetry;
+          if (retry && !retry.advanced && pauseOffset === retry.offset) {
+            // Stopping the retry at the very same byte recreates the same
+            // ambiguous recovery state. Allow one native progress interval
+            // to cross it. Cancellation and resource limits always win.
+            retry.advanced = true;
+            return false;
+          }
           return true;
         },
         logger: this.logger,
@@ -587,14 +595,14 @@ class TreeSitterParser {
       if (
         job.oldTree &&
         job.comparison &&
-        !job.retriedCheckpoint &&
+        !job.checkpointRetry &&
         interruptedEditedLine(job.text, job.edits, pauseOffset)
       ) {
         // Even a clean checkpoint can enter ambiguous recovery on the edited
         // line. Restart once from the same private seed in the next slice.
         // Other suspensions resume normally, including on the second attempt.
         this.parser.reset();
-        job.retriedCheckpoint = true;
+        job.checkpointRetry = { offset: pauseOffset, advanced: false };
         job.suspended = false;
       }
       return null;
