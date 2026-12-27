@@ -241,6 +241,84 @@ describe("LumineApplication", function () {
       });
     });
 
+    describe("window mode selection", () => {
+      for (const [flag, mode] of [
+        ["--dev", "devMode"],
+        ["--safe", "safeMode"],
+      ]) {
+        it(`keeps ${flag} file and folder requests out of ordinary empty windows`, async () => {
+          const [ordinary] = await scenario.launch({});
+          const file = await scenario.open(parseCommandLine([flag, "a/1.md"]));
+          assert.notStrictEqual(file, ordinary);
+          assert.equal(file[mode], true);
+          const folder = await scenario.open(parseCommandLine([flag, "a"]));
+          assert.strictEqual(folder, file);
+          scenario.assert("[_ _] [a 1.md]");
+        });
+
+        it(`skips an empty ${flag} window when choosing a normal window`, async () => {
+          const [special] = await scenario.launch(parseCommandLine([flag]));
+          const opened = await scenario.open(parseCommandLine(["--add", "b"]));
+          assert.notStrictEqual(opened, special);
+          assert.equal(opened[mode], false);
+          scenario.assert("[_ _] [b _]");
+        });
+
+        it(`prefers the compatible project for ${flag} core URIs even when it lost focus`, async () => {
+          const [owner] = await scenario.launch(parseCommandLine([flag, "a"]));
+          const other = await scenario.open(parseCommandLine(["--new-window", "a"]));
+          const uri = `lumine://core/open/file?filename=${encodeURIComponent(scenario.convertEditorPath("a/1.md"))}`;
+          const [opened] = await scenario.open(parseCommandLine([flag, uri]));
+          assert.equal(other.sendURIMessage.mock.callCount(), 0);
+          assert.strictEqual(opened, owner);
+          assert.deepEqual(owner.sendURIMessage.mock.calls[0].arguments, [uri]);
+        });
+
+        it(`creates a compatible window for a ${flag} package URI when none exists`, async () => {
+          const [ordinary] = await scenario.launch({});
+          const uri = "lumine://package-without-url-main/request";
+          const [opened] = await scenario.open(parseCommandLine([flag, uri]));
+          assert.notStrictEqual(opened, ordinary);
+          assert.equal(opened[mode], true);
+          assert.equal(ordinary.sendURIMessage.mock.callCount(), 0);
+          opened.emit("window:loaded");
+          assert.deepEqual(opened.sendURIMessage.mock.calls[0].arguments, [uri]);
+        });
+      }
+
+      it("checks both mode flags and respects environment-driven development mode for URIs", async () => {
+        const [safe] = await scenario.launch(parseCommandLine(["--safe", "a"]));
+        process.env.LUMINE_DEV_MODE = "1";
+        const [both] = await scenario.open(
+          parseCommandLine(["--safe", "lumine://some-package/open"]),
+        );
+        assert.notStrictEqual(both, safe);
+        assert.equal(both.devMode, true);
+        assert.equal(both.safeMode, true);
+      });
+
+      it("keeps explicitly targeted renderer requests in their originating mode", async () => {
+        const [target] = await scenario.launch(parseCommandLine(["--safe", "a"]));
+        await scenario.open(parseCommandLine(["--new-window", "b"]));
+        const opened = await scenario.getApplication(0).openPaths({
+          window: target,
+          pathsToOpen: [scenario.convertEditorPath("b/2.md")],
+        });
+        assert.strictEqual(opened, target);
+      });
+
+      it("does not override an explicit mode with the target window's mode", async () => {
+        const [target] = await scenario.launch(parseCommandLine(["a"]));
+        const opened = await scenario.getApplication(0).openPaths({
+          window: target,
+          safeMode: true,
+          pathsToOpen: [scenario.convertEditorPath("a/1.md")],
+        });
+        assert.notStrictEqual(opened, target);
+        assert.equal(opened.safeMode, true);
+      });
+    });
+
     describe("with one window that has a project root", function () {
       beforeEach(async function () {
         await scenario.preconditions("[a _]");

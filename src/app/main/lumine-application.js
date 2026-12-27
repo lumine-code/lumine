@@ -15,6 +15,7 @@ const registerApplicationCommands = require("./application-commands");
 const registerApplicationEvents = require("./application-events");
 const registerRendererRequests = require("./renderer-requests");
 const windowEntry = require("./window-entry");
+const { windowMode, selectPathWindow, selectURIWindow } = require("./window-selection");
 const registerApplicationIpc = require("./application-ipc");
 const WindowStateStore = require("./window-state-store");
 const { getConfigFilePath } = require("../../platform/get-app-details.js");
@@ -860,17 +861,6 @@ module.exports = class LumineApplication extends EventEmitter {
     });
   }
 
-  // Returns the `LumineWindow` for the given locations.
-  windowForLocations(locationsToOpen, devMode, safeMode) {
-    return this.getLastFocusedWindow(
-      (window) =>
-        !window.isSpec &&
-        window.devMode === devMode &&
-        window.safeMode === safeMode &&
-        window.containsLocations(locationsToOpen),
-    );
-  }
-
   // Returns the `LumineWindow` for the given ipcMain event.
   lumineWindowForEvent({ sender }) {
     return this.lumineWindowForSender(sender);
@@ -1112,8 +1102,7 @@ module.exports = class LumineApplication extends EventEmitter {
     if (!pathsToOpen) pathsToOpen = [];
     if (!foldersToOpen) foldersToOpen = [];
 
-    devMode = process.env.LUMINE_DEV_MODE === "1" || Boolean(devMode);
-    safeMode = Boolean(safeMode);
+    ({ devMode, safeMode } = windowMode(devMode, safeMode, window));
     clearWindowState = Boolean(clearWindowState);
 
     const locationsToOpen = await Promise.all(
@@ -1157,57 +1146,15 @@ module.exports = class LumineApplication extends EventEmitter {
       return;
     }
 
-    const hasNonEmptyPath = locationsToOpen.some((location) => location.pathToOpen);
-
-    let existingWindow;
-
-    if (hasNonEmptyPath && newWindow) {
-      if (!windowStateId && reuseEmptyWindow) {
-        // `newWindow` keeps the request out of windows that already own a
-        // project, but a compatible project-less window is equivalent to a new
-        // one and can be claimed without paying for another renderer.
-        existingWindow = this.getLastFocusedWindow((win) => {
-          return (
-            !win.isSpec &&
-            !win.hasProjectPaths() &&
-            win.devMode === devMode &&
-            win.safeMode === safeMode
-          );
-        });
-      }
-    } else if (hasNonEmptyPath) {
-      // An explicitly provided LumineWindow has precedence.
-      existingWindow = window?.isClosing() ? undefined : window;
-
-      // If no window is specified and at least one path is provided, locate an existing window that contains all
-      // provided paths.
-      if (!existingWindow && hasNonEmptyPath) {
-        existingWindow = this.windowForLocations(locationsToOpen, devMode, safeMode);
-      }
-
-      // No window specified, no existing window found, and addition to the last window requested. Find the last
-      // focused window that matches the requested dev and safe modes.
-      if (!existingWindow && addToLastWindow) {
-        existingWindow = this.getLastFocusedWindow((win) => {
-          return !win.isSpec && win.devMode === devMode && win.safeMode === safeMode;
-        });
-      }
-
-      // Fall back to the last focused window that has no project roots.
-      if (!existingWindow) {
-        existingWindow = this.getLastFocusedWindow((win) => !win.isSpec && !win.hasProjectPaths());
-      }
-
-      // One last case: if *no* paths are directories, add to the last focused window.
-      if (!existingWindow) {
-        const noDirectories = locationsToOpen.every((location) => !location.isDirectory);
-        if (noDirectories) {
-          existingWindow = this.getLastFocusedWindow((win) => {
-            return !win.isSpec && win.devMode === devMode && win.safeMode === safeMode;
-          });
-        }
-      }
-    }
+    let existingWindow = selectPathWindow(this.getLastFocusedWindow, locationsToOpen, {
+      devMode,
+      safeMode,
+      window,
+      newWindow,
+      windowStateId,
+      reuseEmptyWindow,
+      addToLastWindow,
+    });
 
     let openedWindow;
     if (existingWindow) {
@@ -1422,6 +1369,7 @@ module.exports = class LumineApplication extends EventEmitter {
     const parsedUrl = parseUri(urlToOpen);
     if (!parsedUrl || parsedUrl.protocol !== "lumine:") return;
 
+    ({ devMode, safeMode } = windowMode(devMode, safeMode));
     const pack = this.findPackageWithName(parsedUrl.host, devMode);
     if (pack && pack.urlMain) {
       return this.openPackageUrlMain(
@@ -1444,8 +1392,7 @@ module.exports = class LumineApplication extends EventEmitter {
   }
 
   async #openPackageUriHandler(url, parsedUrl, devMode, safeMode, env) {
-    let bestWindow;
-
+    let location;
     if (parsedUrl.host === "core") {
       const target = parseCoreFileURI(parsedUrl);
       if (!target) return;
@@ -1453,19 +1400,15 @@ module.exports = class LumineApplication extends EventEmitter {
         ? resolveLocalPath(target.filename)
         : target.filename;
       const stat = await fs.promises.stat(pathToOpen).catch(() => null);
-      const location = {
+      location = {
         pathToOpen,
         exists: Boolean(stat),
         isDirectory: stat?.isDirectory() ?? false,
         isFile: stat?.isFile() ?? false,
       };
-      bestWindow = this.getLastFocusedWindow(
-        (win) => !win.isSpecWindow() && win.containsLocation(location),
-      );
     }
 
-    if (!bestWindow) bestWindow = this.getLastFocusedWindow((win) => !win.isSpecWindow());
-
+    const bestWindow = selectURIWindow(this.getLastFocusedWindow, location, { devMode, safeMode });
     if (bestWindow) {
       const accepted = await bestWindow.sendURIMessage(url);
       if (accepted === true && !bestWindow.isClosing()) {
