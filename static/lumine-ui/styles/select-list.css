@@ -231,6 +231,34 @@
     padding-inline-end: calc(var(--item-actions-indicator-size) - 1ch);
   }
 
+  /* Source refresh keeps the rows in place. Leave the action button available
+     and let the existing loading delay cover short background refreshes. */
+  &.is-refreshing {
+    --source-progress-offset: 0px;
+
+    &.has-item-actions {
+      --source-progress-offset: var(--item-actions-indicator-size);
+    }
+
+    lumine-text-editor[mini] {
+      padding-inline-end: calc(
+        var(--source-progress-offset) + var(--item-actions-indicator-size) - 1ch
+      );
+    }
+
+    .source-progress {
+      position: absolute;
+      z-index: 1;
+      inset-block-start: calc(50% - 7px);
+      inset-inline-end: calc(
+        var(--source-progress-offset) + (var(--item-actions-indicator-size) - 14px) / 2
+      );
+      width: 14px;
+      height: 14px;
+      pointer-events: none;
+    }
+  }
+
   .item-actions-indicator {
     position: absolute;
     z-index: 1;

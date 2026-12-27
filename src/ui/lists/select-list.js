@@ -64,7 +64,8 @@ let nextSelectListId = 1;
  * While the worker filters, the previous rows remain visible and selection
  * and actions cannot confirm a stale match. A spinner replaces the action
  * affordance after 250 ms of continuous filtering; superseding a query does
- * not restart that delay. Source loading retains its separate loading message.
+ * not restart that delay. A source loading its first results has a message
+ * line. While rows are visible, refresh progress stays in the query row.
  * All matches are published together, and `setQuery()` resolves after rendering.
  * New input, source changes and destruction cancel obsolete requests.
  *
@@ -1276,6 +1277,12 @@ class SelectList extends InputDialog {
       (source?.mode === "query" &&
         (this.sourceItemsSource !== source || this.sourceItemsQuery !== this.getQuery()))
     );
+  }
+
+  // A snapshot refresh retains the last results. Even a transparent loading
+  // line would push them down, including the frame that publishes new rows.
+  usesInlineSourceProgress() {
+    return Boolean(this.sourceOwnsLoadingState && this.props.loadingMessage && this.items?.length);
   }
 
   shouldShowFilteringProgress() {

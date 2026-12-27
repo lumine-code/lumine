@@ -1341,10 +1341,11 @@ class InputDialog {
     const filtering = this.isFiltering();
     const filterProgress = this.shouldShowFilteringProgress();
     const pending = actionPending || filterProgress;
+    const refreshing = !pending && this.usesInlineSourceProgress();
     return $.div(
       {
         ref: "queryRow",
-        className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}`,
+        className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}${refreshing ? " is-refreshing" : ""}`,
       },
       $(ContentView, { element }),
       this.props.internalActionPalette
@@ -1389,7 +1390,23 @@ class InputDialog {
                 })
               : "",
           ),
+      refreshing
+        ? $.span({
+            className: "source-progress loading-spinner-tiny",
+            role: "status",
+            attributes: {
+              "aria-label":
+                typeof this.props.loadingMessage === "string"
+                  ? this.props.loadingMessage
+                  : "Loading…",
+            },
+          })
+        : "",
     );
+  }
+
+  usesInlineSourceProgress() {
+    return false;
   }
 
   /** @private SelectList reports local filtering separately from source loading. */
@@ -1440,7 +1457,7 @@ class InputDialog {
         { className: "message-line status text-warning", role: "status" },
         this.queryBudgetMessage(),
       );
-    if (this.props.loadingMessage) {
+    if (this.props.loadingMessage && !this.usesInlineSourceProgress()) {
       return $.div(
         { className: "message-line loading" },
         // The spinner is the loading indicator, not an option: a message that

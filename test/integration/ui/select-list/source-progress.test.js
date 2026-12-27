@@ -1,0 +1,109 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const useSelectList = require("../../../helpers/select-list-fixture");
+
+const fixture = useSelectList();
+const message = "Loading branches…";
+const items = ["Create new branch…", "Checkout detached…", "main"];
+
+function firstRowGap() {
+  const first = fixture.find("ol.list-group li");
+  const query = fixture.find(".query-row");
+  assert.ok(first.offsetHeight > 0);
+  return first.getBoundingClientRect().top - query.getBoundingClientRect().bottom;
+}
+
+function checkRefresh(view) {
+  assert.equal(view.isLoading(), true);
+  assert.equal(view.getLoadingState().message, message);
+  assert.equal(fixture.find(".message-line.loading"), null);
+  const spinner = fixture.find(".query-row .source-progress");
+  assert.equal(spinner.getAttribute("aria-label"), message);
+  assert.equal(getComputedStyle(spinner).position, "absolute");
+}
+
+describe("SelectList source progress", () => {
+  it("replaces the initial loading line in the same render that publishes rows", async () => {
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const view = fixture.textItems({
+      items: [],
+      source: {
+        mode: "snapshot",
+        loadingMessage: message,
+        load(request) {
+          started.resolve(request);
+          return finish.promise;
+        },
+      },
+    });
+    const opening = fixture.addHost().show();
+    try {
+      const { publish } = await started.promise;
+      await view.updateComponent();
+      assert.equal(fixture.find(".loading-message").textContent, message);
+      assert.equal(fixture.find(".source-progress"), null);
+      await publish(items);
+      checkRefresh(view);
+      const during = firstRowGap();
+      finish.resolve();
+      await opening;
+      await conditionPromise(() => !view.isLoading());
+      await view.updateComponent();
+      assert.equal(fixture.find(".source-progress"), null);
+      assert.ok(Math.abs(firstRowGap() - during) < 1);
+    } finally {
+      finish.resolve();
+      await opening;
+    }
+  });
+
+  it("keeps retained results, actions and a resting hint in place during a reload", async () => {
+    const finish = Promise.withResolvers();
+    let loads = 0;
+    const view = fixture.textItems({
+      items,
+      infoMessage: "Choose an item",
+      commands: { "test:open": { description: "Open", didDispatch() {} } },
+      actions: [{ command: "test:open", context: "item", primary: true, disposition: "close" }],
+      source: {
+        mode: "snapshot",
+        loadingMessage: message,
+        load: () => (++loads === 1 ? items : finish.promise),
+      },
+    });
+    await fixture.addHost().show();
+    await conditionPromise(() => loads === 1 && !view.isLoading());
+    await view.updateComponent();
+    const before = firstRowGap();
+    const action = fixture.find(".item-actions-indicator");
+    const reload = view.reload();
+    try {
+      await view.updateComponent();
+      checkRefresh(view);
+      assert.equal(fixture.find(".info-message").textContent, "Choose an item");
+      assert.ok(Math.abs(firstRowGap() - before) < 1);
+      assert.equal(action.hidden, false);
+      assert.equal(action.disabled, false);
+      const refresh = fixture.find(".source-progress").getBoundingClientRect();
+      assert.ok(refresh.width > 0 && refresh.right <= action.getBoundingClientRect().left);
+    } finally {
+      finish.resolve([...items, "new branch"]);
+      await reload;
+    }
+    await view.updateComponent();
+    assert.ok(Math.abs(firstRowGap() - before) < 1);
+    assert.equal(fixture.find(".source-progress"), null);
+    assert.deepEqual(fixture.listTexts(), [...items, "new branch"]);
+  });
+
+  it("keeps explicitly supplied loading messages and their badges in the message line", async () => {
+    const view = fixture.textItems();
+    await view.setLoadingState({ message, badge: 3 });
+    assert.equal(fixture.find(".message-line.loading .loading-message").textContent, message);
+    assert.equal(fixture.find(".message-line.loading .badge").textContent, "3");
+    assert.equal(fixture.find(".source-progress"), null);
+  });
+});
