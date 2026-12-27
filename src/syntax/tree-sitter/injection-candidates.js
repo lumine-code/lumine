@@ -8,6 +8,7 @@ const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { rangeForNode } = require("./node-helpers");
 const { collectInjectionMatches, mergeInjectionState } = require("./injections");
+const { recordEmptyCallbackScan } = require("./tree-reuse");
 
 // Warm ordinary documents can finish one guarded query synchronously. Larger
 // populations still use the smaller cooperative windows above.
@@ -71,8 +72,8 @@ function collectInjectionCandidateNodes(layer, tree, types, range, injectionPoin
     fitsChunk ||
     (layer.languageMode.shouldParseSynchronously() &&
       endIndex - startIndex <= SYNCHRONOUS_INJECTION_QUERY_UNITS)
-  )
-    return runInjectionQuery(
+  ) {
+    const nodes = runInjectionQuery(
       layer,
       () =>
         layer._queryInjectionCandidateNodes(
@@ -87,6 +88,18 @@ function collectInjectionCandidateNodes(layer, tree, types, range, injectionPoin
       injectionPointVersion,
       fitsChunk ? null : collectChunks,
     );
+    // Never infer absence from a local edit window, a private indentation
+    // subset, or a suspended query whose result has yet to be verified.
+    if (
+      nodes?.length === 0 &&
+      layer.depth > 0 &&
+      layer.languageMode.highlightRangeWaiters &&
+      start.isEqual(treeRange.start) &&
+      end.isEqual(treeRange.end)
+    )
+      recordEmptyCallbackScan(tree, injectionPointVersion);
+    return nodes;
+  }
 
   return collectChunks();
 }

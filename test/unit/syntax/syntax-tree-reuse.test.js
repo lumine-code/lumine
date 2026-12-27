@@ -1,0 +1,112 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const openSyntaxDocument = require("../../helpers/syntax-worker-document");
+
+const block = "<script>\nconst style = css`.sample { color: red; }`;\n</script>\n";
+
+async function setup(t, text) {
+  const { host, data } = await openSyntaxDocument({
+    files: [
+      "language-html/grammars/html.json",
+      "language-javascript/grammars/javascript.json",
+      "language-css/grammars/css.json",
+    ],
+    text,
+  });
+  t.after(() => host.close());
+  const { buffer, mode } = host.sessions.get(data.session);
+  const layers = (scope) =>
+    mode.getAllInjectionLayers().filter((layer) => layer.grammar.scopeName === scope);
+  const edit = async (startIndex, oldEndIndex, text) => {
+    const beforeRevision = data.revision++;
+    await host.dispatch("edit", {
+      ...data,
+      beforeRevision,
+      changes: [{ startIndex, oldEndIndex, text }],
+    });
+    await host.dispatch("settle", data);
+    for (const layer of mode.getAllLanguageLayers()) {
+      assert.equal(layer.tree.revision, buffer.getTextRevision());
+      assert.ok(layer.canHighlightRevision(buffer.getTextRevision()));
+    }
+  };
+  return { host, data, buffer, mode, layers, edit };
+}
+
+test("typing after nested scripts advances each tree without rediscovering its children", async (t) => {
+  const text = block.repeat(20) + "<div>suffix</div>";
+  const { layers, edit, buffer } = await setup(t, text);
+  const scripts = layers("source.js");
+  const styles = layers("source.css");
+  assert.equal(scripts.length, 20);
+  assert.equal(styles.length, 20);
+  const retained = styles.map((layer) => layer.tree.rootNode);
+  const scans = scripts.map((layer) => t.mock.method(layer, "_populateInjections"));
+  const insertion = text.indexOf("suffix");
+  await edit(insertion, insertion, "word");
+  await edit(insertion, insertion + 4, "\n");
+  assert.equal(buffer.getText(), text.replace("suffix", "\nsuffix"));
+  assert.equal(
+    scans.reduce((sum, f) => sum + f.mock.callCount(), 0),
+    0,
+  );
+  for (const [i, layer] of layers("source.css").entries()) {
+    assert.equal(layer, styles[i]);
+    assert.equal(layer.tree.rootNode.text, retained[i].text);
+    assert.equal(retained[i].hasChanges, false);
+  }
+});
+
+test("empty callback scans remain reusable only for the same injection registrations", async (t) => {
+  const text = block + "<div>off</div>";
+  const { host, mode, layers, edit } = await setup(t, text);
+  const empty = host.grammars.addInjectionPoint("source.js", {
+    type: "regex",
+    language: "css",
+    content: (node) => node,
+  });
+  t.after(() => empty.dispose());
+  await mode.atGrammarSettlement();
+  const [script] = layers("source.js");
+  const scan = t.mock.method(script, "_populateInjections");
+  const index = text.indexOf("off");
+  await edit(index, index + 3, "off!");
+  assert.equal(scan.mock.callCount(), 0);
+  let probes = 0;
+  const conditional = host.grammars.addInjectionPoint("source.js", {
+    type: "identifier",
+    language: "css",
+    content(node, buffer) {
+      probes++;
+      return node.text === "style" && buffer.getText().includes("active") ? node : null;
+    },
+  });
+  t.after(() => conditional.dispose());
+  await mode.atGrammarSettlement();
+  const initial = probes;
+  assert.ok(initial > 0);
+  assert.equal(layers("source.css").length, 1);
+  await edit(index, index + 4, "active");
+  assert.ok(probes > initial);
+  assert.equal(layers("source.css").length, 2);
+  await edit(index, index + 6, "off");
+  assert.equal(layers("source.css").length, 1);
+});
+
+test("editing a previously retained script replaces its child language and keeps old nodes readable", async (t) => {
+  const text = block + "<div>suffix</div>";
+  const { layers, edit } = await setup(t, text);
+  const [style] = layers("source.css");
+  const before = style.tree.rootNode;
+  await edit(text.length, text.length, "!");
+  assert.equal(layers("source.css")[0], style);
+  const tag = text.indexOf("css");
+  await edit(tag, tag + 3, "unregistered");
+  assert.equal(layers("source.css").length, 0);
+  assert.equal(style.destroyed, true);
+  await edit(tag, tag + "unregistered".length, "css");
+  const [replacement] = layers("source.css");
+  assert.notEqual(replacement, style);
+  assert.equal(replacement.tree.rootNode.text, before.text);
+  assert.equal(before.hasChanges, false);
+});

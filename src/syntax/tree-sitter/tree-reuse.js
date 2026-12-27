@@ -3,6 +3,48 @@
 const TreeSitterParser = require("./parser");
 const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
 
+// A callback can read outside its own node. Only a complete query that found
+// no matching nodes lets us rule it out without invoking package code.
+const emptyCallbackScans = new WeakMap();
+
+function recordEmptyCallbackScan(tree, version) {
+  emptyCallbackScans.set(tree, version);
+}
+
+function retainsChildOwners(layer, tree, ranges) {
+  const previous = layer.tree;
+  if (
+    !previous ||
+    previous !== layer.backgroundTree ||
+    layer.editedRange ||
+    !layer.canHighlightRevision(previous.revision) ||
+    !canAdoptUnchangedTree(layer, tree.revision) ||
+    layer.grammarGeneration !== layer.grammar.queryLoadGeneration ||
+    layer.languageMode.hasExternalInjectionContent ||
+    layer.languageMode.rootLanguageLayer.rootRangesRestricted ||
+    layer.marker.combinedInjectionGroup ||
+    layer.combinedInjectionGroups.size ||
+    ranges.length !== 1 ||
+    layer.lastIncludedRanges?.length !== 1
+  )
+    return false;
+  // reuseSnapshot verified identical text and columns. Keep this proof to
+  // one contiguous input whose absolute offsets and rows also stayed fixed.
+  const before = layer.lastIncludedRanges[0],
+    after = ranges[0];
+  if (
+    before.startIndex !== after.startIndex ||
+    before.endIndex !== after.endIndex ||
+    before.startPosition.row !== after.startPosition.row
+  )
+    return false;
+  if (emptyCallbackScans.get(previous) === layer.injectionPointVersion) {
+    recordEmptyCallbackScan(tree, layer.injectionPointVersion);
+    return true;
+  }
+  return Object.keys(layer.grammar.injectionPointsByType).length === 0;
+}
+
 // Advance parents before children. Only yield when a parse or an injection
 // update is actually pending, so a synchronous edit can settle in the same turn.
 function advanceUnchangedLayers(mode) {
@@ -73,6 +115,7 @@ function reuseUnchangedTree(layer, ranges) {
 }
 
 function adoptUnchangedTree(layer, tree, ranges) {
+  const discover = layer.hasInjectionDescendants() && !retainsChildOwners(layer, tree, ranges);
   layer.languageMode.backgroundSnapshots.add(tree);
   layer.tree = layer.lastSyntaxTree = tree;
   layer.setBackgroundTree(tree);
@@ -84,12 +127,12 @@ function adoptUnchangedTree(layer, tree, ranges) {
   layer.scopeResolver.reset();
   const editedRange = layer.editedRange;
   layer.editedRange = null;
-  if (layer.hasInjectionDescendants())
-    return layer._populateInjections(editedRange ?? layer.getExtent(), null);
+  if (discover) return layer._populateInjections(editedRange ?? layer.getExtent(), null);
   layer.markInjectionTopology();
 }
 
 module.exports = {
+  recordEmptyCallbackScan,
   advanceUnchangedLayers,
   canAdoptUnchangedTree,
   currentParserRanges,
