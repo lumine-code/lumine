@@ -92,7 +92,9 @@ test(
     bottom.hide();
     pane.activate();
 
-    for (const count of [6, 180, 600]) {
+    const sizes = [6, 180, 600];
+    const metrics = {};
+    for (const count of sizes) {
       const start = performance.now();
       const previous = pane.getItems().length;
       for (let i = previous; i < count; i++) pane.addItem(paneItem(i), { index: i });
@@ -129,18 +131,31 @@ test(
       left.hide();
       bottom.hide();
       await frame();
-      console.log(
-        "WORKSPACE_NAVIGATION=" +
-          JSON.stringify({
-            tabs: count,
-            added: count - previous,
-            addMs: round(addMs),
-            transitions: activation.length,
-            activationMs: summary(activation),
-            frameIntervalMs: summary(intervals),
-            over33ms: activation.filter((ms) => ms > 1000 / 30).length,
-          }),
-      );
+      const measurement = {
+        tabs: count,
+        added: count - previous,
+        addMs: round(addMs),
+        transitions: activation.length,
+        activationMs: summary(activation),
+        frameIntervalMs: summary(intervals),
+        over33ms: activation.filter((ms) => ms > 1000 / 30).length,
+      };
+      console.log("WORKSPACE_NAVIGATION=" + JSON.stringify(measurement));
+      metrics["tabs" + count + "ActivationP95Ms"] = measurement.activationMs.p95;
+      metrics["tabs" + count + "FrameP95Ms"] = measurement.frameIntervalMs.p95;
+      metrics["tabs" + count + "Over33msCount"] = measurement.over33ms;
     }
+    console.log(
+      "LUMINE_PERF=" +
+        JSON.stringify({
+          scenario: "navigation",
+          parameters: {
+            editorCount: documents.length,
+            rowsPerEditor: 60000,
+            transitionsPerSize: 60,
+          },
+          metrics,
+        }),
+    );
   },
 );
