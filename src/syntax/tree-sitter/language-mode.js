@@ -14,7 +14,9 @@ const TreeSitterPresentation = require("./highlighting/presentation");
 const TreeSitterDocument = require("./document");
 const SyntaxSnapshot = require("./syntax-snapshot");
 const parserScheduler = require("./scheduler");
-const waitWithSignal = require("../../base/wait-with-signal");
+const parseJobs = require("./parse-jobs");
+const ParserPool = require("./parser-pool");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
@@ -237,7 +239,7 @@ class TreeSitterLanguageMode {
 
     this.grammarForLanguageString = this.grammarForLanguageString.bind(this);
 
-    this.parsersByLanguage = new Map();
+    this.parserPool = new ParserPool((language) => this.createParserForLanguage(language));
     this.grammarsByLanguage = new Map();
     this.pendingInitialInjectionUpdates = [];
     this.initialInjectionUpdateDrainPromise = null;
@@ -317,44 +319,36 @@ class TreeSitterLanguageMode {
 
   destroy() {
     if (this.destroyed) return;
-    // Queued and running initial parses observe destruction before publishing.
+    // Invalidate queued and running parses before releasing any owner.
     this.destroyed = true;
-    for (const waiter of this.highlightRangeWaiters ?? []) waiter.cancel();
-    this.foldRenderingRecovery?.cancel?.();
+    const failures = [];
+    const release = (callback) => captureLifecycleError(failures, callback);
+    for (const waiter of this.highlightRangeWaiters ?? []) release(() => waiter.cancel());
+    release(() => this.foldRenderingRecovery?.cancel?.());
     this.foldRenderingRecovery = null;
-    this.initialSyntaxSnapshot?.close();
+    release(() => this.initialSyntaxSnapshot?.close());
     this.initialSyntaxSnapshot = null;
-    this.invalidateSyntaxConfiguration();
-    this.cancelPendingRootUpdate();
-    this.document.close();
-    this.presentation.destroy();
+    release(() => this.invalidateSyntaxConfiguration());
+    release(() => this.cancelPendingRootUpdate());
+    release(() => this.document.close());
+    release(() => this.presentation.destroy());
     this.highlightCache.clear();
 
-    let layers = this.getAllLanguageLayers();
-    for (let layer of layers) {
-      layer?.destroy();
-    }
-    this.cancelPendingInitialInjectionUpdates();
+    const layers = release(() => this.getAllLanguageLayers()) ?? [this.rootLanguageLayer];
+    for (const layer of layers) release(() => layer?.destroy());
+    release(() => this.cancelPendingInitialInjectionUpdates());
     this.pendingTransactionRanges.clear();
-    this.resolveNextTransactionPromise();
+    release(() => this.resolveNextTransactionPromise());
     this.transactionChangeCount = 0;
     this.autoIndentRequests = 0;
-    this.injectionsMarkerLayer?.destroy();
+    release(() => this.injectionsMarkerLayer?.destroy());
     this.rootLanguageLayer = null;
     this.pendingDirtyHighlightRanges.clear();
-    this.subscriptions?.dispose();
-    this.emitter.dispose();
-
-    // close() cancels active work; the binding keeps its resources alive until
-    // completion. The active pool entry is removed by the parse finalizer.
-    for (const [language, pool] of this.parsersByLanguage) {
-      for (const parser of pool.active) parser.close();
-      for (const parser of pool.idle) {
-        parser.close();
-      }
-      pool.idle.length = 0;
-      if (pool.active.size === 0) this.parsersByLanguage.delete(language);
-    }
+    release(() => this.subscriptions?.dispose());
+    release(() => this.emitter.dispose());
+    release(() => this.parserPool.close());
+    this.grammarsByLanguage.clear();
+    throwLifecycleErrors(failures, "Unable to release all language mode resources");
   }
 
   getGrammar() {
@@ -378,13 +372,12 @@ class TreeSitterLanguageMode {
     this.grammarsByLanguage.set(language, grammar);
   }
 
+  get parsersByLanguage() {
+    return this.parserPool.byLanguage;
+  }
+
   getParserPoolForLanguage(language) {
-    let pool = this.parsersByLanguage.get(language);
-    if (!pool) {
-      pool = { idle: [], active: new Set() };
-      this.parsersByLanguage.set(language, pool);
-    }
-    return pool;
+    return this.parserPool.forLanguage(language);
   }
 
   createParserForLanguage(language) {
@@ -398,33 +391,15 @@ class TreeSitterLanguageMode {
   }
 
   getOrCreateParserForLanguage(language) {
-    const pool = this.getParserPoolForLanguage(language);
-    if (pool.idle.length === 0) {
-      pool.idle.push(this.createParserForLanguage(language));
-    }
-    return pool.idle[pool.idle.length - 1];
+    return this.parserPool.peek(language);
   }
 
   acquireParserForLanguage(language) {
-    const pool = this.getParserPoolForLanguage(language);
-    const parser = pool.idle.pop() ?? this.createParserForLanguage(language);
-    pool.active.add(parser);
-    return parser;
+    return this.parserPool.acquire(language);
   }
 
   releaseParserForLanguage(language, parser) {
-    const pool = this.parsersByLanguage.get(language);
-    if (!pool?.active.delete(parser)) return;
-
-    if (this.destroyed || pool.idle.length >= this.maxIdleParsersPerLanguage) {
-      parser.close();
-    } else {
-      pool.idle.push(parser);
-    }
-
-    if (pool.idle.length === 0 && pool.active.size === 0) {
-      this.parsersByLanguage.delete(language);
-    }
+    this.parserPool.release(language, parser, this.destroyed ? 0 : this.maxIdleParsersPerLanguage);
   }
 
   _yieldForInjectionCandidateScan() {
@@ -1770,212 +1745,16 @@ class TreeSitterLanguageMode {
     return point;
   }
 
-  // A parser fault can surface with a stack that stops at `Parser.parse` — it
-  // names neither the grammar nor what it was parsing, and an injection layer
-  // means the file's own grammar is not even a good guess.
-  // This says which grammar faulted and on what, which is the whole difference
-  // between a reportable bug and a shrug.
-  describeParseFailure(error, { scopeName, includedRanges }) {
-    let where = scopeName ? `grammar '${scopeName}'` : "an unknown grammar";
-    let ranges = includedRanges?.length ? ` over ${includedRanges.length} included range(s)` : "";
-    let detail = `${where}${ranges}, buffer length ${this.buffer.getLength()}`;
-    let wrapped = new Error(`Tree-sitter parse failed in ${detail}: ${error.message}`);
-    wrapped.stack = `${wrapped.message}\n${error.stack ?? ""}`;
-    wrapped.cause = error;
-    if (error.failure) wrapped.failure = error.failure;
-    return wrapped;
+  describeParseFailure(error, context) {
+    return parseJobs.describeParseFailure(this, error, context);
   }
 
-  async parseAsync(
-    language,
-    oldTree,
-    includedRanges,
-    { scopeName = null, signal, depth = 0, onStart, extraEdits = [], layer: parseLayer } = {},
-  ) {
-    if (this.destroyed || signal?.aborted) return null;
-    let pending;
-    while (depth === 0 && oldTree && (pending = this.waitForRootUpdate())) {
-      // A slow parse cannot finish between repeat-key events. Coalesce them
-      // before copying a tree or capturing a growing revision journal. Ranges
-      // still belong to the submitted revision; never pair them with new text.
-      const revision = this.buffer.getTextRevision();
-      await waitWithSignal(pending, signal, () => null);
-      if (this.destroyed || signal?.aborted || revision !== this.buffer.getTextRevision())
-        return null;
-    }
-    // Ranges and compaction edits describe the revision at submission. Capture
-    // its input before queuing so a later edit cannot pair them with new text.
-    const previous =
-      oldTree?.language === language && this.backgroundSnapshots.has(oldTree) ? oldTree : null;
-    const layer = depth === 0 ? this.rootLanguageLayer : null;
-    const checkpoint =
-      layer?.backgroundHasErrors && oldTree === layer.backgroundTree ? layer.errorFreeTree : null;
-    let capture;
-    let fromCheckpoint = false;
-    if (
-      checkpoint &&
-      checkpoint.language === language &&
-      this.backgroundSnapshots.has(checkpoint)
-    ) {
-      capture = this.document.capture(checkpoint);
-      fromCheckpoint = capture.previous === checkpoint;
-      if (!fromCheckpoint) layer.errorFreeTree = null;
-    }
-    if (!fromCheckpoint) capture = this.document.capture(previous);
-    const comparison = fromCheckpoint ? this.document.capture(previous) : null;
-    const epoch = this.getSyntaxRequestEpoch();
-    return (async () => {
-      // Ordinary documents coalesce edit bursts before leasing a parser.
-      // A private indentation candidate already contains its complete edit;
-      // delaying it cannot coalesce anything and adds a task to every Enter.
-      // It still shares the same bounded synchronous allowance and scheduler.
-      if (this.indentationOnly) await Promise.resolve();
-      else await new Promise((resolve) => setImmediate(resolve));
-      if (this.destroyed || signal?.aborted) return null;
-      onStart?.();
-      const parser = this.acquireParserForLanguage(language);
-      try {
-        signal?.throwIfAborted();
-        const options = {
-          signal,
-          priority: () => this.parsePriorityForRevision(capture.revision, depth, parseLayer, epoch),
-          runtimeContext: runtime.contextForBuffer(this.buffer, scopeName),
-          deadlineForSlice: () => parserScheduler.deadline(4000),
-          previous: capture.previous,
-          edits: extraEdits.length
-            ? Object.freeze([...capture.edits, ...extraEdits])
-            : capture.edits,
-          revision: capture.revision,
-          includedRanges: includedRanges ?? undefined,
-          allowLocalInjectionReuse: depth > 0 && !this.indentationOnly,
-          comparison: this.indentationOnly
-            ? null
-            : fromCheckpoint
-              ? comparison.previous
-                ? {
-                    previous: comparison.previous,
-                    edits: extraEdits.length
-                      ? [...comparison.edits, ...extraEdits]
-                      : comparison.edits,
-                  }
-                : null
-              : undefined,
-        };
-        let tree =
-          this.syncTimeoutMicros > 0
-            ? parser.tryParseSync(capture.text, {
-                ...options,
-                deadline: parserScheduler.deadline(this.syncTimeoutMicros),
-              })
-            : null;
-        if (!tree) tree = await parser.parse(capture.text, options);
-        if (!tree) return null;
-        this.backgroundSnapshots.add(tree);
-        const details = {
-          incremental: tree.incremental && tree.changedRangesBaseRevision === previous?.revision,
-        };
-        if (fromCheckpoint && details.incremental) details.changedRanges = tree.changedRanges;
-        this.parseDetails.set(tree, details);
-        return tree;
-      } catch (error) {
-        if (error.name === "AbortError" || this.destroyed) return null;
-        throw this.describeParseFailure(error, { scopeName, includedRanges });
-      } finally {
-        this.releaseParserForLanguage(language, parser);
-      }
-    })().catch((error) => {
-      if (error.name === "AbortError" || this.destroyed) return null;
-      throw error;
-    });
+  parseAsync(language, oldTree, includedRanges, options = {}) {
+    return parseJobs.parseAsync(this, language, oldTree, includedRanges, options);
   }
 
-  parse(
-    language,
-    oldTree,
-    includedRanges,
-    {
-      scopeName = null,
-      extraEdits = [],
-      budgetOnly = false,
-      resumable = false,
-      signal,
-      depth = 0,
-      layer,
-    } = {},
-  ) {
-    if (this.destroyed) return null;
-    const previous =
-      oldTree?.language === language && this.backgroundSnapshots.has(oldTree) ? oldTree : null;
-    const capture = this.document.capture(previous);
-    const epoch = this.getSyntaxRequestEpoch();
-    const parser = this.acquireParserForLanguage(language);
-    const options = {
-      signal,
-      runtimeContext: runtime.contextForBuffer(this.buffer, scopeName),
-      deadlineForSlice: () => parserScheduler.deadline(4000),
-      previous: capture.previous,
-      edits: extraEdits.length ? Object.freeze([...capture.edits, ...extraEdits]) : capture.edits,
-      revision: capture.revision,
-      includedRanges: includedRanges ?? undefined,
-      allowLocalInjectionReuse: depth > 0 && !this.indentationOnly,
-    };
-    const finish = (tree) => {
-      if (!tree) return null;
-      this.backgroundSnapshots.add(tree);
-      this.parseDetails.set(tree, { incremental: tree.incremental });
-      return tree;
-    };
-    const fail = (error) => {
-      if (error.name === "AbortError" || this.destroyed) return null;
-      throw this.describeParseFailure(error, { scopeName, includedRanges });
-    };
-    let retained = false;
-    try {
-      const tree =
-        resumable ||
-        (budgetOnly && (!this.shouldParseSynchronously() || this.shouldBudgetSynchronousParse()))
-          ? parser.tryParseSync(capture.text, {
-              ...options,
-              deadline: parserScheduler.deadline(
-                this.shouldBudgetSynchronousParse()
-                  ? (this.editTimeoutMicros ?? this.syncTimeoutMicros)
-                  : this.syncTimeoutMicros,
-              ),
-            })
-          : parser.parseSync(capture.text, options);
-      if (tree) return finish(tree);
-      if (this.shouldBudgetSynchronousParse()) {
-        this.deferLargeBufferUpdates = true;
-        this.lastLargeBufferEditAt = performance.now();
-      }
-      if (budgetOnly) {
-        parser.reset();
-        return null;
-      }
-      if (resumable) {
-        retained = true;
-        return Promise.resolve()
-          .then(() => {
-            signal?.throwIfAborted();
-            if (this.destroyed) return null;
-            return parser.parse(capture.text, {
-              ...options,
-              priority: () => this.parsePriorityForRevision(capture.revision, depth, layer, epoch),
-            });
-          })
-          .then(finish, fail)
-          .finally(() => {
-            // A queued cancellation has not entered parser.parse's cleanup.
-            if (parser.pending) parser.reset();
-            this.releaseParserForLanguage(language, parser);
-          });
-      }
-      return null;
-    } catch (error) {
-      return fail(error);
-    } finally {
-      if (!retained) this.releaseParserForLanguage(language, parser);
-    }
+  parse(language, oldTree, includedRanges, options = {}) {
+    return parseJobs.parse(this, language, oldTree, includedRanges, options);
   }
 
   get tree() {
