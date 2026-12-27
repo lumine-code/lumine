@@ -34,7 +34,6 @@ async function checkArchivedQuery(grammarModule, archive, editableQuery) {
   const fs = require("node:fs");
   const path = require("node:path");
   const Grammar = require(grammarModule);
-  globalThis.lumine = { window: { isDevMode: () => true, isSpecMode: () => false } };
   const watched = new Map();
   const disposable = { dispose() {} };
   const fileWatchClient = {
@@ -51,7 +50,8 @@ async function checkArchivedQuery(grammarModule, archive, editableQuery) {
       };
     },
   };
-  const grammar = new Grammar({ fileWatchClient }, path.join(archive, "grammar.json"), {
+  const registry = { fileWatchClient, isDevMode: () => true, isSpecMode: () => false };
+  const grammar = new Grammar(registry, path.join(archive, "grammar.json"), {
     name: "ASAR query test",
     scopeName: "source.asar-query-test",
     treeSitter: {

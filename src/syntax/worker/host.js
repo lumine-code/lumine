@@ -44,30 +44,20 @@ class SyntaxWorkerHost {
     this.environmentReady = Promise.resolve();
     this.grammars = new GrammarRegistry({
       config: this.config,
+      isDevMode: () => this.devMode,
+      isSpecMode: () => this.specMode,
+      getActiveBuffer: () => this.sessions.get(this.activeSession)?.buffer,
       fileWatchClient: {
         watchFile: (file) => this.watchFile(file),
       },
-    });
-    this.previews = new SyntaxPreview({ grammars: this.grammars, config: this.config });
-    globalThis.lumine = {
-      config: this.config,
-      grammars: this.grammars,
-      window: { isDevMode: () => this.devMode, isSpecMode: () => this.specMode },
-      workspace: {
-        getFocusedWindow: () => null,
-        getWindows: () => [],
-        getActiveTextEditor: () => ({
-          getBuffer: () => this.sessions.get(this.activeSession)?.buffer,
-        }),
-      },
-      notifications: {
+      notificationManager: {
         addError: (message, options) =>
           this.notify({ event: "notification", level: "error", message, options }),
         addSuccess: (message, options) =>
           this.notify({ event: "notification", level: "success", message, options }),
-        beep: () => {},
       },
-    };
+    });
+    this.previews = new SyntaxPreview({ grammars: this.grammars, config: this.config });
   }
 
   watchFile(file) {
@@ -976,6 +966,7 @@ class SyntaxWorkerHost {
     for (const id of [...this.sessions.keys()]) this.closeSession(id);
     for (const module of this.modules.splice(0)) module.dispose?.();
     for (const grammar of this.grammars.getGrammars()) grammar.destroy?.();
+    this.grammars.clear();
   }
 }
 

@@ -9,7 +9,7 @@ module.exports = class UnavailableSyntaxLanguageMode extends NullLanguageMode {
     this.retry = retry;
   }
 
-  notify() {
+  notify(notifications) {
     const { failure } = this.syntaxAvailability;
     const filePath = this.buffer.getPath();
     const reason =
@@ -22,16 +22,13 @@ module.exports = class UnavailableSyntaxLanguageMode extends NullLanguageMode {
             : failure.code === "query-budget"
               ? "Syntax analysis exceeded its query budget."
               : "The syntax parser could not continue.";
-    this.notification = globalThis.lumine?.notifications?.addWarning(
-      "Syntax analysis is unavailable",
-      {
-        dismissable: true,
-        description: `${reason} You can continue editing and saving this document.`,
-        detail: `${filePath ? `Path: ${filePath}\n` : ""}${JSON.stringify(failure, null, 2)}`,
-        detailCollapsed: true,
-        buttons: [{ text: "Retry Analysis", onDidClick: () => this.retrySyntaxAnalysis() }],
-      },
-    );
+    this.notification = notifications?.addWarning("Syntax analysis is unavailable", {
+      dismissable: true,
+      description: `${reason} You can continue editing and saving this document.`,
+      detail: `${filePath ? `Path: ${filePath}\n` : ""}${JSON.stringify(failure, null, 2)}`,
+      detailCollapsed: true,
+      buttons: [{ text: "Retry Analysis", onDidClick: () => this.retrySyntaxAnalysis() }],
+    });
   }
 
   retrySyntaxAnalysis() {

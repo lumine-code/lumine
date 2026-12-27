@@ -1,7 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const Config = require("../../../../src/config/config");
-const ScopeResolver = require("../../../../src/syntax/scope-resolver");
 const TreeSitterGrammar = require("../../../../src/syntax/tree-sitter/grammar");
 const TreeSitterLanguageMode = require("../../../../src/syntax/tree-sitter/language-mode");
 const CSON = require("@lumine-code/season");
@@ -29,7 +28,7 @@ describe("Tree-sitter configuration-dependent highlighting", () => {
   afterEach(() => {
     for (const editor of editors) editor.destroy();
     for (const grammar of grammars) grammar.deactivate();
-    ScopeResolver.clearConfigCache();
+    lumine.grammars.clearScopeConfigCaches();
   });
 
   async function setUp(predicate = '(#is? test.config "syntax.enabled true")') {

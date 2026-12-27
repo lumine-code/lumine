@@ -5,7 +5,7 @@ const Service = require("../../../src/syntax/worker/service");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const { PieceTree } = require("../../../src/text/model/text-model");
 
-function setup() {
+function setup(overrides = {}) {
   const subscribe = () => new Disposable();
   const configEvents = new Emitter();
   const grammars = {
@@ -22,6 +22,7 @@ function setup() {
     getGrammars: () => [],
     syntaxModules: new Map(),
     rootLanguageRangesByBuffer: new WeakMap(),
+    ...overrides,
   };
   const clients = [];
   const service = new Service(grammars, {
@@ -510,12 +511,47 @@ test("disposing during an environment yield does not send to the retired worker"
   assert.equal(service.client, null);
 });
 
+test("the worker client observes only its registry and releases the subscriptions on disposal", async (t) => {
+  const events = new Emitter();
+  const addError = t.mock.fn();
+  const buffer = new TextBuffer({ text: "const value = 1;" });
+  const { service, clients } = setup({
+    notificationManager: { addError },
+    isDevMode: () => true,
+    isSpecMode: () => true,
+    onDidChangeActiveBuffer: (callback) => events.on("focus", callback),
+    onDidUnloadPackage: (callback) => events.on("unload", callback),
+  });
+  try {
+    service.connect();
+    const [client] = clients;
+    const requests = t.mock.method(client, "request");
+    const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+    await session.chain;
+    const [operation, environment] = requests.mock.calls[0].arguments;
+    assert.equal(operation, "environment");
+    assert.equal(environment.devMode, true);
+    assert.equal(environment.specMode, true);
+    events.emit("focus", buffer);
+    events.emit("unload", "example");
+    assert.deepEqual(client.controls.slice(-2), [
+      { type: "control", operation: "focus", session: session.id },
+      { type: "control", operation: "unload-module", path: "example" },
+    ]);
+    service.receive({ event: "notification", level: "error", message: "Invalid query" });
+    assert.equal(addError.mock.calls[0].arguments[0], "Invalid query");
+  } finally {
+    service.dispose();
+    buffer.destroy();
+  }
+  assert.equal(events.listenerCountForEventName("focus"), 0);
+  assert.equal(events.listenerCountForEventName("unload"), 0);
+});
+
 for (const change of ["initialization", "replacement", "recovery"])
   test(`the active buffer keeps parser priority after grammar session ${change}`, async () => {
-    const previous = globalThis.lumine;
     const buffer = new TextBuffer({ text: "const value = 1;" });
-    globalThis.lumine = { workspace: { getActiveTextEditor: () => ({ getBuffer: () => buffer }) } };
-    const { service, clients } = setup();
+    const { service, clients } = setup({ getActiveBuffer: () => buffer });
     try {
       const grammar = { scopeName: "source.js" };
       const original = service.acquire(buffer, grammar, () => {});
@@ -533,7 +569,6 @@ for (const change of ["initialization", "replacement", "recovery"])
     } finally {
       service.dispose();
       buffer.destroy();
-      globalThis.lumine = previous;
     }
   });
 
@@ -555,7 +590,6 @@ function withoutLazyText(batch) {
 
 async function mirrorSourceEdits(initial, edit) {
   const Host = require("../../../src/syntax/worker/host");
-  const previous = globalThis.lumine;
   const host = new Host();
   const buffer = new TextBuffer({ text: initial });
   const batches = [];
@@ -597,7 +631,6 @@ async function mirrorSourceEdits(initial, edit) {
     subscription.dispose();
     buffer.destroy();
     host.close();
-    globalThis.lumine = previous;
   }
 }
 

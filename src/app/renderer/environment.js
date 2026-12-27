@@ -324,6 +324,21 @@ class Environment {
       notificationManager: this.notifications,
       fileWatchClient: this.fileWatchClient,
       syntaxExecution: params.syntaxExecution ?? "worker",
+      isDevMode: () => this.window.isDevMode(),
+      isSpecMode: () => this.window.isSpecMode(),
+      getActiveBuffer: () => this.workspace?.getActiveTextEditor()?.getBuffer(),
+      onDidChangeActiveBuffer: (callback) =>
+        this.workspace.onDidChangeActiveTextEditor((editor) => callback(editor?.getBuffer())),
+      onDidUnloadPackage: (callback) =>
+        this.packages.onDidUnloadPackage((pack) => callback(pack.path)),
+      getVisibleWindow: () =>
+        [
+          this.workspace?.getFocusedWindow()?.getDOMWindow(),
+          ...(this.workspace?.getWindows().map((window) => window.getDOMWindow()) ?? []),
+          this.domWindow,
+        ].find(
+          (window) => window && !window.closed && window.document.visibilityState !== "hidden",
+        ),
     });
 
     /**

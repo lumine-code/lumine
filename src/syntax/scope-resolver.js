@@ -1,4 +1,3 @@
-const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const Point = require("../text/point");
 const ScopeDescriptor = require("./scope-descriptor");
 const { rangeIsBlank } = require("../text/text-source");
@@ -30,11 +29,6 @@ function interpretPredicateValue(value) {
   return value;
 }
 
-// Tracks which predicate problems have already been warned about so that a
-// busted third-party query can't flood the console on every re-highlight. Keyed
-// by grammar scope name plus a problem-specific key.
-const predicateWarningRegistry = new Set();
-
 function interpretPossibleKeyValuePair(rawValue, coerceValue = false) {
   if (!rawValue.includes(" ")) {
     return [rawValue, null];
@@ -52,89 +46,6 @@ function interpretPossibleKeyValuePair(rawValue, coerceValue = false) {
   return [key, value];
 }
 
-// `ScopeResolver`s can share a config cache if they have the same grammar.
-// There are many such `ScopeResolver`s (because there are many such
-// `LanguageLayer`s), and this consolidation cuts down on the number of
-// `onDidChange` handlers (which are costly when observing all config values).
-class ConfigCache {
-  constructor(config) {
-    this.subscriptions = new CompositeDisposable();
-    this.emitter = new Emitter();
-    this.cachesByGrammar = new Map();
-    this.config = config;
-    this.configEmitter = config.emitter;
-
-    this.subscriptions.add(
-      this.config.onDidChangeConfiguration((event) => {
-        for (const [scopeName, cache] of this.cachesByGrammar) {
-          const options = { scope: [scopeName], matchScope: true };
-          for (const key of cache.keys())
-            if (event.affectsConfiguration(key, options)) cache.delete(key);
-        }
-        this.emitter.emit("did-change-configuration", event);
-      }),
-      lumine.grammars.onDidAddGrammar(() => this.clearAll()),
-      lumine.grammars.onDidUpdateGrammar(() => this.clearAll()),
-    );
-  }
-
-  dispose() {
-    this.subscriptions.dispose();
-    this.emitter.dispose();
-  }
-
-  clearAll() {
-    for (let cache of this.cachesByGrammar.values()) {
-      cache.clear();
-    }
-  }
-
-  getCacheForGrammar(grammar) {
-    let { scopeName } = grammar;
-    // We key on the scope name rather than the grammar instance. We need to be
-    // able to iterate over grammars, so we can't use a `WeakSet` here, and we
-    // have no lifecycle event to keep the map from getting stale.
-    //
-    // To prevent two different incarnations of the same grammar (after
-    // disabling and reenabling) from incorrectly sharing a cache, we clear all
-    // caches whenever grammars are added or updated.
-    let cache = this.cachesByGrammar.get(scopeName);
-    if (!cache) {
-      cache = new Map();
-      this.cachesByGrammar.set(scopeName, cache);
-    }
-    return cache;
-  }
-}
-
-// We can technically have more than one configuration object, though in
-// practice this will only point to `lumine.config`. We do it this way for ease
-// of testing (e.g., if a test mocks a config object) and to avoid silly hacks.
-ConfigCache.CACHES_FOR_CONFIG_OBJECTS = new Map();
-
-ConfigCache.forConfig = (config) => {
-  let { CACHES_FOR_CONFIG_OBJECTS } = ConfigCache;
-  let configCache = CACHES_FOR_CONFIG_OBJECTS.get(config);
-  // Environment resets keep the Config object but replace its emitter.
-  // Reusing that cache would strand all observers on the previous emitter.
-  if (configCache && configCache.configEmitter !== config.emitter) {
-    configCache.dispose();
-    configCache = null;
-  }
-  if (!configCache) {
-    configCache = new ConfigCache(config);
-    CACHES_FOR_CONFIG_OBJECTS.set(config, configCache);
-  }
-  return configCache;
-};
-
-ConfigCache.clear = () => {
-  for (const cache of ConfigCache.CACHES_FOR_CONFIG_OBJECTS.values()) {
-    cache.dispose();
-  }
-  ConfigCache.CACHES_FOR_CONFIG_OBJECTS.clear();
-};
-
 // A data structure for storing scope information while processing capture
 // data. The data is reset in between each task.
 //
@@ -151,8 +62,9 @@ class ScopeResolver {
   constructor(languageLayer, idForScope) {
     this.languageLayer = languageLayer;
     this.buffer = languageLayer.buffer;
-    this.config = languageLayer?.languageMode?.config ?? lumine.config;
     this.grammar = languageLayer.grammar;
+    this.grammarRegistry = languageLayer.languageMode?.grammarRegistry ?? this.grammar.registry;
+    this.config = languageLayer.languageMode?.config ?? this.grammarRegistry.config;
     this.idForScope = idForScope ?? ((x) => x);
     this.boundaries = new Map();
     this.boundarySequence = 0;
@@ -160,7 +72,9 @@ class ScopeResolver {
     this.patternCache = new Map();
     this.fieldIndexCache = new Map();
     this.ancestorResults = null;
-    this.configCache = ConfigCache.forConfig(this.config).getCacheForGrammar(this.grammar);
+    const cache = this.grammarRegistry.getScopeConfigCache(this.config);
+    this.configCache = cache.getCacheForGrammar(this.grammar);
+    this.predicateWarnings = cache.predicateWarnings;
   }
 
   getOrCompilePattern(pattern) {
@@ -192,10 +106,10 @@ class ScopeResolver {
   // Logs a warning about a problematic predicate at most once per grammar and
   // key, and only in dev mode.
   warnOncePerGrammar(key, message) {
-    if (!lumine.window.isDevMode()) return;
-    let warningKey = `${this.grammar.scopeName}:${key}`;
-    if (predicateWarningRegistry.has(warningKey)) return;
-    predicateWarningRegistry.add(warningKey);
+    if (!this.grammarRegistry.isDevMode()) return;
+    const warningKey = `${this.grammar.scopeName}:${key}`;
+    if (this.predicateWarnings.has(warningKey)) return;
+    this.predicateWarnings.add(warningKey);
     console.warn(`ScopeResolver (grammar ${this.grammar.scopeName}): ${message}`);
   }
 
@@ -1256,20 +1170,6 @@ ScopeResolver.ADJUSTMENTS = {
 
     return position;
   },
-};
-
-ScopeResolver.clearConfigCache = () => {
-  ConfigCache.clear();
-};
-
-// Notify language modes after the shared predicate cache has been invalidated,
-// so a synchronous highlight refresh cannot read the previous setting.
-ScopeResolver.onDidChangeConfiguration = (config, callback) =>
-  ConfigCache.forConfig(config).emitter.on("did-change-configuration", callback);
-
-// Resets the warn-once registry for predicate warnings. Intended for specs.
-ScopeResolver._clearPredicateWarnings = () => {
-  predicateWarningRegistry.clear();
 };
 
 module.exports = ScopeResolver;

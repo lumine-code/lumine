@@ -1,7 +1,6 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const TreeSitterLanguageMode = require("../../../../src/syntax/tree-sitter/language-mode");
-const ScopeResolver = require("../../../../src/syntax/scope-resolver");
 const {
   useGrammars,
   attachLanguageMode,
@@ -159,7 +158,7 @@ describe("predicate robustness", () => {
   let grammar, languageMode;
 
   beforeEach((t) => {
-    ScopeResolver._clearPredicateWarnings();
+    lumine.grammars.getScopeConfigCache().predicateWarnings.clear();
     t.mock.method(lumine.window, "isDevMode", () => true);
     t.mock.method(console, "warn", () => {});
     grammar = createGrammar(javascript);

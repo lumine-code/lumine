@@ -10,30 +10,23 @@ const Client = require("../../../src/syntax/worker/client");
 const Mode = require("../../../src/syntax/tree-sitter/worker-language-mode");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const UnavailableSyntaxLanguageMode = require("../../../src/syntax/unavailable-syntax-language-mode");
+const NotificationManager = require("../../../src/ui/notification-manager");
 const analyze = require("../../../src/syntax/buffer-syntax-analysis");
 const processor = path.resolve(__dirname, "../../../spec/fixtures/syntax-worker-analysis.js");
 
 test("syntax failure notifications keep document paths out of authored Markdown", () => {
-  const previous = globalThis.lumine;
   const filePath = "C:\\Projects\\[settings]\\source`file.js";
   const failure = { code: "query-budget", message: "Unable to parse _cache" };
-  let notification;
-  globalThis.lumine = {
-    notifications: {
-      addWarning(message, options) {
-        notification = { message, options, dismiss() {} };
-        return notification;
-      },
-    },
-  };
+  const notifications = new NotificationManager();
   const mode = new UnavailableSyntaxLanguageMode({
     buffer: { getPath: () => filePath },
     failure,
     retry() {},
   });
   try {
-    mode.notify();
-    assert.equal(notification.message, "Syntax analysis is unavailable");
+    mode.notify(notifications);
+    const [notification] = notifications.getNotifications();
+    assert.equal(notification.getMessage(), "Syntax analysis is unavailable");
     assert.equal(notification.options.description.includes(filePath), false);
     assert.equal(notification.options.detailCollapsed, true);
     assert.equal(
@@ -42,7 +35,6 @@ test("syntax failure notifications keep document paths out of authored Markdown"
     );
   } finally {
     mode.destroy();
-    globalThis.lumine = previous;
   }
 });
 
@@ -50,30 +42,15 @@ function setup() {
   const config = new Config();
   for (const [key, schema] of Object.entries(require("../../../src/config/schema")))
     config.setSchema(key, schema);
-  const grammars = new GrammarRegistry({ config });
-  const warnings = [],
-    clients = [],
+  const notifications = new NotificationManager();
+  const clients = [],
     workers = [],
     buffers = [];
-  const previous = globalThis.lumine;
-  globalThis.lumine = {
+  const grammars = new GrammarRegistry({
     config,
-    window: { isSpecMode: () => true, isDevMode: () => false },
-    notifications: {
-      addWarning(message, options) {
-        const warning = {
-          message,
-          options,
-          dismissed: false,
-          dismiss() {
-            this.dismissed = true;
-          },
-        };
-        warnings.push(warning);
-        return warning;
-      },
-    },
-  };
+    isSpecMode: () => true,
+    notificationManager: notifications,
+  });
   const file = require.resolve("language-javascript/grammars/javascript.json");
   const grammar = new Grammar(grammars, file, require("@lumine-code/season").readFileSync(file));
   grammars.addGrammar(grammar);
@@ -113,7 +90,9 @@ function setup() {
   return {
     service,
     grammar,
-    warnings,
+    get warnings() {
+      return notifications.getNotifications().filter((item) => item.getType() === "warning");
+    },
     clients,
     get stderr() {
       return stderr;
@@ -131,7 +110,6 @@ function setup() {
       grammar.subscriptions.dispose();
       grammars.clear();
       await Promise.all(workers.map((worker) => worker.terminate()));
-      globalThis.lumine = previous;
     },
   };
 }
@@ -188,7 +166,7 @@ test(
         (await analyze(large.buffer, processor, "summary")).text,
         large.buffer.getText(),
       );
-      assert.equal(app.warnings[0].dismissed, true);
+      assert.equal(app.warnings[0].isDismissed(), true);
     } finally {
       await app.close();
     }
@@ -270,7 +248,11 @@ test(
       assert.equal(retried.service, app.service);
       await retried.ready;
       assert.equal((await analyze(buffer, processor, "summary")).text, buffer.getText());
-      assert.equal(app.warnings.length, 1);
+      assert.deepEqual(
+        app.warnings.map((item) => item.getMessage()),
+        ["Syntax analysis is unavailable", "Syntax analysis is paused"],
+      );
+      assert.ok(app.warnings.every((item) => item.isDismissed()));
     } finally {
       app.grammar.definition.treeSitter.grammar = wasm;
       await app.close();

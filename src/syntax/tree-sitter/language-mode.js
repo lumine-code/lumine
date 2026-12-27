@@ -18,7 +18,6 @@ const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const ScopeDescriptor = require("../scope-descriptor");
-const ScopeResolver = require("../scope-resolver");
 const FoldResolver = require("./fold-resolver");
 const IndentResolver = require("./indent-resolver");
 const { comparePoints, rangeForNode, nodeBreadth, matchesAnyNode } = require("./node-helpers");
@@ -162,9 +161,9 @@ class TreeSitterLanguageMode {
     this.publicationRanges = new TreeSitterRangeList();
     this.highlightRangeWaiters = scopedPresentation ? new Set() : null;
     this.grammar = grammar;
-    this.config = config ?? lumine.config;
+    this.grammarRegistry = grammars ?? grammar.registry;
+    this.config = config ?? this.grammarRegistry.config;
     this.callbackConfigurationKeys = new Set();
-    this.grammarRegistry = grammars;
 
     this.syncTimeoutMicros = syncTimeoutMicros ?? PARSE_JOB_LIMIT_MICROS;
     this.editTimeoutMicros = editTimeoutMicros ?? syncTimeoutMicros ?? EDIT_PARSE_LIMIT_MICROS;
@@ -280,9 +279,9 @@ class TreeSitterLanguageMode {
         this.registerGrammarForLanguage(language, grammar);
         this.rootLanguageLayer = new LanguageLayer(null, this, grammar, 0);
         this.subscriptions.add(
-          ScopeResolver.onDidChangeConfiguration(this.config, (event) =>
-            this.configurationChanged(event),
-          ),
+          this.grammarRegistry
+            .getScopeConfigCache(this.config)
+            .onDidChangeConfiguration((event) => this.configurationChanged(event)),
         );
         return this.getOrCreateParserForLanguage(language);
       })
@@ -444,12 +443,7 @@ class TreeSitterLanguageMode {
   }
 
   scheduleAfterHighlightPaint(callback) {
-    const workspace = globalThis.lumine?.workspace;
-    const domWindow = [
-      workspace?.getFocusedWindow()?.getDOMWindow(),
-      ...(workspace?.getWindows().map((window) => window.getDOMWindow()) ?? []),
-      globalThis.window,
-    ].find((window) => window && !window.closed && window.document.visibilityState !== "hidden");
+    const domWindow = this.grammarRegistry.getVisibleWindow?.();
     const cancelFrame = domWindow?.cancelAnimationFrame.bind(domWindow);
     const cancelIdle = domWindow?.cancelIdleCallback?.bind(domWindow);
     let cancelled = false;
@@ -811,7 +805,7 @@ class TreeSitterLanguageMode {
   parsePriorityForRevision(revision, depth, layer, epoch) {
     const priority = this.inputParsePriority(revision, epoch) ?? this.parsePriority;
     if (priority !== undefined) return priority + depth;
-    const focused = lumine.workspace?.getActiveTextEditor()?.getBuffer() === this.buffer;
+    const focused = this.grammarRegistry.getActiveBuffer() === this.buffer;
     return (focused ? 0 : 100) - (this.highlightPriorityLayers?.has(layer) ? 10 : 0) + depth;
   }
 
@@ -2570,7 +2564,7 @@ class TreeSitterLanguageMode {
     // case. So we should look up the scope descriptor of the _original_
     // position, not the one at the beginning of the line.
     const originalScope = this.scopeDescriptorForPosition(position, options);
-    const commentDelimiters = getDelimitersForScope(originalScope);
+    const commentDelimiters = getDelimitersForScope(this.config, originalScope);
 
     // The two config entries are separate, but if they're paired, then we need
     // to make sure we're reading them from the same layer. Otherwise we could
@@ -2590,7 +2584,7 @@ class TreeSitterLanguageMode {
       // If we have only comment delimiter data, rather than the legacy
       // `comment(Start|End)` settings, we can still construct the expected
       // output.
-      let adjustedDelimiters = getDelimitersForScope(scope);
+      let adjustedDelimiters = getDelimitersForScope(this.config, scope);
       if (adjustedDelimiters) {
         let result = commentStringsFromDelimiters(adjustedDelimiters);
         if (commentDelimiters) {
@@ -3053,16 +3047,19 @@ class TreeSitterLanguageMode {
         } catch (error) {
           let descriptor = error.queryDescriptor ?? grammar.describeQueryError(error, queryType);
           failures.push(descriptor);
-          lumine.notifications.addError(`Tree-sitter query error in ${grammar.scopeName}`, {
-            detail: grammar.constructor.formatQueryErrorDescriptor(descriptor),
-            dismissable: true,
-          });
+          this.grammarRegistry.notificationManager?.addError(
+            `Tree-sitter query error in ${grammar.scopeName}`,
+            {
+              detail: grammar.constructor.formatQueryErrorDescriptor(descriptor),
+              dismissable: true,
+            },
+          );
         }
       }
     }
 
     if (failures.length === 0) {
-      lumine.notifications.addSuccess(
+      this.grammarRegistry.notificationManager?.addSuccess(
         `All Tree-sitter queries compiled (${grammars.size} grammar${grammars.size === 1 ? "" : "s"}, ${validatedCount} quer${validatedCount === 1 ? "y" : "ies"})`,
       );
     }

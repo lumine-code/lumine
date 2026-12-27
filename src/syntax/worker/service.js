@@ -39,16 +39,14 @@ class SyntaxWorkerService {
         this.invalidateConfiguration(changes),
       ),
     );
-    const packages = globalThis.lumine?.packages;
-    const workspace = globalThis.lumine?.workspace;
-    if (workspace?.onDidChangeActiveTextEditor)
+    if (grammars.onDidChangeActiveBuffer)
       this.subscriptions.add(
-        workspace.onDidChangeActiveTextEditor((editor) => this.focusBuffer(editor?.getBuffer())),
+        grammars.onDidChangeActiveBuffer((buffer) => this.focusBuffer(buffer)),
       );
-    if (packages?.onDidUnloadPackage)
+    if (grammars.onDidUnloadPackage)
       this.subscriptions.add(
-        packages.onDidUnloadPackage((pack) => {
-          this.client?.send({ type: "control", operation: "unload-module", path: pack.path });
+        grammars.onDidUnloadPackage((path) => {
+          this.client?.send({ type: "control", operation: "unload-module", path });
         }),
       );
   }
@@ -227,7 +225,7 @@ class SyntaxWorkerService {
     } else if (event.event === "unwatch") {
       this.#connection.unwatch(event.id);
     } else if (event.event === "notification") {
-      const notifications = globalThis.lumine?.notifications;
+      const notifications = this.grammars.notificationManager;
       if (event.level === "error") notifications?.addError(event.message, event.options);
       else notifications?.addSuccess(event.message, event.options);
     }
@@ -266,7 +264,7 @@ class SyntaxWorkerService {
         }),
       );
     }
-    this.focusBuffer(globalThis.lumine?.workspace?.getActiveTextEditor?.()?.getBuffer());
+    this.focusBuffer(this.grammars.getActiveBuffer?.());
     session.subscription = new CompositeDisposable(
       buffer.onDidApplyChanges((batch) => {
         if (session.closed || session.failure || session.awaitingSnapshot) return;
@@ -497,7 +495,7 @@ class SyntaxWorkerService {
           },
         );
       }
-      this.focusBuffer(globalThis.lumine?.workspace?.getActiveTextEditor?.()?.getBuffer());
+      this.focusBuffer(this.grammars.getActiveBuffer?.());
     } catch (failure) {
       this.terminalError = failure;
       this.report(failure);

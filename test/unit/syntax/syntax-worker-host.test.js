@@ -504,6 +504,43 @@ async function setup(text = "const value = 3;\r\n") {
   return { host, data };
 }
 
+test("two syntax hosts keep focus, query notifications and configuration observers isolated", async (t) => {
+  const previous = globalThis.lumine;
+  const first = await setup();
+  t.after(() => first.host.close());
+  const second = await setup();
+  t.after(() => second.host.close());
+  await Promise.all([first, second].map(({ host, data }) => host.dispatch("settle", data)));
+
+  const a = first.host.sessions.get(first.data.session).mode;
+  const b = second.host.sessions.get(second.data.session).mode;
+  first.host.control({ operation: "focus", session: first.data.session });
+  assert.equal(a.parsePriorityForRevision(0, 0), 0);
+  assert.equal(b.parsePriorityForRevision(0, 0), 100);
+  assert.ok(globalThis.lumine === previous);
+
+  const messages = [];
+  first.host.notify = (event) => messages.push(event);
+  second.host.notify = (event) => {
+    if (event.event === "notification") assert.fail("Notification delivered to the wrong host");
+  };
+  assert.deepEqual(a.validateGrammarQueries(), []);
+  assert.ok(messages.some((event) => event.event === "notification" && event.level === "success"));
+
+  const observers = ({ host }) =>
+    host.config.emitter.listenerCountForEventName("did-change-configuration");
+  assert.equal(observers(first), 1);
+  assert.equal(observers(second), 1);
+  first.host.close();
+  assert.equal(observers(first), 0);
+  assert.equal(observers(second), 1);
+  second.host.control({ operation: "focus", session: second.data.session });
+  assert.equal(b.parsePriorityForRevision(0, 0), 0);
+  second.host.close();
+  assert.equal(observers(second), 0);
+  assert.ok(globalThis.lumine === previous);
+});
+
 test("the parser owner mirrors edits and returns data without exporting syntax nodes", async () => {
   const { host, data } = await setup('const value = "🦉";\r\n');
   try {

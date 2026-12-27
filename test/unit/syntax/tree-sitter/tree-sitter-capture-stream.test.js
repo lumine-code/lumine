@@ -1,30 +1,14 @@
 const assert = require("node:assert/strict");
-const { test, beforeEach, afterEach } = require("node:test");
+const { test } = require("node:test");
 const { getEventListeners } = require("node:events");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
 const Point = require("../../../../src/text/point");
-const ScopeResolver = require("../../../../src/syntax/scope-resolver");
+const GrammarRegistry = require("../../../../src/syntax/grammar-registry");
 const scanQueryCaptures = require("../../../../src/syntax/tree-sitter/highlighting/capture-stream");
 const {
   checkPredicateTextLength,
 } = require("../../../../src/syntax/tree-sitter/query/query-budget");
-
-let originalLumine;
-beforeEach(() => {
-  originalLumine = global.lumine;
-  global.lumine = {
-    grammars: {
-      onDidAddGrammar: () => ({ dispose() {} }),
-      onDidUpdateGrammar: () => ({ dispose() {} }),
-    },
-    window: { isDevMode: () => false },
-  };
-});
-afterEach(() => {
-  ScopeResolver.clearConfigCache();
-  global.lumine = originalLumine;
-});
 
 function fixture(length = 40) {
   let revision = 1;
@@ -32,6 +16,7 @@ function fixture(length = 40) {
   const config = { emitter: {}, onDidChangeConfiguration: () => ({ dispose() {} }) };
   const calls = [];
   const mode = {
+    grammarRegistry: new GrammarRegistry({ config }),
     buffer: {
       getTextRevision: () => revision,
       getTextSnapshot: () => source,

@@ -172,7 +172,7 @@ module.exports = class TreeSitterGrammar {
 
     this.commentMetadata = params.comments;
 
-    this.shouldObserveQueryFiles = lumine.window.isDevMode() && !lumine.window.isSpecMode();
+    this.shouldObserveQueryFiles = registry.isDevMode() && !registry.isSpecMode();
     for (const injectionPoint of params.injectionPoints ?? []) {
       this.addInjectionPoint(injectionPoint);
     }
@@ -224,7 +224,7 @@ module.exports = class TreeSitterGrammar {
    */
   getCommentDelimiters() {
     // Prefer the config system. It's a better place for this data to live.
-    let commentDelimiters = lumine.config.get("editor.commentDelimiters", {
+    let commentDelimiters = this.registry.config.get("editor.commentDelimiters", {
       scope: [this.scopeName],
     });
     if (commentDelimiters) return commentDelimiters;
@@ -236,8 +236,8 @@ module.exports = class TreeSitterGrammar {
 
     // If even that doesn't exist, we can fall back onto the older config
     // settings.
-    let start = lumine.config.get("editor.commentStart", { scope: [this.scopeName] });
-    let end = lumine.config.get("editor.commentEnd", { scope: [this.scopeName] });
+    let start = this.registry.config.get("editor.commentStart", { scope: [this.scopeName] });
+    let end = this.registry.config.get("editor.commentEnd", { scope: [this.scopeName] });
 
     return normalizeDelimiters({ start, end });
   }
@@ -574,8 +574,8 @@ module.exports = class TreeSitterGrammar {
     let descriptor = error.queryDescriptor ?? this.describeQueryError(error, queryType);
     let formatted = TreeSitterGrammar.formatQueryErrorDescriptor(descriptor);
     console.error(formatted, error);
-    if (lumine.window.isDevMode() && !lumine.window.isSpecMode()) {
-      lumine.notifications.addError(`Tree-sitter query error in ${this.scopeName}`, {
+    if (this.registry.isDevMode() && !this.registry.isSpecMode()) {
+      this.registry.notificationManager?.addError(`Tree-sitter query error in ${this.scopeName}`, {
         detail: formatted,
         dismissable: true,
       });
@@ -602,7 +602,6 @@ module.exports = class TreeSitterGrammar {
     // `getQuery` from multiple buffers will not cause multiple calls to
     // `language.query`, since it's a major bottleneck. Instead they all
     // receive the same unsettled promise.
-    // let inDevMode = lumine.window.isDevMode();
     let query = this.queryCache.get(queryType);
     if (query) {
       return Promise.resolve(query);
@@ -760,7 +759,7 @@ module.exports = class TreeSitterGrammar {
             }
           } catch (error) {
             if (generation !== this.queryLoadGeneration || error.name === "AbortError") return;
-            lumine.notifications.beep();
+            this.registry.notificationManager?.beep?.();
             this.reportQueryError(error, queryType);
             this[queryType] = existingQuery;
             this.uncacheQuery(queryType);

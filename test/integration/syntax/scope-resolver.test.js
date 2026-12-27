@@ -100,7 +100,7 @@ describe("ScopeResolver", () => {
   });
 
   afterEach(() => {
-    ScopeResolver.clearConfigCache();
+    lumine.grammars.clearScopeConfigCaches();
   });
 
   it("resolves all scopes in absence of any tests or adjustments", async () => {

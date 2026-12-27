@@ -41,23 +41,25 @@ describe("shared background work across presentation windows", () => {
     );
     const mainFrame = t.mock.method(window, "requestAnimationFrame", () => 99);
     const callback = t.mock.fn();
-    const cancel = TreeSitterLanguageMode.prototype.scheduleAfterHighlightPaint.call(
-      { destroyed: false },
-      callback,
-    );
-    assert.equal(mainFrame.mock.callCount(), 0);
-    assert.notEqual(auxiliary.requestAnimationFrame.mock.callCount(), 0);
-    if (frame) {
+    let cancel;
+    try {
+      cancel = TreeSitterLanguageMode.prototype.scheduleAfterHighlightPaint.call(
+        { destroyed: false, grammarRegistry: lumine.grammars },
+        callback,
+      );
+      assert.equal(mainFrame.mock.callCount(), 0);
+      assert.notEqual(auxiliary.requestAnimationFrame.mock.callCount(), 0);
       frame();
       idle();
+      assert.equal(callback.mock.callCount(), 1);
+    } finally {
+      cancel?.();
+      // Shared DOM observers may also queue work while this test substitutes
+      // presentation clocks. Retire those clocks before the environment resets.
+      focused.mock.restore();
+      mainFrame.mock.restore();
+      lumine.views.setAnimationFrameWindow(null);
     }
-    cancel();
-    assert.equal(callback.mock.callCount(), 1);
-    // Shared DOM observers may also queue work while this test substitutes
-    // presentation clocks. Retire those clocks before the environment resets.
-    focused.mock.restore();
-    mainFrame.mock.restore();
-    lumine.views.setAnimationFrameWindow(null);
   });
 
   it("retires a queued tooltip layout before destroying its observer", async (t) => {

@@ -60,6 +60,8 @@ Each quarantined document receives one warning with diagnostic details and a Ret
 
 ## Package analyses
 
+Read package settings in the renderer and send the relevant values in `params` with each analysis. For example, the symbol provider passes its `includeReferences` flag to both local path queries and full scans. Analysis modules run without the renderer's global `lumine` object.
+
 Use `editor.analyzeSyntax(modulePath, method, params, options)` for operations tied to an editor, or `buffer.analyzeSyntax(...)` for shared document data that must survive closing one split. The module path must be absolute. Params are cloneable data. An invocation returns a promise; `null` means it became obsolete. Parse failures also return `null`, while programming errors reject the promise. Editor analyses include pending automatic indentation before acquiring syntax. Consumers must still validate selections and their own UI or service lifetime before applying an answer.
 
 ```js

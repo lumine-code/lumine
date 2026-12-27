@@ -193,6 +193,7 @@ function createInputSnapshot(
   projection = {
     buffer: draftBuffer,
     config: mode.config,
+    grammarRegistry: mode.grammarRegistry,
     queryBudget: mode.queryBudget,
     indentationOnly: true,
     destroyed: false,

@@ -545,13 +545,6 @@ class LayerHighlightIterator {
     let end = this._getEndPosition(endRow);
     if (this.queryOptions?.endPosition)
       end = Point.min(end, Point.fromObject(this.queryOptions.endPosition));
-    // let isDevMode = lumine.window.isDevMode();
-
-    // let timeKey;
-    // if (isDevMode) {
-    //   timeKey = `${this.name} getSyntaxBoundaries`;
-    //   console.time(timeKey);
-    // }
     let [boundaries, openScopes, limitedReason] = this.languageLayer.getSyntaxBoundaries(
       start,
       end,
@@ -566,7 +559,6 @@ class LayerHighlightIterator {
 
     this.start = Point.fromObject(start, true);
     this.end = end;
-    // if (isDevMode) { console.timeEnd(timeKey); }
     return [true, openScopes];
   }
 

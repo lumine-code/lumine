@@ -146,6 +146,21 @@ module.exports = [
     },
   },
   {
+    files: ["src/syntax/**/*.js"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        {
+          globals: [
+            { name: "lumine", message: "Pass syntax dependencies through the grammar registry." },
+          ],
+          checkGlobalObject: true,
+          globalObjects: ["global"],
+        },
+      ],
+    },
+  },
+  {
     // process.exit() is legitimate in build scripts, the Electron main process,
     // and standalone helper processes/CLIs (CLI flag handling, forced quit,
     // askpass/worker entry points, the spec runners) — not the anti-pattern

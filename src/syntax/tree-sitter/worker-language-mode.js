@@ -109,8 +109,8 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       this.dormantPathSubscription = null;
       this.onDeferredStart?.();
       this.onDeferredStart = null;
-      this.focusSubscription = globalThis.lumine?.workspace?.onDidChangeActiveTextEditor?.(
-        (editor) => this.updateCacheAllowance(editor?.getBuffer() === this.buffer),
+      this.focusSubscription = this.service.grammars?.onDidChangeActiveBuffer?.((buffer) =>
+        this.updateCacheAllowance(buffer === this.buffer),
       );
       this.initializeSyntax();
     }
@@ -187,7 +187,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
         },
       });
       buffer.setLanguageMode(fallback);
-      fallback.notify();
+      fallback.notify(service.grammars.notificationManager);
       return;
     }
     if (event.event === "settled") {

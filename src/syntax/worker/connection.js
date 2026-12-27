@@ -79,8 +79,8 @@ module.exports = class SyntaxWorkerConnection {
               const version = ++this.#environmentVersion;
               if (reload) {
                 const data = environment(service.grammars, version, {
-                  devMode: globalThis.lumine?.window?.isDevMode() ?? false,
-                  specMode: globalThis.lumine?.window?.isSpecMode() ?? false,
+                  devMode: service.grammars.isDevMode?.() ?? false,
+                  specMode: service.grammars.isSpecMode?.() ?? false,
                 });
                 await client.request("environment", data);
               } else

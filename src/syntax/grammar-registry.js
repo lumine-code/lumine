@@ -7,6 +7,7 @@ const NullGrammar = require("./null-grammar");
 const DocumentSyntaxPolicy = require("./document-syntax-policy");
 const SuspendedSyntaxLanguageMode = require("./suspended-syntax-language-mode");
 const GrammarSelection = require("./grammar-selection");
+const ScopeConfigCache = require("./scope-config-cache");
 const path = require("path");
 const Point = require("../text/point");
 const Range = require("../text/range");
@@ -25,13 +26,31 @@ const {
  * An instance of this class is always available as the `lumine.grammars` global.
  */
 module.exports = class GrammarRegistry {
-  constructor({ config, fileWatchClient, notificationManager, syntaxExecution = "inline" } = {}) {
+  constructor({
+    config,
+    fileWatchClient,
+    notificationManager,
+    syntaxExecution = "inline",
+    isDevMode = () => false,
+    isSpecMode = () => false,
+    getActiveBuffer = () => null,
+    getVisibleWindow,
+    onDidChangeActiveBuffer,
+    onDidUnloadPackage,
+  } = {}) {
     if (!["inline", "worker"].includes(syntaxExecution))
       throw new TypeError("Invalid syntax execution owner");
     this.config = config;
     this.syntaxExecution = syntaxExecution;
     this.fileWatchClient = fileWatchClient;
     this.notificationManager = notificationManager;
+    this.isDevMode = isDevMode;
+    this.isSpecMode = isSpecMode;
+    this.getActiveBuffer = getActiveBuffer;
+    this.getVisibleWindow = getVisibleWindow;
+    this.onDidChangeActiveBuffer = onDidChangeActiveBuffer;
+    this.onDidUnloadPackage = onDidUnloadPackage;
+    this.scopeConfigCaches = new Map();
     this.grammarSelection = new GrammarSelection({
       getGrammars: () => this.getGrammars(),
       getRevision: () => this.grammarSelectionRevision,
@@ -44,6 +63,7 @@ module.exports = class GrammarRegistry {
 
   clear() {
     const failures = [];
+    captureLifecycleError(failures, () => this.clearScopeConfigCaches());
     captureLifecycleError(failures, () => this.syntaxLoadLimitSubscription?.dispose());
     this.syntaxLoadLimitSubscription = null;
     for (const buffer of this.syntaxPoliciesByBuffer?.keys() ?? [])
@@ -75,6 +95,26 @@ module.exports = class GrammarRegistry {
     this.syntaxLoadLimit = undefined;
     this.observingSyntaxLoadLimit = false;
     throwLifecycleErrors(failures, "Unable to clear syntax registry");
+  }
+
+  /** @private A configuration reset can replace the emitter on the same object. */
+  getScopeConfigCache(config = this.config) {
+    let cache = this.scopeConfigCaches.get(config);
+    if (cache && cache.configEmitter !== config.emitter) {
+      cache.dispose();
+      cache = null;
+    }
+    if (!cache) {
+      cache = new ScopeConfigCache(config, this);
+      this.scopeConfigCaches.set(config, cache);
+    }
+    return cache;
+  }
+
+  /** @private */
+  clearScopeConfigCaches() {
+    for (const cache of this.scopeConfigCaches.values()) cache.dispose();
+    this.scopeConfigCaches.clear();
   }
 
   /** @private Keep existing language modes while a confirmed window unload releases packages. */

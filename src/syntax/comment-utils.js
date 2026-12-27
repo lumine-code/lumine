@@ -68,10 +68,10 @@ function commentStringsFromDelimiters(meta) {
 // Given a scope, return a single object of `editor.commentDelimiters` data.
 // Needed because an ordinary config lookup will “blend” objects from cascading
 // scopes — which is usually the behavior we want! Just not this time.
-function getDelimitersForScope(scope) {
+function getDelimitersForScope(config, scope) {
   let reversed = [...scope.scopes].reverse();
   let mapped = reversed.map((scope) => {
-    return lumine.config.get("editor.commentDelimiters", { scope: [scope] });
+    return config.get("editor.commentDelimiters", { scope: [scope] });
   });
   let result = mapped.find((setting) => !!setting);
   return result ? normalizeDelimiters(result) : result;

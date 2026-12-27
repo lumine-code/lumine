@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
+const GrammarRegistry = require("../../../../src/syntax/grammar-registry");
 const TreeSitterGrammar = require("../../../../src/syntax/tree-sitter/grammar");
 
 describe("TreeSitterGrammar lazy query lifecycle", () => {
@@ -28,7 +29,7 @@ describe("TreeSitterGrammar lazy query lifecycle", () => {
       },
     };
     grammar = new TreeSitterGrammar(
-      { fileWatchClient: { watchFile: () => handle } },
+      new GrammarRegistry({ fileWatchClient: { watchFile: () => handle } }),
       path.join(directory, "grammar.json"),
       { name: "Lazy Test", scopeName: "source.lazy-test", treeSitter: { grammar: "unused.wasm" } },
     );
