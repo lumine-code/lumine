@@ -4,7 +4,7 @@ const dedent = require("dedent");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const { Point, Range } = TextBuffer;
 const CSON = require("@lumine-code/season");
-const ScopeResolver = require("../../../src/syntax/scope-resolver.js");
+const ScopeResolver = require("../../../src/syntax/scopes/scope-resolver.js");
 const TreeSitterGrammar = require("../../../src/syntax/tree-sitter/grammar");
 const TreeSitterLanguageMode = require("../../../src/syntax/tree-sitter/language-mode");
 

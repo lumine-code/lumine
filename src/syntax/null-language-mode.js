@@ -1,7 +1,7 @@
 const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../text/point");
 const Range = require("../text/range");
-const ScopeDescriptor = require("./scope-descriptor");
+const ScopeDescriptor = require("./scopes/scope-descriptor");
 const NullGrammar = require("./null-grammar");
 const Token = require("./token");
 const { PieceTree } = require("../text/model/text-model");
@@ -82,7 +82,7 @@ module.exports = class NullLanguageMode {
     return this.indentationForRow(precedingRow, tabLength).level;
   }
   scanSuggestedIndentation(ranges, tabLength, options) {
-    return require("./plain-indentation")(this.buffer, ranges, tabLength, options);
+    return require("./indentation/plain-indentation")(this.buffer, ranges, tabLength, options);
   }
   isFoldableAtRow(row) {
     return this.endRowForFoldAtRow(row, 1, true) != null;

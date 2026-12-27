@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { Parser, Language, Query } = require("web-tree-sitter");
 const { compileInjectionQuery } = require("../../../../src/syntax/tree-sitter/injections");
-const indentation = require("../../../../src/syntax/typing-indentation-rules");
+const indentation = require("../../../../src/syntax/indentation/typing-rules");
 const { runQuery } = require("../../../../src/syntax/tree-sitter/query/query-budget");
 
 let language;

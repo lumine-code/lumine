@@ -1,7 +1,7 @@
 const path = require("node:path");
 const { PieceTree, TextPatch: Patch } = require("../../../text/model/text-model");
 const Point = require("../../../text/point");
-const { usesSyntaxIndentation } = require("../../typing-indentation-rules");
+const { usesSyntaxIndentation } = require("../../indentation/typing-rules");
 
 const MAX_CONTEXT = 4096;
 

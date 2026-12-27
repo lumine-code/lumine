@@ -1,4 +1,4 @@
-const { inspectRows } = require("../text/indentation");
+const { inspectRows } = require("../../text/indentation");
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 // Plain text inherits the preceding nonblank row *after* its planned edit.

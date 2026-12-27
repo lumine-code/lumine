@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const matchPattern = require("../../../../src/syntax/scope-regex-match");
+const matchPattern = require("../../../../src/syntax/scopes/scope-regex-match");
 const {
   withPredicateTextBudget,
   checkPredicateTextLength,

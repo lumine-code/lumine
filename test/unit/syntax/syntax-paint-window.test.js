@@ -1,7 +1,11 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const TextBuffer = require("../../../src/buffer/text-buffer");
-const { paintWindows, windowTile, MAX_UNITS } = require("../../../src/syntax/syntax-paint-window");
+const {
+  paintWindows,
+  windowTile,
+  MAX_UNITS,
+} = require("../../../src/syntax/painting/paint-window");
 const Host = require("../../../src/syntax/worker/host");
 const { configuration } = require("../../../src/syntax/worker/environment");
 const Cache = require("../../../src/syntax/tree-sitter/highlighting/highlight-cache");

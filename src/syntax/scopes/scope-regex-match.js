@@ -1,7 +1,7 @@
 const {
   checkPredicateTextLength,
   QueryBudgetExceeded,
-} = require("./tree-sitter/query/query-budget");
+} = require("../tree-sitter/query/query-budget");
 
 const MAX_TEXT = 65536;
 const CHUNK_SIZE = 4096;

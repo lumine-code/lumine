@@ -1,7 +1,7 @@
 "use strict";
 
 const { autoIndentRanges, mergeRanges } = require("../auto-indent");
-const draftIndentation = require("../../../syntax/draft-indentation");
+const draftIndentation = require("../../../syntax/indentation/draft-indentation");
 
 // Keep independent pastes independent, but never reindent the same row twice.
 function rowRanges(records) {

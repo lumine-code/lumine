@@ -70,7 +70,7 @@ function fixture({ maxBytes = 1600, events = () => 4, provisional = false } = {}
   });
   // These fixtures isolate admission/eviction from the delayed retry policy,
   // whose visible-owner lifecycle is exercised by syntax-paint-retries tests.
-  mode.paintRetries = new (require("../../../src/syntax/syntax-paint-retries"))({
+  mode.paintRetries = new (require("../../../src/syntax/painting/paint-retries"))({
     ready() {},
     wanted: () => false,
   });

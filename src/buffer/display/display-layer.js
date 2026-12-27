@@ -26,7 +26,7 @@ const {
   MAX_BUILT_IN_SCOPE_ID,
   SCREEN_LINE_STARTS_IN_LEADING_WHITESPACE,
 } = require("./screen-line-constants");
-const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("../../syntax/syntax-paint-window");
+const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("../../syntax/painting/paint-window");
 const { isWrapBoundary: defaultIsWrapBoundary } = require("../../text/unicode");
 const completeCleanup = require("../../base/complete-cleanup");
 const bufferPositionAfterChange = require("../edits/buffer-position-after-change");

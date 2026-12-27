@@ -29,7 +29,7 @@ const captureQuery = require("./query/query-cache");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
-const ScopeResolver = require("../scope-resolver");
+const ScopeResolver = require("../scopes/scope-resolver");
 const FoldResolver = require("./fold-resolver");
 const {
   comparePoints,
@@ -1863,7 +1863,7 @@ class LanguageLayer {
   }
 
   canSkipEditedIndentation(grammars) {
-    const filter = require("../typing-indentation-rules");
+    const filter = require("../indentation/typing-rules");
     const rules = [filter.forGrammar(this.grammar)];
     for (const grammar of grammars) rules.push(filter.forMode(this.languageMode, grammar));
     return (

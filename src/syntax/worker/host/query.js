@@ -1,7 +1,7 @@
 "use strict";
 
 const Range = require("../../../text/range");
-const { paintTile } = require("../../syntax-paint-policy");
+const { paintTile } = require("../../painting/paint-policy");
 const { serialize } = require("../../analysis/context");
 const { aborted, waitFor, beginQuery } = require("./request");
 const { forkSession } = require("./sessions");

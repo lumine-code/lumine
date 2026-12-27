@@ -1,7 +1,7 @@
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { leadingIndentation } = require("../../text/text-source");
-const ScopeResolver = require("../scope-resolver");
+const ScopeResolver = require("../scopes/scope-resolver");
 const {
   boundedQueryRange,
   checkPredicateTextLength,

@@ -1,5 +1,5 @@
 const IndentResolver = require("../indent-resolver");
-const ScopeResolver = require("../../scope-resolver");
+const ScopeResolver = require("../../scopes/scope-resolver");
 const Range = require("../../../text/range");
 const captureQuery = require("../query/query-cache");
 const { TextPatch: Patch, TextChangeMap, PieceTree } = require("../../../text/model/text-model");

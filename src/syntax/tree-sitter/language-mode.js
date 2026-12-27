@@ -17,13 +17,13 @@ const waitWithSignal = require("../../base/wait-with-signal");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
-const ScopeDescriptor = require("../scope-descriptor");
+const ScopeDescriptor = require("../scopes/scope-descriptor");
 const FoldResolver = require("./fold-resolver");
 const IndentResolver = require("./indent-resolver");
 const { comparePoints, rangeForNode, nodeBreadth, matchesAnyNode } = require("./node-helpers");
 const TreeSitterRangeList = require("./range-list");
 const Token = require("../token");
-const { matcherForSelector } = require("../scope-selector");
+const { matcherForSelector } = require("../scopes/scope-selector");
 const { commentStringsFromDelimiters, getDelimitersForScope } = require("../comment-utils.js");
 const {
   setTimeout: scheduleBackgroundTask,

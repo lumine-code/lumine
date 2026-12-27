@@ -1,5 +1,5 @@
-const { PAINT_TILE_ROWS } = require("./worker/protocol");
-const { DEFAULTS } = require("./tree-sitter/query/query-budget");
+const { PAINT_TILE_ROWS } = require("../worker/protocol");
+const { DEFAULTS } = require("../tree-sitter/query/query-budget");
 
 // Keep ordinary rows together. A pathological single row remains a single
 // presentation unit, while the query separately caps its source window.

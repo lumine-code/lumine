@@ -1,11 +1,11 @@
 const NullLanguageMode = require("../null-language-mode");
 const HighlightCache = require("./highlighting/highlight-cache");
-const ScopeDescriptor = require("../scope-descriptor");
+const ScopeDescriptor = require("../scopes/scope-descriptor");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const RangeList = require("./range-list");
-const SyntaxPaintRetries = require("../syntax-paint-retries");
-const { paintWindows, rangeKey } = require("../syntax-paint-window");
+const SyntaxPaintRetries = require("../painting/paint-retries");
+const { paintWindows, rangeKey } = require("../painting/paint-window");
 const {
   PAINT_TILE_ROWS: TILE_ROWS,
   PREVIEW_DOCUMENT_UNITS,
@@ -582,7 +582,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       )
     )
       return false;
-    return require("../typing-indentation-rules").mayMatch(this.typingIndentationRules, candidate);
+    return require("../indentation/typing-rules").mayMatch(this.typingIndentationRules, candidate);
   }
 
   mayIndentEditedRow(source, row) {
@@ -591,7 +591,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     const end = row + 1 < source.lineCount ? source.lineStart(row + 1) : source.length;
     if (end - start > 4096 || this.typingIndentationEpoch !== this.getSyntaxRequestEpoch())
       return true;
-    return require("../typing-indentation-rules").mayMatch(
+    return require("../indentation/typing-rules").mayMatch(
       this.typingIndentationRules,
       source.slice(start, end),
     );

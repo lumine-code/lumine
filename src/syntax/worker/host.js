@@ -9,8 +9,8 @@ const TreeSitterLanguageMode = require("../tree-sitter/language-mode");
 const FoldResolver = require("../tree-sitter/fold-resolver");
 const { QueryBudgetExceeded } = require("../tree-sitter/query/query-budget");
 const runtime = require("../tree-sitter/runtime");
-const { paintTile } = require("../syntax-paint-policy");
-const { windowTile, rangeKey } = require("../syntax-paint-window");
+const { paintTile } = require("../painting/paint-policy");
+const { windowTile, rangeKey } = require("../painting/paint-window");
 const SyntaxPreview = require("./host/preview");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const { serialize } = require("../analysis/context");
@@ -585,10 +585,10 @@ class SyntaxWorkerHost {
       grammars: session.metadata.grammars,
       softTabs: session.softTabs,
       syntaxReady: !mode.publicationPending,
-      typingIndentationRules: require("../typing-indentation-rules").forMode(mode),
+      typingIndentationRules: require("../indentation/typing-rules").forMode(mode),
       typingContext: require("../analysis/typing-context").capture(mode),
       typingContextRevision: session.revision,
-      usesSyntaxIndentation: require("../typing-indentation-rules").usesSyntaxIndentation(mode),
+      usesSyntaxIndentation: require("../indentation/typing-rules").usesSyntaxIndentation(mode),
     };
   }
 

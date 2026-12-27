@@ -1,4 +1,4 @@
-const Point = require("../text/point");
+const Point = require("../../text/point");
 
 const MAX_UNITS = 8192;
 

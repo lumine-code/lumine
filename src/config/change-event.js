@@ -1,7 +1,7 @@
 "use strict";
 
 const SelectorStore = require("@lumine-code/selector-store");
-const ScopeDescriptor = require("../syntax/scope-descriptor");
+const ScopeDescriptor = require("../syntax/scopes/scope-descriptor");
 const { splitKeyPath } = require("./key-path");
 
 function changeEventForRecords(records) {

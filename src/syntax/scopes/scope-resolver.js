@@ -1,12 +1,12 @@
-const Point = require("../text/point");
+const Point = require("../../text/point");
 const ScopeDescriptor = require("./scope-descriptor");
-const { rangeIsBlank } = require("../text/text-source");
+const { rangeIsBlank } = require("../../text/text-source");
 const matchScopePattern = require("./scope-regex-match");
 const {
   comparePoints,
   resolveNodeDescriptor,
   resolveNodePosition,
-} = require("./tree-sitter/node-helpers");
+} = require("../tree-sitter/node-helpers");
 
 const EMPTY_PROPERTIES = Object.freeze({});
 const MAX_ANCESTOR_RESULTS = 4096;

@@ -1,6 +1,6 @@
 const completeCleanup = require("../base/complete-cleanup");
 const TextEditor = require("./text-editor");
-const ScopeDescriptor = require("../syntax/scope-descriptor");
+const ScopeDescriptor = require("../syntax/scopes/scope-descriptor");
 const ScopedSettings = require("./configuration/scoped-settings");
 
 // Constructs TextEditor models and owns their scoped configuration lifecycle.

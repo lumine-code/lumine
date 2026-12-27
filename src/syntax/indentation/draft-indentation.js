@@ -1,6 +1,6 @@
 "use strict";
 
-const { canPrepareInputIndentation } = require("./worker/protocol");
+const { canPrepareInputIndentation } = require("../worker/protocol");
 
 // Draft history uses original coordinates. Syntax sessions apply each change
 // to the result of its predecessor, so their offsets include the running delta.

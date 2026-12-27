@@ -21,8 +21,8 @@ const { rowBounds, inspectRows, indentSource } = require("../text/indentation");
 const RowOperations = require("./operations/rows");
 const { leadingIndentation } = require("../text/text-source");
 const NullGrammar = require("../syntax/null-grammar");
-const ScopeDescriptor = require("../syntax/scope-descriptor");
-const { selectorMatchesAnyScope } = require("../syntax/scope-selector");
+const ScopeDescriptor = require("../syntax/scopes/scope-descriptor");
+const { selectorMatchesAnyScope } = require("../syntax/scopes/scope-selector");
 const { foldOperationsFor } = require("./operations/folding");
 const {
   runCancellableGrammarOperation,

@@ -1,4 +1,4 @@
-const filters = require("../typing-indentation-rules");
+const filters = require("../indentation/typing-rules");
 const compare = (a, b) => a.row - b.row || a.column - b.column;
 const contains = (range, point) =>
   compare(range.start, point) <= 0 && compare(point, range.end) < 0;

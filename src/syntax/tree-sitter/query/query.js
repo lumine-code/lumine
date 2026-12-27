@@ -1,5 +1,5 @@
 const { Query } = require("web-tree-sitter");
-const matchPattern = require("../../scope-regex-match");
+const matchPattern = require("../../scopes/scope-regex-match");
 const Parser = require("../parser");
 const runtime = require("../runtime");
 

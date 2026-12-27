@@ -1,4 +1,4 @@
-const { selectorMatchesAnyScope } = require("./scope-selector");
+const { selectorMatchesAnyScope } = require("./scopes/scope-selector");
 
 // Represents a single unit of text as selected by a grammar.
 module.exports = class Token {

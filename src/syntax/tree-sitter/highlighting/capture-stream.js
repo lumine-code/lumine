@@ -1,5 +1,5 @@
 const Point = require("../../../text/point");
-const ScopeResolver = require("../../scope-resolver");
+const ScopeResolver = require("../../scopes/scope-resolver");
 const waitWithSignal = require("../../../base/wait-with-signal");
 const {
   runQuery,

@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../../src/buffer/text-buffer");
-const ScopeResolver = require("../../../../src/syntax/scope-resolver");
+const ScopeResolver = require("../../../../src/syntax/scopes/scope-resolver");
 const { Range } = require("../../../../src/buffer/text-buffer");
 const {
   useGrammars,

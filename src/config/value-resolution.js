@@ -1,7 +1,7 @@
 "use strict";
 
 const SelectorStore = require("@lumine-code/selector-store");
-const ScopeDescriptor = require("../syntax/scope-descriptor");
+const ScopeDescriptor = require("../syntax/scopes/scope-descriptor");
 const { getValueAtKeyPath, deleteValueAtKeyPath } = require("./key-path");
 const { isPlainObject } = require("./schema-enforcers");
 
