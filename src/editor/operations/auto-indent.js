@@ -44,7 +44,7 @@ async function autoIndentRanges(
   editor,
   ranges,
   options = {},
-  { selections = null, boundedDraft = false } = {},
+  { selections = null, draftPlan = null } = {},
 ) {
   if (!ranges.length) return;
   const buffer = editor.getBuffer(),
@@ -66,17 +66,19 @@ async function autoIndentRanges(
   check();
   if (mode.publicationPending && mode.atGrammarSettlement) await mode.atGrammarSettlement();
   check();
-  if (typeof mode.scanSuggestedIndentation !== "function")
+  if (!draftPlan && typeof mode.scanSuggestedIndentation !== "function")
     throw Object.assign(new Error("The language mode does not support streamed indentation"), {
       code: "ERR_INDENTATION_STREAM_UNAVAILABLE",
     });
   const inspect = inspectRows(source, tabLength, check);
-  const planned = mode.scanSuggestedIndentation(ranges, tabLength, {
-    ...options,
-    batchSize: 256,
-    isCurrent,
-    softTabs,
-  });
+  const planned = draftPlan
+    ? draftPlan.scan()
+    : mode.scanSuggestedIndentation(ranges, tabLength, {
+        ...options,
+        batchSize: 256,
+        isCurrent,
+        softTabs,
+      });
   async function* edits() {
     let rangeIndex = 0,
       nextRow = ranges[0][0],
@@ -136,7 +138,7 @@ async function autoIndentRanges(
     }
     if (rangeIndex !== ranges.length) throw new RangeError("Incomplete indentation stream");
   }
-  if (boundedDraft) {
+  if (draftPlan?.bounded) {
     // Interactive input has one bounded reply and a private draft. Validate
     // the full plan before editing it, using the in-memory batch operation.
     const changes = [];
