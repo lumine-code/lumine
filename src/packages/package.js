@@ -181,6 +181,7 @@ module.exports = class Package {
         this.loadKeymaps(initialResources?.keymaps);
         this.loadMenus(initialResources?.menus);
         this.loadStylesheets(initialResources?.styles);
+        this.initialGrammarPaths = initialResources?.grammarPaths;
         this.registerDeserializerMethods();
         this.registerViewProviders();
         this.activateCoreStartupServices();
@@ -194,7 +195,7 @@ module.exports = class Package {
           "settingsLoadTime",
           "settings",
           "settingsPaths",
-          () => this.loadSettings(settingsLoad),
+          () => this.loadSettings(settingsLoad, initialResources?.settingsPaths),
         ).finally(() => {
           if (this.settingsLoad === settingsLoad) this.settingsLoad = null;
         });
@@ -1030,6 +1031,8 @@ module.exports = class Package {
   }
 
   async loadGrammars() {
+    const initialPaths = this.initialGrammarPaths;
+    this.initialGrammarPaths = null;
     if (this.grammarsLoaded) return;
     if (this.hasPackageRootEntry("grammars") === false) {
       this.grammarsLoaded = true;
@@ -1066,7 +1069,7 @@ module.exports = class Package {
       });
     };
 
-    const cachedGrammarPaths = this.getCachedResourcePaths("grammarPaths");
+    const cachedGrammarPaths = initialPaths ?? this.getCachedResourcePaths("grammarPaths");
     if (cachedGrammarPaths) {
       await loadResourcePaths(cachedGrammarPaths, loadGrammar);
     } else {
@@ -1084,7 +1087,7 @@ module.exports = class Package {
     this.grammarsLoaded = true;
   }
 
-  loadSettings(settingsLoad = this.settingsLoad) {
+  loadSettings(settingsLoad = this.settingsLoad, initialPaths) {
     this.settings = [];
     if (this.hasPackageRootEntry("settings") === false) return Promise.resolve();
 
@@ -1111,7 +1114,7 @@ module.exports = class Package {
       });
     };
 
-    const cachedSettingsPaths = this.getCachedResourcePaths("settingsPaths");
+    const cachedSettingsPaths = initialPaths ?? this.getCachedResourcePaths("settingsPaths");
     if (cachedSettingsPaths) {
       return loadResourcePaths(cachedSettingsPaths, loadSettingsFile);
     }

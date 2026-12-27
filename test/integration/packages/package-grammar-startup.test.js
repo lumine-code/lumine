@@ -47,6 +47,31 @@ describe("Package grammar loading during workspace restoration", () => {
     grammarRegistry.clear();
   });
 
+  it("uses the startup paths once without repeating directory probes", async (t) => {
+    pack.initialGrammarPaths = [grammarPath];
+    const fs = require("@lumine-code/fs-plus");
+    const list = t.mock.method(fs, "list");
+    const exists = t.mock.method(fs, "exists");
+    await Promise.all([pack.loadGrammars(), pack.loadSettings(null, [])]);
+    for (const dir of ["grammars", "settings"]) {
+      const expected = path.join(pack.path, dir);
+      assert.equal(
+        list.mock.calls.some((c) => c.arguments[0] === expected),
+        false,
+      );
+      assert.equal(
+        exists.mock.calls.some((c) => c.arguments[0] === expected),
+        false,
+      );
+    }
+    const grammar = grammarRegistry.grammarForId("some-language");
+    assert.equal(grammar.grammarFilePath, grammarPath);
+    assert.deepEqual(grammar.injectionPointsByType.comment, [injectionPoint]);
+    pack.loadGrammarsSync();
+    assert.equal(pack.grammars[0], grammar);
+    assert.equal(pack.initialGrammarPaths, null);
+  });
+
   it("keeps the asynchronously loaded grammar and its injections during synchronous restore", async (t) => {
     await pack.loadGrammars();
     const grammar = grammarRegistry.grammarForId("some-language");

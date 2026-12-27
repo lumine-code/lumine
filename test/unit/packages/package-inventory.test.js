@@ -69,6 +69,24 @@ test("startup shares the CommonJS root and keeps ordered asset paths under the s
   });
 });
 
+test("startup enumerates grammar and settings paths without reading unrelated files", async (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"language-example"}');
+  for (const dir of ["grammars", "settings"]) fs.mkdirSync(path.join(link, dir));
+  write('{"name":"last"}', "grammars/z.json");
+  write('{"name":"first"}', "grammars/A.jsonc");
+  write("unrelated", "grammars/grammar.wasm");
+  write('{"source.js": {}}', "settings/main.json");
+  const initialResources = new Map();
+  const index = await inventory.loadAvailablePackageIndex({ startup: true, initialResources });
+  const resources = initialResources.get(index.get("language-example"));
+  assert.deepEqual(resources.grammarPaths, [
+    path.join(link, "grammars/A.jsonc"),
+    path.join(link, "grammars/z.json"),
+  ]);
+  assert.deepEqual(resources.settingsPaths, [path.join(link, "settings/main.json")]);
+});
+
 test("broken input keeps per-package error handling and valid sibling resources", async (t) => {
   const { inventory, link, write } = fixture(t);
   write('{"name":"broken"}');

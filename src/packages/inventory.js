@@ -31,7 +31,7 @@ async function preparePackageResources(pack, entries, signal) {
   // If a file changed or parsing failed, defer to Package.load's normal
   // per-package diagnostics. A failed prefetch must not cancel the fleet.
   const retryOnLoad = () => undefined;
-  const [moduleRoot, keymaps, menus, styles] = await Promise.all([
+  const [moduleRoot, keymaps, menus, styles, grammarPaths, settingsPaths] = await Promise.all([
     realpath(directory).catch(retryOnLoad),
     entries.has("keymaps") && !metadata.keymaps
       ? readAssets(directory, "keymaps", signal).catch(retryOnLoad)
@@ -45,8 +45,23 @@ async function preparePackageResources(pack, entries, signal) {
     !metadata.styleSheets
       ? readAssets(directory, "styles", signal).catch(retryOnLoad)
       : undefined,
+    // Start the actual reads with Package.load and activateMain so that disk
+    // work overlaps synchronous bootstrap. Only enumerate paths here.
+    entries.has("grammars")
+      ? list(path.join(directory, "grammars"), ["json", "jsonc"]).catch(retryOnLoad)
+      : undefined,
+    entries.has("settings")
+      ? list(path.join(directory, "settings"), ["json", "jsonc"]).catch(retryOnLoad)
+      : undefined,
   ]);
-  return { moduleRoot, keymaps, menus, styles };
+  return {
+    moduleRoot,
+    keymaps,
+    menus,
+    styles,
+    ...(grammarPaths && { grammarPaths }),
+    ...(settingsPaths && { settingsPaths }),
+  };
 }
 
 let normalizePackageData = null;
