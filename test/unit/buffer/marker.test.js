@@ -45,6 +45,64 @@ describe("Marker", function () {
   });
 
   describe("creation", function () {
+    it("shares only the implicit empty properties and preserves supplied snapshots", () => {
+      const layer = buffer.addMarkerLayer();
+      const first = layer.markPosition([0, 1]);
+      const second = layer.markRange(
+        [
+          [0, 3],
+          [0, 5],
+        ],
+        { invalidate: "never" },
+      );
+      const empty = first.getProperties();
+      assert.equal(second.getProperties(), empty);
+      assert.ok(Object.isFrozen(empty));
+      const supplied = {};
+      const explicit = layer.createMarker(second.getRange(), { properties: supplied });
+      assert.equal(explicit.getProperties(), supplied);
+      assert.notEqual(explicit.getProperties(), empty);
+      assert.ok(Object.isFrozen(supplied));
+      const copy = second.copy();
+      copy.setProperties({ label: "copy" });
+      assert.deepEqual(copy.getProperties(), { label: "copy" });
+      assert.equal(first.getProperties(), empty);
+      assert.equal(second.getProperties(), empty);
+      assert.deepEqual(empty, {});
+    });
+
+    it("isolates property events and history for markers with the same empty state", () => {
+      const layer = buffer.addMarkerLayer({ maintainHistory: true });
+      const first = layer.markPosition([0, 1]);
+      const second = layer.markPosition([0, 3]);
+      const empty = first.getProperties();
+      const initial = first.getSnapshot(first.getRange());
+      const changes = [];
+      const others = [];
+      first.onDidChange(({ oldProperties, newProperties }) =>
+        changes.push([oldProperties, newProperties]),
+      );
+      second.onDidChange((event) => others.push(event));
+      buffer.transact(() => {
+        first.setProperties({ label: "first" });
+        buffer.append("!");
+      });
+      const updated = first.getProperties();
+      assert.equal(first.matchesSnapshot(initial), false);
+      assert.ok(buffer.undo());
+      assert.equal(first.getProperties(), empty);
+      assert.ok(first.matchesSnapshot(initial));
+      assert.ok(buffer.redo());
+      assert.equal(first.getProperties(), updated);
+      assert.equal(second.getProperties(), empty);
+      assert.deepEqual(changes, [
+        [empty, updated],
+        [updated, empty],
+        [empty, updated],
+      ]);
+      assert.equal(others.length, 0);
+    });
+
     describe("TextBuffer::markRange(range, properties)", function () {
       it("creates a marker for the given range with the given properties", function () {
         const marker = buffer.markRange([

@@ -6,6 +6,7 @@ const Range = require("../../text/range");
 const markerEvents = require("./marker-events");
 
 const OptionKeys = new Set(["reversed", "tailed", "invalidate", "exclusive"]);
+const EMPTY_PROPERTIES = Object.freeze({});
 
 // Screen-coordinate translation options accepted by the DisplayMarkerLayer
 // marking methods; they affect coordinate translation only and are never
@@ -86,11 +87,10 @@ class Marker {
     if (this.invalidate == null) {
       this.invalidate = "overlap";
     }
-    if (this.properties == null) {
-      this.properties = {};
-    }
+    // Updates replace the entire property object. Bare markers can share
+    // the empty value while snapshots retain any supplied object by identity.
+    this.properties = this.properties == null ? EMPTY_PROPERTIES : Object.freeze(this.properties);
     this.hasChangeObservers = false;
-    Object.freeze(this.properties);
     if (!exclusivitySet) {
       this.layer.setMarkerIsExclusive(this.id, this.isExclusive());
     }
