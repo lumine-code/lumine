@@ -1,0 +1,84 @@
+# Window startup on Windows, 2026-12-27
+
+This test launched empty Lumine windows on Windows x64 with Electron 45.8.2, the source checkout in development mode and 251 direct development links. All stage runs reported the same loaded names, 250 non-theme packages, 252 active entries including themes and no error notifications. Each process used an isolated profile with window-state persistence, update checks, startup pages and URI association changes disabled. No personal project state or initialization script was loaded.
+
+## Revisions
+
+The comparison started from `45611f5f25` and applied only the startup changes below to disposable source snapshots. All snapshots shared the same installed editor dependencies. This excludes simultaneous edits to project discovery, the buffer, window selection and related code from the measured changes. The live package checkouts were shared except for the packages involved in the experiment. Timecop changed from `1243826` to `1a8420f` in step 1 and Dev Live Reload from `47c8a43` to `b18767f` in step 5.
+
+| Step | Core revision              | Change                                                                                |
+| ---- | -------------------------- | ------------------------------------------------------------------------------------- |
+| 0    | `45611f5f25`               | Reference                                                                             |
+| 1    | `b2a0064a4e`               | Shared timing definitions and diagnostics                                             |
+| 2    | `48a2786b1a`               | Native CommonJS editor bootstrap with a short-lived dependency resolver               |
+| 3    | `4e5899f0e3`               | Load inline syntax, dialogs, list hosts and Markdown on demand                        |
+| 4    | `1a1a85afcd`               | Asynchronous package discovery, canonical paths and CommonJS syntax checks            |
+| 5    | `4238520942`               | Readiness hooks, idle Git warmup and incremental developer stylesheet observation     |
+| 6    | `c667a51e5b`, `3690efe01c` | Discovery cancellation, format and close recovery checks, plus the regression command |
+
+## Interleaved measurements
+
+Each row reports medians of seven warmed launches in milliseconds. There were seven rounds. The first round used steps 0, 1, 6, 2, 5, 3, 4 in that order. Each subsequent round added one to each step number modulo seven, so each step occupied each position once. The step 6 check used the same reference tree with the final startup changes, including the late cancellation and format fixes. The measurement harness waited for both the window and initial package activation. All durations come from the application. Browser automation polling time is excluded.
+
+The window time is the Timecop window load measurement. Core includes the loader and editor entry. Loading includes discovery. Activation includes asynchronous readiness, which can overlap restore. The display request uses the main process startup clock and does not measure paint. A negative change indicates a shorter window time relative to the preceding row. Component medians cannot be added to reproduce the window median.
+
+| Step | Window | Change | Core | Loading | Discovery | Sync activation | Activation | Restore | Display request |
+| ---- | -----: | -----: | ---: | ------: | --------: | --------------: | ---------: | ------: | --------------: |
+| 0    |   2042 |      — |  418 |     944 |         — |             190 |        426 |       — |             924 |
+| 1    |   2258 |    216 |  462 |     981 |       148 |             206 |        472 |     371 |            1159 |
+| 2    |   2024 |   -234 |  317 |     929 |       155 |             206 |        474 |     394 |             799 |
+| 3    |   1911 |   -113 |  261 |     923 |       149 |             206 |        481 |     395 |             741 |
+| 4    |   2052 |    141 |  278 |     863 |       129 |             219 |        541 |     443 |             810 |
+| 5    |   1904 |   -148 |  269 |     834 |       124 |             212 |        531 |     371 |             770 |
+| 6    |   1991 |     87 |  278 |     957 |       129 |             191 |        485 |     332 |             780 |
+
+The window median fell by 51 ms (2.5%). The median for loading the renderer core fell by 140 ms (33.5%). The number of loaded modules under the editor's src directory at the observation point went from 441 to 413. Step 6 adds safeguards as well as a command that runs outside the editor process. The observed 87 ms difference between steps 5 and 6 cannot be isolated to the command.
+
+### Individual window measurements
+
+| Step | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Round 7 |
+| ---- | ------: | ------: | ------: | ------: | ------: | ------: | ------: |
+| 0    |    1961 |    2001 |    2274 |    2365 |    2319 |    1954 |    2042 |
+| 1    |    2258 |    2090 |    2352 |    2456 |    2065 |    2431 |    2208 |
+| 2    |    2078 |    2026 |    1864 |    2411 |    1922 |    1836 |    2024 |
+| 3    |    1906 |    1837 |    1825 |    2442 |    1911 |    2358 |    1938 |
+| 4    |    1877 |    1834 |    2153 |    2267 |    2253 |    1846 |    2052 |
+| 5    |    1724 |    1726 |    2087 |    2081 |    1904 |    2084 |    1811 |
+| 6    |    2095 |    1734 |    2213 |    2075 |    1854 |    1787 |    1991 |
+
+## Measurements during implementation
+
+Each implementation step was also measured immediately after the change. The first four timing columns below are medians of seven sequential launches after a warmup. These groups ran at different times under changing system load. The last column is a separate six-round interleaved comparison made before the final fixes and benchmark command. All entries are milliseconds.
+
+| Step | Window | Core | Loading | Activation | Earlier interleaved window |
+| ---- | -----: | ---: | ------: | ---------: | -------------------------: |
+| 0    |   3005 |  636 |    1396 |        675 |                     2722.5 |
+| 1    |   3446 |  709 |    1559 |        793 |                     2636.5 |
+| 2    |   2518 |  437 |    1185 |        601 |                     2275.5 |
+| 3    |   2675 |  353 |    1196 |        599 |                     2269.5 |
+| 4    |   1957 |  311 |     875 |        502 |                     2093.5 |
+| 5    |   2972 |  445 |    1430 |        777 |                     2448.5 |
+| 6    |   1868 |  271 |     886 |        491 |                          — |
+
+## End-to-end regression check
+
+The new command also ran with a fresh default profile per revision, direct links to the current development checkouts and the same benchmark driver on the reference and candidate snapshots. All 263 loaded entries matched. The default profile uses different startup settings from the controlled series above. Each run group contained one profile warmup and five subsequent launches.
+
+| Measurement     | Reference (ms) | Final (ms) | Change (ms) |
+| --------------- | -------------: | ---------: | ----------: |
+| Window          |           2168 |       1871 |        -297 |
+| Core            |            422 |        259 |        -163 |
+| Loading         |            956 |        917 |         -39 |
+| Activation      |            613 |        535 |         -78 |
+| Display request |            874 |        668 |        -206 |
+| Editor ready    |           2498 |       2161 |        -337 |
+
+All six checks passed at the default allowances. Renderer core loading improved in both comparisons. The full activation interval moved in opposite directions between the two experiments. The data do not establish a repeatable reduction in activation time.
+
+## Scope and interpretation
+
+The first window in a profile, file cache state, concurrent builds and parallel test processes all affected elapsed time. The raw series preserve that variability. These measurements do not establish cold disk performance, input latency or the cost of restoring a project. Deferred observers still need to run. In a separate idle check, all 94 package stylesheet watchers started and the pending queue emptied. The startup changes keep the native and package module identities shared across the runtime, including packaged entry points, without introducing a second bundle of editor singletons.
+
+The harness saw a native window cleanup warning after one step 2 sample and one step 5 profile warmup. The latter exceeded the diagnostic launcher's ten-second shutdown timeout. These happened after the window measurements. The profile warmup was excluded like the other warmups. No shutdown deadline in the application was changed.
+
+See [Window startup](window-startup.md) for phase semantics and the commands for recording and checking a new baseline.
