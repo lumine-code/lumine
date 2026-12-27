@@ -261,8 +261,14 @@ module.exports = {
       flashClass,
       flashDuration,
     });
-    view.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
-    view.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
+    // Highlights read DOM ranges directly, including multiple rectangles
+    // for bidirectional text. Only a clipped endpoint outside the mounted
+    // rows needs an extra line. Neither endpoint needs a caret measurement.
+    if (screenRange.end.row >= view.getRenderedEndRow()) {
+      const row = screenRange.end.row;
+      const line = view.screenLineForRendering(row);
+      if (line) view.requestLineToMeasure(row, line);
+    }
   },
 
   addCursorDecorationToMeasure(view, decoration, marker, screenRange, reversed) {

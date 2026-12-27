@@ -15,6 +15,42 @@ lumine-text-editor {
   font-size: var(--editor-font-size);
   line-height: var(--editor-line-height);
 
+  .editor-native-scroll {
+    scrollbar-width: none;
+    overflow-anchor: none;
+    scroll-behavior: auto;
+  }
+
+  .editor-scroll-track {
+    position: relative;
+    background-color: inherit;
+    height: calc(100% + var(--editor-scroll-y));
+    width: calc(100% + var(--editor-scroll-x));
+  }
+
+  .editor-scroll-frame {
+    position: sticky;
+    transform: translateZ(0);
+    top: 0;
+    left: 0;
+    contain: strict;
+    overflow: clip;
+    background-color: inherit;
+    height: calc(100% - var(--editor-scroll-y));
+    width: calc(100% - var(--editor-scroll-x));
+  }
+
+  .editor-scroll-band {
+    position: relative;
+    overflow: clip;
+    background-color: inherit;
+    contain: layout paint style;
+  }
+
+  .editor-scroll-frame > .gutter-container {
+    height: 100%;
+  }
+
   .gutter-container {
     contain: layout paint style; /* contain_except_size */
     width: min-content;
@@ -147,7 +183,8 @@ lumine-text-editor {
   /* The text and line numbers scroll behind a fixed highlight during a
      repeated vertical cursor movement. Keep embedded editors independent. */
   .pinned-cursor-line,
-  [data-pinned-cursor] > .gutter-container::after {
+  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
+    > .gutter-container::after {
     position: absolute;
     pointer-events: none;
     inset-inline: 0;
@@ -155,13 +192,17 @@ lumine-text-editor {
     height: var(--pinned-cursor-height);
   }
 
-  [data-pinned-cursor] > .gutter-container::after {
+  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
+    > .gutter-container::after {
     content: "";
     z-index: 1;
     background: var(--syntax-cursor-line-background-color, transparent);
   }
 
-  [data-pinned-cursor] > .gutter-container > div > .gutter .line-number.active-line-number {
+  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
+    > .gutter-container
+    :is(.gutter, .editor-scroll-band)
+    .line-number.active-line-number {
     --syntax-gutter-background-color-selected: transparent;
     --syntax-gutter-text-color-selected: var(--syntax-gutter-text-color);
   }

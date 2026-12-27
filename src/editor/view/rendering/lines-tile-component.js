@@ -2,6 +2,10 @@ const TextEditor = require("../../text-editor");
 const LineComponent = require("./line-component");
 const { arraysEqual, textDecorationsEqual } = require("../component-helpers");
 
+// A row count alone cannot bound the text and syntax DOM of a minified file.
+const MAX_SAVED_LINE_LENGTH = 1024;
+const MAX_SAVED_TAGS = 256;
+
 // Decoration arrays can be sparse or stop before the last mounted row.
 function matchesSlice(previous, source, start, end) {
   if (start < 0 || end < start) return false;
@@ -94,6 +98,65 @@ module.exports = class LinesTileComponent {
     this.lineComponents.length = 0;
 
     this.element.remove();
+  }
+
+  detachForScroll() {
+    const {
+      blockDecorations,
+      lineComponentsByScreenLineId,
+      horizontalPixelPositionsByScreenLineId,
+      shapingUpdates,
+      geometryUpdates,
+    } = this.props;
+    if (
+      this.updating ||
+      blockDecorations ||
+      this.element.childNodes.length !== this.lineComponents.length ||
+      this.element.contains(this.element.ownerDocument.activeElement) ||
+      this.lineComponents.some((line) => {
+        const { screenLine, lineDecoration, textDecorations } = line.props;
+        return (
+          line.destroyed ||
+          !line.ownsElement() ||
+          line.element.parentNode !== this.element ||
+          lineDecoration ||
+          textDecorations?.length ||
+          line.cursorLinePinned ||
+          screenLine.startScreenColumn != null ||
+          screenLine.lineText.length > MAX_SAVED_LINE_LENGTH ||
+          screenLine.tags.length > MAX_SAVED_TAGS ||
+          shapingUpdates.has(line) ||
+          geometryUpdates.has(line) ||
+          lineComponentsByScreenLineId.get(screenLine.id) !== line
+        );
+      })
+    )
+      return false;
+    // Detached rows must never answer a hit test or supply stale metrics.
+    for (const line of this.lineComponents) {
+      const { id } = line.props.screenLine;
+      lineComponentsByScreenLineId.delete(id);
+      horizontalPixelPositionsByScreenLineId.delete(id);
+    }
+    this.element.remove();
+    return true;
+  }
+
+  restoreAfterScroll() {
+    if (
+      this.element.parentNode ||
+      this.element.childNodes.length !== this.lineComponents.length ||
+      this.lineComponents.some(
+        (line, index) =>
+          line.destroyed ||
+          this.element.childNodes[index] !== line.element ||
+          !line.matchesSavedContents(),
+      )
+    )
+      return false;
+    for (const line of this.lineComponents)
+      this.props.lineComponentsByScreenLineId.set(line.props.screenLine.id, line);
+    return true;
   }
 
   createLines(target = this.element) {
@@ -469,6 +532,7 @@ module.exports = class LinesTileComponent {
   canReuseRows(newProps, lines, decorations, start, end) {
     return (
       !this.updating &&
+      newProps.displayLayer === this.props.displayLayer &&
       !this.props.blockDecorations &&
       !newProps.blockDecorations &&
       !this.geometryChanged(newProps) &&

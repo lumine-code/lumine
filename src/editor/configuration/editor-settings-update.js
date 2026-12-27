@@ -48,9 +48,11 @@ function applyEditorSettings(editor, params) {
         editor.notifySoftWrapState();
         break;
       case "smoothScrolling":
+        if (value === editor.smoothScrolling) break;
         editor.smoothScrolling = value;
         if (editor.component && !editor.getSmoothScrolling())
           editor.component.stopSmoothScrolling();
+        editor.scheduleComponentUpdate();
         break;
       default:
         if (name === "editorWidthInChars" && !(value > 0)) continue;
@@ -81,6 +83,9 @@ function didChangeSetting(editor, name, value, layer) {
       editor.emitter.emit("did-change-read-only", value);
       break;
     case "keyboardInputEnabled":
+    case "nativeScrolling":
+    case "wheelScrollDuration":
+    case "wheelScrollMultiplier":
     case "showLineNumbers":
     case "scrollPastEnd":
       editor.scheduleComponentUpdate();

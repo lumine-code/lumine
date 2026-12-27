@@ -1,0 +1,655 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextEditor = require("../../../../src/editor/text-editor");
+const { conditionPromise } = require("../../../../spec/helpers/async-spec-helpers");
+
+const frame = () => new Promise(requestAnimationFrame);
+
+function mount(t, options = {}, rows = 1600) {
+  const editor = new TextEditor({
+    autoHeight: false,
+    autoWidth: false,
+    softWrapped: false,
+    scrollPastEnd: false,
+    wheelScrollMultiplier: 0.5,
+    ...options,
+  });
+  editor.setText(Array.from({ length: rows }, (_, row) => "Line " + row).join("\n"));
+  const element = editor.getElement();
+  element.style.cssText = "width:550px;height:360px;line-height:20px;font-size:16px";
+  const host = document.createElement("div");
+  host.className = "item-views";
+  host.append(element);
+  attachToDOM(host);
+  t.after(() => {
+    editor.destroy();
+    host.remove();
+  });
+  element.setUpdatedSynchronously(true);
+  const view = element.getComponent();
+  view.updateSync();
+  return { host, editor, element, view, port: view.refs.clientContainer };
+}
+
+function assertRow(view, row, expected) {
+  const origin = view.refs.clientContainer.getBoundingClientRect().top;
+  for (const selector of [".line", ".line-number"]) {
+    const node = view.element.querySelector(`${selector}[data-screen-row="${row}"]`);
+    const actual = node.getBoundingClientRect().top - origin;
+    assert.ok(
+      Math.abs(actual - expected) <= 1,
+      `${selector} row ${row} at ${actual}, expected ${expected}`,
+    );
+  }
+}
+
+function assertThumb(view, top) {
+  const rail = view.refs.verticalScrollbar.scrollbar;
+  const offset = rail.thumb.getBoundingClientRect().top - rail.element.getBoundingClientRect().top;
+  const expected = (top / rail.maximum) * rail.travel;
+  assert.ok(Math.abs(offset - expected) < 1, `thumb at ${offset}, expected ${expected}`);
+}
+
+describe("Native document scrolling", () => {
+  it("reuses a detached tile on reversal without exposing it to hit tests or retaining it at rest", async (t) => {
+    const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(5000);
+    const move = (top) => {
+      port.scrollTop = top;
+      port.dispatchEvent(new Event("scroll"));
+    };
+    const row = 246;
+    const tile = view.lineTileComponentsById.get(view.idsByTileStartRow.get(row));
+    const line = tile.lineComponents[0];
+    const id = line.props.screenLine.id;
+    const cache = view.nativeScroll.recentTiles;
+    view.horizontalPixelPositionsByScreenLineId.set(id, new Map([[2, 40]]));
+    move(5800);
+    assert.equal(cache.get(row), tile);
+    assert.equal(line.element.isConnected, false);
+    assert.equal(view.lineComponentsByScreenLineId.has(id), false);
+    assert.equal(view.horizontalPixelPositionsByScreenLineId.has(id), false);
+    move(5000);
+    assert.equal(view.lineComponentsByScreenLineId.get(id), line);
+    assert.equal(line.element.isConnected, true);
+    assert.equal(cache.has(row), false);
+    await frame();
+    await frame();
+    assertRow(view, 251, 20);
+    for (let top = 5800; top < 19000; top += 800) {
+      move(top);
+      assert.ok(cache.size <= 24);
+    }
+    assert.ok(cache.size > 0);
+    const retained = [...cache.values()];
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(cache.size, 0);
+    for (const old of retained) assert.equal(old.lineComponents.length, 0);
+  });
+
+  it("rebuilds rows whose detached token markup changed before returning", (t) => {
+    const { element, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(5000);
+    const row = element.querySelector('.line[data-screen-row="246"]');
+    port.scrollTop = 5800;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(row.isConnected, false);
+    row.querySelector("span").textContent = "changed by a package";
+    port.scrollTop = 5000;
+    port.dispatchEvent(new Event("scroll"));
+    const current = element.querySelector('.line[data-screen-row="246"]');
+    assert.equal(current.textContent, "Line 246");
+  });
+
+  it("drops detached rows before rendering a different style", (t) => {
+    const { element, port, view } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(5000);
+    port.scrollTop = 5800;
+    port.dispatchEvent(new Event("scroll"));
+    const cache = view.nativeScroll.recentTiles;
+    assert.ok(cache.size > 0);
+    element.style.lineHeight = "23px";
+    view.didUpdateStyles();
+    view.updateSync();
+    assert.equal(cache.size, 0);
+    assert.equal(view.getLineHeight(), 23);
+  });
+
+  it("discards saved rows when the buffer changes and when the view detaches", (t) => {
+    const { editor, element, port, view } = mount(t, { wheelScrollMultiplier: 1 });
+    const cache = view.nativeScroll.recentTiles;
+    element.setScrollTop(5000);
+    port.scrollTop = 5800;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(cache.size > 0);
+    editor.setTextInBufferRange(
+      [
+        [246, 0],
+        [246, 8],
+      ],
+      "edited",
+    );
+    view.updateSync();
+    assert.equal(cache.size, 0);
+    port.scrollTop = 5000;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(element.querySelector('.line[data-screen-row="246"]').textContent, "edited");
+    assert.ok(cache.size > 0);
+    element.remove();
+    assert.equal(cache.size, 0);
+  });
+
+  it("uses the full document for input and only the mounted rows for motion", async (t) => {
+    const { view, port, element } = mount(t);
+    const native = view.nativeScroll;
+    assert.ok(native);
+    assert.equal(native.timeline.source, port);
+    assert.equal(port.scrollHeight - port.clientHeight, view.getMaxScrollTop() * 2);
+    assert.ok(view.mountedTileEndRow < 200);
+    const initialEnd = view.mountedTileEndRow;
+    const rail = view.refs.verticalScrollbar.element;
+    const railTop = rail.getBoundingClientRect().top;
+    // Let the timeline advance without delivering the scroll notification.
+    // The last mounted row must stay at the lower edge until the refill.
+    const hold = (e) => e.stopImmediatePropagation();
+    port.addEventListener("scrollend", hold, true);
+    port.scrollTop = 2;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(native.active);
+    port.addEventListener("scroll", hold, true);
+    port.scrollTop = 16000;
+    await frame();
+    await frame();
+    assert.equal(element.getScrollTop(), 1);
+    assert.equal(view.mountedTileEndRow, initialEnd);
+    assertRow(view, initialEnd - 1, 340);
+    assertThumb(view, native.end);
+    assert.equal(view.refs.verticalScrollbar.scrollbar.motion.timeline, native.timeline);
+    assert.equal(rail.getBoundingClientRect().top, railTop);
+    port.removeEventListener("scroll", hold, true);
+    port.dispatchEvent(new Event("scroll"));
+    await frame();
+    await frame();
+    assert.equal(element.getScrollTop(), 8000);
+    assert.equal(port.scrollTop, 16000);
+    assertRow(view, 401, 20);
+    assertThumb(view, 8000);
+    assert.equal(view.refs.verticalScrollbar.props.scrollTop, 8000);
+    assert.equal(
+      view.screenPositionForMouseEvent({
+        clientX: view.refs.scrollContainer.getBoundingClientRect().left + 1,
+        clientY: port.getBoundingClientRect().top + 25,
+      }).row,
+      401,
+    );
+
+    const first = view.mountedTileStartRow;
+    port.addEventListener("scroll", hold, true);
+    port.scrollTop = 0;
+    await frame();
+    await frame();
+    assertRow(view, first, 0);
+    assertThumb(view, native.base);
+    port.removeEventListener("scroll", hold, true);
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(element.getScrollTop(), 0);
+    port.removeEventListener("scrollend", hold, true);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(view.refs.verticalScrollbar.scrollbar.motion, null);
+    assertThumb(view, 0);
+  });
+
+  it("prepares a bounded reserve only in the focused document and releases it on blur", async (t) => {
+    const { element, view } = mount(t);
+    const other = mount(t);
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    element.setScrollTop(8000);
+    element.focus();
+    await conditionPromise(() => native.extra === 8, "focused document reserve");
+    assert.equal(other.view.nativeScroll.extra, initial);
+    assert.equal(view.getScrollTop(), 8000);
+    assertRow(view, 401, 20);
+    assert.equal(native.active, false);
+    other.element.focus();
+    await conditionPromise(() => native.extra === initial, "release unfocused reserve");
+    assertRow(view, 401, 20);
+  });
+
+  it("retires the thumb and text animations after a missing scrollend", async (t) => {
+    const { view, port, element } = mount(t);
+    port.addEventListener("scrollend", (event) => event.stopImmediatePropagation(), true);
+    port.scrollTop = 320;
+    port.dispatchEvent(new Event("scroll"));
+    const rail = view.refs.verticalScrollbar.scrollbar;
+    assert.ok(rail.motion);
+    await conditionPromise(() => !view.nativeScroll.active, "idle gesture release");
+    assert.equal(rail.motion, null);
+    assert.equal(element.getScrollTop(), 160);
+    assertThumb(view, 160);
+    assertRow(view, 9, 20);
+  });
+
+  it("keeps precise programmatic positions and ignores delayed scroll echoes", async (t) => {
+    const { element, view, port } = mount(t);
+    const changes = [];
+    const subscription = element.onDidChangeScrollTop((top) => changes.push(top));
+    t.after(() => subscription.dispose());
+    element.setScrollTop(2000.125);
+    assertRow(view, 101, 20);
+    await frame();
+    await frame();
+    assert.equal(element.getScrollTop(), 2000.125);
+    assert.deepEqual(changes, [2000.125]);
+    port.scrollTop = 8000;
+    element.setScrollTop(1240);
+    await frame();
+    await frame();
+    assert.equal(port.scrollTop, 2480);
+    assert.equal(element.getScrollTop(), 1240);
+    assertRow(view, 63, 20);
+    element.focus();
+    assert.equal(port.scrollTop, 2480);
+  });
+
+  it("keeps the gutter and rails stationary during diagonal motion", async (t) => {
+    const { editor, view, port } = mount(t);
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    view.updateSync();
+    const gutter = view.refs.gutterContainer.element;
+    const x = gutter.getBoundingClientRect().left;
+    const left = view.refs.scrollContainer.getBoundingClientRect().left;
+    port.scrollTo({ left: 100, top: 400, behavior: "instant" });
+    await conditionPromise(() => view.getScrollTop() === 200, "native scroll event");
+    await frame();
+    assert.equal(view.getScrollLeft(), 50);
+    assert.equal(gutter.getBoundingClientRect().left, x);
+    assert.equal(view.refs.scrollContainer.getBoundingClientRect().left, left);
+    assert.equal(view.refs.horizontalScrollbar.props.scrollLeft, 50);
+    assertRow(view, 11, 20);
+  });
+
+  it("pans complete rows and the horizontal thumb while scroll notifications are held", async (t) => {
+    const { editor, view, port, element } = mount(t);
+    editor.setText(("0123456789".repeat(24) + "\n").repeat(300));
+    view.updateSync();
+    const hold = (event) => event.stopImmediatePropagation();
+    port.addEventListener("scrollend", hold, true);
+    const left = () => view.refs.lineTiles.getBoundingClientRect().left;
+    const start = left();
+    const gutter = view.refs.gutterContainer.element;
+    const gutterLeft = gutter.getBoundingClientRect().left;
+    port.scrollLeft = 10;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.refs.gutterContainer.innerElement.parentElement.getAnimations().length, 0);
+    port.addEventListener("scroll", hold, true);
+    port.scrollLeft = 440;
+    await frame();
+    await frame();
+    assert.equal(view.getScrollLeft(), 5);
+    assert.equal(left(), start - 220);
+    assert.equal(gutter.getBoundingClientRect().left, gutterLeft);
+    const rail = view.refs.horizontalScrollbar.scrollbar;
+    const thumb =
+      rail.thumb.getBoundingClientRect().left - rail.element.getBoundingClientRect().left;
+    assert.ok(Math.abs(thumb - (220 * rail.travel) / rail.maximum) < 1);
+    port.removeEventListener("scroll", hold, true);
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.getScrollLeft(), 220);
+    element.setScrollLeft(35);
+    assert.equal(left(), start - 35);
+    assert.equal(rail.motion, null);
+    assert.equal(view.refs.content.getAnimations().length, 0);
+  });
+
+  it("keeps Shift+wheel passive and lets Alt take over", (t) => {
+    const { view, port, element } = mount(t);
+    const native = view.nativeScroll;
+    const key = (type, options) =>
+      element.dispatchEvent(new KeyboardEvent(type, { bubbles: true, ...options }));
+    try {
+      key("keydown", { key: "Shift", shiftKey: true });
+      assert.equal(native.wheel.blocking, false);
+      assert.equal(
+        native.wheelMode({
+          isTrusted: true,
+          target: port,
+          deltaY: 100,
+          shiftKey: true,
+          timeStamp: 10,
+        }),
+        "native",
+      );
+      key("keydown", { key: "Alt", altKey: true, shiftKey: true });
+      assert.equal(native.wheel.blocking, true);
+    } finally {
+      key("keyup", { key: "Alt", shiftKey: true });
+      key("keyup", { key: "Shift" });
+    }
+    assert.equal(native.wheel.blocking, false);
+  });
+
+  it("uses a native scrollport for wide documents that fit vertically", (t) => {
+    const { editor, view, port } = mount(t, {}, 2);
+    editor.setText("wide ".repeat(70));
+    view.updateSync();
+    assert.equal(view.getMaxScrollTop(), 0);
+    assert.ok(view.getMaxScrollLeft() > 100);
+    assert.ok(view.nativeScroll);
+    port.scrollLeft = 80;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.getScrollLeft(), 40);
+    assert.equal(view.getScrollTop(), 0);
+  });
+
+  it("restores both scroll paths across settings changes, detachment and a shorter buffer", async (t) => {
+    const { host, editor, view, port, element } = mount(t);
+    element.setScrollTop(2000);
+    const original = view.nativeScroll;
+    assert.ok(original);
+    editor.update({ nativeScrolling: false });
+    assert.ok(!view.nativeScroll);
+    assert.equal(port.querySelector(".editor-scroll-track"), null);
+    assert.equal(element.getScrollTop(), 2000);
+    assertRow(view, 101, 20);
+    editor.update({ nativeScrolling: true, wheelScrollMultiplier: 1 });
+    assert.ok(view.nativeScroll);
+    assert.equal(port.scrollTop, 2000);
+    editor.update({ wheelScrollDuration: 250 });
+    assert.ok(!view.nativeScroll);
+    editor.update({ wheelScrollDuration: 120 });
+    assert.ok(view.nativeScroll);
+    element.remove();
+    assert.ok(!view.nativeScroll);
+    host.append(element);
+    assert.ok(view.nativeScroll);
+    assert.equal(port.querySelectorAll(".editor-scroll-track").length, 1);
+    await frame();
+    await frame();
+    assertRow(view, 101, 20);
+    editor.setText("short");
+    view.updateSync();
+    assert.equal(element.getScrollTop(), 0);
+    assert.ok(!view.nativeScroll);
+    assertRow(view, 0, 0);
+  });
+
+  it("keeps retained text and gutter in the same layer coordinates across refills", async (t) => {
+    const { element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(8000);
+    const { content, gutterContainer } = view.refs;
+    const layerGeometry = () => [
+      content.style.transform,
+      gutterContainer.innerElement.style.transform,
+      ...view.nativeScroll.bands.map((band) => band.style.height),
+    ];
+    const row = element.querySelector('.line[data-screen-row="418"]');
+    const initial = layerGeometry();
+    const first = view.mountedTileStartRow;
+    port.scrollTop = 8360;
+    await conditionPromise(() => element.getScrollTop() === 8360, "native refill");
+    await frame();
+    assert.ok(view.mountedTileStartRow > first);
+    assert.equal(element.querySelector('.line[data-screen-row="418"]'), row);
+    assert.deepEqual(layerGeometry(), initial);
+    assertRow(view, 418, 0);
+    assertThumb(view, 8360);
+  });
+
+  it("rebases both layers only when the first mounted tile crosses 500,000 pixels", async (t) => {
+    const { element, view, port } = mount(t, { wheelScrollMultiplier: 1 }, 26000);
+    element.setScrollTop(500160);
+    await frame();
+    await frame();
+    assert.ok(view.nativeScroll.base < 500000);
+    assert.equal(view.renderOriginTop, 0);
+    port.scrollTop = 501200;
+    await conditionPromise(() => element.getScrollTop() === 501200, "move past origin");
+    await frame();
+    assert.equal(view.nativeScroll.origin, 500000);
+    assertRow(view, 25060, 0);
+    port.scrollTop = 499960;
+    await conditionPromise(() => element.getScrollTop() === 499960, "reverse across origin");
+    await frame();
+    assert.equal(view.nativeScroll.origin, 0);
+    assertRow(view, 24998, 0);
+    assertRow(view, 24999, 20);
+  });
+
+  it("distinguishes the native end from the previous physical pixel at fractional zoom", async (t) => {
+    const { webFrame } = require("electron");
+    const previous = webFrame.getZoomFactor();
+    t.after(() => webFrame.setZoomFactor(previous));
+    webFrame.setZoomFactor(1.1);
+    await frame();
+    const { element, view, port } = mount(t, {}, 60000);
+    element.style.lineHeight = "21px";
+    element.style.height = "365px";
+    view.didUpdateStyles();
+    view.didResize();
+    view.updateSync();
+    await frame();
+    const maximum = view.getMaxScrollTop();
+    const pixels = view.nativeScroll.rangeY * window.devicePixelRatio;
+    assert.ok(Math.abs(pixels - Math.round(pixels)) < 0.00001);
+    port.scrollTop = port.scrollHeight;
+    await conditionPromise(() => element.getScrollTop() === maximum, "fractional zoom EOF");
+    port.scrollTop -= 1 / window.devicePixelRatio;
+    await conditionPromise(() => element.getScrollTop() < maximum, "one physical pixel before EOF");
+    port.scrollTop = port.scrollHeight;
+    await conditionPromise(() => element.getScrollTop() === maximum, "return to EOF");
+  });
+
+  it("keeps the editor animator for custom timing, disabled smoothing and embedded views", (t) => {
+    const { editor, view, host, element } = mount(t, { smoothScrolling: false });
+    assert.ok(!view.nativeScroll);
+    editor.update({ smoothScrolling: true });
+    assert.ok(view.nativeScroll);
+    host.className = "";
+    view.didResize();
+    assert.ok(!view.nativeScroll);
+    assert.equal(element.querySelector(".editor-scroll-band"), null);
+  });
+
+  it("does not grow a warm reserve for fast pulses that repeatedly cancel each other", (t) => {
+    const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+    const native = view.nativeScroll;
+    element.setScrollTop(8000);
+    native.resizeReserve(8);
+    view.updateSync();
+    const first = view.mountedTileStartRow;
+    const last = view.mountedTileEndRow;
+    let time = performance.now();
+    t.mock.method(window.performance, "now", () => time);
+    for (let i = 0; i < 24; i++) {
+      time += 8;
+      port.scrollTop += i % 2 ? -160 : 160;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.mountedTileStartRow, first);
+      assert.equal(view.mountedTileEndRow, last);
+      assert.equal(native.extra, 8);
+    }
+    assert.equal(element.getScrollTop(), 8000);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(native.gesture, null);
+    assertRow(view, 401, 20);
+  });
+
+  it("adds at most one tile per side every 48 ms and restores the reserve after idle", async (t) => {
+    const { view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    const span = () => view.mountedTileEndRow - view.mountedTileStartRow;
+    const original = span();
+    let time = performance.now();
+    const clock = t.mock.method(window.performance, "now", () => time);
+    function move(ms, distance) {
+      time += ms;
+      port.scrollTop += distance;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollTop(), port.scrollTop);
+      assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
+      assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+    }
+    move(0, 20);
+    move(10, 90);
+    assert.equal(native.extra, initial + 1);
+    assert.equal(span(), original + 2 * view.getRowsPerTile());
+    move(47, 330);
+    assert.equal(native.extra, initial + 1);
+    move(1, 90);
+    assert.equal(native.extra, initial + 2);
+    // At 350 px per 48 ms the existing five tiles already cover the
+    // projected distance. A long gesture alone must not fill the cap.
+    for (let i = 0; i < 6; i++) move(48, 350);
+    assert.equal(native.extra, initial + 2);
+    for (let i = 0; i < 16; i++) move(48, 1500);
+    assert.equal(native.extra, 16);
+    move(60, -60);
+    assert.equal(native.extra, 16);
+    clock.mock.restore();
+    // Return the controller to real time before waiting for its idle reset.
+    move(0, 1);
+    await conditionPromise(() => span() === original, "release fast wheel tiles");
+    assert.equal(native.extra, initial);
+    assert.equal(view.getScrollTop(), port.scrollTop);
+  });
+
+  it("uses a small render window for rapid rail jumps and restores its reserve at rest", async (t) => {
+    const { view, element } = mount(t, {}, 6500);
+    const span = () => view.mountedTileEndRow - view.mountedTileStartRow;
+    const initial = span();
+    for (let i = 1; i <= 50; i++) {
+      view.didScrollScrollbar({ orientation: "vertical", position: i * 2000 });
+    }
+    assert.ok(span() < initial / 2);
+    assert.equal(element.getScrollTop(), 100000);
+    assertRow(view, 5001, 20);
+    await conditionPromise(() => span() === initial, "restore scroll reserve");
+    await frame();
+    assertRow(view, 5001, 20);
+  });
+
+  it("does not retake a native gesture when a stall coalesces its wheel events", async (t) => {
+    const { view, port } = mount(t);
+    const native = view.nativeScroll;
+    const wheel = (deltaY, timeStamp) =>
+      native.wheelMode({ target: port, isTrusted: true, deltaY, timeStamp, deltaMode: 0 });
+    assert.equal(wheel(48, 100), "native");
+    assert.equal(wheel(1300, 220), "native");
+    assert.equal(wheel(2000, 600), "jump");
+    assert.equal(port.style.overflow, "hidden");
+    assert.equal(wheel(2000, 620), "direct");
+    assert.equal(wheel(80, 650), "editor");
+    await conditionPromise(() => port.style.overflow === "auto", "resume native input");
+    assert.equal(wheel(80, 900), "native");
+  });
+
+  it("keeps all whole-screen deltas through a reversal in the same frame", (t) => {
+    const { view, port, element } = mount(t);
+    element.setScrollTop(8000);
+    const start = performance.now();
+    for (const [i, deltaY] of [1800, 1800, -1800, -1800].entries()) {
+      view.didMouseWheel({
+        isTrusted: true,
+        target: port,
+        deltaMode: 0,
+        deltaX: 0,
+        deltaY,
+        timeStamp: start + 5 * i,
+        cancelable: true,
+        preventDefault() {},
+      });
+    }
+    view.scrollAnimator.finish();
+    assert.equal(element.getScrollTop(), 8000);
+    assert.equal(port.scrollTop, 16000);
+    assertRow(view, 401, 20);
+  });
+
+  it("releases a synchronized layer without cancelling either editor band", async (t) => {
+    const { host, element, view } = mount(t);
+    const layer = document.createElement("div");
+    host.append(layer);
+    const binding = element.bindVerticalScrollLayer(layer);
+    const port = view.refs.clientContainer;
+    port.scrollTop = 100;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(layer.getAnimations()[0].timeline, view.nativeScroll.timeline);
+    element.setScrollTop(2000);
+    assert.ok(layer.style.transform);
+    binding.dispose();
+    await frame();
+    assert.equal(layer.style.transform, "");
+    assert.equal(layer.style.height, "");
+    assert.equal(layer.getAnimations().length, 0);
+    assertRow(view, 101, 20);
+  });
+
+  it("releases animated text layers at rest and preserves the last row across toggles", async (t) => {
+    const { view, editor, port, element } = mount(t, { scrollPastEnd: true });
+    port.scrollTop = port.scrollHeight;
+    await conditionPromise(
+      () => element.getScrollTop() === view.getMaxScrollTop() && !view.nativeScroll.active,
+      "scroll to bottom",
+    );
+    const y = element.getScrollTop();
+    const last = editor.getLastScreenRow();
+    const lineTop = () =>
+      element.querySelector(`.line[data-screen-row="${last}"]`).getBoundingClientRect().top;
+    const top = lineTop();
+    for (const enabled of [false, true, false, true]) {
+      editor.update({ nativeScrolling: enabled });
+      await frame();
+      await frame();
+      assert.equal(element.getScrollTop(), y);
+      assert.equal(lineTop(), top);
+      if (enabled)
+        for (const band of view.nativeScroll.bands) assert.equal(band.getAnimations().length, 0);
+    }
+  });
+
+  it("keeps new wheel input over the second pane out of the first compositor gesture", async (t) => {
+    const first = mount(t),
+      second = mount(t);
+    const pulse = ({ view, port }, timeStamp) =>
+      view.nativeScroll.wheelMode({
+        target: port,
+        isTrusted: true,
+        deltaY: 90,
+        timeStamp,
+        deltaMode: 0,
+      });
+    assert.equal(pulse(first, 10), "native");
+    assert.equal(pulse(second, 30), "editor");
+    assert.equal(pulse(first, 50), "native");
+    assert.equal(pulse(second, 80), "editor");
+    await conditionPromise(
+      () => !second.view.nativeScroll.wheel.blocking,
+      "release native wheel ownership",
+    );
+    assert.equal(pulse(second, 400), "native");
+  });
+
+  it("uses a single editor gesture for repeated Alt-wheel input regardless of cancelability", (t) => {
+    const { view, port } = mount(t);
+    for (const cancelable of [false, true, false]) {
+      view.didMouseWheel({
+        isTrusted: true,
+        target: port,
+        cancelable,
+        preventDefault() {},
+        altKey: true,
+        deltaMode: 0,
+        deltaY: 100,
+        timeStamp: performance.now(),
+      });
+    }
+    view.scrollAnimator.finish();
+    assert.equal(view.getScrollTop(), 1200);
+    assert.equal(view.nativeScroll.active, false);
+    assertRow(view, 61, 20);
+  });
+});

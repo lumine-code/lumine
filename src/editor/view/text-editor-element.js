@@ -1,4 +1,4 @@
-const { Emitter } = require("@lumine-code/event-kit");
+const { Disposable, Emitter } = require("@lumine-code/event-kit");
 const Range = require("../../text/range");
 const TextEditorComponent = require("./text-editor-component");
 
@@ -315,6 +315,29 @@ class TextEditorElement extends HTMLElement {
 
   getScrollTop() {
     return this.getComponent().getScrollTop();
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Bind an empty positioning layer to the vertical motion of the rendered
+   * lines. Place children relative to this layer's top, including mounted
+   * rows outside the viewport. The editor owns its transform and height.
+   * Clip the layer to the editor in its parent. Dispose before removing it.
+   * @param {HTMLElement} layer
+   * @returns {Disposable}
+   * @category Scrolling
+   */
+  bindVerticalScrollLayer(layer) {
+    this.verticalScrollLayers ??= new Set();
+    if (this.verticalScrollLayers.has(layer)) throw new Error("Scroll layer already bound");
+    this.verticalScrollLayers.add(layer);
+    this.component?.nativeScroll?.addLayer(layer);
+    return new Disposable(() => {
+      this.verticalScrollLayers.delete(layer);
+      this.component?.nativeScroll?.removeLayer(layer);
+    });
   }
 
   setScrollTop(scrollTop) {

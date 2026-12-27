@@ -32,6 +32,8 @@ const settings = {
   wheelScrollMultiplier: { config: "editor.wheelScrollMultiplier", default: 0.5 },
   // Null keeps an embedded editor subscribed to the global animation defaults.
   smoothScrolling: { config: "editor.smoothScrolling", default: null },
+  // Paired views may need one shared vertical position for both editors.
+  nativeScrolling: { default: true },
   wheelScrollDuration: { config: "editor.wheelScrollDuration", default: null },
   commandScrollDuration: { config: "editor.commandScrollDuration", default: null },
   altWheelScrollMultiplier: { config: "editor.altWheelScrollMultiplier", default: 8 },

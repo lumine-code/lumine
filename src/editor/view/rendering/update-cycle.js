@@ -307,6 +307,7 @@ module.exports = {
     view.derivedDimensionsCache = {};
     view.updateModelSoftWrapColumn();
     view.flushBlockProjection();
+    view.updateNativeScroll();
     const request = view.pendingAutoscroll;
     const screenRange = request && view.getAutoscrollScreenRange(request);
     let autoscroll;
@@ -371,16 +372,24 @@ module.exports = {
   },
 
   measureContentDuringUpdateSync(view, autoscroll) {
-    // Offscreen examples already have their text, colors and gutter. Reading
-    // computed colors to split ligatures forces a style pass for each one.
-    // Keep these rows queued until didShow or a request for exact geometry.
+    // Keep the full token DOM during rapid wheel jumps. Reading computed
+    // colors to split ligatures forces layout even for rows that disappear
+    // next frame. The reserve reset measures surviving rows at rest, and
+    // an explicit geometry request can flush the queue sooner.
+    const jumping =
+      view.nativeScroll?.direct &&
+      view.nativeScroll.wheelTimer != null &&
+      !autoscroll &&
+      !view.longestLineToMeasure;
     const deferShaping =
-      view.preparingOffscreenLines &&
       !view.updatedSynchronously &&
-      !view.focused &&
       !view.horizontalPositionsToMeasure.size &&
-      !view.props.model.isKeyboardInputEnabled() &&
-      canDeferLineWidth(view);
+      !view.decorationsToMeasure.highlights.length &&
+      (jumping ||
+        (view.preparingOffscreenLines &&
+          !view.focused &&
+          !view.props.model.isKeyboardInputEnabled() &&
+          canDeferLineWidth(view)));
     if (!deferShaping) view.updateShapingBoundaries();
     for (const {
       props: { screenLine },

@@ -1,0 +1,595 @@
+"use strict";
+
+const bindModifiedWheel = require("../../../ui/scroll/modified-wheel");
+const { roundToPhysicalPixelBoundary } = require("../component-helpers");
+const { originForOffset } = require("./scroll-coordinate-space");
+
+// Keep the full input range in Blink. Only the animation, never the wheel
+// destination, is clamped to the rows the renderer has actually mounted.
+// Stay below the layout limit even at high zoom. Very large documents
+// continue to use the editor's bounded logical coordinate space.
+const MAX_EXTENT = 4_000_000;
+// A small initial band keeps its edges close to the rasterized viewport.
+// Expand it for bursts that could exhaust this reserve in a single long task.
+const DEFAULT_TILES = 3;
+const FOCUSED_TILES = 8;
+const FAST_TILES = 16;
+const FAST_SPEED = 6; // CSS pixels per millisecond
+const LOOKAHEAD_MS = 64;
+const JUMP_TILES = 0;
+const GROW_INTERVAL = 48;
+const RESERVE_IDLE = 180;
+const GESTURE_GAP = 160;
+
+function verticalFrame(offset, translation) {
+  return { offset, transform: `translateY(${translation}px)` };
+}
+
+function horizontalFrame(offset, translation) {
+  return { offset, transform: `translateX(${translation}px)` };
+}
+
+// Make the extra track length an integral number of physical pixels.
+// Otherwise Blink can round the viewport and track in opposite directions
+// and leave the logical end unreachable at fractional zoom.
+function physicalRange(maximum, gain, scale) {
+  if (!maximum) return 0;
+  return Math.max(1 / scale, roundToPhysicalPixelBoundary(Math.ceil(maximum / gain), scale));
+}
+
+// At high offsets Blink's readback can still lose a fraction of a pixel.
+function logicalOffset(value, range, maximum, scale) {
+  if (value <= 0) return 0;
+  if (range - value <= 0.5 / scale + 1 / 64) return maximum;
+  return (value * maximum) / range;
+}
+
+function keyframes(start, end, maximum, scale, from = 0, to = start - end, frame = verticalFrame) {
+  const span = end - start;
+  const steps = Math.round(span * scale);
+  if (steps <= 0 || !maximum) return [frame(0, from), frame(1, from)];
+  // Keep integer samples away from the boundary of each step. A half-pixel
+  // bias can round up again when Blink converts a long timeline to ticks.
+  const bias = 0.25 / scale;
+  const first = Math.max(0, (start - bias) / maximum);
+  const last = Math.min(1, (end - bias) / maximum);
+  const frames = [];
+  if (first > 0) frames.push(frame(0, from));
+  const motion = frame(first, from);
+  motion.easing = `steps(${steps}, end)`;
+  frames.push(motion, frame(last, to));
+  if (last < 1) frames.push(frame(1, to));
+  return frames;
+}
+
+function insertWrapper(element, className) {
+  const wrapper = element.ownerDocument.createElement("div");
+  wrapper.className = className;
+  element.parentNode.insertBefore(wrapper, element);
+  wrapper.moveBefore(element, null);
+  return wrapper;
+}
+
+function unwrap(wrapper) {
+  const parent = wrapper.parentNode;
+  while (wrapper.firstChild) parent.moveBefore(wrapper.firstChild, wrapper);
+  wrapper.remove();
+}
+
+class NativeScroll {
+  static eligible(view) {
+    const model = view.props.model;
+    const presentation = view.scrollbarPresentation;
+    if (
+      !presentation.primary ||
+      presentation.kind !== "document" ||
+      presentation.layout !== "overlay" ||
+      !view.visible ||
+      !view.hasInitialMeasurements ||
+      !view.refs.gutterContainer ||
+      !model.nativeScrolling ||
+      model.isMini() ||
+      model.getAutoWidth() ||
+      model.getAutoHeight() ||
+      !model.getSmoothScrolling() ||
+      model.getWheelScrollDuration() !== 120 ||
+      !view.window.ScrollTimeline ||
+      !view.element.moveBefore
+    )
+      return false;
+    const gain = model.getWheelScrollMultiplier();
+    const extent = Math.max(view.getMaxScrollTop(), view.getMaxScrollLeft());
+    return Number.isFinite(gain) && gain > 0 && extent > 0 && extent / gain < MAX_EXTENT;
+  }
+
+  constructor(view) {
+    this.view = view;
+    this.window = view.window;
+    const { clientContainer: port, gutterContainer, scrollContainer, content } = view.refs;
+    this.port = port;
+    this.timeline = new this.window.ScrollTimeline({ source: port, axis: "block" });
+    this.recentTiles = new Map();
+    this.active = false;
+    this.extra = DEFAULT_TILES;
+    this.base = 0;
+    this.origin = 0;
+    this.nativeTop = this.nativeLeft = 0;
+    // Keep the scrollbars, overlays and hit-test viewport stationary. Move
+    // the existing nodes in place so the hidden input keeps focus and IME.
+    this.track = insertWrapper(scrollContainer, "editor-scroll-track");
+    this.clip = insertWrapper(scrollContainer, "editor-scroll-frame");
+    this.clip.moveBefore(gutterContainer.element, scrollContainer);
+    this.bands = [
+      insertWrapper(content, "editor-scroll-band"),
+      insertWrapper(gutterContainer.innerElement, "editor-scroll-band"),
+    ];
+    this.layers = new Map();
+    for (const band of this.bands) this.addLayer(band);
+    for (const layer of view.element.verticalScrollLayers ?? []) this.addLayer(layer);
+    port.classList.add("editor-native-scroll");
+    port.style.overflow = "auto";
+    view.element.removeEventListener("wheel", view.didMouseWheel);
+    this.wheel = bindModifiedWheel(view.element, view.didMouseWheel);
+    this.onScroll = this.onScroll.bind(this);
+    this.onEnd = this.onEnd.bind(this);
+    port.addEventListener("scroll", this.onScroll, { passive: true });
+    port.addEventListener("scrollend", this.onEnd);
+  }
+
+  dispose() {
+    const { port, view } = this;
+    port.removeEventListener("scroll", this.onScroll);
+    port.removeEventListener("scrollend", this.onEnd);
+    if (this.wheelTimer != null) this.window.clearTimeout(this.wheelTimer);
+    this.wheel?.dispose();
+    view.element.addEventListener("wheel", view.didMouseWheel, { passive: false });
+    if (this.reserveTimer != null) this.window.clearTimeout(this.reserveTimer);
+    for (const layer of this.layers.keys()) this.removeLayer(layer);
+    port.style.overflow = "clip";
+    port.classList.remove("editor-native-scroll");
+    for (const band of this.bands) unwrap(band);
+    unwrap(this.clip);
+    unwrap(this.track);
+    this.onEnd();
+  }
+
+  clearRecentTiles() {
+    for (const tile of this.recentTiles.values()) tile.destroy();
+    this.recentTiles.clear();
+  }
+
+  // An individual input larger than a screen is already a jump. Chromium
+  // can cap the first animated wheel step at the height of its scrollport.
+  // Let the editor accumulate these bursts, keeping the native offset for
+  // programmatic writes only until this gesture has gone quiet.
+  wheelMode(event) {
+    if (!event.isTrusted || !this.port.contains(event.target)) return "editor";
+    const modified = event.altKey || event.ctrlKey || event.metaKey;
+    // A renderer stall can coalesce an entire sequence of precision events
+    // into one large delta. The compositor already owns that gesture.
+    const continuing = event.timeStamp - this.lastWheelTime < GESTURE_GAP;
+    this.lastWheelTime = event.timeStamp;
+    const first = this.wheelTimer == null;
+    if (first) {
+      if (
+        !modified &&
+        (continuing || event.shiftKey || event.deltaMode || Math.abs(event.deltaY) <= this.height)
+      )
+        return this.wheel.claim() ? "native" : "editor";
+      if (!modified) this.resizeReserve(JUMP_TILES);
+      this.port.style.overflow = "hidden";
+      this.wheel.dispose();
+      this.wheel = null;
+      this.view.element.addEventListener("wheel", this.view.didMouseWheel, { passive: false });
+    } else this.window.clearTimeout(this.wheelTimer);
+    this.wheelTimer = this.window.setTimeout(() => {
+      this.wheelTimer = null;
+      this.port.style.overflow = "auto";
+      this.wheel = bindModifiedWheel(this.view.element, this.view.didMouseWheel);
+    }, GESTURE_GAP);
+    this.onEnd();
+    // The compositor may already have advanced the first step before its
+    // passive event reaches us. Easing from the old position would rewind it.
+    if (first && !modified) return "jump";
+    // Merge further whole-screen samples once per frame. Starting a new
+    // glide for each of them leaves a long tail and loses unfinished
+    // distance when the next sample reverses direction.
+    if (
+      !modified &&
+      !event.shiftKey &&
+      !event.deltaMode &&
+      this.extra === JUMP_TILES &&
+      Math.abs(event.deltaY) > this.height
+    )
+      return "direct";
+    return "editor";
+  }
+
+  // An external layer (for example file and hunk controls spanning both
+  // gutters) must use exactly the same timeline and origin as the text.
+  addLayer(layer) {
+    const animation = layer.animate([verticalFrame(0, 0), verticalFrame(1, 0)], {
+      timeline: this.timeline,
+      fill: "both",
+      easing: "linear",
+    });
+    this.layers.set(layer, animation);
+    if (!this.verticalActive) animation.effect.target = null;
+    if (this.height != null) this.updateLayer(layer, animation);
+  }
+
+  removeLayer(layer) {
+    this.layers.get(layer)?.cancel();
+    this.layers.delete(layer);
+    layer.style.height = "";
+    layer.style.transform = "";
+  }
+
+  updateLayer(layer, animation) {
+    const height = this.view.getPhysicalScrollHeight() + "px";
+    if (layer.style.height !== height) layer.style.height = height;
+    if (!this.verticalActive || !this.frames) {
+      if (animation.effect.target) animation.effect.target = null;
+      layer.style.transform = this.directTransform();
+    } else {
+      animation.effect.setKeyframes(this.frames);
+      if (!animation.effect.target) animation.effect.target = layer;
+      layer.style.transform = "";
+    }
+  }
+
+  updateLayers() {
+    for (const [layer, animation] of this.layers) this.updateLayer(layer, animation);
+    // The full input range can run ahead of the rows on screen. Project
+    // the same two stops and pixel steps onto the thumb's shorter track.
+    const rail = this.view.refs.verticalScrollbar.scrollbar;
+    if (!this.verticalActive || !this.frames || !rail.maximum) return rail.follow(null);
+    const ratio = rail.travel / rail.maximum;
+    rail.follow(
+      this.timeline,
+      keyframes(this.base, this.end, this.maximum, this.scale, this.base * ratio, this.end * ratio),
+    );
+  }
+
+  // Only fully mounted lines can pan independently. Very long lines
+  // need the renderer to replace their horizontal window first.
+  updateHorizontalMotion() {
+    const { view, right, scale } = this;
+    if (
+      !right ||
+      this.direct ||
+      originForOffset(right) ||
+      view.renderedScreenLines.some((line) => line.startScreenColumn != null)
+    )
+      return this.stopHorizontalMotion();
+    const rail = view.refs.horizontalScrollbar.scrollbar;
+    const y = (view.renderOriginTop || 0) - this.origin;
+    const previous = this.horizontalMotion;
+    if (
+      previous &&
+      previous.y === y &&
+      previous.right === right &&
+      previous.scale === scale &&
+      previous.travel === rail.travel
+    )
+      return;
+    const timeline =
+      previous?.animation.timeline ??
+      new this.window.ScrollTimeline({ source: this.port, axis: "inline" });
+    const frames = keyframes(
+      0,
+      right,
+      right,
+      scale,
+      0,
+      -roundToPhysicalPixelBoundary(right, scale),
+      (offset, x) => ({ offset, transform: `translate(${x}px, ${y}px)` }),
+    );
+    const animation =
+      previous?.animation ?? view.refs.content.animate(frames, { timeline, fill: "both" });
+    if (previous) animation.effect.setKeyframes(frames);
+    this.horizontalMotion = { animation, right, scale, y, travel: rail.travel };
+    rail.follow(timeline, keyframes(0, right, right, scale, 0, rail.travel, horizontalFrame));
+  }
+
+  stopHorizontalMotion() {
+    if (!this.horizontalMotion) return;
+    this.horizontalMotion.animation.cancel();
+    this.horizontalMotion = null;
+    this.view.refs.horizontalScrollbar?.scrollbar.follow(null);
+  }
+
+  // When successive samples skip entire screens, preparing two large
+  // margins on every tick starves the next input. Keep the native range,
+  // but publish a small tile window and its transform in one render.
+  willMove(from, to) {
+    const time = this.window.performance.now();
+    const elapsed = this.time == null ? Infinity : time - this.time;
+    this.time = time;
+    const delta = Math.abs(to - from);
+    let speed = delta / Math.max(8, elapsed);
+    if (this.top !== to) {
+      this.gesture = null;
+      if (speed > 32 || (elapsed < 80 && delta >= this.view.getClientContainerHeight()))
+        this.resizeReserve(JUMP_TILES);
+      return;
+    }
+
+    if (this.extra === JUMP_TILES) this.resizeReserve(DEFAULT_TILES);
+    const direction = Math.sign(to - from);
+    if (!this.gesture || elapsed >= GESTURE_GAP) this.gesture = { time, top: to, direction };
+    const gesture = this.gesture;
+    if (direction !== gesture.direction) {
+      if (gesture.turn != null) gesture.center = (gesture.turn + from) / 2;
+      gesture.turn = from;
+      gesture.direction = direction;
+    }
+
+    // A cold viewport reacts to the first fast sample. Once it has a
+    // working margin, use displacement over a whole growth interval so
+    // coalesced pulses and short reversals don't inflate the reserve.
+    if (this.extra >= FOCUSED_TILES) {
+      const interval = time - gesture.time;
+      if (interval < GROW_INTERVAL) return;
+      speed = Math.abs(to - gesture.top) / interval;
+      gesture.top = to;
+      gesture.time = time;
+    }
+    if (
+      speed > FAST_SPEED &&
+      this.extra < FAST_TILES &&
+      speed * LOOKAHEAD_MS > this.extra * this.view.getRowsPerTile() * this.view.getLineHeight() &&
+      (this.lastGrowth == null || time - this.lastGrowth >= GROW_INTERVAL)
+    ) {
+      // Mounting the entire fast reserve in one turn also measures every
+      // newly highlighted row in that turn. Add just one tile on each side.
+      this.lastGrowth = time;
+      this.resizeReserve(this.extra + 1);
+    }
+  }
+
+  resizeReserve(extra) {
+    if (this.extra === extra) return;
+    this.extra = extra;
+    this.refill = true;
+    if (extra <= DEFAULT_TILES) this.lastGrowth = null;
+  }
+
+  // Only the focused document prepares extra rows between gestures. Share
+  // one timer with the post-burst shrink and never grow an already complete
+  // document. A jump first returns to the small, immediately usable band.
+  restingTiles() {
+    if (!this.view.focused || this.extra === JUMP_TILES) return DEFAULT_TILES;
+    if (this.base === 0 && this.end === this.maximum) return Math.min(this.extra, FOCUSED_TILES);
+    return FOCUSED_TILES;
+  }
+
+  scheduleReserve(delay) {
+    if (this.reserveTimer != null || (!this.active && this.extra === this.restingTiles())) return;
+    this.reserveTimer = this.window.setTimeout(() => {
+      this.reserveTimer = null;
+      const elapsed = this.window.performance.now() - (this.time ?? -Infinity);
+      if (elapsed < RESERVE_IDLE) return this.scheduleReserve(RESERVE_IDLE - elapsed);
+      // Some input sources omit scrollend. Release animated text and the
+      // thumb even if the last movement didn't require mounting any rows.
+      this.onEnd();
+      if (this.view.nativeScroll !== this) return;
+      const target = this.restingTiles();
+      if (target === this.extra) return;
+      if (this.view.updateScheduled) return this.scheduleReserve(RESERVE_IDLE);
+      const grow = this.extra >= DEFAULT_TILES && this.extra < target;
+      this.resizeReserve(grow ? this.extra + 1 : target);
+      if (grow) this.scheduleReserve(GROW_INTERVAL);
+      this.view.scheduleUpdate();
+    }, delay);
+  }
+
+  // Keep the existing tiles until the remaining distance is small enough
+  // to need a refill. A reversal can reuse the rows behind the viewport.
+  startRow(first, rows, mounted) {
+    const view = this.view;
+    const top = view.getScrollTop();
+    const tileHeight = rows * view.getLineHeight();
+    const margin = this.extra * tileHeight * 0.5;
+    let candidate = Math.max(0, first - this.extra * rows);
+    // After two turns the middle of the scanned passage is known. Keep
+    // that passage mounted only when both sides retain their safety margin.
+    if (this.gesture?.center != null && candidate > 0) {
+      const shift = Math.round((this.gesture.center - top) / tileHeight);
+      if (Math.abs(shift) + 1 <= this.extra / 2) candidate = Math.max(0, candidate + shift * rows);
+    }
+    if (mounted == null || this.refill || this.previousRows !== rows) return candidate;
+    // Both render passes must refer to the same committed tile range. This
+    // pass may have already moved the bands before measurement runs again.
+    const endRow = view.mountedTileEndRow;
+    if (
+      (mounted === 0 || top - view.pixelPositionBeforeBlocksForRow(mounted) >= margin) &&
+      (endRow >= view.props.model.getApproximateScreenLineCount() ||
+        view.pixelPositionBeforeBlocksForRow(endRow) - view.getScrollBottom() >= margin) &&
+      first >= mounted &&
+      view.getLastVisibleRow() < view.mountedTileEndRow
+    )
+      return mounted;
+    return candidate;
+  }
+
+  prepare() {
+    const view = this.view;
+    this.base = roundToPhysicalPixelBoundary(
+      view.pixelPositionBeforeBlocksForRow(view.getRenderedStartRow()),
+      this.window.devicePixelRatio,
+    );
+    // Keep retained rows at the same coordinates in the composited layer.
+    // Changing the paint origin on every refill invalidates pixels Blink
+    // could reuse. Only the animation limits follow the mounted rows.
+    this.origin = roundToPhysicalPixelBoundary(
+      originForOffset(this.base),
+      this.window.devicePixelRatio,
+    );
+    // During editor-driven wheel motion, scrollTo and the offset readback
+    // can force layout. Do that before replacing the token DOM, so the new
+    // text only needs layout for its normal shaping and measurement pass.
+    // sync() still reconciles any extent changes discovered by that pass.
+    if (this.wheelTimer != null && !view.measuredContent) this.syncPosition();
+  }
+
+  sync() {
+    const view = this.view;
+    const gain = view.props.model.getWheelScrollMultiplier();
+    const maximum = view.getMaxScrollTop();
+    const right = view.getMaxScrollLeft();
+    const height = view.getScrollContainerClientHeight();
+    const scale = this.window.devicePixelRatio;
+    const endRow = view.getRenderedEndRow();
+    const bottom = view.pixelPositionBeforeBlocksForRow(endRow);
+    const end =
+      endRow === view.props.model.getApproximateScreenLineCount()
+        ? maximum
+        : Math.max(
+            this.base,
+            Math.min(maximum, roundToPhysicalPixelBoundary(bottom - height, scale)),
+          );
+    if (view.measuredContent) this.refill = false;
+    this.previousRows = view.getRowsPerTile();
+    // Change the physical range instead of consuming wheel events. For
+    // gain 0.5 Chromium traverses two native pixels per editor pixel.
+    if (this.maximum !== maximum || this.gain !== gain || this.scale !== scale) {
+      this.rangeY = physicalRange(maximum, gain, scale);
+      this.track.style.setProperty("--editor-scroll-y", this.rangeY + "px");
+      this.top = this.nativeTop === 0 ? 0 : null;
+    }
+    if (this.right !== right || this.gain !== gain || this.scale !== scale) {
+      this.right = right;
+      this.rangeX = physicalRange(right, gain, scale);
+      this.track.style.setProperty("--editor-scroll-x", this.rangeX + "px");
+      this.left = this.nativeLeft === 0 ? 0 : null;
+    }
+    this.gain = gain;
+    if (
+      this.maximum !== maximum ||
+      this.start !== this.base ||
+      this.end !== end ||
+      this.scale !== scale ||
+      this.height !== height ||
+      this.direct !== (this.extra === JUMP_TILES)
+    ) {
+      this.maximum = maximum;
+      this.start = this.base;
+      this.end = end;
+      this.scale = scale;
+      this.height = height;
+      this.direct = this.extra === JUMP_TILES;
+      this.frames = this.direct
+        ? null
+        : keyframes(this.base, end, maximum, scale, this.origin - this.base, this.origin - end);
+      this.updateLayers();
+    }
+    this.syncPosition();
+    if (this.horizontalMotion) this.updateHorizontalMotion();
+    if (view.measuredContent) this.scheduleReserve(RESERVE_IDLE);
+  }
+
+  // Keep the text off animated layers at rest. Blink otherwise rasterizes
+  // glyphs in grayscale even when the scroll timeline is stationary.
+  // Programmatic jumps must also be measurable in the same JavaScript turn.
+  directTransform() {
+    const offset = this.origin - roundToPhysicalPixelBoundary(this.view.getScrollTop(), this.scale);
+    return `translateY(${offset}px)`;
+  }
+
+  publishDirectPosition() {
+    const transform = this.directTransform();
+    for (const [layer, animation] of this.layers) {
+      if (animation.effect.target) animation.effect.target = null;
+      if (layer.style.transform !== transform) layer.style.transform = transform;
+    }
+  }
+
+  // Keyboard, reveals, programmatic jumps and rail drags own logical
+  // coordinates. Ignore their delayed DOM echo, retaining fractional offsets.
+  syncPosition() {
+    const { view, port } = this;
+    const top = view.getScrollTop(),
+      left = view.getScrollLeft();
+    if (this.direct || !this.verticalActive) this.publishDirectPosition();
+    if (this.top === top && this.left === left) return;
+    const y = this.top !== top,
+      x = this.left !== left;
+    this.top = top;
+    this.left = left;
+    port.scrollTo({
+      top: y && this.maximum ? (top * this.rangeY) / this.maximum : undefined,
+      left: x && this.right ? (left * this.rangeX) / this.right : undefined,
+      behavior: "instant",
+    });
+    this.nativeTop = port.scrollTop;
+    this.nativeLeft = port.scrollLeft;
+    if (this.active && (y || this.horizontalMotion)) this.onEnd();
+  }
+
+  onScroll() {
+    const { port, view } = this;
+    if (
+      view.nativeScroll !== this ||
+      this.wheelTimer != null ||
+      !view.visible ||
+      !view.attached ||
+      view.props.model.isDestroyed()
+    )
+      return;
+    const y = port.scrollTop,
+      x = port.scrollLeft;
+    // display:none resets the browser offset before the visibility observer
+    // retires a covered tab. Its logical reading position must survive.
+    if (!y && !x && (!port.clientHeight || !port.clientWidth)) return;
+    const vertical = y !== this.nativeTop && this.rangeY > 0 && view.getScrollTop() === this.top;
+    const horizontal =
+      x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === this.left;
+    if (!vertical && !horizontal) return;
+    this.nativeTop = y;
+    this.nativeLeft = x;
+    view.keyboardScroll.interrupt();
+    view.takeOverScroll({ horizontalOnly: !vertical });
+    if (vertical) {
+      // The display layer may have refined a wrapped line count since the
+      // last paint. The physical end still means the current document end.
+      const top = logicalOffset(y, this.rangeY, view.getMaxScrollTop(), this.scale);
+      this.top = top;
+      view.setScrollTop(top);
+      if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
+    }
+    if (horizontal) {
+      if (!vertical) this.time = this.window.performance.now();
+      this.left = logicalOffset(x, this.rangeX, view.getMaxScrollLeft(), this.scale);
+      view.setScrollLeft(this.left);
+    }
+    if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
+    if (vertical && !this.verticalActive) {
+      this.verticalActive = true;
+      this.updateLayers();
+    }
+    if (!this.active) {
+      this.active = true;
+      this.scheduleReserve(RESERVE_IDLE);
+      view.element.emitter.emit("did-start-scroll-animation");
+    }
+    if (view.nativeScroll === this && view.visible)
+      view.updateScrollAnimationFrame({ horizontal, vertical });
+    if (horizontal && this.active && !this.horizontalMotion && view.nativeScroll === this)
+      this.updateHorizontalMotion();
+  }
+
+  onEnd() {
+    if (!this.active) return;
+    this.active = false;
+    this.clearRecentTiles();
+    this.verticalActive = false;
+    this.gesture = null;
+    this.stopHorizontalMotion();
+    this.view.refs.verticalScrollbar?.scrollbar.follow(null);
+    this.publishDirectPosition();
+    this.view.element.emitter.emit("did-end-scroll-animation");
+  }
+}
+
+module.exports = NativeScroll;

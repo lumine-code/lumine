@@ -1,7 +1,13 @@
 const LinesTileComponent = require("./lines-tile-component");
 const LineComponent = require("./line-component");
+const { UPDATE_MODE_SCROLL_TILES } = require("../component-helpers");
 
-function syncLineTiles(view) {
+// Keep a bounded return path during one native gesture. Syntax publication
+// can refresh unrelated lines in the meantime, so validate the screen-line
+// identities and decoration slices again before restoring any saved tile.
+const MAX_RECENT_ROWS = 144;
+
+function syncLineTiles(view, updateMode) {
   const lineTilesElement = view.refs.lineTiles;
   const orderedElements = [view.highlightsComponent.element];
   const seenTileIds = new Set();
@@ -10,7 +16,19 @@ function syncLineTiles(view) {
   if (view.hasInitialMeasurements) {
     const startRow = view.getRenderedStartRow();
     const endRow = view.getRenderedEndRow();
-    syncVisibleTiles(view, startRow, endRow, seenTileIds, orderedElements);
+    const scroll = view.nativeScroll;
+    const recent =
+      scroll?.verticalActive && !view.measuredContent && updateMode === UPDATE_MODE_SCROLL_TILES
+        ? scroll.recentTiles
+        : null;
+    syncVisibleTiles(view, startRow, endRow, seenTileIds, orderedElements, recent);
+    // Evict after all incoming rows have had a chance to reclaim their
+    // tiles, even if a single frame replaced a full screen.
+    while (recent && recent.size * view.getRowsPerTile() > MAX_RECENT_ROWS) {
+      const row = recent.keys().next().value;
+      recent.get(row).destroy();
+      recent.delete(row);
+    }
     syncMeasurementLines(view, startRow, endRow, seenExtraLineKeys, orderedElements);
   }
 
@@ -22,7 +40,7 @@ function syncLineTiles(view) {
   orderChildren(lineTilesElement, orderedElements);
 }
 
-function syncVisibleTiles(view, startRow, endRow, seenTileIds, orderedElements) {
+function syncVisibleTiles(view, startRow, endRow, seenTileIds, orderedElements, recent) {
   const { lineComponentsByScreenLineId } = view;
 
   const rowsPerTile = view.getRowsPerTile();
@@ -63,20 +81,38 @@ function syncVisibleTiles(view, startRow, endRow, seenTileIds, orderedElements) 
     let tileComponent = view.lineTileComponentsById.get(tileId);
     const from = tileStartRow - startRow;
     const to = tileEndRow - startRow;
+    if (
+      recent &&
+      tileComponent &&
+      tileComponent.props.tileStartRow !== tileStartRow &&
+      tileComponent.detachForScroll()
+    ) {
+      const previous = tileComponent.props.tileStartRow;
+      recent.get(previous)?.destroy();
+      recent.set(previous, tileComponent);
+      view.lineTileComponentsById.delete(tileId);
+      tileComponent = null;
+    }
+    const saved = !tileComponent ? recent?.get(tileStartRow) : null;
+    if (saved) recent.delete(tileStartRow);
+    const candidate = tileComponent ?? saved;
     // Most tiles survive a scroll or the second pass after measurements.
     // Compare their rows in place before allocating three new arrays.
     if (
-      tileComponent?.canReuseRows(
+      candidate?.canReuseRows(
         tileProps,
         view.renderedScreenLines,
         view.decorationsToRender,
         from,
         to,
-      )
+      ) &&
+      (!saved || saved.restoreAfterScroll())
     ) {
-      orderedElements.push(tileComponent.element);
+      if (saved) view.lineTileComponentsById.set(tileId, saved);
+      orderedElements.push(candidate.element);
       continue;
     }
+    saved?.destroy();
     tileProps.screenLines = view.renderedScreenLines.slice(from, to);
     tileProps.lineDecorations = view.decorationsToRender.lines.slice(from, to);
     tileProps.textDecorations = view.decorationsToRender.text.slice(from, to);

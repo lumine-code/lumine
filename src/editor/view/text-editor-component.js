@@ -29,6 +29,7 @@ const ScrollAnimator = require("../../ui/scroll/scroll-animator");
 const WheelInput = require("../../ui/scroll/wheel-input");
 const KeyboardScroll = require("../../ui/scroll/keyboard-scroll");
 const { originForOffset, physicalExtent } = require("./scrolling/scroll-coordinate-space");
+const NativeScroll = require("./scrolling/native-scroll");
 const { idleDisposals } = require("../../base/idle-disposal-queue");
 const NodePool = require("./rendering/node-pool");
 const EditorScrollbarComponent = require("./scrolling/scrollbar-component");
@@ -338,11 +339,13 @@ module.exports = class TextEditorComponent {
   }
 
   didChangeReadOnly(value) {
+    this.nativeScroll?.clearRecentTiles();
     this.element.toggleAttribute("readonly", Boolean(value));
     this.scheduleUpdate();
   }
 
   didChangeGrammar(grammar) {
+    this.nativeScroll?.clearRecentTiles();
     const scope = grammar?.scopeName;
     if (scope) this.element.dataset.grammar = scope.replace(/\./g, " ");
     else delete this.element.dataset.grammar;
@@ -368,7 +371,7 @@ module.exports = class TextEditorComponent {
   }
 
   pixelPositionForScreenPosition({ row, column }) {
-    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
+    if (this.preparingOffscreenLines || this.nativeScroll?.direct) this.updateShapingBoundaries();
     this.flushBlockProjection();
     const top = this.pixelPositionAfterBlocksForRow(row);
     let left = this.pixelLeftForRowAndColumn(row, column);
@@ -417,10 +420,11 @@ module.exports = class TextEditorComponent {
       return false;
     }
 
+    this.nativeScroll?.syncPosition();
     this.updateContentScrollTransform();
     if (this.keyboardScroll.pin) this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
     if (vertical) {
-      this.refs.gutterContainer.updateScrollTop(this.getScrollTop());
+      this.refs.gutterContainer.updateScrollTop(this.nativeScroll?.origin ?? this.getScrollTop());
       this.refs.verticalScrollbar.updateScrollPosition(this.getScrollTop());
       this.scrollTopPending = false;
     }
@@ -439,6 +443,7 @@ module.exports = class TextEditorComponent {
 
   mountedTilesCoverViewport() {
     return (
+      !this.nativeScroll?.refill &&
       this.getRenderedStartRow() === this.mountedTileStartRow &&
       this.getFirstVisibleRow() >= this.mountedTileStartRow &&
       this.getLastVisibleRow() < this.mountedTileEndRow
@@ -450,7 +455,8 @@ module.exports = class TextEditorComponent {
   // normal update path must refresh every retained tile as well.
   canUpdateForScrollOnly(horizontal, vertical) {
     if (
-      originForOffset(this.getScrollTop()) !== (this.renderOriginTop || 0) ||
+      originForOffset(this.nativeScroll?.base ?? this.getScrollTop()) !==
+        (this.renderOriginTop || 0) ||
       originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
       (horizontal && this.renderedScreenLines.some((line) => line.startScreenColumn != null)) ||
       !this.attached ||
@@ -514,6 +520,7 @@ module.exports = class TextEditorComponent {
   }
 
   queueMountedShapingUpdates() {
+    this.nativeScroll?.clearRecentTiles();
     return updateCycle.queueMountedShapingUpdates(this);
   }
 
@@ -555,11 +562,7 @@ module.exports = class TextEditorComponent {
     this.lastBlockDecorationMeasurementAreaWidth = null;
 
     this.element.tabIndex = -1;
-    // Non-passive on purpose: an accepted wheel scroll calls preventDefault so
-    // the page cannot also scroll, and a rejected one chains out to whatever
-    // scrollable holds this editor. Declared explicitly — Chromium logs a
-    // console violation for every editor mount otherwise, and overlays such as
-    // hover tooltips mount editors for their code blocks all the time.
+    // NativeScroll switches this to a passive listener for ordinary gestures.
     this.element.addEventListener("wheel", this.didMouseWheel, { passive: false });
 
     const clientContainer = this.document.createElement("div");
@@ -572,8 +575,8 @@ module.exports = class TextEditorComponent {
     // the document; keeping the moving text off a will-change layer also
     // preserves its subpixel antialiasing.
     style.transform = "translateZ(0)";
-    // The client box clips both text and gutters. Revealing the focused input must not move this box
-    // independently of the editor's transform-based scroll position.
+    // The client box clips both text and gutters. NativeScroll can promote
+    // it to the common scrollport once document geometry is known.
     style.overflow = "clip";
     style.backgroundColor = "inherit";
     this.refs.clientContainer = clientContainer;
@@ -584,10 +587,8 @@ module.exports = class TextEditorComponent {
     style = scrollContainer.style;
     style.position = "absolute";
     style.contain = "strict";
-    // This viewport only clips; logical scrolling is applied to `content` with
-    // a transform. `hidden` would still make it a programmatically scrollable
-    // box, so Chromium could give it a native offset while revealing the
-    // focused hidden input and shear the text away from its separate gutter.
+    // This box clips even when the shared client container scrolls. A second
+    // offset here would shear text away from the gutter during input focus.
     style.overflow = "clip";
     style.top = 0;
     style.bottom = 0;
@@ -677,7 +678,8 @@ module.exports = class TextEditorComponent {
   // in the same top-down order the diff used so that event and lifecycle
   // timing are unchanged.
   renderSync(updateMode = UPDATE_MODE_NORMAL) {
-    this.renderOriginTop = originForOffset(this.getScrollTop());
+    this.nativeScroll?.prepare();
+    this.renderOriginTop = originForOffset(this.nativeScroll?.base ?? this.getScrollTop());
     this.renderOriginLeft = originForOffset(this.getScrollLeft());
     this.syncScrollbars(true);
     this.updateRootElement();
@@ -687,7 +689,7 @@ module.exports = class TextEditorComponent {
     this.updateContentElement();
     this.updateLineTilesElement();
     this.highlightsComponent.update(this.buildHighlightsProps());
-    this.syncLineTiles();
+    this.syncLineTiles(updateMode);
     if (this.keyboardScroll.pin) {
       const row = this.props.model.getLastCursor().getScreenRow();
       this.refs.cursorsAndInput.movePinToLine(this.lineComponentForRow(row));
@@ -697,6 +699,7 @@ module.exports = class TextEditorComponent {
       this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
     this.updateBlockDecorationMeasurementArea();
     this.syncScrollbars();
+    this.nativeScroll?.sync();
     this.syncOverlayDecorations();
   }
 
@@ -798,7 +801,7 @@ module.exports = class TextEditorComponent {
         rootComponent: this,
         hasInitialMeasurements: this.hasInitialMeasurements,
         measuredContent: this.measuredContent,
-        scrollTop: this.getScrollTop(),
+        scrollTop: this.nativeScroll?.origin ?? this.getScrollTop(),
         scrollHeight: this.getPhysicalScrollHeight(),
         renderOriginTop: this.renderOriginTop,
         lineNumberGutterWidth: this.getLineNumberGutterWidth(),
@@ -927,7 +930,8 @@ module.exports = class TextEditorComponent {
         this.getScrollTop(),
         this.window.devicePixelRatio,
       );
-      const transform = `translate(${(this.renderOriginLeft || 0) - scrollLeft}px, ${(this.renderOriginTop || 0) - scrollTop}px)`;
+      const offset = this.nativeScroll?.origin ?? scrollTop;
+      const transform = `translate(${(this.renderOriginLeft || 0) - scrollLeft}px, ${(this.renderOriginTop || 0) - offset}px)`;
       if (transform !== cache.transform) {
         this.refs.content.style.transform = transform;
         this.contentCache.transform = transform;
@@ -996,8 +1000,8 @@ module.exports = class TextEditorComponent {
   // one LinesTileComponent per rendered tile (keyed by tile id), off-screen
   // measurement lines (keyed by screen line id), the placeholder text, and
   // the cursors layer, in that DOM order.
-  syncLineTiles() {
-    return syncLineTiles(this);
+  syncLineTiles(updateMode) {
+    return syncLineTiles(this, updateMode);
   }
 
   updateBlockDecorationMeasurementArea() {
@@ -1008,7 +1012,8 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  // The rail pair projects logical editor state without a native scroller.
+  // The rail pair always projects logical editor state, even if a native
+  // scrollport uses a different physical range for wheel sensitivity.
   // Primary panels use overlays; embedded editors reserve their own gutter.
   syncScrollbars(positionsOnly = false) {
     if (!this.props.model.isMini()) {
@@ -1496,6 +1501,7 @@ module.exports = class TextEditorComponent {
   }
 
   didHide() {
+    this.disableNativeScroll();
     this.keyboardScroll.blur();
     if (this.visible) {
       this.visible = false;
@@ -1542,10 +1548,8 @@ module.exports = class TextEditorComponent {
   }
 
   didFocusHiddenInput() {
-    // The clipping viewport prevents Chromium from scrolling to reveal this
-    // input, but retain the reset as a defense against browser-initiated focus
-    // paths (window refocus, IME, execCommand). Any native offset would shear
-    // the transform-scrolled lines away from their separate gutter.
+    // The inner viewport must never scroll separately from the gutter,
+    // including on browser-initiated focus (window refocus, IME, execCommand).
     this.refs.scrollContainer.scrollTop = 0;
     this.refs.scrollContainer.scrollLeft = 0;
 
@@ -1558,14 +1562,31 @@ module.exports = class TextEditorComponent {
 
   didMouseWheel(event) {
     if (event.defaultPrevented) return;
+    const mode = this.nativeScroll?.wheelMode(event);
+    if (mode === "native") {
+      if (event.deltaX || event.deltaY) {
+        this.keyboardScroll.interrupt();
+        idleDisposals.didInteract();
+      }
+      return;
+    }
     // Visibility notifications are asynchronous. Input on the live editor
     // must reconcile a stale hidden state before scrolling its viewport,
     // just as focus does, so the model and rendered lines advance together.
     if (!this.visible) this.didShow();
     const { x, y, distanceScale, direct } = this.normalizedWheelDeltas(event);
-    if (this.applyWheelScroll(x, y, event.timeStamp, direct, distanceScale)) {
+    if (
+      this.applyWheelScroll(
+        x,
+        y,
+        event.timeStamp,
+        direct || mode === "direct",
+        distanceScale,
+        mode === "jump",
+      )
+    ) {
       idleDisposals.didInteract();
-      event.preventDefault();
+      if (event.cancelable !== false) event.preventDefault();
     }
   }
 
@@ -1587,11 +1608,11 @@ module.exports = class TextEditorComponent {
   // Applies the configured wheel multiplier to pixel deltas, animating when
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
-  applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1) {
+  applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1, jump = false) {
     if (x || y) this.keyboardScroll.interrupt();
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
-    const smooth = model.getSmoothScrolling() && !model.isMini();
+    const smooth = !jump && model.getSmoothScrolling() && !model.isMini();
     return this.applyScrollDelta(x * wheelScrollMultiplier, y * wheelScrollMultiplier, {
       smooth,
       duration: smooth
@@ -1607,6 +1628,22 @@ module.exports = class TextEditorComponent {
     if (this.pendingAutoscroll?.direction) this.pendingAutoscroll.direction = 0;
     if (this.keyboardScroll.pin) this.scrollAnimator.finish();
     else if (this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
+  }
+
+  updateNativeScroll() {
+    if (!NativeScroll.eligible(this)) return this.disableNativeScroll();
+    if (!this.nativeScroll) {
+      this.nativeScroll = new NativeScroll(this);
+      this.derivedDimensionsCache = {};
+    }
+  }
+
+  disableNativeScroll() {
+    if (!this.nativeScroll) return;
+    const scroll = this.nativeScroll;
+    this.nativeScroll = null;
+    scroll.dispose();
+    this.derivedDimensionsCache = {};
   }
 
   applyScrollDelta(x, y, { smooth, page, ...animation }) {
@@ -2176,9 +2213,8 @@ module.exports = class TextEditorComponent {
   measureHorizontalPositions() {
     try {
       this.horizontalPositionsToMeasure.forEach((columnsToMeasure, row) => {
-        columnsToMeasure.sort((a, b) => a - b);
-
         const screenLine = this.renderedScreenLineForRow(row);
+        const lineComponent = screenLine && this.lineComponentsByScreenLineId.get(screenLine.id);
 
         // Skip rows whose screen line or line component is not currently
         // rendered. Measurements can be queued for non-rendered rows by calls
@@ -2187,26 +2223,32 @@ module.exports = class TextEditorComponent {
         // runs after the forEach, throwing here prevents it from ever being
         // reached, poisoning horizontalPositionsToMeasure permanently and
         // causing an infinite error loop on every subsequent animation frame.
-        if (!screenLine || !this.lineComponentsByScreenLineId.get(screenLine.id)) {
+        if (!lineComponent) {
           if (lumine.window.isDevMode()) {
             console.warn("measureHorizontalPositions: skipped non-rendered row", row);
           }
           return;
         }
 
-        const lineComponent = this.lineComponentsByScreenLineId.get(screenLine.id);
-
-        const lineNode = lineComponent.element;
-        const textNodes = lineComponent.textNodes;
+        // Check the cache after shaping and decoration changes have had a
+        // chance to invalidate it. A hit need not materialize any text nodes.
         let positionsForLine = this.horizontalPixelPositionsByScreenLineId.get(screenLine.id);
         if (positionsForLine == null) {
           positionsForLine = new Map();
           this.horizontalPixelPositionsByScreenLineId.set(screenLine.id, positionsForLine);
+        } else {
+          let missing = 0;
+          for (const column of columnsToMeasure) {
+            if (!positionsForLine.has(column)) columnsToMeasure[missing++] = column;
+          }
+          if (!missing) return;
+          columnsToMeasure.length = missing;
         }
 
+        if (columnsToMeasure.length > 1) columnsToMeasure.sort((a, b) => a - b);
         this.measureHorizontalPositionsOnLine(
-          lineNode,
-          textNodes,
+          lineComponent.element,
+          lineComponent.textNodes,
           columnsToMeasure,
           positionsForLine,
           screenLine,
@@ -2286,11 +2328,12 @@ module.exports = class TextEditorComponent {
   }
 
   screenPositionForPixelPosition(position, options) {
-    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
+    if (this.preparingOffscreenLines || this.nativeScroll?.direct) this.updateShapingBoundaries();
     return screenPositionForPixelPosition(this, position, options);
   }
 
   willResetDisplayLayer() {
+    this.nativeScroll?.clearRecentTiles();
     return scrollAnchors.willResetDisplayLayer(this);
   }
 
@@ -2370,7 +2413,10 @@ module.exports = class TextEditorComponent {
   }
 
   didChangeDisplayLayer(changes) {
-    if (changes.some((change) => change.origin !== "highlight")) this.rowGeometryVersion++;
+    if (changes.some((change) => change.origin !== "highlight")) {
+      this.nativeScroll?.clearRecentTiles();
+      this.rowGeometryVersion++;
+    }
     if (changes.length && changes.every((change) => change.origin === "highlight")) {
       // Prepared colors do not change row geometry. Offscreen prefetch only
       // invalidates the display cache; it must not rebuild the visible editor
@@ -2830,12 +2876,13 @@ module.exports = class TextEditorComponent {
       // querying extra lines on rapid scrolls. A resized viewport may have
       // fewer tiles than the previous frame, so check both extents. Keep at
       // least two full tiles between the two partial edges.
-      this.derivedDimensionsCache.renderedStartRow =
-        mounted != null &&
-        first === mounted + rows &&
-        this.getVisibleTileCount() > 3 &&
-        this.getLastVisibleRow() <
-          Math.min(this.mountedTileEndRow, mounted + rows * this.getVisibleTileCount())
+      this.derivedDimensionsCache.renderedStartRow = this.nativeScroll
+        ? this.nativeScroll.startRow(first, rows, mounted)
+        : mounted != null &&
+            first === mounted + rows &&
+            this.getVisibleTileCount() > 3 &&
+            this.getLastVisibleRow() <
+              Math.min(this.mountedTileEndRow, mounted + rows * this.getVisibleTileCount())
           ? mounted
           : first;
     }
@@ -2903,7 +2950,8 @@ module.exports = class TextEditorComponent {
     if (this.derivedDimensionsCache.visibleTileCount == null) {
       const editorHeightInTiles =
         this.getScrollContainerHeight() / this.getLineHeight() / this.getRowsPerTile();
-      this.derivedDimensionsCache.visibleTileCount = Math.ceil(editorHeightInTiles) + 1;
+      this.derivedDimensionsCache.visibleTileCount =
+        Math.ceil(editorHeightInTiles) + 1 + 2 * (this.nativeScroll?.extra ?? 0);
     }
     return this.derivedDimensionsCache.visibleTileCount;
   }
@@ -2938,6 +2986,7 @@ module.exports = class TextEditorComponent {
     // is gone, scrolling down cannot bring the old empty gap back.
     this.preservedScrollTop = Math.min(this.preservedScrollTop, scrollTop);
     if (scrollTop !== this.scrollTop) {
+      this.nativeScroll?.willMove(this.scrollTop, scrollTop);
       // Include every animation frame and scrollbar drag, not only wheel
       // events: a native tree destructor can outlast an entire scroll frame.
       idleDisposals.didInteract();

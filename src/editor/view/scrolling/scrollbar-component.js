@@ -1,8 +1,7 @@
 const { OverlayScrollbar } = require("../../../ui/scroll/overlay-scrollbar");
 
 // The editor owns logical geometry and syntax publication. This adapter only
-// projects that state onto the shared custom rail, without a native scroller
-// or any document-sized DOM element.
+// projects that state onto the shared custom rail, in logical coordinates.
 module.exports = class EditorScrollbarComponent {
   constructor(props) {
     this.props = props;

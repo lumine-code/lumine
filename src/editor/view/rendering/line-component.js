@@ -11,6 +11,24 @@ function isAsciiGraphic(code) {
   return code > 32 && code < 127;
 }
 
+// Positive tags give the lengths of text runs. A join across whitespace
+// or a non-ASCII character can never qualify in readShapingBoundaries.
+// Check the runs before walking the DOM or asking Blink for token colors.
+function hasShapingCandidate({ lineText, tags }) {
+  let column = 0;
+  for (const tag of tags) {
+    if (tag <= 0) continue;
+    column += tag;
+    if (column >= lineText.length) break;
+    if (
+      isAsciiGraphic(lineText.charCodeAt(column - 1)) &&
+      isAsciiGraphic(lineText.charCodeAt(column))
+    )
+      return true;
+  }
+  return false;
+}
+
 function foregroundColor(element, colors) {
   let color = colors.get(element);
   if (color === undefined) {
@@ -94,7 +112,12 @@ module.exports = class LineComponent {
 
   queueShapingUpdate() {
     const { shapingUpdates, screenLine, textDecorations } = this.props;
-    if (shapingUpdates && (screenLine.tags.length > 1 || textDecorations?.length)) {
+    // Decorations can split a single token. A retargeted line must also
+    // remove obsolete markers even when it no longer has any candidates.
+    if (
+      shapingUpdates &&
+      (this.shapingBoundaries || textDecorations?.length || hasShapingCandidate(screenLine))
+    ) {
       shapingUpdates.add(this);
     }
   }
@@ -310,22 +333,42 @@ module.exports = class LineComponent {
     if (this.cachedTextNodes != null) this.collectTextNodes();
   }
 
+  hasOwnedShell() {
+    return (
+      this.ownsElement() &&
+      this.element.className === this.buildClassName() &&
+      [...this.element.attributes].every(({ name }) =>
+        ["class", "style", "data-screen-row"].includes(name),
+      ) &&
+      (this.element.style.length === 0 ||
+        (this.element.style.length === 1 && this.element.style.item(0) === "text-indent"))
+    );
+  }
+
+  matchesSavedContents() {
+    if (!this.hasOwnedShell() || this.element.dataset.screenRow !== String(this.props.screenRow))
+      return false;
+    const plan = this.contentPlan ?? buildPlan(this.props);
+    if (!plan) return false;
+    // The node pool clears className on a reused outer span. Fresh spans
+    // and parsed HTML omit the attribute altogether.
+    if (!this.contentPlan && this.element.firstChild?.getAttribute?.("class") === "")
+      plan[0].className = "";
+    const markers =
+      this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
+    return visit(this.element, plan, false, null, markers);
+  }
+
   retarget(newProps) {
     if (
       !this.unpooledContents ||
       !this.contentPlan ||
-      !this.ownsElement() ||
       this.element.contains(this.element.ownerDocument.activeElement) ||
       this.element.matches(":hover, :active") ||
       newProps.screenLine.tags.length < 8 ||
       newProps.screenLine.lineText.includes("\0") ||
       !this.canRenderHTMLDecorations(newProps.textDecorations) ||
-      this.element.className !== this.buildClassName() ||
-      [...this.element.attributes].some(
-        ({ name }) => !["class", "style", "data-screen-row"].includes(name),
-      ) ||
-      this.element.style.length > 1 ||
-      (this.element.style.length === 1 && this.element.style.item(0) !== "text-indent")
+      !this.hasOwnedShell()
     )
       return false;
     const props = { ...this.props, ...newProps };

@@ -268,6 +268,35 @@ describe("LineComponent token markup", () => {
     });
   }
 
+  it("checks only possible foreground joins while retaining decorated and previously shaped lines", () => {
+    const tags = [-1, -3, 2, -4, -5, 2, -6, -2];
+    function queued(line) {
+      const updates = new Set();
+      line.props.shapingUpdates = updates;
+      line.queueShapingUpdate();
+      return updates.has(line);
+    }
+    assert.equal(queued(build("a bc", tags)), false);
+    assert.equal(queued(build("ab c", tags)), false);
+    assert.equal(queued(build("a界bc", tags)), false);
+    assert.equal(queued(build("a=>b", tags)), true);
+    assert.equal(queued(build("abcd", [4], [{ column: 2, className: "marked" }])), true);
+
+    const line = build("a=>b", tags);
+    document.body.append(line.element);
+    const [left, right] = line.textNodes;
+    line.applyShapingBoundaries([{ left, right }]);
+    assert.ok(line.shapingBoundaries);
+    const next = build("a bc", tags);
+    const updates = new Set();
+    assert.ok(
+      line.retarget({ ...line.props, screenLine: next.props.screenLine, shapingUpdates: updates }),
+    );
+    assert.ok(updates.has(line));
+    line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+    assert.equal(line.element.querySelector("[aria-hidden]"), null);
+  });
+
   it("keeps unaffected shaping boundaries when a neighboring color changes", () => {
     const line = build("#{[", [-1, -3, 1, -4, -5, 1, -6, -3, 1, -4, -2]);
     document.body.appendChild(line.element);

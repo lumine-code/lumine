@@ -26,6 +26,48 @@ describe("TextEditorComponent", () => {
   const { buildComponent } = useEditorComponents();
 
   describe("pixelPositionForScreenPosition(point)", () => {
+    it("does not read text nodes for cached columns and measures only missing positions", (t) => {
+      const { component } = buildComponent({ text: "plain text" });
+      component.updateSync();
+      const line = component.lineComponentForRow(0);
+      component.requestHorizontalMeasurement(0, 3);
+      component.measureHorizontalPositions();
+      const expected = component.pixelLeftForRowAndColumn(0, 3);
+      assert.ok(Number.isFinite(expected));
+      const nodes = t.mock.getter(line, "textNodes");
+      const measure = t.mock.method(component, "measureHorizontalPositionsOnLine");
+      component.requestHorizontalMeasurement(0, 3);
+      component.measureHorizontalPositions();
+      assert.equal(nodes.mock.callCount(), 0);
+      assert.equal(measure.mock.callCount(), 0);
+      for (const column of [7, 3, 5, 3]) component.requestHorizontalMeasurement(0, column);
+      component.measureHorizontalPositions();
+      assert.equal(nodes.mock.callCount(), 1);
+      assert.deepEqual(measure.mock.calls[0].arguments[2], [5, 7]);
+      assert.equal(component.pixelLeftForRowAndColumn(0, 3), expected);
+      line.invalidateTextGeometry();
+      component.requestHorizontalMeasurement(0, 3);
+      component.measureHorizontalPositions();
+      assert.equal(measure.mock.callCount(), 2);
+      assert.equal(component.pixelLeftForRowAndColumn(0, 3), expected);
+    });
+
+    it("measures highlight rectangles without scheduling caret positions for their endpoints", () => {
+      const { component, editor, element } = buildComponent({ text: "first\nsecond\nthird" });
+      const marker = editor.markScreenRange([
+        [1, 1],
+        [1, 4],
+      ]);
+      editor.decorateMarker(marker, { type: "highlight", class: "measured-highlight" });
+      component.updateSync();
+      assert.ok(
+        element.querySelector(".highlight.measured-highlight .region").getBoundingClientRect()
+          .width > 0,
+      );
+      assert.equal(component.pixelLeftForRowAndColumn(1, 1), undefined);
+      assert.equal(component.pixelLeftForRowAndColumn(1, 4), undefined);
+      assert.ok(component.pixelPositionForScreenPosition({ row: 1, column: 4 }).left > 0);
+    });
     it("returns the pixel position for the given point, regardless of whether or not it is currently on screen", async () => {
       const { component, editor } = buildComponent({
         rowsPerTile: 2,

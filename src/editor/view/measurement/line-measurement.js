@@ -23,7 +23,7 @@ function measureHorizontalPositionsOnLine(
   // A retired/rebuilt line or an external renderer may temporarily have no
   // text nodes. There is no glyph geometry to cache until its DOM is ready.
   if (!lineNode || !textNodes?.length) return;
-  let lineNodeClientLeft = -1;
+  let lineNodeClientLeft;
   const startColumn = screenLine?.startScreenColumn || 0;
   let textNodeStartColumn = startColumn;
   let textNodesIndex = 0;
@@ -31,6 +31,7 @@ function measureHorizontalPositionsOnLine(
 
   columnLoop: for (let columnsIndex = 0; columnsIndex < columnsToMeasure.length; columnsIndex++) {
     const nextColumnToMeasure = columnsToMeasure[columnsIndex];
+    if (columnsIndex && nextColumnToMeasure === columnsToMeasure[columnsIndex - 1]) continue;
     if (
       screenLine?.startScreenColumn != null &&
       (nextColumnToMeasure < startColumn ||
@@ -44,9 +45,8 @@ function measureHorizontalPositionsOnLine(
       continue;
     }
     while (textNodesIndex < textNodes.length) {
-      if (positions.has(nextColumnToMeasure)) continue columnLoop;
       const textNode = textNodes[textNodesIndex];
-      const textNodeEndColumn = textNodeStartColumn + textNode.textContent.length;
+      const textNodeEndColumn = textNodeStartColumn + textNode.length;
 
       if (nextColumnToMeasure < textNodeEndColumn) {
         // We grab a zero-width `DOMRect` at this position. This ensures we
@@ -62,7 +62,7 @@ function measureHorizontalPositionsOnLine(
           nextColumnToMeasure - textNodeStartColumn,
         );
         let clientPixelPosition = rect.left;
-        if (lineNodeClientLeft === -1) {
+        if (lineNodeClientLeft == null) {
           lineNodeClientLeft = lineNode.getBoundingClientRect().left;
         }
 
@@ -89,14 +89,10 @@ function measureHorizontalPositionsOnLine(
 
     if (lastTextNodeRight == null) {
       const lastTextNode = textNodes[textNodes.length - 1];
-      lastTextNodeRight = clientRectForRange(
-        lastTextNode,
-        0,
-        lastTextNode.textContent.length,
-      ).right;
+      lastTextNodeRight = clientRectForRange(lastTextNode, 0, lastTextNode.length).right;
     }
 
-    if (lineNodeClientLeft === -1) {
+    if (lineNodeClientLeft == null) {
       lineNodeClientLeft = lineNode.getBoundingClientRect().left;
     }
 

@@ -65,6 +65,33 @@ describe("LinesTileComponent row replacement", () => {
     tile = null;
   });
 
+  it("only detaches clean complete rows and restores their original token nodes", () => {
+    const text = line("old one");
+    const shapingUpdates = new Set();
+    const geometryUpdates = new Set();
+    tile = new LinesTileComponent(props([text], { shapingUpdates, geometryUpdates }));
+    attachToDOM(tile.element);
+    const component = tile.lineComponents[0];
+    const token = component.element.querySelector(".syntax--keyword");
+    shapingUpdates.add(component);
+    assert.equal(tile.detachForScroll(), false);
+    shapingUpdates.clear();
+    geometryUpdates.add(component);
+    assert.equal(tile.detachForScroll(), false);
+    geometryUpdates.clear();
+    tile.props.blockDecorations = new Map();
+    assert.equal(tile.detachForScroll(), false);
+    delete tile.props.blockDecorations;
+    text.startScreenColumn = 7;
+    assert.equal(tile.detachForScroll(), false);
+    delete text.startScreenColumn;
+    assert.equal(tile.detachForScroll(), true);
+    assert.equal(tile.props.lineComponentsByScreenLineId.has(text.id), false);
+    assert.equal(tile.restoreAfterScroll(), true);
+    assert.equal(tile.props.lineComponentsByScreenLineId.get(text.id), component);
+    assert.equal(component.element.querySelector(".syntax--keyword"), token);
+  });
+
   it("retargets disjoint owned rows without replacing their shells or changing scope markup", () => {
     const old = [line("old one"), line("old two"), line("old three")];
     tile = new LinesTileComponent(props(old));
