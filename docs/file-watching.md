@@ -60,7 +60,7 @@ buffer.onDidStopChanging(({ transactions }) => {
 
 Use `onWillReload` to cancel completion or signature requests and end active snippet expansions before the loaded patch moves markers. This event also fires for an explicit reload whose contents are unchanged. A watcher read that finds identical contents emits no reload event.
 
-During a file reread, `onWillReload` and `onWillChange` see the previous text and revision. An exception there rejects the read before the store changes. If a reload observer edits the document or changes its backing file, the pending patch is discarded. Once the store changes, the buffer finishes updating history, markers and file state even if a change listener throws.
+During a file reread, `onWillReload` and `onWillChange` see the previous text and revision. If a reload observer edits the document or changes its backing file, the pending patch is discarded. Otherwise the buffer updates the store, history, markers and file state before reporting observer exceptions to the caller. A rejected reload can therefore have applied the file contents.
 
 ## Ownership and platforms
 

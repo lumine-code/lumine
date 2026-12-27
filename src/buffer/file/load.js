@@ -4,6 +4,7 @@ const Range = require("../../text/range");
 const { patchFromChanges } = require("../text-changes");
 const { traverse, traversal } = require("../../text/point-arithmetic");
 const { ChangeEvent, indexForPatchPoint } = require("../change-event");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 
 function textChangesOnlyPatch(patch) {
   if (!patch || patch.getChangeCount() === 0) return patch;
@@ -40,6 +41,13 @@ function createLoad(owner, options) {
   let changesText = false;
   let reading = true;
   let committed = false;
+  const failures = [];
+
+  function stillApplies(revision) {
+    if (isCurrent() && revision === owner.getTextRevision()) return true;
+    throwLifecycleErrors(failures, "An observer failed while the reload was superseded.");
+    return false;
+  }
 
   function prepare(_percent, candidate) {
     if (candidate === undefined) return isCurrent();
@@ -47,18 +55,22 @@ function createLoad(owner, options) {
     if (!isCurrent()) return false;
     patch = textChangesOnlyPatch(candidate);
     changesText = patch === null || patch.getChangeCount() > 0;
-    if (!owner.loaded || (!changesText && !options.discardChanges)) return true;
+    // A live editor can acquire a file after construction. Only the static
+    // factories load into a private buffer that cannot yet have observers.
+    if (options.initial || (!changesText && !options.discardChanges)) return true;
 
     const revision = owner.getTextRevision();
-    owner.emitter.emit("will-reload");
+    // These are notifications, not cancellation hooks. Finish publishing an
+    // accepted patch before reporting an observer error to the caller.
+    captureLifecycleError(failures, () => owner.emitter.emit("will-reload"));
     // A listener can replace the file, edit the document, destroy the buffer
     // or start another load. The patch still describes the original text.
-    if (!isCurrent() || revision !== owner.getTextRevision()) return false;
+    if (!stillApplies(revision)) return false;
     if (!changesText) return true;
     const previouslyEmitted = owner._emittedWillChangeEvent;
     try {
-      owner.emitWillChangeEvent();
-      if (!isCurrent() || revision !== owner.getTextRevision()) {
+      captureLifecycleError(failures, () => owner.emitWillChangeEvent());
+      if (!stillApplies(revision)) {
         owner._emittedWillChangeEvent = previouslyEmitted;
         return false;
       }
@@ -86,14 +98,12 @@ function createLoad(owner, options) {
       owner.historyProvider.clearUndoStack();
       owner.historyProvider.clearRedoStack();
     }
-    try {
-      finishLoading(owner, checkpoint, patch, options);
-    } finally {
-      if (encodingChanged && owner.file === file && owner.getEncoding() === encoding) {
-        file.setEncoding?.(encoding);
-        owner.emitter.emit("did-change-encoding", encoding);
-      }
+    captureLifecycleError(failures, () => finishLoading(owner, checkpoint, patch, options));
+    if (encodingChanged && owner.file === file && owner.getEncoding() === encoding) {
+      captureLifecycleError(failures, () => file.setEncoding?.(encoding));
+      captureLifecycleError(failures, () => owner.emitter.emit("did-change-encoding", encoding));
     }
+    throwLifecycleErrors(failures, "The file was reloaded but observers failed.");
   }
 
   function handleError(error) {
@@ -160,7 +170,7 @@ async function load(owner, options = {}) {
         {
           encoding: read.encoding,
           force: options.discardChanges,
-          patch: owner.loaded,
+          patch: !options.initial,
           digestOnLoad: !owner.loaded,
           readAhead: options.readAhead,
           signal: options.signal,
@@ -196,7 +206,7 @@ function finishLoading(owner, checkpoint, patch, options) {
     return;
   }
 
-  if (owner.loaded && patch?.getChangeCount() === 0) {
+  if (!options.initial && patch?.getChangeCount() === 0) {
     // The file was read successfully, but its contents were already equal
     // to the buffer's base text, so there is no patch or reload event.
     owner.digestWhenLastPersisted = owner.buffer.captureBaseDigest();
@@ -218,7 +228,7 @@ function finishLoading(owner, checkpoint, patch, options) {
     }
   };
   try {
-    if (owner.loaded && patch && patch.getChangeCount() > 0) {
+    if (!options.initial && patch && patch.getChangeCount() > 0) {
       const changes = patch.getChanges();
 
       if (options && options.clearHistory) {

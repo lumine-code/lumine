@@ -261,6 +261,7 @@ class TextBuffer {
         buffer.setFile(source);
       }
       await buffer.load({
+        initial: true,
         clearHistory: true,
         internal: true,
         mustExist: params?.mustExist,
@@ -315,7 +316,7 @@ class TextBuffer {
     const buffer = new TextBuffer(params);
     buffer.setPath(filePath);
     try {
-      buffer.loadSync({ internal: true, mustExist: params && params.mustExist });
+      buffer.loadSync({ initial: true, internal: true, mustExist: params && params.mustExist });
     } catch (e) {
       buffer.destroy();
       throw e;

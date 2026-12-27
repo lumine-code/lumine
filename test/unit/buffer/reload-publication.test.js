@@ -56,7 +56,7 @@ test("reload observers see one consistent revision on each side of the change", 
 });
 
 for (const hook of ["onWillReload", "onWillChange"]) {
-  test(`an exception in ${hook} vetoes a reload without leaving a history barrier`, async (t) => {
+  test(`an exception in ${hook} is reported after publishing the whole reload`, async (t) => {
     const { buffer, marker, revision } = await setup(t);
     const error = Object.assign(new Error("observer failed"), { code: "ENOENT" });
     const subscription = buffer[hook](() => {
@@ -66,18 +66,19 @@ for (const hook of ["onWillReload", "onWillChange"]) {
     buffer.onDidReload(() => events.push("reload"));
     buffer.onDidChangeText(() => events.push("changed"));
     await assert.rejects(buffer.reload(), (failure) => failure === error);
-    assert.deepEqual(events, []);
-    assert.equal(buffer.getText(), "before");
-    assert.equal(buffer.lineForRow(0), "before");
-    assert.equal(buffer.getTextRevision(), revision);
-    assert.equal(buffer.getFileState(), "unmodified");
-    assert.equal(marker.getHeadPosition().column, 5);
-    assert.equal(buffer.historyProvider.undoStack.length, 0);
-    subscription.dispose();
-    await buffer.reload();
     assert.deepEqual(events, ["changed", "reload"]);
+    assert.equal(buffer.getText(), "ok");
+    assert.equal(buffer.lineForRow(0), "ok");
+    assert.equal(buffer.getTextRevision(), revision + 1);
+    assert.equal(buffer.getFileState(), "unmodified");
+    assert.equal(marker.getHeadPosition().column, 2);
+    assert.equal(buffer.historyProvider.undoStack.length, 1);
+    subscription.dispose();
     buffer.undo();
     assert.equal(buffer.getText(), "before");
+    assert.equal(buffer.undo(), false);
+    await buffer.reload();
+    assert.equal(buffer.getText(), "ok");
   });
 }
 
@@ -91,28 +92,39 @@ test("an edit from a will-reload listener supersedes even a forced reread", asyn
   assert.equal(buffer.getText(), "before");
 });
 
-test("the synchronous reader also rejects a failing observer before replacing the store", (t) => {
+test("the synchronous reader also completes the reload before reporting a failing observer", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-sync-reload-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const source = memoryFile("before");
   source.getPath = () => path.join(dir, "text");
-  const buffer = new TextBuffer();
+  const buffer = new TextBuffer("before");
   t.after(() => buffer.destroy());
   buffer.setFile(source);
-  fs.writeFileSync(source.getPath(), "before");
-  buffer.loadSync();
   const marker = buffer.markPosition([0, 5]);
   const subscription = buffer.onWillChange(() => {
     throw new Error("sync failure");
   });
   fs.writeFileSync(source.getPath(), "ok");
   assert.throws(() => buffer.loadSync(), /sync failure/);
-  assert.equal(buffer.lineForRow(0), "before");
-  assert.equal(marker.getHeadPosition().column, 5);
-  assert.equal(buffer.historyProvider.undoStack.length, 0);
+  assert.equal(buffer.lineForRow(0), "ok");
+  assert.equal(marker.getHeadPosition().column, 2);
+  assert.equal(buffer.historyProvider.undoStack.length, 1);
   subscription.dispose();
-  buffer.loadSync();
   assert.equal(buffer.getText(), "ok");
+  buffer.undo();
+  assert.equal(buffer.getText(), "before");
+});
+
+test("an observer error cannot force an obsolete reload over a newer edit", async (t) => {
+  const { buffer } = await setup(t);
+  const failure = new Error("failed after editing");
+  buffer.onWillReload(() => {
+    buffer.append("!");
+    throw failure;
+  });
+  await assert.rejects(buffer.reload(), (error) => error === failure);
+  assert.equal(buffer.getText(), "before!");
+  assert.equal(buffer.lineForRow(0), "before!");
   buffer.undo();
   assert.equal(buffer.getText(), "before");
 });
