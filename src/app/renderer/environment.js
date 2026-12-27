@@ -2,21 +2,15 @@ const openLocations = require("./open-locations");
 const installWindowErrorHandlers = require("./window-errors");
 const crypto = require("crypto");
 const path = require("path");
-const { setTimeout: delay } = require("node:timers/promises");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const fs = require("@lumine-code/fs-plus");
 const WindowEventHandler = require("./window-event-handler");
-const { saveWindowSplash } = require("./window-splash");
 const StateStore = require("../../session/storage/state-store");
-const { WindowSession, FINAL_CLOSE_SNAPSHOT } = require("./lifecycle/window-session");
+const { WindowSession } = require("./lifecycle/window-session");
 const PackageStorage = require("../../packages/package-storage");
 const { SESSION_STATE_VERSION } = require("../../session/storage/state-schema");
-const {
-  appendLifecycleError,
-  awaitLifecycleCleanup,
-  captureLifecycleError,
-  throwLifecycleErrors,
-} = require("../../base/lifecycle-errors");
+const { resetEnvironment, destroyEnvironment } = require("./lifecycle/teardown");
+const { prepareToUnloadEditorWindow, unloadEditorWindow } = require("./lifecycle/window-unload");
 const registerDefaultCommands = require("../../commands/defaults/register");
 const { updateProcessEnv } = require("../../platform/process/update-process-env");
 const ConfigSchema = require("../../config/schema");
@@ -69,13 +63,6 @@ const packagejson = require("../../../package.json");
 
 const createFileWatchClient = require("../../platform/file-watch/renderer");
 const GitHost = require("../../git/host/git-host");
-
-// How long any one package may take to deactivate while the window is going
-// away. Generous, because a package doing real work on the way out — writing a
-// file, asking a language server to leave — should be allowed to finish; the
-// bound exists so that one which never finishes cannot hold the window open.
-const UNLOAD_DEACTIVATION_TIMEOUT_MS = 2000;
-const UNLOAD_PREPARATION_TIMEOUT_MS = 8000;
 
 let nextId = 0;
 
@@ -760,168 +747,12 @@ class Environment {
     );
   }
 
-  async reset() {
-    if (this.#session.destroyed) {
-      throw Object.assign(new Error("Environment reset was cancelled"), { code: "ABORT_ERR" });
-    }
-    const failures = [];
-    const capture = (callback) => {
-      if (!this.#session.destroyed) return captureLifecycleError(failures, callback);
-    };
-    const cleanup = async (callback) => {
-      if (!this.#session.destroyed) return awaitLifecycleCleanup(failures, callback);
-    };
-    const workspace = this.workspace;
-    const windowCleanup = workspace.beginWindowCleanup();
-    this.#session.resetting++;
-    this.#session.initialState = "ready";
-    try {
-      capture(() => this.packages.cancelInitialDiscovery());
-      capture(() => this.#startup.cancelIdle());
-      capture(() => this.paneItemTransfers.cancelAll());
-      // Window recovery may still own the main container after its lost native
-      // source has disappeared. Finish it before destroying package/view state.
-      await cleanup(() => workspace.whenWindowOperationsIdle({ prepareToUnload: false }));
-      capture(() => this.#session.controller.reset());
-      // Config::clear replaces its emitter, so observers held by ThemeManager
-      // must be disposed before the reset and recreated on the next activation.
-      capture(() => this.themes.stopObservingThemeChanges());
-      await cleanup(() => this.themes.unwatchUserStylesheet());
-      capture(() => this.deserializers.clear());
-      capture(() => this.registerDefaultDeserializers());
-
-      capture(() => this.config.clear());
-      capture(() =>
-        this.config.setSchema(null, {
-          type: "object",
-          properties: { ...ConfigSchema },
-        }),
-      );
-
-      // Clear all three registries before rebuilding them. KeymapManager::clear
-      // replaces its emitter, so the menu managers' startup subscriptions no
-      // longer receive `did-load-bundled-keymaps`; reload their platform items
-      // explicitly after the key bindings they derive accelerators from.
-      capture(() => this.keymaps.clear());
-      capture(() => this.menu.clear());
-      capture(() => this.contextMenu.clear());
-      capture(() => this.keymaps.loadBundledKeymaps());
-      capture(() => this.menu.loadPlatformItems());
-      capture(() => this.contextMenu.loadPlatformItems());
-
-      capture(() => this.commands.clear());
-      capture(() => this.history.registerCommands());
-      capture(() => this.registerDefaultCommands());
-
-      capture(() => this.styles.restoreSnapshot(this.initialStyleElements));
-
-      capture(() => this.clipboard.reset());
-
-      capture(() => this.notifications.clear());
-
-      await cleanup(() => this.packages.reset());
-      await cleanup(() => this.workspace.discardEditorWindows());
-      capture(() => this.hooks.clear());
-      capture(() => this.workspace.reset(this.packages));
-      capture(() => this.registerDefaultOpeners());
-      capture(() => this.project.reset(this.packages));
-      await cleanup(() => this.packages.storage.reset());
-      await cleanup(() => this.packages.storage.switchProject(this.project.getPaths()));
-      capture(() => this.stateStore.close());
-      capture(() => this.projectStateIndex.close());
-      capture(() => this.observeProjectStorage());
-      capture(() => this.workspace.observeFileDocuments());
-      // The reset recreated the pane containers, so the registry's active-item
-      // subscription must be rebuilt against the new center.
-      capture(() => this.repositories.attachWorkspace(this.workspace));
-      capture(() => this.repositories.consumeServices(this.packages));
-      capture(() => this.icons.clear());
-      capture(() => this.icons.attachProject(this.project));
-      capture(() => this.grammars.clear());
-      capture(() => this.textEditorFactory.clear());
-      capture(() => this.textEditors.clear());
-      // TextEditorRegistry::clear replaces its emitter. Reattach workspace
-      // observers only after that reset so fragment and viewer registrations
-      // remain visible for the duration of the next window lifecycle.
-      capture(() => this.workspace.initialize({ configDirPath: this.getConfigDirPath() }));
-      capture(() => this.attachSaveStateListeners());
-      capture(() => this.pasteProviders.clear());
-      capture(() => this.views.clear());
-      capture(() => this.scrollbars.initialize());
-      capture(() => this.pathsWithWaitSessions.clear());
-      if (this.#session.destroyed) {
-        appendLifecycleError(
-          failures,
-          Object.assign(new Error("Environment reset was cancelled"), { code: "ABORT_ERR" }),
-        );
-      }
-    } finally {
-      windowCleanup.dispose();
-      this.#session.resetting--;
-    }
-    throwLifecycleErrors(failures, "Unable to reset the environment cleanly");
+  reset() {
+    return resetEnvironment(this, this.#session, this.#startup);
   }
 
   destroy() {
-    if (this.#session.destroyed) return;
-    this.#session.destroyed = true;
-    const failures = [];
-    const capture = (callback) => captureLifecycleError(failures, callback);
-    const destroyField = (name) => {
-      const object = this[name];
-      capture(() => object?.destroy());
-      // Later stages can read the environment while a preceding object's
-      // callbacks run. Drop its reference only after its own attempt finishes.
-      this[name] = null;
-    };
-
-    // Set this flag and then don't reset it after `destroy` is done, since we
-    // need other disposing objects to be able to check it. We won't need to
-    // reset it because another environment will be created.
-    this.isDestroying = true;
-    capture(() => this.packages.cancelInitialDiscovery());
-    capture(() => this.#startup.cancelIdle());
-    capture(() => this.#session.controller.destroy());
-    capture(() => this.emitter.emit("will-destroy"));
-    capture(() => this.hooks.clear());
-
-    capture(() => this.#startup.disposeMenu());
-    capture(() => this.menu.destroy());
-    capture(() => this.tooltips.destroy());
-    capture(() => this.uninstallUncaughtErrorHandler());
-    capture(() => this.disposables.dispose());
-    destroyField("themes");
-    destroyField("scrollbars");
-    destroyField("paneItemTransfers");
-    destroyField("workspaceDrops");
-    destroyField("workspace");
-    capture(() => this.views.clear());
-    destroyField("textEditorFactory");
-    destroyField("textEditors");
-    destroyField("project");
-    destroyField("repositories");
-    destroyField("icons");
-    capture(() => this.commands.clear());
-    capture(() => this.stylesElement?.remove());
-    capture(() => this.uriHandlers.destroy());
-
-    capture(() => this.secrets?.dispose());
-    capture(() => {
-      const closing = this.fileWatchClient.close();
-      void closing?.catch((error) =>
-        console.error("Failed to close environment file watchers", error),
-      );
-    });
-    capture(() => this.stateStore.close());
-    capture(() => this.projectStateIndex.close());
-    capture(() => {
-      void this.packages.storage
-        .close()
-        .catch((error) => console.error("Unable to close package storage", error));
-    });
-
-    capture(() => this.uninstallWindowEventHandler());
-    throwLifecycleErrors(failures, "Unable to destroy the environment cleanly");
+    return destroyEnvironment(this, this.#session, this.#startup);
   }
 
   // TODO: Make this part of the public API. We should make onDidThrowError
@@ -1007,208 +838,12 @@ class Environment {
     return this.#session.captureState(options);
   }
 
-  async #preparePackagesToUnloadWindow(signal) {
-    const packages = this.packages
-      .getActivePackages()
-      .filter((pack) => typeof pack.mainModule?.prepareToUnloadWindow === "function");
-    if (!packages.length && !this.project.writes.pending) return true;
-    const deadline = new AbortController();
-    try {
-      await Promise.race([
-        Promise.all(
-          packages.map(async (pack) => pack.mainModule.prepareToUnloadWindow(signal)),
-        ).then(() => this.project.writes.whenIdle()),
-        delay(UNLOAD_PREPARATION_TIMEOUT_MS, undefined, { signal: deadline.signal }).then(() => {
-          throw new Error("Timed out waiting for background operations to stop.");
-        }),
-      ]);
-      return true;
-    } catch (error) {
-      console.error(error);
-      this.notifications.addError("Unable to finish background operations before closing", {
-        detail: error?.message ?? String(error),
-        dismissable: true,
-      });
-      return false;
-    } finally {
-      deadline.abort();
-    }
-  }
-
-  #suspendInputForNativeUnload(suspension) {
-    const presentations = this.workspace?.getWindows() ?? [];
-    const documents = new Set([
-      this.document,
-      ...presentations.map((window) => window.getDocument()),
-    ]);
-    for (const document of documents) {
-      const body = document?.body;
-      if (!body || body.inert) continue;
-      const focus = document.hasFocus() ? document.activeElement : null;
-      suspension.add(
-        new Disposable(() => {
-          body.inert = false;
-          if (focus?.isConnected) focus.focus({ preventScroll: true });
-        }),
-      );
-      body.inert = true;
-    }
-  }
-
-  async prepareToUnloadEditorWindow({ id }) {
-    if (
-      this.#session.initialState === "restoring" ||
-      this.#session.resetting ||
-      this.#session.destroyed
-    )
-      return false;
-    const scheduler = this.#session.scheduler;
-    const current = () => this.#session.isCurrent(scheduler);
-    const canPersist = this.#session.initialState === "ready";
-    scheduler?.pause();
-    const preparation = new AbortController();
-    const save = async (final = false) => {
-      if (!current()) return false;
-      // Failed startup leaves the previous session intact. Use normal
-      // document prompts for any edits still present in the visible window.
-      if (!canPersist) return true;
-      try {
-        const options = { isUnloading: true };
-        if (final) options[FINAL_CLOSE_SNAPSHOT] = true;
-        await this.saveState(options);
-        return current();
-      } catch (error) {
-        if (!current()) return false;
-        console.error(error);
-        this.notifications.addError("Unable to save the workspace before closing", {
-          detail: error.message,
-          dismissable: true,
-        });
-        return false;
-      }
-    };
-    try {
-      await this.workspace?.whenWindowOperationsIdle();
-      if (!(await save())) return false;
-
-      const closing =
-        !this.workspace ||
-        (await this.workspace.confirmClose({
-          windowCloseRequested: canPersist,
-          projectHasPaths: this.project.getPaths().length > 0,
-        }));
-
-      if (!current()) return false;
-      if (closing) {
-        // Let opt-in packages drain external writers while close can still be
-        // declined. After commit, the native window may force teardown.
-        if (!(await this.#preparePackagesToUnloadWindow(preparation.signal))) return false;
-        // Confirmation can save or rename documents. Preserve that final state
-        // before deactivation can release their shared recovery payloads.
-        if (!(await save(true))) return false;
-        // The native window remains visible until it acknowledges the close.
-        // Keep the durable checkpoint ahead of any further interactive input.
-        const suspension = new CompositeDisposable();
-        const resumeIdle = this.#startup.hasIdleWork;
-        this.#startup.cancelIdle();
-        this.unloading = true;
-        try {
-          this.#suspendInputForNativeUnload(suspension);
-          await this.applicationDelegate.commitWindowUnload(id);
-          if (!current()) {
-            suspension.dispose();
-            return false;
-          }
-        } catch (error) {
-          this.unloading = false;
-          const failures = [error];
-          captureLifecycleError(failures, () => suspension.dispose());
-          if (resumeIdle && current())
-            captureLifecycleError(failures, () => this.#startup.scheduleIdle());
-          throwLifecycleErrors(failures, "Unable to commit window unload");
-        }
-        const failures = [];
-        captureLifecycleError(failures, () => this.grammars.beginWindowUnload());
-        // Package deactivation removes themes and UI before navigation. Conceal
-        // the document first so the surviving editor cannot paint without its
-        // layout and styles.
-        captureLifecycleError(failures, () => this.#hideWindowContent());
-        // Every orderly unload deactivates, reload included. Skipping it there
-        // used to be how a package that would not finish deactivating was kept
-        // from hanging the reload; `timeout` is that guarantee now, and it holds
-        // for every package rather than for the one that misbehaved. The cost is
-        // the slowest single deactivation, since they run concurrently.
-        //
-        // What this buys is a teardown that happens while the environment is
-        // still whole: deactivation finishes, the reply crosses to the main
-        // process, and only then does the window navigate. Anything a package
-        // deferred to a later frame on its way out therefore runs before
-        // `destroy()` takes the workspace away.
-        await awaitLifecycleCleanup(failures, () =>
-          this.packages.deactivatePackages({ timeout: UNLOAD_DEACTIVATION_TIMEOUT_MS }),
-        );
-        await awaitLifecycleCleanup(failures, () => this.packages.storage.close());
-        // Watchers are not package-owned, and stopping them only from the later
-        // DOM unload hook is too late for a caller that must release a project or
-        // configuration directory before the renderer disappears. In
-        // particular, Windows keeps the directory undeletable until the watcher
-        // worker confirms its handles are closed.
-        await awaitLifecycleCleanup(failures, () => this.fileWatchClient.close());
-        captureLifecycleError(failures, () => this.stateStore.close());
-        captureLifecycleError(failures, () => this.projectStateIndex.close());
-        captureLifecycleError(failures, () => this.workspace.closeStateStore());
-        // The saved session has committed to unloading. Cleanup errors cannot
-        // return the partially deactivated, concealed document to active use.
-        for (const error of failures) console.error("Failed to finish window cleanup", error);
-      } else if (this.workspace) this.workspace.windowLifecycleChanging = false;
-      return closing;
-    } finally {
-      if (!this.unloading) {
-        preparation.abort();
-        if (current()) {
-          if (this.workspace) this.workspace.windowLifecycleChanging = false;
-          if (canPersist) scheduler?.resume();
-        }
-      }
-    }
+  prepareToUnloadEditorWindow(request) {
+    return prepareToUnloadEditorWindow(this, this.#session, this.#startup, request);
   }
 
   unloadEditorWindow() {
-    this.#hideWindowContent();
-    // By the time this runs the window is going away for certain, including on
-    // paths that never reached `prepareToUnloadEditorWindow`. Workers and
-    // background tasks read this flag to stop starting — and stop settling —
-    // work that nothing is left to observe.
-    this.unloading = true;
-    void this.fileWatchClient.close();
-    this.stateStore.close();
-    this.projectStateIndex.close();
-    void this.packages.storage
-      .close()
-      .catch((error) => console.error("Unable to close package storage", error));
-    this.workspace.closeStateStore();
-    GitHost.reset();
-    const closingGitAuth = this.#gitAuthBroker?.terminate();
-    void closingGitAuth?.catch((error) =>
-      console.error("Failed to close Git credential broker", error),
-    );
-    if (this.secrets) this.secrets.dispose();
-    if (!this.project) return;
-
-    this.saveBlobStoreSync();
-  }
-
-  #hideWindowContent() {
-    // The native unload event can follow an orderly teardown or run alone.
-    // Remember the layout once, while the panels and theme are still mounted.
-    if (!this.document.body.classList.contains("is-unloading")) {
-      if (!this.window.isSpecMode()) saveWindowSplash(this.domWindow, this.workspace?.element);
-      this.document.body.classList.add("is-unloading");
-    }
-    // Inline styles survive stylesheet teardown. Keep layout intact for cleanup
-    // and suppress transitions so no partially dismantled frame can appear.
-    this.document.body.style.setProperty("transition", "none", "important");
-    this.document.body.style.setProperty("opacity", "0", "important");
+    return unloadEditorWindow(this, this.#gitAuthBroker);
   }
 
   saveBlobStoreSync() {

@@ -129,6 +129,10 @@ describe("Environment startup", () => {
 
     it("permits closing a failed startup without persisting an incomplete session", async (t) => {
       const env = buildEnvironment({ initialProjectRoots: [], clearWindowState: true });
+      // Only the fixture document is closing. The shared test window must
+      // keep accepting input after this environment commits to unloading.
+      t.mock.method(env.workspace.getMainWindow(), "getDocument", () => env.document);
+      const previousInert = document.body.inert;
       t.mock.method(env.stateStore, "clear", async () => {
         throw new Error("storage unavailable");
       });
@@ -137,6 +141,8 @@ describe("Environment startup", () => {
       const commit = t.mock.method(env.applicationDelegate, "commitWindowUnload", async () => {});
       await assert.rejects(env.startEditorWindow(), /storage unavailable/);
       assert.equal(await env.prepareToUnloadEditorWindow({ id: "failed" }), true);
+      assert.equal(env.document.body.inert, true);
+      assert.equal(document.body.inert, previousInert);
       assert.equal(save.mock.callCount(), 0);
       assert.equal(commit.mock.callCount(), 1);
     });

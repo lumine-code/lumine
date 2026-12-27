@@ -428,6 +428,47 @@ describe("Environment unload", () => {
   });
 
   describe("::unloadEditorWindow()", () => {
+    it("finishes native unload when the watcher or state store fails without an orderly close", async (t) => {
+      const env = new Environment({
+        applicationDelegate: lumine.applicationDelegate,
+        enablePersistence: true,
+      });
+      const save = t.mock.fn();
+      const reported = t.mock.method(console, "error", () => {});
+      const watch = new Error("failed watcher close");
+      const storage = new Error("failed store close");
+      env.initialize({
+        configDirPath: globalThis.createTempDirectory("native-unload-"),
+        blobStore: { save },
+        window,
+        document: document.implementation.createHTMLDocument(),
+      });
+      const closeWatcher = t.mock.method(env.fileWatchClient, "close", async () => {
+        throw watch;
+      });
+      const closeStore = t.mock.method(env.stateStore, "close", () => {
+        throw storage;
+      });
+      const closeIndex = t.mock.method(env.projectStateIndex, "close");
+      const closeWorkspace = t.mock.method(env.workspace, "closeStateStore");
+      try {
+        assert.throws(
+          () => env.unloadEditorWindow(),
+          (error) => error === storage,
+        );
+        await Promise.resolve();
+        assert.equal(env.unloading, true);
+        assert.equal(closeIndex.mock.callCount(), 1);
+        assert.equal(closeWorkspace.mock.callCount(), 1);
+        assert.equal(save.mock.callCount(), 1);
+        assert.ok(reported.mock.calls.some((call) => call.arguments[1] === watch));
+      } finally {
+        closeWatcher.mock.restore();
+        closeStore.mock.restore();
+        env.destroy();
+      }
+    });
+
     it("saves the BlobStore so it can be loaded after reload", (testContext) => {
       const configDirPath = globalThis.createTempDirectory("lumine-spec-environment");
       const fakeBlobStore = { save: testContext.mock.fn() };
