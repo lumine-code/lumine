@@ -52,8 +52,11 @@ function cancellableSearch(searches) {
   };
   const result = Promise.all(searches).then(
     () => (cancelled ? "cancelled" : null),
-    (error) => {
+    async (error) => {
       cancelSearches();
+      // Cancellation requests termination. Wait for sibling processes to
+      // release their working directories before reporting the failure.
+      await Promise.allSettled(searches);
       throw error;
     },
   );

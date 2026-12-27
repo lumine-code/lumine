@@ -34,8 +34,9 @@ module.exports = class RipgrepProcessQueue {
     };
     const result = Promise.all(jobs).then(
       () => undefined,
-      (error) => {
+      async (error) => {
         cancel();
+        await Promise.allSettled(jobs);
         throw error;
       },
     );

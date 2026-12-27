@@ -80,6 +80,25 @@ test("a failed directory retires its batch without starving a later request", as
   await next;
 });
 
+test("a failed multi-root crawl waits for cancelled siblings to release their directories", async (t) => {
+  const crawler = new RipgrepFileCrawler();
+  const starts = trackStarts(t, crawler, "crawlDirectory");
+  const crawl = crawler.crawl(["bad", "busy"]);
+  const failed = t.mock.fn();
+  const settled = crawl.catch(failed);
+  await nextTurn();
+  await nextTurn();
+  starts[1].promise.cancel.mock.mockImplementation(() => {});
+  const error = new Error("failed to start");
+  starts[0].reject(error);
+  await nextTurn();
+  assert.equal(starts[1].promise.cancel.mock.callCount(), 1);
+  assert.equal(failed.mock.callCount(), 0);
+  starts[1].resolve();
+  await settled;
+  assert.equal(failed.mock.calls[0].arguments[0], error);
+});
+
 test("cancelling from the first file batch discards the rest of the same chunk", async (t) => {
   const root = temporaryDirectory(t);
   for (let i = 0; i < 250; i++) writeFileSync(path.join(root, String(i)), "");
