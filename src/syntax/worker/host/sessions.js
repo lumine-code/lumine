@@ -1,10 +1,10 @@
 "use strict";
 
 const TextBuffer = require("../../../buffer/text-buffer");
-const Range = require("../../../text/range");
+const indentationContext = require("./indentation-context");
 const runtime = require("../../tree-sitter/runtime");
 const { createInputSnapshot, isWhitespaceInsertion } = require("../../tree-sitter/input/snapshot");
-const { INLINE_INDENT_ROWS, SNAPSHOT_PACKET_UNITS } = require("../protocol");
+const { SNAPSHOT_PACKET_UNITS } = require("../protocol");
 const { aborted, waitFor } = require("./request");
 
 const INPUT_PARSE_PRIORITY = -100;
@@ -33,7 +33,7 @@ function openSession(host, data) {
 }
 
 // Retain available syntax baselines without waiting for parent parsing.
-// Fresh reconciliation validates the complete embedded-language graph.
+// Fresh reconciliation validates the owners needed by the private request.
 function forkSession(host, session, data, { mode, revision, generation }) {
   const { buffer } = session;
   if (!Number.isSafeInteger(data.target) || host.sessions.has(data.target))
@@ -165,57 +165,17 @@ async function initializeSession(host, session, data, signal) {
     session.initialSyntaxChanges = null;
     return;
   }
-  // A parsed ownership proof must discover the complete relevant forest.
-  // Token-changing operations retain the ordinary local-context discovery.
-  const validateInputOwnership = session.inputChanges && session.inputBaseline?.complete;
-  if (session.parent && data.indentationRanges?.length && !validateInputOwnership) {
-    const contexts = [];
-    let deadline = performance.now() + 4;
-    let previousEnd = -1;
-    for (const [start, last] of data.indentationRanges) {
-      if (
-        !Number.isSafeInteger(start) ||
-        !Number.isSafeInteger(last) ||
-        start <= previousEnd ||
-        last < start ||
-        last > buffer.getLastRow()
-      )
-        throw new RangeError("Invalid indentation context");
-      let first = Math.max(0, start - 1);
-      while (first > previousEnd && first > 0 && buffer.isRowBlank(first)) {
-        first--;
-        if (performance.now() >= deadline) {
-          await new Promise((resolve) => setImmediate(resolve));
-          signal?.throwIfAborted();
-          if (host.sessions.get(session.id) !== session) throw aborted();
-          deadline = performance.now() + 4;
-        }
-      }
-      const context = new Range([first, 0], buffer.clipPosition([last + 1, 0]));
-      const previous = contexts.at(-1);
-      if (previous?.intersectsWith(context))
-        contexts[contexts.length - 1] = previous.union(context);
-      else contexts.push(context);
-      previousEnd = last;
-      if (performance.now() >= deadline) {
-        await new Promise((resolve) => setImmediate(resolve));
-        signal?.throwIfAborted();
-        if (host.sessions.get(session.id) !== session) throw aborted();
-        deadline = performance.now() + 4;
-      }
-    }
-    session.indentationRanges = contexts;
-    const editedRows = [];
-    for (const [start, last] of data.indentationRanges) {
-      if (last - start + 1 + editedRows.length > INLINE_INDENT_ROWS) break;
-      for (let row = start; row <= last; row++) editedRows.push(row);
-    }
-    if (
-      editedRows.length ===
-        data.indentationRanges.reduce((count, [first, last]) => count + last - first + 1, 0) &&
-      editedRows.every((row) => data.indentationOptions?.rowOptions?.get(row)?.edited)
-    )
-      session.editedIndentationRows = editedRows;
+  if (session.parent && data.indentationRanges?.length) {
+    const check = () => {
+      signal?.throwIfAborted();
+      if (host.sessions.get(session.id) !== session) throw aborted();
+    };
+    const ownership =
+      session.inputChanges && session.inputBaseline?.complete ? session.inputBaseline : null;
+    const context = await indentationContext(buffer, data, ownership, check);
+    check();
+    session.indentationRanges = context?.ranges;
+    session.editedIndentationRows = context?.editedRows;
   }
   host.installMode(session);
   return;

@@ -48,7 +48,14 @@ async function prepareCandidate(host, session, operation, data, { signal, emit }
     );
     await host.dispatch(
       "initialize",
-      { session: target, indentationRanges: data.ranges, indentationOptions: data.options },
+      {
+        session: target,
+        indentationRanges: data.ranges,
+        indentationOptions: data.options,
+        // Only this bounded, single-use request knows every row that can
+        // be queried before the candidate is released.
+        singleUseInput: operation === "input-indent",
+      },
       { signal },
     );
     const result = await host.dispatch(

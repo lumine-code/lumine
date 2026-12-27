@@ -1,8 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const Host = require("../../../src/syntax/worker/host");
-const { configuration } = require("../../../src/syntax/worker/environment");
+const setup = require("../../helpers/syntax-worker-document");
 const rules = require("../../../src/syntax/typing-indentation-rules");
 const Endpoint = require("../../../src/syntax/worker/endpoint");
 const Service = require("../../../src/syntax/worker/service");
@@ -102,33 +101,6 @@ test("private indentation retains the synchronous deadline and resumes through b
   assert.ok(performance.now() >= before);
   assert.ok(resumed && released);
 });
-
-async function setup({
-  files = ["language-python/grammars/python.json"],
-  text = "class Record:",
-} = {}) {
-  const host = new Host();
-  for (const [key, schema] of Object.entries(require("../../../src/config/schema")))
-    host.config.setSchema(key, schema);
-  const grammars = files.map((name) => {
-    const file = require.resolve(name);
-    return { file, definition: require("@lumine-code/season").readFileSync(file) };
-  });
-  const { definition } = grammars[0];
-  await host.dispatch("environment", {
-    version: 1,
-    configuration: configuration(host.config),
-    grammars,
-    modules: [],
-    specMode: true,
-  });
-  const data = { session: 1, revision: 9, scopeName: definition.scopeName, path: "example.py" };
-  await host.dispatch("open", data);
-  await host.dispatch("append", { session: 1, text });
-  await host.dispatch("initialize", data);
-  await host.dispatch("settle", data);
-  return { host, data };
-}
 
 test("small prepared input returns inline levels without an acknowledgement and releases its fork", async () => {
   const { host, data } = await setup();
