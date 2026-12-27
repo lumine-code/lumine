@@ -8,6 +8,7 @@ const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;
 const MIN_TRACKERS_FOR_EDIT_INDEX = 8;
 const MIN_INDEPENDENT_EDITS = 64;
+const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 
 function textExtent(text) {
   if (text instanceof PieceTree) return Point.fromObject(text.positionAt(text.length));
@@ -139,18 +140,18 @@ function tryApplyIndependentEdits(
   edits,
   recordHistory,
   origin,
-  validated,
-  selectionEdit,
-  reverseDiff,
+  { validated, selectionEdit, reverseDiff, orderedSplices, replayMap } = {},
 ) {
-  if (owner.presentationTransfer) return false;
+  if (owner.presentationTransfer && (!orderedSplices || replayMap)) return false;
+  const preserveOrder = reverseDiff || orderedSplices;
   const requiresIntermediateText = () =>
-    (reverseDiff && owner.transactionPositions?.size) ||
+    (preserveOrder && owner.transactionPositions?.size) ||
     Object.values(owner.markerLayers).some(
       (layer) =>
         layer.getMarkerCount() > 0 && (layer.trackRanges || layer.destroyInvalidatedMarkers),
     );
-  if (edits.length < MIN_INDEPENDENT_EDITS || requiresIntermediateText()) return false;
+  if ((edits.length < MIN_INDEPENDENT_EDITS && !orderedSplices) || requiresIntermediateText())
+    return false;
 
   const plan = planIndependentEdits(owner, edits, validated, reverseDiff);
   if (!plan) return false;
@@ -163,7 +164,7 @@ function tryApplyIndependentEdits(
       ? owner.languageMode
       : null;
   if (
-    reverseDiff &&
+    preserveOrder &&
     !batchLanguageMode &&
     owner.languageMode.bufferDidChange !== NullLanguageMode.prototype.bufferDidChange
   )
@@ -179,6 +180,7 @@ function tryApplyIndependentEdits(
       change.oldStart.row === change.newEnd.row &&
       (!i || changes[i - 1].oldStart.row < change.oldStart.row),
   );
+  const published = orderedSplices ? orderedSplices(plan) : changes;
   const edit = owner.buffer.prepareEdits(storageEdits, column ? changes : null);
   const wasApplying = owner.applyingEdit;
   try {
@@ -212,15 +214,12 @@ function tryApplyIndependentEdits(
     owner.updateTransactionPositions(displayChange, projectionEdits);
     owner.cachedText = null;
     if (recordHistory) owner.historyProvider.pushPatch(patch);
-    const updateErrors = publishSplices(
-      owner,
-      changes,
-      batchLanguageMode,
-      displayChange,
+    const updateErrors = publishSplices(owner, published, batchLanguageMode, displayChange, {
       reverseDiff,
       origin,
       selectionEdit,
-    );
+      replayMap,
+    });
     // Text already committed in full. Finish recording and delivering its
     // splices before surfacing an observer error so rollback can invert the
     // same complete batch rather than an unreported suffix.
@@ -242,9 +241,7 @@ function publishSplices(
   changes,
   batchLanguageMode,
   displayChange,
-  reverseDiff,
-  origin,
-  selectionEdit,
+  { reverseDiff, origin, selectionEdit, replayMap },
 ) {
   const updateErrors = [];
   const historyLayers = Object.values(owner.markerLayers);
@@ -274,18 +271,24 @@ function publishSplices(
     for (let i = 0; i < changes.length; i++) {
       const change = changes[reverseDiff ? changes.length - 1 - i : i];
       owner._textRevision++;
-      const event = reverseDiff
-        ? owner.changeEventForPreparedEdit(change, origin)
-        : Object.freeze({
-            oldRange: new Range(change.oldStart, change.oldEnd).freeze(),
-            newRange: new Range(change.newStart, change.newEnd).freeze(),
-            oldText: change.oldText,
-            newText: change.newText,
-            startIndex: change.startIndex,
-            oldEndIndex: change.oldEndIndex,
-            newEndIndex: change.newEndIndex,
-            origin,
-          });
+      const transfer = owner.presentationTransfer;
+      if (transfer) transfer.changes.push(change);
+      const event =
+        reverseDiff || transfer || replayMap
+          ? owner.changeEventForPreparedEdit(change, origin, {
+              skipPresentation: !!transfer || (!!replayMap && i !== changes.length - 1),
+              coordinateMap: i === changes.length - 1 ? replayMap : undefined,
+            })
+          : Object.freeze({
+              oldRange: new Range(change.oldStart, change.oldEnd).freeze(),
+              newRange: new Range(change.newStart, change.newEnd).freeze(),
+              oldText: change.oldText,
+              newText: change.newText,
+              startIndex: change.startIndex,
+              oldEndIndex: change.oldEndIndex,
+              newEndIndex: change.newEndIndex,
+              origin,
+            });
       const { oldRange, newRange } = event;
       owner.changesSinceLastDidChangeTextEvent.push(change);
       owner.changesSinceLastStoppedChangingEvent.push(change);
@@ -325,4 +328,9 @@ function publishSplices(
   return updateErrors;
 }
 
-module.exports = { MIN_INDEPENDENT_EDITS, textExtent, tryApplyIndependentEdits };
+module.exports = {
+  MAX_EDIT_COMPARISON_STRING_UNITS,
+  MIN_INDEPENDENT_EDITS,
+  textExtent,
+  tryApplyIndependentEdits,
+};

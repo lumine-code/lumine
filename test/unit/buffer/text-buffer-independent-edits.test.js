@@ -16,6 +16,35 @@ describe("Independent edit batches", () => {
     ],
     text: row % 2 ? "" : "# 😀 ",
   }));
+  it("replays interleaved text transfers at the offsets of each intermediate document", () => {
+    const rows = Array.from({ length: 12 }, (_, row) => ({
+      start: { row, column: 1 },
+      end: { row, column: 2 },
+      target: { row, column: 7 },
+    }));
+    let replica = "abcdeX12x34\r\n".repeat(rows.length);
+    const buffer = new TextBuffer(replica);
+    buffers.push(buffer);
+    const batches = [];
+    buffer.onDidApplyChanges(({ changes }) => batches.push(changes));
+
+    // Separate the cuts from the insertions so the following lines
+    // temporarily shift even though their final lengths stay the same.
+    buffer.transact({ textTransfers: rows }, () => {
+      for (const { start, end } of rows) buffer.delete([start, end]);
+      for (const { target } of rows) buffer.insert(target, "b");
+    });
+    for (const step of ["edit", "undo", "redo"]) {
+      if (step !== "edit") assert.equal(buffer[step](), true);
+      assert.equal(batches.length, 1);
+      for (const { startIndex, oldEndIndex, oldText, newText } of batches.shift()) {
+        assert.equal(replica.slice(startIndex, oldEndIndex), oldText);
+        replica = replica.slice(0, startIndex) + newText + replica.slice(oldEndIndex);
+      }
+      assert.equal(replica, buffer.getText(), step);
+    }
+  });
+
   function build() {
     const buffer = new TextBuffer(source);
     buffers.push(buffer);

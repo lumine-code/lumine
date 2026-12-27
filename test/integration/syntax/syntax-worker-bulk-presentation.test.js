@@ -92,6 +92,61 @@ describe("Worker presentation during atomic source edits", () => {
         }
       });
 
+  it("keeps unchanged roles during grouped moves and their history before the worker replies", async (t) => {
+    await lumine.packages.activatePackage("language-python");
+    await lumine.packages.activatePackage("language-ipython");
+    const service = new Service(lumine.grammars);
+    const editor = lumine.workspace.buildTextEditor({ autoIndent: false });
+    const buffer = editor.getBuffer();
+    const prefix = 'value = "',
+      symbol = "👩🏽‍💻",
+      suffix = '"; untouched = 42\r\n';
+    const count = 128;
+    const source = (prefix + symbol + "old" + suffix).repeat(count);
+    const changed = (prefix + "old" + symbol + suffix).repeat(count);
+    editor.setText(source);
+    const mode = new WorkerMode({
+      buffer,
+      grammar: lumine.grammars.grammarForScopeName("source.python.ipy"),
+      service,
+    });
+    buffer.setLanguageMode(mode);
+    const paint = () => {
+      const tokens = editor.tokensForScreenRow(64, { highlightingOwner: editor });
+      return tokens.flatMap((token) => Array(token.text.length).fill(token.scopes));
+    };
+    try {
+      await editor.whenGrammarSettled();
+      mode.requestHighlighting(editor, [[60, 70]]);
+      await mode.refresh();
+      const before = paint();
+      assert.ok(new Set(before.map((scopes) => scopes.join(" "))).size > 4);
+      const column = prefix.length + symbol.length;
+      editor.setSelectedBufferRanges(
+        Array.from({ length: count }, (_, row) => [
+          [row, column],
+          [row, column + 3],
+        ]),
+        { autoscroll: false },
+      );
+      const refresh = t.mock.method(mode, "refresh", async () => {});
+      for (const action of ["moveSelectionLeft", "undo", "redo"]) {
+        editor[action]();
+        assert.equal(editor.getText(), action === "undo" ? source : changed);
+        assert.deepEqual(paint(), before);
+        await new Promise(requestAnimationFrame);
+        assert.deepEqual(paint(), before);
+      }
+      refresh.mock.restore();
+      await editor.whenGrammarSettled();
+      await mode.refresh();
+      assert.deepEqual(paint(), before);
+    } finally {
+      editor.destroy();
+      await service.dispose();
+    }
+  });
+
   it("translates retained rows across multiline source edits and grouped history", async (t) => {
     await lumine.packages.activatePackage("language-python");
     const service = new Service(lumine.grammars);

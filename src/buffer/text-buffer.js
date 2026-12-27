@@ -1,4 +1,5 @@
 const {
+  MAX_EDIT_COMPARISON_STRING_UNITS,
   MIN_INDEPENDENT_EDITS,
   textExtent,
   tryApplyIndependentEdits,
@@ -44,7 +45,6 @@ const { sameSavePath } = require("./save-confirmation");
 
 const validatedRanges = Symbol("validated independent ranges");
 const preparedDiff = Symbol("prepared diff");
-const MAX_EDIT_COMPARISON_STRING_UNITS = 8192;
 const BLANK_ROW_READ_UNITS = 4096;
 
 const LARGE_FILE_READ_BYTES = 8 * 1024 * 1024;
@@ -1919,21 +1919,19 @@ class TextBuffer {
     origin = "edit",
     { validation, selectionEdit = false, reverseDiff } = {},
   ) {
-    return tryApplyIndependentEdits(
-      this,
-      edits,
-      recordHistory,
-      origin,
-      validation === validatedRanges,
+    return tryApplyIndependentEdits(this, edits, recordHistory, origin, {
+      validated: validation === validatedRanges,
       selectionEdit,
       reverseDiff,
-    );
+    });
   }
 
   applyHistoryUpdates(changes, origin = "edit") {
     const map = changes.coordinateMap;
     const editsForMap = require("../text/text-change-map-edits");
     if (editsForMap.canReplay(map)) {
+      if (map.transfers && require("./transfer-edits").tryReplayMoves(this, changes, origin))
+        return;
       const edits = editsForMap(map);
       let current = edits.next();
       while (!current.done) {

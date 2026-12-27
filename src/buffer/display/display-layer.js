@@ -1464,7 +1464,12 @@ class DisplayLayer {
       !isEqual(oldRange.end, newRange.end)
     )
       return;
-    if (change.oldTextSource?.length > 64 || change.newTextSource?.length > 64) return;
+    if (
+      oldRange.end.column - oldRange.start.column > 64 ||
+      change.oldTextSource?.length > 64 ||
+      change.newTextSource?.length > 64
+    )
+      return;
     const { oldText, newText } = change;
     if (
       ratioForCharacter !== this.ratioForCharacter ||

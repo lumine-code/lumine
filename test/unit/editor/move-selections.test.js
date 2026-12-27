@@ -208,3 +208,87 @@ for (const [parity, last] of [
     assert.equal(editor.getSelectedText(), "X");
   });
 }
+
+for (const command of ["moveSelectionLeft", "moveSelectionRight"]) {
+  test(
+    command + " lays out disjoint moves once and preserves every splice through undo and redo",
+    (t) => {
+      const left = command === "moveSelectionLeft";
+      const glyphs = ["x", "👩🏽‍💻", "🇵🇱", "a\u0301", "한", "\t"];
+      const ranges = [];
+      let before = "",
+        after = "";
+      for (let i = 0; i < 96; i++) {
+        const label = "word" + i,
+          glyph = glyphs[i % glyphs.length];
+        const start = before.length + (left ? glyph.length : 0);
+        ranges.push([
+          [0, start],
+          [0, start + label.length],
+        ]);
+        before += (left ? glyph + label : label + glyph) + " | ";
+        after += (left ? label + glyph : glyph + label) + " | ";
+      }
+      const editor = fixture(t, before, ranges.reverse());
+      const buffer = editor.getBuffer();
+      const labels = selected(editor);
+      const gap = buffer.markPosition([0, before.indexOf("|")]);
+      const peer = new TextEditor({ buffer, unwrappedLineLengthLimit: 65 });
+      t.after(() => peer.destroy());
+      const events = [];
+      buffer.onDidApplyChanges((event) => events.push(event));
+      const layout = t.mock.method(editor.displayLayer, "bufferDidChange");
+      let replica = before;
+      for (const action of [command, "undo", "redo"]) {
+        editor[action]();
+        const expected = action === "undo" ? before : after;
+        assert.equal(editor.getText(), expected);
+        assert.deepEqual(selected(editor), labels);
+        assert.equal(gap.getStartPosition().column, before.indexOf("|"));
+        assert.equal(layout.mock.callCount(), 1);
+        layout.mock.resetCalls();
+        // The public edit stream must still address the intermediate text
+        // produced by the previous splice, including reversed cursor order.
+        assert.equal(events.length, 1);
+        const batch = events.shift();
+        assert.equal(batch.changes.length, 2 * ranges.length);
+        for (const change of batch.changes) {
+          const { startIndex, oldEndIndex, newEndIndex, oldText, newText } = change;
+          assert.equal(replica.slice(startIndex, oldEndIndex), oldText);
+          assert.equal(newEndIndex - startIndex, newText.length);
+          replica = replica.slice(0, startIndex) + newText + replica.slice(oldEndIndex);
+        }
+        assert.equal(replica, expected);
+        const end = buffer.getEndPosition();
+        assert.deepEqual(
+          peer.bufferPositionForScreenPosition(peer.screenPositionForBufferPosition(end)),
+          end,
+        );
+      }
+    },
+  );
+}
+
+test("a range tracker can still read intermediate text during a move", (t) => {
+  const line = " v=xy; ";
+  const text = (line + "\r\n").repeat(40);
+  const ranges = Array.from({ length: 40 }, (_, row) => [
+    [row, 4],
+    [row, 5],
+  ]);
+  const editor = fixture(t, text, ranges);
+  const buffer = editor.getBuffer();
+  const seen = [];
+  const layer = buffer.addMarkerLayer({
+    trackRanges(entries) {
+      seen.push(buffer.lineForRow(0));
+      return entries.map(({ id }) => ({ id, range: buffer.getRange() }));
+    },
+  });
+  layer.markRange(buffer.getRange(), { invalidate: "never" });
+  editor.moveSelectionLeft();
+  assert.equal(seen[0], " v=xyx; ");
+  assert.equal(buffer.getText(), " v=yx; \r\n".repeat(40));
+  editor.undo();
+  assert.equal(buffer.getText(), text);
+});

@@ -1,6 +1,7 @@
 "use strict";
 const Point = require("../../text/point");
 const Range = require("../../text/range");
+const { MIN_BATCHED_MOVES, tryApplyMoves } = require("../../buffer/transfer-edits");
 
 // Moving a screen line can move several buffer rows if it touches a fold.
 // Process groups from the edge they move towards so pending coordinates stay valid.
@@ -145,14 +146,64 @@ function adjacentCharacter(buffer, { row, column }, left) {
   }
 }
 
+// Plan a transfer in the coordinates that are live when it starts.
+function horizontalMove(buffer, start, end, direction) {
+  const left = direction < 0;
+  const anchor = left ? start : end;
+  // Use whole graphemes without treating a soft tab as one character.
+  const text = adjacentCharacter(buffer, anchor, left);
+  const delta = direction * text.length;
+  const boundary = anchor.translate([0, delta]);
+  const adjacent = left ? new Range(boundary, start) : new Range(end, boundary);
+  const newStart = start.translate([0, delta]);
+  const newEnd = start.row === end.row ? end.translate([0, delta]) : end;
+  return {
+    start,
+    end,
+    text,
+    adjacent,
+    selection: new Range(newStart, newEnd),
+    transfer: { start: adjacent.start, end: adjacent.end, target: left ? newEnd : start },
+  };
+}
+
+// Touching spans can change each other's adjacent grapheme. They must be
+// read and edited one at a time, in the same order as the original cursors.
+function areIndependent(moves, left) {
+  const sorted = moves.toSorted((a, b) => a.start.compare(b.start));
+  for (let i = 1; i < sorted.length; i++) {
+    const previous = sorted[i - 1],
+      next = sorted[i];
+    if (
+      (left
+        ? previous.end.compare(next.adjacent.start)
+        : previous.adjacent.end.compare(next.start)) >= 0
+    )
+      return false;
+  }
+  return true;
+}
+
+function applyMoves(buffer, moves, left) {
+  buffer.transact({ textTransfers: moves.map((move) => move.transfer) }, () => {
+    if (tryApplyMoves(buffer, moves, left)) return;
+    for (const { start, end, text, adjacent } of moves) {
+      if (left) buffer.insert(end, text);
+      buffer.delete(adjacent);
+      if (!left) buffer.insert(start, text);
+    }
+  });
+}
+
 // Exchange each selection with the adjacent character in a single undo step.
 function moveHorizontally(editor, direction, options) {
   const left = direction < 0;
   if (!editor.ensureWritable(left ? "moveSelectionLeft" : "moveSelectionRight", options)) return;
+  const buffer = editor.buffer;
   const selections = editor.getSelectedBufferRanges();
   if (
     selections.some(({ start, end }) =>
-      left ? start.column === 0 : end.column === editor.buffer.lineLengthForRow(end.row),
+      left ? start.column === 0 : end.column === buffer.lineLengthForRow(end.row),
     )
   )
     return;
@@ -163,6 +214,18 @@ function moveHorizontally(editor, direction, options) {
     ? selections.map((_, index) => index).sort((a, b) => selections[a].compare(selections[b]))
     : null;
   editor.transact(() => {
+    // Independent moves share one paint map and one marker checkpoint. Keep the
+    // splice order so other views and ordinary buffer markers follow the edits.
+    if (!order && selections.length >= MIN_BATCHED_MOVES) {
+      const moves = selections.map(({ start, end }) =>
+        horizontalMove(buffer, start, end, direction),
+      );
+      if (areIndependent(moves, left)) {
+        applyMoves(buffer, moves, left);
+        editor.setSelectedBufferRanges(moves.map((move) => move.selection));
+        return;
+      }
+    }
     const moved = new Array(selections.length);
     let shiftedRow = -1;
     let shift = 0;
@@ -171,27 +234,12 @@ function moveHorizontally(editor, direction, options) {
       let { start, end } = selections[index];
       if (start.row === shiftedRow) start = start.translate([0, shift]);
       if (end.row === shiftedRow) end = end.translate([0, shift]);
-      const anchor = left ? start : end;
-      // Use whole graphemes without treating a soft tab as one character.
-      const text = adjacentCharacter(editor.buffer, anchor, left);
-      const delta = direction * text.length;
-      const boundary = anchor.translate([0, delta]);
-      const adjacent = left ? new Range(boundary, start) : new Range(end, boundary);
-      const newStart = start.translate([0, delta]);
-      const newEnd = start.row === end.row ? end.translate([0, delta]) : end;
-      const target = left ? newEnd : start;
-      editor.buffer.transact(
-        { textTransfers: [{ start: adjacent.start, end: adjacent.end, target }] },
-        () => {
-          if (left) editor.buffer.insert(end, text);
-          editor.buffer.delete(adjacent);
-          if (!left) editor.buffer.insert(start, text);
-        },
-      );
-      moved[index] = new Range(newStart, newEnd);
+      const move = horizontalMove(buffer, start, end, direction);
+      applyMoves(buffer, [move], left);
+      moved[index] = move.selection;
       if (start.row !== end.row) {
         shiftedRow = end.row;
-        shift = -delta;
+        shift = start.column - move.selection.start.column;
       }
     }
     editor.setSelectedBufferRanges(moved);
