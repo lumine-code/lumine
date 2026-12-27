@@ -286,6 +286,49 @@ test("HTML routes split script bodies to the projected JavaScript layer", async 
   ]);
 });
 
+test("Enter borrows only the projected trees it reads, including when layers are enumerated later", async (t) => {
+  const text = "<script>\nif (ready) { value(); }\n</script>\n".repeat(12);
+  const { host, mode } = await setup(t, text, [
+    "language-html/grammars/html.json",
+    "language-javascript/grammars/javascript.json",
+  ]);
+  host.config.set("language-javascript.indentation.indentBraces", true);
+  const { buffer, changes } = draft(t, text, [text.indexOf("{") + 1]);
+  const original = mode.captureSyntaxSnapshot({ indentationOnly: true });
+  let reads = 0;
+  const layers = original.layers.map((entry) => {
+    if (!entry.parent) return entry;
+    return {
+      ...entry,
+      get tree() {
+        reads++;
+        return entry.tree;
+      },
+    };
+  });
+  assert.equal(layers.length, 13);
+  const snapshot = { ...original, layers };
+  const projection = createInputSnapshot(mode, buffer, changes, { snapshot });
+  t.after(() => projection.close());
+  assert.equal(reads, 0);
+  assert.deepEqual(await levels(projection, [2]), [[2, 1]]);
+  assert.equal(reads, 1);
+  assert.deepEqual(await levels(projection, [2]), [[2, 1]]);
+  assert.equal(reads, 1);
+  const all = projection.getAllLanguageLayers();
+  assert.equal(reads, 12);
+  assert.ok(all.every((layer) => layer.tree && layer.queries && layer.scopeResolver));
+  projection.close();
+  assert.ok(all.every((layer) => layer.tree === null && layer.getOrParseTree() === null));
+
+  const unused = createInputSnapshot(mode, buffer, changes, { snapshot });
+  mode.invalidateSyntaxRequestEpoch();
+  assert.throws(() => unused.getAllLanguageLayers(), { name: "AbortError" });
+  unused.close();
+  assert.ok(unused.getAllLanguageLayers().every((layer) => layer.tree === null));
+  assert.equal(reads, 12);
+});
+
 test("projection releases borrowed node wrappers and capture caches without deleting its source", async (t) => {
   const text = "if ready: value = 1";
   const { mode } = await setup(t, text);

@@ -161,17 +161,46 @@ function createInputSnapshot(
   mode.ensureQueriesForLayersSync("indentsQuery");
   check();
   const layers = [];
+  const pending = new Map();
   const projectedTrees = [];
   let projection;
+  // Routing needs all included ranges, but an Enter generally reads just the
+  // root and one embedded layer. Build node adapters and scope caches only
+  // when a consumer actually examines that layer.
+  function materialize(layer) {
+    const source = pending.get(layer);
+    if (!source) return layer;
+    check();
+    const { grammar } = layer;
+    const query =
+      typeof grammar.indentsQuery === "string" ? grammar.getQuerySync("indentsQuery") : null;
+    const projected = projectInputTree(
+      source.entry.tree,
+      query,
+      source.map.before,
+      source.map.after,
+      source.map,
+      source.inverse,
+      check,
+    );
+    projectedTrees.push(projected);
+    layer.tree = projected.tree;
+    layer.queries = { indentsQuery: projected.query };
+    layer.scopeResolver = new ScopeResolver(layer);
+    pending.delete(layer);
+    return layer;
+  }
   const close = () => {
     if (closed) return;
     closed = true;
+    pending.clear();
     if (projection) projection.destroyed = true;
     for (const layer of layers) {
       captureQuery.clear(layer);
       layer.scopeResolver?.destroy();
       if (layer.scopeResolver) layer.scopeResolver.buffer = null;
       layer.tree = null;
+      layer.queries = null;
       layer.buffer = null;
       layer.languageMode = null;
       layer.destroyed = true;
@@ -205,7 +234,10 @@ function createInputSnapshot(
       check();
       return {};
     },
-    getAllLanguageLayers: () => layers,
+    getAllLanguageLayers() {
+      for (const layer of pending.keys()) materialize(layer);
+      return layers;
+    },
     close,
     destroy: close,
   };
@@ -227,21 +259,6 @@ function createInputSnapshot(
       check();
       const { grammar } = entry;
       const previous = originalOwnership ? entry : matches.get(entry);
-      const query =
-        typeof entry.grammar.indentsQuery === "string"
-          ? entry.grammar.getQuerySync("indentsQuery")
-          : null;
-      const projected = projectInputTree(
-        (previous ?? entry).tree,
-        query,
-        previous ? snapshot.source : text,
-        text,
-        previous ? map : identity,
-        previous ? inverse : identity,
-        check,
-      );
-      projectedTrees.push(projected);
-      const { tree } = projected;
       const parent = entries.get(entry.parent);
       const ranges = entry.ranges
         ? entry.ranges.map(
@@ -268,10 +285,13 @@ function createInputSnapshot(
         languageMode: projection,
         ready: true,
         destroyed: false,
-        tree,
+        tree: null,
         treeIsDirty: false,
-        queries: { indentsQuery: projected.query },
-        getOrParseTree: () => tree,
+        queries: null,
+        scopeResolver: null,
+        getOrParseTree() {
+          return this.tree;
+        },
         getCurrentRanges: () => ranges,
         getExtent: () => extent,
         containsPoint(point, exclusive = false) {
@@ -287,13 +307,18 @@ function createInputSnapshot(
         inspect: () => `[InputIndentation ${grammar.scopeName}]`,
       };
       layers.push(layer);
-      layer.scopeResolver = new ScopeResolver(layer);
+      pending.set(layer, {
+        entry: previous ?? entry,
+        map: previous ? map : identity,
+        inverse: previous ? inverse : identity,
+      });
       entries.set(entry, layer);
-      if (!entry.parent) projection.rootLanguageLayer = layer;
+      if (!entry.parent) projection.rootLanguageLayer = materialize(layer);
     }
     layers.sort((a, b) => b.depth - a.depth || a.getExtent().compare(b.getExtent()));
     const layerAtPoint = rangeIndex(layers);
-    projection.controllingLayerAtPoint = (point, where = () => true) => layerAtPoint(point, where);
+    projection.controllingLayerAtPoint = (point, where = () => true) =>
+      layerAtPoint(point, (layer) => where(materialize(layer)));
     check();
     building = false;
     return projection;
