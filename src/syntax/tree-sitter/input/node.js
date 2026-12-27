@@ -33,21 +33,21 @@ function projectInputTree(originalTree, originalQuery, source, target, map, inve
       return tree;
     }
     get startPosition() {
-      check();
-      return map.mapPoint(this.original.startPosition, true);
+      return target.positionAt(this.startIndex);
     }
     get endPosition() {
-      check();
-      return map.mapPoint(
-        this.original.endPosition,
-        this.original.startIndex === this.original.endIndex,
-      );
+      return target.positionAt(this.endIndex);
     }
     get startIndex() {
-      return target.offsetAt(this.startPosition);
+      check();
+      return map.mapOffset(this.original.startIndex, true);
     }
     get endIndex() {
-      return target.offsetAt(this.endPosition);
+      check();
+      return map.mapOffset(
+        this.original.endIndex,
+        this.original.startIndex === this.original.endIndex,
+      );
     }
     get text() {
       const start = this.startIndex,
@@ -140,8 +140,8 @@ function projectInputTree(originalTree, originalQuery, source, target, map, inve
     const last = offset(options.endPosition, options.endIndex, target.length);
     // A wholly inserted row collapses to one original point. Include adjacent
     // original tokens, then retain only captures intersecting the draft window.
-    let start = source.offsetAt(inverse.mapPoint(target.positionAt(first)));
-    let end = source.offsetAt(inverse.mapPoint(target.positionAt(last), true));
+    let start = inverse.mapOffset(first);
+    let end = inverse.mapOffset(last, true);
     if (start === end) {
       start = Math.max(0, start - 1);
       end = Math.min(source.length, end + 1);

@@ -264,12 +264,12 @@ function createInputSnapshot(
         ? entry.ranges.map(
             (range) =>
               new Range(
-                originalOwnership
-                  ? map.mapPoint(snapshot.source.positionAt(range.startIndex))
-                  : text.positionAt(range.startIndex),
-                originalOwnership
-                  ? map.mapPoint(snapshot.source.positionAt(range.endIndex), true)
-                  : text.positionAt(range.endIndex),
+                text.positionAt(
+                  originalOwnership ? map.mapOffset(range.startIndex) : range.startIndex,
+                ),
+                text.positionAt(
+                  originalOwnership ? map.mapOffset(range.endIndex, true) : range.endIndex,
+                ),
               ),
           )
         : [draftBuffer.getRange()];

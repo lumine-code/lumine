@@ -65,6 +65,25 @@ test("possible indentation requires proof even when the old forest has no child"
   assert.equal(allows(f, [insertion(5)]), true);
 });
 
+test("a missing root policy declines input before indexing child ranges", () => {
+  const f = fixture(injecting("python"));
+  f.languages.set("python", indented());
+  let visits = 0;
+  f.snapshot.layers.push({
+    grammar: indented(),
+    parent: f.root,
+    get ranges() {
+      visits++;
+      return [{ startIndex: 1, endIndex: 8 }];
+    },
+  });
+  assert.equal(allows(f, [insertion(5)]), false);
+  assert.equal(visits, 0);
+  f.root.grammar.inputEditPolicy = policyPath;
+  assert.equal(allows(f, [insertion(5)]), true);
+  assert.ok(visits > 0);
+});
+
 test("dynamic and unloaded injection descriptors require an explicit policy", () => {
   for (const root of [
     injecting(undefined),

@@ -125,8 +125,16 @@ function accepts(policy, context) {
 function allowsInputProjection(mode, snapshot, changes, check = () => {}) {
   // Arbitrary root-range providers have no ownership stability contract.
   if (!snapshot || snapshot.policy != null || !Array.isArray(changes)) return false;
-  const findLayers = containingLayers(snapshot.layers);
   const proof = new Map();
+  // Every insertion belongs to the root. When it cannot prove ownership,
+  // skip building the interval index for the entire forest.
+  const root = snapshot.layers[0];
+  if (changes.length && root && !root.parent && !root.grammar.inputEditPolicy) {
+    check();
+    if (needsOwnershipProof(root.grammar, mode)) return false;
+    proof.set(root.grammar, false);
+  }
+  const findLayers = containingLayers(snapshot.layers);
   const policies = new Map();
   const patch = new Patch();
   let source = snapshot.source;

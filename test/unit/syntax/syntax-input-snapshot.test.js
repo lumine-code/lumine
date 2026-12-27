@@ -6,7 +6,7 @@ const Parser = require("../../../src/syntax/tree-sitter/parser");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const SyntaxSnapshot = require("../../../src/syntax/tree-sitter/syntax-snapshot");
 const captureQuery = require("../../../src/syntax/tree-sitter/query/query-cache");
-const TextChangeMap = require("../../../src/text/model/change-map");
+const { PieceTree, TextChangeMap } = require("../../../src/text/model/text-model");
 const matchInputOwnership = require("../../../src/syntax/tree-sitter/input/ownership");
 const { configuration } = require("../../../src/syntax/worker/environment");
 const {
@@ -589,6 +589,39 @@ test("ownership matching excludes incomplete, ambiguous or changed language iden
       () => {},
     );
     assert.equal(matches?.has(ownershipSnapshot.layers[1]) ?? false, false, name);
+  }
+});
+
+test("ownership accepts either edge of inserted CRLF but never its interior or two competing owners", () => {
+  const source = new PieceTree("abcde");
+  const target = new PieceTree("a\r\nbc\r\nde");
+  const map = new TextChangeMap(source);
+  map.add(1, 1, 2);
+  map.add(3, 3, 2);
+  map.finish(target);
+  const root = { parent: null, grammar: {}, generation: 1 };
+  const parent = { ...root };
+  const owner = { startIndex: 1, endIndex: 3 };
+  const child = { parent: root, grammar: {}, generation: 2, owner, ranges: [owner] };
+  const before = { source, complete: true, layers: [root, child] };
+  const match = (...children) =>
+    matchInputOwnership(
+      before,
+      { source: target, complete: true, layers: [parent, ...children] },
+      target,
+      map,
+      () => {},
+    );
+  for (const startIndex of [1, 3]) {
+    for (const endIndex of [5, 7]) {
+      const current = { startIndex, endIndex };
+      const next = { ...child, parent, owner: current, ranges: [current] };
+      const other = { ...next, grammar: {} };
+      assert.equal(match(other, next).get(next), child);
+      assert.equal(match(next, { ...next }).size, 1);
+      assert.equal(match({ ...next, owner: { startIndex: 2, endIndex } }).size, 1);
+      assert.equal(match({ ...next, ranges: [{ startIndex, endIndex: 6 }] }).size, 1);
+    }
   }
 });
 

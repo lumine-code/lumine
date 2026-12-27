@@ -12,53 +12,62 @@ function matchInputOwnership(snapshot, discovered, target, map, check) {
     !isDeepStrictEqual(snapshot.policy, discovered.policy)
   )
     return null;
-  const grammarIds = new Map();
-  const grammarId = (grammar) => {
-    if (!grammarIds.has(grammar)) grammarIds.set(grammar, grammarIds.size);
-    return grammarIds.get(grammar);
+  // An endpoint can sit on either side of newly inserted whitespace.
+  const variants = (offset) => {
+    const left = map.mapOffset(offset),
+      right = map.mapOffset(offset, true);
+    return left === right ? [left] : [left, right];
   };
-  const projectedOffset = (offset, right) =>
-    target.offsetAt(map.mapPoint(snapshot.source.positionAt(offset), right));
-  const variants = (offset) => [
-    ...new Set([projectedOffset(offset, false), projectedOffset(offset, true)]),
-  ];
-  const key = (entry, owner = entry.owner) => {
-    return JSON.stringify([
-      grammarId(entry.grammar),
-      entry.generation,
-      entry.languageString,
-      owner && [owner.startIndex, owner.endIndex],
-    ]);
-  };
-  const ownerKeys = (entry) => {
-    if (!entry.owner) return [key(entry)];
-    const keys = [];
-    for (const startIndex of variants(entry.owner.startIndex))
-      for (const endIndex of variants(entry.owner.endIndex))
-        keys.push(key(entry, { startIndex, endIndex }));
-    return keys;
-  };
+  const sameOffset = (old, current) =>
+    map.mapOffset(old) === current || map.mapOffset(old, true) === current;
   const sameRanges = (previous, current) => {
     if (!previous || !current) return previous === current;
     return (
       previous.length === current.length &&
       previous.every(
         (range, index) =>
-          variants(range.startIndex).includes(current[index].startIndex) &&
-          variants(range.endIndex).includes(current[index].endIndex),
+          sameOffset(range.startIndex, current[index].startIndex) &&
+          sameOffset(range.endIndex, current[index].endIndex),
       )
     );
   };
+  const sameEntry = (entry, candidate) =>
+    entry.grammar === candidate.grammar &&
+    entry.generation === candidate.generation &&
+    entry.languageString === candidate.languageString &&
+    entry.injectionPoint === candidate.injectionPoint &&
+    isDeepStrictEqual(entry.injectionProperties, candidate.injectionProperties) &&
+    sameRanges(entry.ranges, candidate.ranges);
   const children = new Map();
   for (const entry of discovered.layers) {
     check();
     let siblings = children.get(entry.parent);
     if (!siblings) children.set(entry.parent, (siblings = new Map()));
-    const identity = key(entry);
-    let bucket = siblings.get(identity);
-    if (!bucket) siblings.set(identity, (bucket = []));
+    const first = entry.owner?.startIndex,
+      last = entry.owner?.endIndex;
+    let endings = siblings.get(first);
+    if (!endings) siblings.set(first, (endings = new Map()));
+    let bucket = endings.get(last);
+    if (!bucket) endings.set(last, (bucket = []));
     bucket.push(entry);
   }
+  // A scoped discovery can contain one owner among thousands of original
+  // siblings. Look up the start first and check the rest only for actual hits.
+  const uniqueMatch = (entry, siblings) => {
+    let match;
+    for (const start of entry.owner ? variants(entry.owner.startIndex) : [undefined]) {
+      const endings = siblings.get(start);
+      if (!endings) continue;
+      for (const end of entry.owner ? variants(entry.owner.endIndex) : [undefined]) {
+        for (const candidate of endings.get(end) ?? []) {
+          if (candidate === match || !sameEntry(entry, candidate)) continue;
+          if (match) return null;
+          match = candidate;
+        }
+      }
+    }
+    return match;
+  };
   const matched = new Map();
   const claimed = new Map();
   const ambiguous = new Set();
@@ -66,23 +75,10 @@ function matchInputOwnership(snapshot, discovered, target, map, check) {
     check();
     const parent = entry.parent ? matched.get(entry.parent) : null;
     if (entry.parent && !parent) continue;
-    const candidates = new Set(
-      ownerKeys(entry).flatMap((identity) => children.get(parent)?.get(identity) ?? []),
-    );
-    const matches = [];
-    for (const candidate of candidates) {
-      if (
-        entry.languageString !== candidate.languageString ||
-        entry.injectionPoint !== candidate.injectionPoint ||
-        !isDeepStrictEqual(entry.injectionProperties, candidate.injectionProperties) ||
-        !sameRanges(entry.ranges, candidate.ranges)
-      )
-        continue;
-      matches.push(candidate);
-    }
-    if (matches.length !== 1) continue;
-    const [match] = matches;
-    if (ambiguous.has(match)) continue;
+    const siblings = children.get(parent);
+    if (!siblings) continue;
+    const match = uniqueMatch(entry, siblings);
+    if (!match || ambiguous.has(match)) continue;
     if (claimed.has(match)) {
       matched.delete(claimed.get(match));
       claimed.delete(match);
