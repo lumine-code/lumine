@@ -139,7 +139,7 @@ function beginDraft(editor, staged, draft, data, { selections, subscriptions, ca
     for (const marker of editor.displayLayer.foldsMarkerLayer.getMarkers())
       staged.foldBufferRange(marker.getRange());
   }
-  staged.suppressSelectionMerging = true;
+  staged.selectionSet.deferDraftMerges();
   const owners = new Map();
   const setStagedSelections = (ranges, options) => {
     staged.setSelectedBufferRanges(ranges, options);

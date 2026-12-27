@@ -17,8 +17,7 @@ function restoreFolds(editor, folds) {
 function collectPublication(editor, staged, data, request, plan) {
   const { selections } = request;
   const { owners, records, mutation, pasteOperations, draft, checkpoint } = plan;
-  staged.suppressSelectionMerging = false;
-  staged.mergeIntersectingSelections(() => {});
+  staged.selectionSet.finalizeDraft();
   const survivingOwners = new Set();
   const finalSelections = staged.getSelections().map((selection) => {
     const owner = owners.get(selection);
