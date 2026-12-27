@@ -624,6 +624,7 @@ module.exports = class TextEditorComponent {
       this.scrollLeftPending = false;
     }
     this.updateOverlayPositions();
+    this.emitVisibleLineLayout();
     return true;
   }
 
@@ -987,6 +988,33 @@ module.exports = class TextEditorComponent {
     this.derivedDimensionsCache = {};
     this.emitScrollGeometryChange();
     if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
+    this.emitVisibleLineLayout();
+  }
+
+  emitVisibleLineLayout() {
+    if (
+      !this.visible ||
+      !this.hasInitialMeasurements ||
+      this.emittingLineLayout ||
+      !this.element.emitter.listenerCountForEventName("did-layout-visible-lines")
+    )
+      return;
+    // A listener can request a synchronous pixel measurement. Keep that
+    // nested update from recursively notifying the same overlay.
+    this.emittingLineLayout = true;
+    try {
+      this.element.emitter.emit(
+        "did-layout-visible-lines",
+        Object.freeze({
+          firstScreenRow: this.getFirstVisibleRow(),
+          lastScreenRow: this.getLastVisibleRow(),
+          scrollTop: this.getScrollTop(),
+          scrollLeft: this.getScrollLeft(),
+        }),
+      );
+    } finally {
+      this.emittingLineLayout = false;
+    }
   }
 
   emitScrollGeometryChange() {

@@ -206,6 +206,21 @@ class TextEditorElement extends HTMLElement {
    * @public
    * @status extended
    *
+   * Run after the editor positions visible lines, including scroll frames that
+   * reuse existing lines. Hidden views and cursor blinks alone skip this event.
+   * Update overlays synchronously without changing the model or forcing layout.
+   * @param {Function} callback - Receives a frozen snapshot with inclusive
+   *   `firstScreenRow` and `lastScreenRow`, and pixel offsets `scrollTop` and `scrollLeft`.
+   * @returns {Disposable} Subscription to visible line layout.
+   */
+  onDidLayoutVisibleLines(callback) {
+    return this.emitter.on("did-layout-visible-lines", callback);
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Observe changes to logical scroll extents, viewport size, track lengths or row geometry.
    * Ordinary scroll-position changes do not emit this event.
    * @param {Function} callback - Receives the changed geometry snapshot.
