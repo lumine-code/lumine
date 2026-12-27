@@ -6,21 +6,7 @@ const pasteIntoDraft = require("./indentation/paste");
 const { affectedRows, scanDraft } = require("./indentation/scan");
 const { collectPublication, reportInsertions } = require("./indentation/publication");
 
-const pending = new WeakMap();
-const queues = new WeakMap();
-const inputVersions = new WeakMap();
-const inputObservers = new WeakMap();
-const activeInputs = new WeakMap();
-const publishingEditors = new WeakSet();
-function notifyInput(editor) {
-  if (activeInputs.has(editor)) return activeInputs.get(editor);
-  const version = (inputVersions.get(editor) ?? 0) + 1;
-  inputVersions.set(editor, version);
-  for (const notify of inputObservers.get(editor) ?? []) notify();
-  return version;
-}
-const aborted = () =>
-  Object.assign(new Error("Prepared indentation edit was cancelled"), { name: "AbortError" });
+const { inputFor, aborted } = require("../input/input-lifecycle");
 
 function applies(mode, data, options) {
   return (
@@ -57,9 +43,8 @@ function moveSelectionRange(range, map) {
 // Capture the state that authorizes publication once, before the first wait.
 // The live editor can change independently while the private draft is prepared.
 function beginPreparation(editor, options, queue) {
-  pending.get(editor)?.abort(aborted());
-  const controller = new AbortController();
-  pending.set(editor, controller);
+  const lifecycle = inputFor(editor);
+  const controller = lifecycle.beginPreparation();
   const signal = options.signal
     ? AbortSignal.any([options.signal, controller.signal])
     : controller.signal;
@@ -95,8 +80,7 @@ function beginPreparation(editor, options, queue) {
   let publishing = false;
   const setPublishing = (value) => {
     publishing = value;
-    if (value) publishingEditors.add(editor);
-    else publishingEditors.delete(editor);
+    lifecycle.publishing = value;
   };
   const cancel = () => {
     if (!publishing) {
@@ -300,8 +284,7 @@ async function prepare(editor, data, options, queue) {
     throw error;
   } finally {
     subscriptions.dispose();
-    controller.abort(aborted());
-    if (pending.get(editor) === controller) pending.delete(editor);
+    inputFor(editor).finishPreparation(controller);
     try {
       staged?.destroy();
     } finally {
@@ -311,7 +294,8 @@ async function prepare(editor, data, options, queue) {
 }
 
 function enqueue(editor, data, options) {
-  notifyInput(editor);
+  const lifecycle = inputFor(editor);
+  lifecycle.notifyInput();
   data = {
     ...data,
     metadata: data.metadata && {
@@ -320,28 +304,7 @@ function enqueue(editor, data, options) {
     },
   };
   options = { ...options };
-  let queue = queues.get(editor),
-    task;
-  if (!queue || queue.cancelled) {
-    queue = { cancelled: false };
-    queues.set(editor, queue);
-    let resolve, reject;
-    task = new Promise((done, fail) => {
-      resolve = done;
-      reject = fail;
-    });
-    queue.tail = task;
-    Promise.resolve(prepare(editor, data, options, queue)).then(resolve, reject);
-  } else {
-    task = queue.tail.then(
-      () => (queue.cancelled ? false : prepare(editor, data, options, queue)),
-      () => false,
-    );
-    queue.tail = task;
-  }
-  return task.finally(() => {
-    if (queues.get(editor) === queue && queue.tail === task) queues.delete(editor);
-  });
+  return lifecycle.enqueuePreparation((queue) => prepare(editor, data, options, queue));
 }
 
 module.exports = {
@@ -349,36 +312,4 @@ module.exports = {
   paste: (editor, data, options) => enqueue(editor, data, options),
   moveLines: (editor, move, options) => enqueue(editor, { move }, options),
   mutate: (editor, mutation, options) => enqueue(editor, { mutation }, options),
-  isPending: (editor) => Boolean(queues.get(editor) && !queues.get(editor).cancelled),
-  pendingTask: (editor) => queues.get(editor)?.tail,
-  isPublishing: (editor) => publishingEditors.has(editor),
-  inputVersion: (editor) => inputVersions.get(editor) ?? 0,
-  activeInput: (editor) => activeInputs.get(editor),
-  notifyInput,
-  withInput(editor, version, operation) {
-    const previous = activeInputs.get(editor);
-    activeInputs.set(editor, version);
-    try {
-      return operation();
-    } finally {
-      if (previous == null) activeInputs.delete(editor);
-      else activeInputs.set(editor, previous);
-    }
-  },
-  observeInput(editor, callback) {
-    let observers = inputObservers.get(editor);
-    if (!observers) inputObservers.set(editor, (observers = new Set()));
-    observers.add(callback);
-    return {
-      dispose() {
-        observers.delete(callback);
-        if (!observers.size) inputObservers.delete(editor);
-      },
-    };
-  },
-  cancel: (editor) => {
-    const queue = queues.get(editor);
-    if (queue) queue.cancelled = true;
-    pending.get(editor)?.abort(aborted());
-  },
 };

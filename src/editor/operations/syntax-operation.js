@@ -1,3 +1,4 @@
+const { inputFor } = require("../input/input-lifecycle");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 
 function runCancellableGrammarOperation(editor, languageMode, signal, cancelledValue, operation) {
@@ -175,9 +176,7 @@ function whenGrammarSettled(editor, signal) {
               ? await atTransactionEnd.call(languageMode)
               : null;
         if (controller.signal.aborted || transaction?.parseError) return complete(false);
-        const pending = [...(editor.pendingIndentationPromises ?? [])];
-        if (editor.autoIndentAtTransactionEndPromise)
-          pending.push(editor.autoIndentAtTransactionEndPromise);
+        const pending = inputFor(editor).indentationTasks();
         if (!pending.length) return complete(true);
         await Promise.all(pending);
       }

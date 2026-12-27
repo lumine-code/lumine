@@ -1,13 +1,12 @@
-const pending = new WeakMap();
-const textInputs = new WeakMap();
-const prepared = require("../operations/prepared-indent");
+"use strict";
+
+const { inputFor } = require("./input-lifecycle");
 
 function isApplyingTextInput(editor) {
-  return (
-    textInputs.has(editor) &&
-    (prepared.activeInput(editor) != null ||
-      prepared.isPublishing(editor) ||
-      editor.isApplyingAutomaticIndentation())
+  const state = inputFor(editor);
+  return Boolean(
+    state.textInput &&
+    (state.activeVersion != null || state.publishing || editor.isApplyingAutomaticIndentation()),
   );
 }
 
@@ -38,18 +37,19 @@ function observeTextInput(editor, input) {
 }
 
 function runTextInput(editor, input, operation) {
-  if (textInputs.has(editor)) return operation();
+  const state = inputFor(editor);
+  if (state.textInput) return operation();
   // Publication and queue ordering belong to the input even when no package
   // needs the change payload. Nested advice shares the outer input's identity.
   const settleEvent = observeTextInput(editor, input);
-  textInputs.set(editor, {});
+  state.textInput = {};
   const finish = (result) => {
-    textInputs.delete(editor);
+    state.textInput = null;
     settleEvent?.(true);
     return result;
   };
   const fail = (error) => {
-    textInputs.delete(editor);
+    state.textInput = null;
     settleEvent?.(false);
     throw error;
   };
@@ -77,31 +77,32 @@ function dispatchEditorInput(editor, operation, input) {
     if (editor.isDestroyed?.() || editor.selectionIntent !== intent) return false;
     return input ? runTextInput(editor, input, operation) : operation();
   };
-  if (prepared.activeInput(editor) != null) return invoke();
-  const version = prepared.notifyInput(editor);
-  const previous = pending.get(editor);
-  const dispatch = () => prepared.withInput(editor, version, invoke);
+  const state = inputFor(editor);
+  if (state.activeVersion != null) return invoke();
+  const version = state.notifyInput();
+  const previous = state.command;
+  const dispatch = () => state.withInput(version, invoke);
   // Failed preparation cancels the keys already queued for those targets.
   // An input that arrived after a new gesture belongs to the new targets.
   const resume = (result) => (result === false && previous.intent === intent ? false : dispatch());
   const result = previous ? previous.task.then(resume, () => resume(false)) : dispatch();
   if (!result?.then) return result;
   const task = Promise.resolve(result).finally(() => {
-    if (pending.get(editor)?.task === task) pending.delete(editor);
+    if (state.command?.task === task) state.command = null;
   });
-  pending.set(editor, { task, intent });
+  state.command = { task, intent };
   task.catch(() => {});
   return task;
 }
-dispatchEditorInput.pendingFor = (editor) =>
-  prepared.activeInput(editor) == null ? pending.get(editor)?.task : null;
+dispatchEditorInput.pendingFor = (editor) => inputFor(editor).pendingCommand;
 dispatchEditorInput.isApplyingTextInput = isApplyingTextInput;
 dispatchEditorInput.capturePublication = (editor) => {
-  const input = textInputs.get(editor);
-  const version = prepared.activeInput(editor);
+  const state = inputFor(editor);
+  const input = state.textInput;
+  const version = state.activeVersion;
   return (publish) =>
-    input && input === textInputs.get(editor) && version != null
-      ? prepared.withInput(editor, version, publish)
+    input && input === state.textInput && version != null
+      ? state.withInput(version, publish)
       : publish();
 };
 module.exports = dispatchEditorInput;

@@ -1,4 +1,5 @@
 const mutateSelections = require("./multicursor");
+const { inputFor } = require("../input/input-lifecycle");
 
 function isPromise(value) {
   return value != null && typeof value.then === "function";
@@ -8,9 +9,9 @@ function insertText(editor, text, options = {}) {
   editor.commitSelectionPreview();
   if (!editor.ensureWritable("insertText", options)) return;
   options = { ...options };
-  const prepared = require("./prepared-indent");
-  prepared.notifyInput(editor);
-  const pendingInput = prepared.isPending(editor);
+  const input = inputFor(editor);
+  input.notifyInput();
+  const pendingInput = input.preparing;
   const mode = editor.buffer.getLanguageMode();
   const newline = text === "\n" || text === "\r\n";
   let editedCanChange =

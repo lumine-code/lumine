@@ -2,6 +2,7 @@
 
 const valuesEqual = require("../../base/values-equal");
 const { settings } = require("./editor-settings");
+const { inputFor } = require("../input/input-lifecycle");
 
 // Validate the full request before invoking setters, publishing notifications
 // or cancelling an in-flight edit. The display layer receives one reset.
@@ -20,7 +21,7 @@ function applyEditorSettings(editor, params) {
       if (value === editor.displayLayer[field.layer]) continue;
       if (name === "tabLength") {
         if (!(value > 0)) continue;
-        require("../operations/prepared-indent").cancel(editor);
+        inputFor(editor).cancelPreparation();
       }
       layer[field.layer] = value;
       continue;
@@ -55,7 +56,7 @@ function applyEditorSettings(editor, params) {
         if (name === "editorWidthInChars" && !(value > 0)) continue;
         if (name === "invisibles" ? valuesEqual(value, editor[name]) : value === editor[name])
           continue;
-        if (name === "softTabs") require("../operations/prepared-indent").cancel(editor);
+        if (name === "softTabs") inputFor(editor).cancelPreparation();
         editor[name] = value;
         didChangeSetting(editor, name, value, layer);
     }

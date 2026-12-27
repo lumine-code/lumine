@@ -1,5 +1,7 @@
 const completeCleanup = require("../base/complete-cleanup");
 const insertText = require("./operations/insert-text");
+const { inputFor } = require("./input/input-lifecycle");
+const { captureTextMutationGuard, whenPendingTextInputSettled } = require("./input/mutation-guard");
 const { initializeEditorSettings } = require("./configuration/editor-settings");
 const applyEditorSettings = require("./configuration/editor-settings-update");
 const path = require("path");
@@ -2931,32 +2933,7 @@ module.exports = class TextEditor {
   // Deferred mutations belong to the text and selection that initiated them.
   // Explicit row operations pass null because their target is not the cursor.
   captureTextMutationGuard(options, selections = this.selections) {
-    const buffer = this.buffer;
-    const revision = buffer.getTextRevision();
-    const bypassReadOnly = options?.bypassReadOnly;
-    const intent = this.selectionIntent;
-    let currentSelections;
-    if (selections) {
-      if (selections !== this.selections && selections.some((selection) => selection.destroyed))
-        return () => false;
-      const count = this.getCursorCount();
-      const targets = selections.map((selection) => [selection, selection.getBufferRange()]);
-      currentSelections = this.cacheSelectionCheck(
-        () =>
-          this.selections.length === count &&
-          targets.every(
-            ([selection, range]) =>
-              !selection.destroyed && selection.marker.matchesBufferRange(range),
-          ),
-      );
-    }
-    return () =>
-      !this.isDestroyed() &&
-      !buffer.isDestroyed() &&
-      this.buffer === buffer &&
-      (bypassReadOnly || !this.isReadOnly()) &&
-      buffer.getTextRevision() === revision &&
-      (!currentSelections || (this.selectionIntent === intent && currentSelections()));
+    return captureTextMutationGuard(this, options, selections);
   }
 
   /**
@@ -2974,7 +2951,7 @@ module.exports = class TextEditor {
    */
   undo(options = {}) {
     if (!this.ensureWritable("undo", options)) return;
-    require("./operations/prepared-indent").cancel(this);
+    inputFor(this).cancelPreparation();
     const changed = this.avoidMergingSelections(() =>
       this.buffer.undo({ selectionsMarkerLayer: this.selectionsMarkerLayer }),
     );
@@ -2992,7 +2969,7 @@ module.exports = class TextEditor {
    */
   redo(options = {}) {
     if (!this.ensureWritable("redo", options)) return;
-    require("./operations/prepared-indent").cancel(this);
+    inputFor(this).cancelPreparation();
     const changed = this.avoidMergingSelections(() =>
       this.buffer.redo({ selectionsMarkerLayer: this.selectionsMarkerLayer }),
     );
@@ -6258,9 +6235,7 @@ module.exports = class TextEditor {
           settle: this.buffer.getLanguageMode().analyze
             ? async (signal) => {
                 while (!signal.aborted && !this.isDestroyed()) {
-                  const pending = [...(this.pendingIndentationPromises ?? [])];
-                  if (this.autoIndentAtTransactionEndPromise)
-                    pending.push(this.autoIndentAtTransactionEndPromise);
+                  const pending = inputFor(this).indentationTasks();
                   if (!pending.length) return true;
                   await Promise.all(pending);
                 }
@@ -7464,16 +7439,24 @@ module.exports = class TextEditor {
   }
 
   trackIndentation(promise, languageMode) {
-    const pending = (this.pendingIndentationPromises ??= new Set());
     // A retired provider may still be loading or draining a shared parse. Stop
     // exposing that wait as pending editor work when its owner disappears.
     const owned = languageMode
       ? runCancellableGrammarOperation(this, languageMode, null, undefined, () => promise)
       : promise;
-    const tracked = owned.finally(() => pending.delete(tracked));
-    pending.add(tracked);
-    tracked.catch(() => {});
-    return tracked;
+    return inputFor(this).trackIndentation(owned);
+  }
+
+  get pendingIndentationPromises() {
+    return inputFor(this).indentations;
+  }
+
+  get autoIndentAtTransactionEndPromise() {
+    return inputFor(this).transactionIndentation;
+  }
+
+  set autoIndentAtTransactionEndPromise(promise) {
+    inputFor(this).transactionIndentation = promise;
   }
 
   /**
@@ -7484,11 +7467,7 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   hasPendingIndentation() {
-    return Boolean(
-      this.autoIndentAtTransactionEndPromise ||
-      this.pendingIndentationPromises?.size ||
-      require("./operations/prepared-indent").isPending(this),
-    );
+    return inputFor(this).hasPendingIndentation;
   }
 
   /**
@@ -7499,7 +7478,8 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   hasPendingTextInput() {
-    return Boolean(this.hasPendingIndentation() || require("./input/input-queue").pendingFor(this));
+    const state = inputFor(this);
+    return Boolean(state.hasPendingIndentation || state.pendingCommand);
   }
 
   /**
@@ -7516,45 +7496,7 @@ module.exports = class TextEditor {
    * @returns {Promise<Boolean>} Whether the existing input settled without superseding intent.
    */
   whenPendingTextInputSettled({ signal } = {}) {
-    if (this.isDestroyed() || signal?.aborted) return Promise.resolve(false);
-    const prepared = require("./operations/prepared-indent");
-    const queued = require("./input/input-queue").pendingFor(this);
-    const textTask = prepared.pendingTask(this);
-    if (!queued && !this.hasPendingIndentation())
-      return Promise.resolve(!this.isDestroyed() && !signal?.aborted);
-    const controller = new AbortController();
-    signal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-    const version = prepared.inputVersion(this),
-      mode = this.buffer.getLanguageMode();
-    const cancel = () => controller.abort();
-    const belongsToPendingInput = () =>
-      prepared.isPublishing(this) ||
-      this.isApplyingAutomaticIndentation() ||
-      (prepared.activeInput(this) != null && prepared.activeInput(this) <= version);
-    const subscriptions = new CompositeDisposable(
-      prepared.observeInput(this, cancel),
-      this.onDidChangeReadOnly(cancel),
-      this.buffer.onDidChangePath(cancel),
-      this.onDidAddCursor(() => {
-        if (!belongsToPendingInput()) cancel();
-      }),
-      this.onDidRemoveCursor(() => {
-        if (!belongsToPendingInput()) cancel();
-      }),
-      this.onDidChangeSelectionBufferRange((event) => {
-        if (!belongsToPendingInput() && !event.oldBufferRange.isEqual(event.newBufferRange))
-          cancel();
-      }),
-      this.buffer.onDidApplyChanges(() => {
-        if (!belongsToPendingInput()) cancel();
-      }),
-    );
-    return runCancellableGrammarOperation(this, mode, signal, false, async () => {
-      const results = await Promise.all([queued, textTask]);
-      if (results.includes(false)) return false;
-      if (signal.aborted || prepared.inputVersion(this) !== version) return false;
-      return this.whenGrammarSettled({ signal });
-    }).finally(() => subscriptions.dispose());
+    return whenPendingTextInputSettled(this, signal);
   }
 
   /**
@@ -7567,16 +7509,11 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   isApplyingAutomaticIndentation() {
-    return this.automaticIndentationDepth > 0;
+    return inputFor(this).indentationDepth > 0;
   }
 
   withAutomaticIndentation(callback) {
-    this.automaticIndentationDepth = (this.automaticIndentationDepth || 0) + 1;
-    try {
-      return callback();
-    } finally {
-      this.automaticIndentationDepth--;
-    }
+    return inputFor(this).withAutomaticIndentation(callback);
   }
 
   #draftIndentationRequest;

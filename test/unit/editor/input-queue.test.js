@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const TextEditor = require("../../../src/editor/text-editor");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const dispatch = require("../../../src/editor/input/input-queue");
-const prepared = require("../../../src/editor/operations/prepared-indent");
+const { inputFor } = require("../../../src/editor/input/input-lifecycle");
 
 function fixture(t) {
   const clipboard = TextEditor.clipboard;
@@ -57,9 +57,9 @@ for (const observed of [false, true]) {
     await pending;
     assert.equal(editor.getText(), "pabc");
     editor.dispatchTextInput({ kind: "insert", text: "x" }, () => {
-      const version = prepared.activeInput(editor);
+      const version = inputFor(editor).activeVersion;
       publish(() => {
-        assert.equal(prepared.activeInput(editor), version);
+        assert.equal(inputFor(editor).activeVersion, version);
       });
     });
   });
@@ -103,4 +103,51 @@ test("a failed input releases ownership for later commands and inputs", async (t
   editor.dispatchTextInput({ kind: "insert" }, () =>
     assert.equal(editor.isApplyingTextInput(), true),
   );
+});
+
+test("two splits share text without sharing pending inputs, cancellation or versions", async (t) => {
+  const left = fixture(t);
+  const right = new TextEditor({ buffer: left.getBuffer(), autoIndent: false });
+  t.after(() => right.destroy());
+  const gate = Promise.withResolvers();
+  const first = left.dispatchTextInput({ kind: "insert" }, () => gate.promise);
+  const rightVersion = inputFor(right).version;
+  assert.equal(left.hasPendingTextInput(), true);
+  assert.equal(right.hasPendingTextInput(), false);
+  const cancelled = new AbortController();
+  const wait = left.whenPendingTextInputSettled({ signal: cancelled.signal });
+  cancelled.abort();
+  assert.equal(await wait, false);
+  assert.equal(left.hasPendingTextInput(), true);
+  assert.equal(inputFor(right).version, rightVersion);
+  assert.equal(
+    right.dispatchTextInput({ kind: "insert" }, () => "now"),
+    "now",
+  );
+  assert.equal(inputFor(right).version, rightVersion + 1);
+  gate.resolve("left");
+  assert.equal(await first, "left");
+  assert.equal(left.hasPendingTextInput(), false);
+});
+
+test("finishing an obsolete preparation cannot clear its replacement", async () => {
+  const state = inputFor({});
+  const old = Promise.withResolvers();
+  const fresh = Promise.withResolvers();
+  const first = state.enqueuePreparation(() => old.promise);
+  const oldController = state.beginPreparation();
+  state.cancelPreparation();
+  assert.equal(oldController.signal.aborted, true);
+  const next = state.enqueuePreparation(() => fresh.promise);
+  const current = state.beginPreparation();
+  state.finishPreparation(oldController);
+  old.resolve(false);
+  assert.equal(await first, false);
+  assert.equal(state.preparing, true);
+  assert.equal(current.signal.aborted, false);
+  state.finishPreparation(current);
+  fresh.resolve(true);
+  assert.equal(await next, true);
+  assert.equal(state.preparing, false);
+  assert.equal(state.pendingPreparation, undefined);
 });
