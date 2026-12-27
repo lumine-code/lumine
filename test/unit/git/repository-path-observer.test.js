@@ -1,7 +1,7 @@
 const { mock, describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable, Emitter } = require("@lumine-code/event-kit");
-const RepositoryPathObserver = require("../../../src/git/repository-path-observer");
+const RepositoryPathObserver = require("../../../src/git/registry/repository-path-observer");
 const { deferred } = require("../../../src/platform/file-watch/protocol");
 
 class FakeRepository {

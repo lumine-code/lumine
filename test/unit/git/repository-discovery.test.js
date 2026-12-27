@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const RepositoryDiscovery = require("../../../src/git/repository-discovery");
+const RepositoryDiscovery = require("../../../src/git/registry/repository-discovery");
 
 describe("Repository discovery transactions", () => {
   it("abandons candidates returned by providers that did not win", async (t) => {

@@ -1,6 +1,6 @@
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
-const GitRepositoryProvider = require("./providers/repository-provider");
+const GitRepositoryProvider = require("../providers/repository-provider");
 
 const MAX_REPOSITORY_PATH_CACHE = 4096;
 

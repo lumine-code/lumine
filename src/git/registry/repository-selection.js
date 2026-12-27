@@ -1,6 +1,6 @@
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
-const completeCleanup = require("../base/complete-cleanup");
+const completeCleanup = require("../../base/complete-cleanup");
 
 const EMPTY_CONTEXT = Object.freeze({ repository: null, workingDirectory: null, pinned: false });
 

@@ -9,7 +9,7 @@ const GitRunner = require("../../../src/git/host/git-runner");
 const GitRepositoryOperations = require("../../../src/git/operations/git-repository-operations");
 const GitWorkflowPolicy = require("../../../src/git/operations/workflow-policy");
 const RepositoryRegistry = require("../../../src/git/repository-registry");
-const RepositoryPathObserver = require("../../../src/git/repository-path-observer");
+const RepositoryPathObserver = require("../../../src/git/registry/repository-path-observer");
 const { serializeError, reviveError } = require("../../../src/git/host/protocol");
 const { createGitExec } = require("../../../src/git/host/git-executor");
 

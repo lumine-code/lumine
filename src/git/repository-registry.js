@@ -10,6 +10,8 @@ const {
   scanRoot,
   discoverRepositoriesForFileChanges,
 } = require("./registry/project-scan");
+const DiscoveryChanges = require("./registry/discovery-changes");
+const RepositoryFileMoves = require("./registry/file-moves");
 const RepositoryMoveLedger = require("./registry/move-ledger");
 const { isRepositoryUnavailableError } = require("./git-error");
 const GitHostClient = require("./host/client");
@@ -20,36 +22,28 @@ const {
   lineDiffBudgetError,
 } = require("./diff/diff-options");
 const RepositoryOperationManager = require("./operations/operation-manager");
-const RepositorySelection = require("./repository-selection");
-const RepositoryDiscovery = require("./repository-discovery");
+const RepositorySelection = require("./registry/repository-selection");
+const RepositoryDiscovery = require("./registry/repository-discovery");
 const completeCleanup = require("../base/complete-cleanup");
 const path = require("path");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const RepositoryOperations = require("./operations/repository-operations");
-const RepositoryPathObserver = require("./repository-path-observer");
+const RepositoryPathObserver = require("./registry/repository-path-observer");
 const ProjectDirectory = require("../project/project-directory");
 const ProjectPathIndex = require("../project/project-path-index");
 const bufferGitStatus = require("./buffer-git-status");
 const { inspectRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 
 const DEFAULT_EXCLUDED_DIRECTORIES = new Set([".git", "node_modules"]);
-const MAX_REPOSITORY_DISCOVERY_CHANGES = 4096;
 
 const {
-  REPOSITORY_READINESS_NAMES,
-  REPOSITORY_METADATA_NAMES,
   normalizePath,
   pathAliases,
   projectWorktreeUpdatePath,
-  gitMetadataName,
-  isGitMarkerPath,
-  pathAliasesAsync,
   pathIsUnavailable,
   pathContains,
   pathContainsNormalized,
-  relocatedPath,
   pathDepth,
-  relativeToAny,
 } = require("./registry/routing-paths");
 
 /**
@@ -100,6 +94,7 @@ module.exports = class RepositoryRegistry {
   #selection;
   #rootIndex;
   #moves;
+  #discoveryChanges = new DiscoveryChanges();
   #projectWorktreeUpdates = new Map();
 
   constructor({ project, config, notificationManager, packageManager, confirm }) {
@@ -122,10 +117,9 @@ module.exports = class RepositoryRegistry {
     this.scanGeneration = 0;
     this.fileChangeGeneration = 0;
     this.fileChangeValidationTail = Promise.resolve();
-    this.repositoryDiscoveryRevision = 0;
-    this.repositoryDiscoveryChanges = new Map();
-    this.repositoryDiscoveryDiscardedThrough = 0;
-    this.fileMoves = new Set();
+    this.fileMoves = new RepositoryFileMoves(this, (candidate) =>
+      this.#rootIndex.overlaps(candidate),
+    );
     this.#moves = new RepositoryMoveLedger(this);
     this.version = 0;
     this.operationManager = new RepositoryOperationManager(this, { confirm });
@@ -190,6 +184,8 @@ module.exports = class RepositoryRegistry {
 
     this.scanGeneration++;
     this.fileChangeGeneration++;
+    this.fileMoves.clear();
+    this.#discoveryChanges.invalidate();
     this.#selection.invalidateDiscovery();
     this.projectSubscriptions.dispose();
     this.projectSubscriptions = new CompositeDisposable();
@@ -353,7 +349,8 @@ module.exports = class RepositoryRegistry {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.repositoryDiscoveryChanges.clear();
+    this.fileMoves.clear();
+    this.#discoveryChanges.invalidate();
     this.#projectWorktreeUpdates.clear();
     this.scanGeneration++;
     this.fileChangeGeneration++;
@@ -407,8 +404,7 @@ module.exports = class RepositoryRegistry {
       this.projectSubscriptions.add(
         this.project.onDidInvalidateFiles(() => {
           // Deltas from the observation gap cannot validate an older discovery.
-          this.repositoryDiscoveryDiscardedThrough = ++this.repositoryDiscoveryRevision;
-          this.repositoryDiscoveryChanges.clear();
+          this.#discoveryChanges.invalidate();
           this.project.clearRepositoryPathCache({ invalidateProviders: true });
           if (this.fileWatchRecovery) {
             this.fileWatchRecoveryPending = true;
@@ -844,160 +840,16 @@ module.exports = class RepositoryRegistry {
     return this.getForPath(filePath) || registeredRepository;
   }
 
-  // Explicit moves carry the logical result even when a cross-volume copy
-  // changes every filesystem identity. Capture known repositories before the
-  // worker starts; watcher correlation alone cannot recognize that copy.
   beginFileMove(plannedRenames) {
-    const pendingFileChanges = this.fileChangeValidationTail;
-    const move = { destinations: plannedRenames.map(({ newPath }) => pathAliases(newPath)) };
-    this.fileMoves.add(move);
-    const entries = plannedRenames.some(
-      ({ oldPath, isDirectory }) => isDirectory || isGitMarkerPath(oldPath),
-    )
-      ? this.entriesById.values()
-      : [];
-    const known = Array.from(entries, (entry) => ({
-      repository: entry.repository,
-      workingDirectory: entry.workingDirectory,
-      gitDirectory: entry.repository.getPath?.() || entry.workingDirectory,
-    }));
-    let planned;
-    const ready = Promise.all(
-      plannedRenames.map(async (rename) => ({
-        ...rename,
-        aliases: await pathAliasesAsync(rename.oldPath),
-        destinationAliases: await pathAliasesAsync(rename.newPath),
-      })),
-    ).then(async (moves) => {
-      planned = moves;
-      move.destinations = moves.map(({ destinationAliases }) => destinationAliases);
-      await Promise.all(
-        known.map(async (record) => {
-          [record.workingDirectoryAliases, record.gitDirectoryAliases] = await Promise.all([
-            pathAliasesAsync(record.workingDirectory),
-            pathAliasesAsync(record.gitDirectory),
-          ]);
-        }),
-      );
-      // Earlier lifecycle work may still own native metadata reads below the
-      // source. Finish those reads before the caller starts the physical move.
-      await pendingFileChanges;
-    });
-    let completion;
-    return {
-      ready,
-      complete: (confirmedRenames = []) => {
-        completion ||= (async () => {
-          await ready;
-          await this.fileChangeValidationTail;
-          move.reconciling = true;
-          if (this.destroyed) return;
-          const affected = known.filter(
-            (record) =>
-              relocatedPath(record.workingDirectory, planned, record.workingDirectoryAliases) !==
-                record.workingDirectory ||
-              relocatedPath(record.gitDirectory, planned, record.gitDirectoryAliases) !==
-                record.gitDirectory,
-          );
-          const confirmed = confirmedRenames.map((rename) => {
-            for (const candidate of planned) {
-              const relative = relativeToAny(
-                pathAliases(candidate.oldPath),
-                normalizePath(rename.oldPath),
-              );
-              if (relative === "" || (candidate.isDirectory && relative != null)) {
-                return {
-                  ...rename,
-                  aliases: candidate.aliases.map((alias) => path.join(alias, relative || "")),
-                };
-              }
-            }
-            return { ...rename, aliases: pathAliases(rename.oldPath) };
-          });
-          await this.removeUnavailableRepositories(
-            new Set(affected.map(({ repository }) => repository)),
-            this.fileChangeGeneration,
-          );
-          const candidates = new Set();
-          for (const record of affected) {
-            candidates.add(record.workingDirectory);
-            candidates.add(
-              relocatedPath(record.workingDirectory, confirmed, record.workingDirectoryAliases),
-            );
-            candidates.add(
-              relocatedPath(record.workingDirectory, planned, record.workingDirectoryAliases),
-            );
-            const gitDirectory = relocatedPath(
-              record.gitDirectory,
-              confirmed,
-              record.gitDirectoryAliases,
-            );
-            if (gitDirectory !== record.gitDirectory) {
-              candidates.add(
-                isGitMarkerPath(gitDirectory) ? path.dirname(gitDirectory) : gitDirectory,
-              );
-            }
-          }
-          for (const candidate of candidates) {
-            if (this.destroyed) return;
-            if (!this.#rootIndex.overlaps(candidate)) continue;
-            await this.resolveForPath(candidate, { refresh: true });
-          }
-          this.fileMoves.delete(move);
-          await this.discoverRepositoriesForFileChanges(
-            plannedRenames.map(({ newPath, isDirectory }) => ({
-              action: "created",
-              path: newPath,
-              kind: isDirectory ? "directory" : "file",
-            })),
-          );
-          if (this.config?.get("git.watchDiscovery") === true) {
-            const depth = this.config?.get("git.watchDepth") ?? 1;
-            const roots = await Promise.all(
-              this.rootPaths.map(async (rootPath) => ({
-                rootPath,
-                aliases: await pathAliasesAsync(rootPath),
-              })),
-            );
-            for (const { newPath, isDirectory } of plannedRenames) {
-              if (!isDirectory) continue;
-              const aliases = await pathAliasesAsync(newPath);
-              for (const root of roots) {
-                const relative = aliases
-                  .map((alias) => relativeToAny(root.aliases, alias))
-                  .find((candidate) => candidate != null);
-                if (relative == null || pathDepth(relative) > depth) continue;
-                await this.scanRoot(root.rootPath, depth, this.scanGeneration, {
-                  directoryPath: newPath,
-                  depth: pathDepth(relative),
-                });
-                break;
-              }
-            }
-          }
-        })().finally(() => this.fileMoves.delete(move));
-        return completion;
-      },
-    };
+    return this.fileMoves.begin(plannedRenames);
   }
 
-  isFileMoveDestination(filePath, { includeReconciliation = true } = {}) {
-    if (!filePath) return false;
-    const candidates = pathAliases(filePath);
-    return [...this.fileMoves].some(
-      (move) =>
-        (includeReconciliation || !move.reconciling) &&
-        move.destinations.some((destinations) =>
-          destinations.some((destination) =>
-            candidates.some((candidate) => pathContainsNormalized(destination, candidate)),
-          ),
-        ),
-    );
+  isFileMoveDestination(filePath, options) {
+    return this.fileMoves.contains(filePath, options);
   }
 
-  async isFileMoveDestinationAsync(filePath) {
-    if (this.fileMoves.size === 0 || !filePath) return false;
-    return (await pathAliasesAsync(filePath)).some((alias) => this.isFileMoveDestination(alias));
+  isFileMoveDestinationAsync(filePath) {
+    return this.fileMoves.containsAlias(filePath);
   }
 
   async discoverForPath(filePath, options = {}) {
@@ -1768,89 +1620,20 @@ module.exports = class RepositoryRegistry {
     return true;
   }
 
-  fileChangesOutsideMoves(events) {
-    // An explicit move's destination may contain a half-copied .git directory.
-    // Keep it out of automatic discovery until the worker confirms the result.
-    return events.flatMap((event) => {
-      // Creation notices from the copy can arrive during explicit discovery.
-      // Destructive or changed topology still invalidates an in-flight lookup.
-      const options = { includeReconciliation: event.action === "created" && !event.oldPath };
-      const pathIsMoving = this.isFileMoveDestination(event.path, options);
-      const oldPathIsMoving = this.isFileMoveDestination(event.oldPath, options);
-      if (!pathIsMoving && !oldPathIsMoving) return [event];
-      if (event.oldPath && !oldPathIsMoving) {
-        return [{ ...event, action: "deleted", path: event.oldPath, oldPath: undefined }];
-      }
-      if (event.path && !pathIsMoving) {
-        return [{ ...event, action: "created", oldPath: undefined }];
-      }
-      return [];
-    });
+  get repositoryDiscoveryRevision() {
+    return this.#discoveryChanges.revision;
   }
 
   recordRepositoryDiscoveryChanges(events) {
-    const changedPaths = new Set();
-    for (const event of events) {
-      for (const eventPath of [event.path, event.oldPath].filter(Boolean)) {
-        const parent = path.dirname(eventPath);
-        const name = gitMetadataName(eventPath);
-        const metadata = REPOSITORY_METADATA_NAMES.has(name);
-        if (isGitMarkerPath(eventPath)) changedPaths.add(normalizePath(parent));
-        else if (
-          metadata &&
-          (!REPOSITORY_READINESS_NAMES.has(name) ||
-            event.oldPath ||
-            ["created", "deleted", "renamed"].includes(event.action)) &&
-          (isGitMarkerPath(parent) || this.gitDirectoryOwners.has(normalizePath(parent)))
-        ) {
-          changedPaths.add(normalizePath(parent));
-        } else if (
-          event.oldPath ||
-          (["created", "deleted", "renamed"].includes(event.action) && event.kind !== "file")
-        ) {
-          changedPaths.add(normalizePath(eventPath));
-        }
-      }
-    }
-    if (changedPaths.size === 0) return;
-    const revision = ++this.repositoryDiscoveryRevision;
-    for (const changedPath of changedPaths) {
-      this.repositoryDiscoveryChanges.delete(changedPath);
-      this.repositoryDiscoveryChanges.set(changedPath, revision);
-    }
-    while (this.repositoryDiscoveryChanges.size > MAX_REPOSITORY_DISCOVERY_CHANGES) {
-      const oldest = this.repositoryDiscoveryChanges.keys().next().value;
-      this.repositoryDiscoveryDiscardedThrough = Math.max(
-        this.repositoryDiscoveryDiscardedThrough,
-        this.repositoryDiscoveryChanges.get(oldest),
-      );
-      this.repositoryDiscoveryChanges.delete(oldest);
-    }
+    this.#discoveryChanges.record(events, this.gitDirectoryOwners);
   }
 
   discoveredRepositoryChanged(repository, filePath, revision) {
-    if (repository?.isDestroyed?.()) return true;
-    if (revision === this.repositoryDiscoveryRevision) return false;
-    if (revision < this.repositoryDiscoveryDiscardedThrough) return true;
-    const paths = [
-      filePath,
-      ...(repository?.getWorkingDirectoryAliases?.() || [repository?.getWorkingDirectory?.()]),
-      ...(repository?.getGitDirectoryAliases?.() || [repository?.getPath?.()]),
-    ]
-      .filter(Boolean)
-      .map(normalizePath);
-    for (const [changedPath, changedRevision] of this.repositoryDiscoveryChanges) {
-      if (
-        changedRevision > revision &&
-        paths.some((candidate) => pathContainsNormalized(changedPath, candidate))
-      )
-        return true;
-    }
-    return false;
+    return this.#discoveryChanges.changed(repository, filePath, revision);
   }
 
   handleProjectFileChanges(events) {
-    events = this.fileChangesOutsideMoves(events);
+    events = this.fileMoves.outside(events);
     // Discovery runs concurrently with this serialized lifecycle queue. Mark
     // changed topology at arrival so an older provider result cannot commit
     // after a later removal, even while another lifecycle batch is awaiting I/O.
@@ -1859,7 +1642,7 @@ module.exports = class RepositoryRegistry {
     const work = this.fileChangeValidationTail.then(async () => {
       if (this.destroyed || generation !== this.fileChangeGeneration) return;
       const aliasedEvents = await this.#moves.eventAliases(events);
-      const routingEvents = this.fileChangesOutsideMoves(aliasedEvents);
+      const routingEvents = this.fileMoves.outside(aliasedEvents);
       await this.#moves.rememberCreatedPaths(routingEvents, generation);
       this.#moves.rememberDeletedPaths(routingEvents, generation);
       this.#moves.invalidateAttempts(routingEvents);

@@ -45,6 +45,39 @@ describe("RepositoryRegistry file moves", () => {
       return copied;
     }
 
+    it("does not suppress the destination if a repository cannot describe its move", (t) => {
+      const failure = new Error("metadata read failed");
+      const getPath = t.mock.method(original, "getPath", () => {
+        throw failure;
+      });
+      try {
+        assert.throws(begin, (error) => error === failure);
+        assert.equal(registry.isFileMoveDestination(destinationPath), false);
+      } finally {
+        getPath.mock.restore();
+      }
+    });
+
+    it("retires the move on detach even when the same project is immediately reattached", async (t) => {
+      const { rename, transaction } = begin();
+      await transaction.ready;
+      registry.detachProject(project);
+      registry.attachProject(project);
+      const discover = t.mock.method(registry, "discoverRepositoriesForFileChanges");
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
+      await transaction.complete([rename]);
+      assert.equal(discover.mock.callCount(), 0);
+    });
+
+    it("releases the destination on failed preparation without requiring completion", async () => {
+      const transaction = registry.beginFileMove([
+        { oldPath: null, newPath: destinationPath, isDirectory: true },
+      ]);
+      await assert.rejects(transaction.ready, TypeError);
+      assert.equal(registry.isFileMoveDestination(destinationPath), false);
+      await assert.rejects(transaction.complete(), TypeError);
+    });
+
     it("defers discovery of a partially copied destination and resolves a confirmed copy beyond scan depth", async () => {
       registry.config = config({
         "git.watchDiscovery": true,

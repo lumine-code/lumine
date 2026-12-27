@@ -4,7 +4,7 @@ const path = require("node:path");
 const { setImmediate: nextTurn } = require("node:timers/promises");
 const fs = require("@lumine-code/fs-plus");
 const Project = require("../../../src/project/project");
-const RepositoryDiscovery = require("../../../src/git/repository-discovery");
+const RepositoryDiscovery = require("../../../src/git/registry/repository-discovery");
 const GitRepository = require("../../../src/git/git-repository");
 const ProjectDirectory = require("../../../src/project/project-directory");
 

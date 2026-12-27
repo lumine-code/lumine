@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
-const RepositoryDiscovery = require("../../../src/git/repository-discovery");
+const RepositoryDiscovery = require("../../../src/git/registry/repository-discovery");
 const RepositoryRegistry = require("../../../src/git/repository-registry");
 const { deferred } = require("../../../src/platform/file-watch/protocol");
 
