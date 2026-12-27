@@ -7,17 +7,20 @@ const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event
 const fs = require("@lumine-code/fs-plus");
 const WindowEventHandler = require("./window-event-handler");
 const { saveWindowSplash, removeWindowSplash } = require("./window-splash");
-const StateStore = require("../../session/state-store");
+const StateStore = require("../../session/storage/state-store");
 const {
   cloneSessionSnapshot,
   portableSessionSnapshot,
   sessionSnapshotsEqual,
 } = require("../../buffer/serialized-text");
 const PackageStorage = require("../../packages/package-storage");
-const { SESSION_STATE_VERSION } = require("../../session/state-schema");
-const { getProjectStateKey } = require("../../session/project-state-keys");
-const { saveProjectSession, loadProjectSession } = require("../../session/project-session-storage");
-const ProjectStateController = require("../../session/project-state-controller");
+const { SESSION_STATE_VERSION } = require("../../session/storage/state-schema");
+const { getProjectStateKey } = require("../../session/project/project-state-keys");
+const {
+  saveProjectSession,
+  loadProjectSession,
+} = require("../../session/project/project-session-storage");
+const ProjectStateController = require("../../session/project/project-state-controller");
 const SessionSaveScheduler = require("../../session/save-scheduler");
 const {
   appendLifecycleError,

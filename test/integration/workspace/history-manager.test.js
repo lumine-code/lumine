@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const mockResults = require("../../../spec/helpers/mock-results");
 const { HistoryManager, HistoryProject } = require("../../../src/workspace/history-manager");
-const StateStore = require("../../../src/session/state-store");
+const StateStore = require("../../../src/session/storage/state-store");
 const {
   conditionPromise,
   timeoutPromise: wait,

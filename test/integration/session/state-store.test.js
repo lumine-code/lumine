@@ -5,7 +5,7 @@ const path = require("path");
 // Electron 43 ships the synchronous Node SQLite API used by the state store.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
-const StateStore = require("../../../src/session/state-store.js");
+const StateStore = require("../../../src/session/storage/state-store.js");
 
 describe("StateStore", () => {
   let openedStores;

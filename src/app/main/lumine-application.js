@@ -1,13 +1,13 @@
 const LumineWindow = require("./lumine-window");
 const LumineProtocolHandler = require("./lumine-protocol-handler");
 const { onDidChangeAccentColor } = require("../../platform/os/accent-color");
-const StorageFolder = require("../../session/storage-folder");
+const StorageFolder = require("../../session/storage/storage-folder");
 const Config = require("../../config/config");
 const ConfigFile = require("../../config/config-file");
 const FileWatchService = require("../../platform/file-watch/service");
 const FileRecoveryService = require("./file-recovery-service");
-const ProjectStateCoordinator = require("../../session/project-state-coordinator");
-const SessionStateMaintenance = require("../../session/state-maintenance");
+const ProjectStateCoordinator = require("../../session/project/project-state-coordinator");
+const SessionStateMaintenance = require("../../session/recovery/state-maintenance");
 const TaskProgressManager = require("../../platform/process/task-progress-manager");
 const ShellInvoker = require("../../platform/process/shell-invoker");
 const StartupTime = require("../startup-time");

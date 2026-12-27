@@ -7,7 +7,7 @@ const Clipboard = require("../../../src/platform/os/clipboard");
 const {
   getProjectStateKey,
   getWindowProjectStateKey,
-} = require("../../../src/session/project-state-keys");
+} = require("../../../src/session/project/project-state-keys");
 const { calledWith, returns, resolvesWith } = require("../../helpers/environment");
 
 describe("Environment project switching", () => {

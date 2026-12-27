@@ -6,7 +6,7 @@ const Environment = require("../../../src/app/renderer/environment");
 const {
   getProjectStateKey,
   getWindowProjectStateKey,
-} = require("../../../src/session/project-state-keys");
+} = require("../../../src/session/project/project-state-keys");
 const { timeoutPromise: wait } = require("../../../spec/helpers/async-spec-helpers");
 const { calledWith, returns, resolvesWith, rejectsWith } = require("../../helpers/environment");
 

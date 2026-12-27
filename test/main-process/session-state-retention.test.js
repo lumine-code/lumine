@@ -8,7 +8,7 @@ const { DatabaseSync } = require("node:sqlite");
 const {
   collectRetiredSnapshots,
   pruneRetiredSnapshots,
-} = require("../../src/session/state-retention");
+} = require("../../src/session/recovery/state-retention");
 
 describe("session state retention", function () {
   const firstId = "11111111-1111-4111-8111-111111111111";

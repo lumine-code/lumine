@@ -2,7 +2,7 @@
 
 const path = require("path");
 const fs = require("node:fs");
-const { TextSnapshotStore, removeReferences } = require("./snapshots/text-snapshot-store");
+const { TextSnapshotStore, removeReferences } = require("../snapshots/text-snapshot-store");
 // Electron 43 ships the synchronous Node SQLite API used by this adapter.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");

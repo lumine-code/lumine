@@ -1,10 +1,10 @@
-require("../platform/electron-rm-sync-compatibility");
+require("../../platform/electron-rm-sync-compatibility");
 const fs = require("fs");
 // The editor and its Node-mode child both provide the built-in SQLite API.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
 const { collectRetiredSnapshots, pruneRetiredSnapshots } = require("./state-retention");
-const { pruneUnreferencedText } = require("./snapshots/text-snapshot-store");
+const { pruneUnreferencedText } = require("../snapshots/text-snapshot-store");
 
 let database = null;
 let candidates = null;

@@ -1,5 +1,5 @@
 const fs = require("@lumine-code/fs-plus");
-const { sessionSnapshotsEqual } = require("../buffer/serialized-text");
+const { sessionSnapshotsEqual } = require("../../buffer/serialized-text");
 const { getProjectStateKey } = require("./project-state-keys");
 
 // Docks belong to the window. A project transition replaces only its center.

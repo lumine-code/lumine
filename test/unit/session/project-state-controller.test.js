@@ -1,6 +1,6 @@
 const { describe, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ProjectStateController = require("../../../src/session/project-state-controller");
+const ProjectStateController = require("../../../src/session/project/project-state-controller");
 
 describe("ProjectStateController", () => {
   const rejectionOf = (promise) =>

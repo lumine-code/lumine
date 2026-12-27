@@ -12,15 +12,15 @@ const { DatabaseSync } = require("node:sqlite");
 const PieceTree = require("../../../src/text/model/piece-tree");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const TextStore = require("../../../src/buffer/text-store");
-const SQL = require("../../../src/session/sql");
+const SQL = require("../../../src/session/storage/sql");
 const { cloneSessionSnapshot } = require("../../../src/buffer/serialized-text");
 const { pruneUnreferencedText } = require("../../../src/session/snapshots/text-snapshot-store");
 const TextSnapshotWriter = require("../../../src/session/snapshots/text-snapshot-writer");
-const { saveProjectSession } = require("../../../src/session/project-session-storage");
+const { saveProjectSession } = require("../../../src/session/project/project-session-storage");
 const {
   getProjectStateKey,
   getWindowProjectStateKey,
-} = require("../../../src/session/project-state-keys");
+} = require("../../../src/session/project/project-state-keys");
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-text-snapshots-"));
@@ -509,7 +509,7 @@ test("closing a store during preparation retires live-process leases and preserv
 test("a process interrupted between node writes and publication leaves reclaimable orphan nodes", async (t) => {
   const { store, directory } = fixture(t);
   await store.save("state", { text: new PieceTree("safe") });
-  const script = `const SQL = require(${JSON.stringify(require.resolve("../../../src/session/sql"))});
+  const script = `const SQL = require(${JSON.stringify(require.resolve("../../../src/session/storage/sql"))});
     const PieceTree = require(${JSON.stringify(require.resolve("../../../src/text/model/piece-tree"))});
     const store = new SQL('Snapshots', 1, {storagePath: process.argv[1]});
     store.textSnapshots.prepare({text:new PieceTree('orphan'.repeat(200000))}).then(() => process.exit(9));`;
@@ -560,7 +560,7 @@ test("retiring a clean window snapshot removes its text roots in the same transa
     const {
       collectRetiredSnapshots,
       pruneRetiredSnapshots,
-    } = require("../../../src/session/state-retention");
+    } = require("../../../src/session/recovery/state-retention");
     const candidates = collectRetiredSnapshots(snapshots.db);
     assert.equal(candidates.length, 1);
     assert.equal(pruneRetiredSnapshots(snapshots.db, candidates).removed, 1);

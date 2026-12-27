@@ -7,7 +7,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const test = require("node:test");
 const PackageStorage = require("../src/packages/package-storage");
-const StateStore = require("../src/session/state-store");
+const StateStore = require("../src/session/storage/state-store");
 
 async function profile(t, options = {}) {
   const configDirPath = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-package-storage-"));

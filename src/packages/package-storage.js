@@ -1,8 +1,8 @@
 const crypto = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { Disposable } = require("@lumine-code/event-kit");
-const StateStore = require("../session/state-store");
-const { getProjectStateKey } = require("../session/project-state-keys");
+const StateStore = require("../session/storage/state-store");
+const { getProjectStateKey } = require("../session/project/project-state-keys");
 
 const GLOBAL_SCOPE = "global";
 const DELETE = Symbol("delete");

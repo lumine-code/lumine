@@ -1,6 +1,6 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const ProjectStateCoordinator = require("../../src/session/project-state-coordinator");
+const ProjectStateCoordinator = require("../../src/session/project/project-state-coordinator");
 
 describe("ProjectStateCoordinator", function () {
   let windows, coordinator;
