@@ -8,7 +8,6 @@ const DefaultDockItems = require("./layout/default-dock-items");
 const Model = require("../base/model");
 const StateStore = require("../session/state-store");
 const TextEditor = require("../editor/text-editor");
-const { LARGE_DOCUMENT_UNITS } = require("../editor/document-cost-policy");
 const NullGrammar = require("../syntax/null-grammar");
 const Panel = require("./layout/panel");
 const PanelContainer = require("./layout/panel-container");
@@ -17,7 +16,6 @@ const WorkspaceCenter = require("./workspace-center");
 const WorkspaceSearch = require("../project/search/workspace-search");
 const EditorWindow = require("./editor-window");
 const transferPaneLayout = require("./panes/pane-window-transfer");
-const waitWithSignal = require("../base/wait-with-signal");
 const { fileEditorForItem, embeddedEditorForItem } = require("./items/item-text-editors");
 const { confirmItemsClose } = require("./panes/pane-item-close-batch");
 const PaneItemSaveBatch = require("./panes/pane-item-save-batch");
@@ -38,6 +36,8 @@ const CommandAvailabilityObserver = require("../commands/availability-observer")
 const { defaultLocationForItem, allowedLocationsForItem } = require("./panes/pane-item-locations");
 const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 const ItemOpening = require("./items/item-opening");
+const ItemCreation = require("./items/item-creation");
+const openTextFile = require("./items/text-file-opening");
 const { SPLIT_METHODS } = require("./items/open-destination");
 
 const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
@@ -3129,220 +3129,55 @@ module.exports = class Workspace extends Model {
    * @param {Object} [openRequest=reuseRequest] - The current workspace open request used to reject obsolete results.
    */
   async createItemForURI(uri, options, reuseRequest, openRequest = reuseRequest) {
-    ({ uri, options } = normalizePathOpening(uri, options));
-    const pathOpener =
-      openRequest && Object.hasOwn(openRequest, "pathOpener")
-        ? openRequest.pathOpener
-        : this.resolvePathOpener(uri, options);
-    if (uri != null) {
-      const openers = pathOpener
-        ? this.#openerRegistry.callbacksFor(pathOpener)
-        : this.getOpeners();
-      // A package opener may synchronously construct editors or select a
-      // grammar. The plain text path can overlap its own read with discovery
-      // because Project gates its publication instead.
-      if (openers.length > 0) {
-        const startup = this.packageManager.getPendingInitialActivation();
-        if (startup) await startup;
-      }
-      for (const opener of openers) {
-        if (openRequest && !this.#itemOpenRequests.isCurrent(openRequest)) return;
-        if (reuseRequest?.controller.signal.aborted) return;
-        const reuse = this.#openerRegistry.openerReuseCapabilities.get(opener);
-        const candidate = reuseRequest?.item;
-        if (
-          candidate &&
-          reuseRequest.pane.getPendingItem() === candidate &&
-          !candidate.isDestroyed?.() &&
-          reuse?.canReusePendingItem?.(candidate, uri, options)
-        ) {
-          this.#itemOpenRequests.activate(reuseRequest);
-          if (reuseRequest.controller.signal.aborted) return;
-          let result;
-          try {
-            result = await reuse.reusePendingItem(candidate, uri, options, {
-              signal: reuseRequest.controller.signal,
-            });
-          } catch (error) {
-            // A view can also cancel its own operation when explicit
-            // navigation or reload supersedes the workspace's preview.
-            if (reuseRequest.controller.signal.aborted || error?.name === "AbortError") return;
-            throw error;
-          }
-          if (reuseRequest.controller.signal.aborted) return;
-          if (result !== false) {
-            reuseRequest.reused = true;
-            this.didChangePaneItemURI(candidate, reuseRequest.pane);
-            return candidate;
-          }
-        }
-        let item;
-        try {
-          item = opener(uri, options);
-        } catch (error) {
-          if (openRequest) openRequest.synchronousFailure = { error };
-          throw error;
-        }
-        if (item != null) return item;
-      }
-    }
-
-    // An explicit or default file handler owns this attempt. A refusal or
-    // cancellation must not silently open the same file through another type.
-    if (!this.#openerRegistry.canOpenAsText(pathOpener)) return;
-    if (uri != null && options.fallbackToTextEditor === false && options.opener !== "text-editor")
-      return;
-
-    // The fallback is a center text editor, so its destination no longer
-    // depends on an opener's default location.
-    if (openRequest && !this.#itemOpenRequests.isCurrent(openRequest)) return;
-    this.#itemOpenRequests.activate(
+    const creation = new ItemCreation(this, uri, options, {
+      registry: this.#openerRegistry,
+      requests: this.#itemOpenRequests,
       reuseRequest,
-      options?.pane || this.getCenter().getActivePane(),
-    );
-    if (reuseRequest?.controller.signal.aborted) return;
-    try {
-      const item = await this.openTextFile(uri, options, openRequest);
-      return item;
-    } catch (error) {
-      const synchronousFailure = openRequest?.synchronousFailure;
-      if (
-        openRequest &&
-        !this.#itemOpenRequests.isCurrent(openRequest) &&
-        !(synchronousFailure && synchronousFailure.error === error)
-      )
-        return;
-      switch (error.code) {
-        case "CANCELLED":
-          return Promise.resolve();
-        case "EACCES":
-          this.notificationManager.addWarning("Unable to open file", {
-            detail: `Path: ${error.path ?? uri}\n${error.message}`,
+      openRequest,
+    });
+    if (creation.activation) await creation.activation;
+    for (const opener of creation.openers) {
+      if (!creation.isCurrent()) return;
+      const preview = creation.offerPreview(opener);
+      if (preview) {
+        const { candidate, signal, reuse } = preview;
+        if (signal.aborted) return;
+        let result;
+        try {
+          result = await reuse.reusePendingItem(candidate, creation.uri, creation.options, {
+            signal,
           });
-          return Promise.resolve();
-        case "EPERM":
-        case "EBUSY":
-        case "ENXIO":
-        case "EIO":
-        case "ENOTCONN":
-        case "UNKNOWN":
-        case "ECONNRESET":
-        case "EINVAL":
-        case "EMFILE":
-        case "ENOTDIR":
-        case "EAGAIN":
-          this.notificationManager.addWarning("Unable to open file", {
-            detail: `Path: ${error.path ?? uri}\n${error.message}`,
-          });
-          return Promise.resolve();
-        default:
+        } catch (error) {
+          // A view's own navigation or reload can supersede a preview.
+          if (signal.aborted || error?.name === "AbortError") return;
           throw error;
+        }
+        if (signal.aborted) return;
+        if (result !== false) return creation.acceptPreview(candidate);
       }
+      const item = creation.invoke(opener);
+      if (item != null) return item;
+    }
+    if (!creation.claimTextEditor()) return;
+    try {
+      return await this.openTextFile(creation.uri, creation.options, openRequest);
+    } catch (error) {
+      creation.handleTextFileError(error);
     }
   }
 
-  async openTextFile(uri, options = {}, openRequest) {
+  openTextFile(uri, options = {}, openRequest) {
     const generation = this.#layoutGeneration;
-    const isCurrent = () =>
-      this.isAlive() &&
-      !options.signal?.aborted &&
-      this.#layoutGeneration === generation &&
-      (!openRequest || this.#itemOpenRequests.isCurrent(openRequest));
-    if (!isCurrent()) return;
-    const filePath = normalizePathOpening(this.project.resolvePath(uri)).uri;
-
-    // A tree preview changes the visible item while leaving keyboard focus
-    // in the tree. Only activateItem:false denotes a background read.
-    if (openRequest?.filePath && !options.split && options.activateItem !== false)
-      this.#itemOpenRequests.observeFileLoad(openRequest);
-    const signal = openRequest?.controller.signal ?? options.signal;
-    const fileSize =
-      filePath == null ? -1 : await this.#textFileProbe.size(filePath, isCurrent, signal);
-    if (!isCurrent()) return;
-
-    if (fileSize >= this.config.get("core.warnOnLargeFileLimit") * 1048576) {
-      // 40MB by default
-      const response = await this.applicationDelegate.confirm({
-        message: "Open this large file?",
-        detail: `This file is ${(fileSize / 1048576).toFixed(1)} MB. Loading it may take time and use substantial memory.`,
-        buttons: ["Proceed", "Cancel"],
-      });
-      if (!isCurrent()) return;
-      if (response === 1) {
-        const error = new Error();
-        error.code = "CANCELLED";
-        throw error;
-      }
-    }
-
-    const opening = this.project.openBufferForEditor(filePath, signal, fileSize);
-    let buffer, editor;
-    try {
-      if (options.activateItem !== false)
-        this.grammarRegistry?.prepareFileSyntax?.(filePath, fileSize);
-      buffer = await opening.result;
-      if (!isCurrent() || buffer.isDestroyed()) return;
-      let initialMetrics;
-      if (
-        options.activateItem !== false &&
-        buffer.getTextSnapshot?.().maxLineSpan >= LARGE_DOCUMENT_UNITS
-      ) {
-        const previous = options.pane?.getActiveItem() ?? this.getActiveTextEditor();
-        const row =
-          Number.isSafeInteger(options.initialLine) && options.initialLine > 0
-            ? Math.min(options.initialLine, buffer.getLastRow())
-            : 0;
-        // Another view could close while we yield. Keep the synchronous handoff
-        // for retained buffers without adding a reference that counts as a view.
-        if (buffer.isRetained()) {
-          initialMetrics =
-            this.getTextEditorsForBuffer(buffer)[0]?.displayLayer.shareUnwrappedMetrics();
-        } else if (
-          previous instanceof TextEditor &&
-          previous.getDefaultCharWidth() > 0 &&
-          buffer.lineLengthForRow(row) >= LARGE_DOCUMENT_UNITS
-        ) {
-          // Keep the previous item visible. The buffer may be shared by other
-          // openings, so cancellation only stops this request's preparation.
-          initialMetrics = await previous.displayLayer.prepareUnwrappedMetrics(
-            buffer,
-            row,
-            isCurrent,
-          );
-          if (!isCurrent() || buffer.isDestroyed()) return;
-        }
-      }
-      try {
-        const params = Object.assign({ buffer, autoHeight: false }, options);
-        if (initialMetrics) params.initialUnwrappedMetrics = initialMetrics;
-        editor = this.textEditorFactory.build(params);
-      } catch (error) {
-        if (openRequest) openRequest.synchronousFailure = { error };
-        throw error;
-      }
-    } finally {
-      opening.release();
-    }
-
-    try {
-      const preparation =
-        options.activateItem === false
-          ? null
-          : buffer
-              .getLanguageMode()
-              .prepareInitialHighlighting?.(
-                options.initialLine ?? editor.getCursorBufferPosition().row,
-              );
-      if (preparation) await waitWithSignal(preparation, signal, () => undefined);
-    } catch (error) {
-      editor.destroy();
-      throw error;
-    }
-    if (!isCurrent()) {
-      editor.destroy();
-      return;
-    }
-    return editor;
+    return openTextFile(this, uri, options, {
+      probe: this.#textFileProbe,
+      requests: this.#itemOpenRequests,
+      openRequest,
+      isCurrent: () =>
+        this.isAlive() &&
+        !options.signal?.aborted &&
+        this.#layoutGeneration === generation &&
+        (!openRequest || this.#itemOpenRequests.isCurrent(openRequest)),
+    });
   }
 
   handleGrammarUsed(grammar, { root = true } = {}) {

@@ -5,6 +5,59 @@ const { it } = require("node:test");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const TextFileProbe = require("../../../src/workspace/items/text-file-probe");
 
+it("calls package openers synchronously once initial activation is complete", async (t) => {
+  const { workspace, packages } = lumine;
+  const activation = Promise.withResolvers();
+  const item = {};
+  const uri = "test://ready";
+  const opener = t.mock.fn((value) => (value === uri ? item : undefined));
+  const registration = workspace.addOpener(opener);
+  t.after(() => registration.dispose());
+  const pending = t.mock.method(packages, "getPendingInitialActivation", () => activation.promise);
+  const first = workspace.createItemForURI(uri);
+  assert.equal(opener.mock.callCount(), 0);
+  activation.resolve();
+  assert.strictEqual(await first, item);
+  pending.mock.mockImplementation(() => undefined);
+  const next = workspace.createItemForURI(uri);
+  assert.equal(opener.mock.callCount(), 2);
+  assert.strictEqual(await next, item);
+});
+
+for (const activateItem of [true, false]) {
+  it(`starts a buffer read before optional syntax preparation and releases it after construction (activateItem: ${activateItem})`, async (t) => {
+    const { workspace, project, grammars } = lumine;
+    const events = [];
+    const open = project.openBufferForEditor.bind(project);
+    t.mock.method(project, "openBufferForEditor", (...args) => {
+      events.push("read");
+      const opening = open(...args);
+      const release = opening.release.bind(opening);
+      t.mock.method(opening, "release", () => {
+        events.push("release");
+        return release();
+      });
+      return opening;
+    });
+    t.mock.method(grammars, "prepareFileSyntax", (path, size) => {
+      assert.equal(path, __filename);
+      assert.ok(size > 0);
+      events.push("syntax");
+    });
+    const build = workspace.textEditorFactory.build.bind(workspace.textEditorFactory);
+    t.mock.method(workspace.textEditorFactory, "build", (params) => {
+      events.push("build");
+      return build(params);
+    });
+    const editor = await workspace.openTextFile(__filename, { activateItem });
+    t.after(() => editor.destroy());
+    assert.deepEqual(
+      events,
+      activateItem ? ["read", "syntax", "build", "release"] : ["read", "build", "release"],
+    );
+  });
+}
+
 it("interrupts a pending file read without registering an abandoned buffer", async (t) => {
   const { project, workspace } = lumine;
   const controller = new AbortController();
