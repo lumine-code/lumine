@@ -1281,8 +1281,8 @@ class SelectList extends InputDialog {
 
   // A snapshot refresh retains the last results. Even a transparent loading
   // line would push them down, including the frame that publishes new rows.
-  usesInlineSourceProgress() {
-    return Boolean(this.sourceOwnsLoadingState && this.props.loadingMessage && this.items?.length);
+  inlineSourceProgressMessage() {
+    return this.items?.length ? this.sourceLoadingMessage() : null;
   }
 
   shouldShowFilteringProgress() {

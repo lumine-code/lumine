@@ -90,7 +90,7 @@ class InputDialog {
       getQuery: () => this.getQuery(),
       getParsedQuery: () => this.getParsedQuery(),
       apply: (publication) => this.applySourcePublication(publication),
-      setLoading: (loading) => this.didChangeSourceLoading(loading),
+      setLoading: () => this.didChangeSourceLoading(),
       setError: (error) => this.didFailSource(error),
     });
     this.disposables = new CompositeDisposable();
@@ -513,16 +513,17 @@ class InputDialog {
     return this.update(publication);
   }
 
-  didChangeSourceLoading(loading) {
-    if (loading) {
-      this.sourceOwnsLoadingState = true;
-      return this.setLoadingState({
-        message: this.props.source?.loadingMessage ?? "Loading…",
-      });
-    }
-    if (!this.sourceOwnsLoadingState) return;
-    this.sourceOwnsLoadingState = false;
-    return this.clearLoadingState();
+  didChangeSourceLoading() {
+    if (this.destroyed) return;
+    this.refreshItemActionsIndicator();
+    return this.updateComponent();
+  }
+
+  // Source progress belongs to DialogSource. A package can show and clear
+  // its own message independently, including while a request is pending.
+  sourceLoadingMessage() {
+    if (this.props.loadingMessage || !this.isLoading()) return null;
+    return this.props.source?.loadingMessage ?? "Loading…";
   }
 
   didFailSource(error) {
@@ -1047,12 +1048,15 @@ class InputDialog {
    * @public
    * @status experimental
    *
-   * Return the current loading message and badge.
+   * Return the explicit loading message and badge, or the pending source's progress.
    * @returns {Object|null}
    */
   getLoadingState() {
-    if (!this.props.loadingMessage) return null;
-    return { message: this.props.loadingMessage, badge: this.props.loadingBadge ?? null };
+    if (this.props.loadingMessage) {
+      return { message: this.props.loadingMessage, badge: this.props.loadingBadge ?? null };
+    }
+    const message = this.sourceLoadingMessage();
+    return message ? { message, badge: null } : null;
   }
 
   /**
@@ -1076,7 +1080,7 @@ class InputDialog {
    * @public
    * @status experimental
    *
-   * Clear the current loading state.
+   * Clear the explicit loading state, revealing any pending source progress.
    * @returns {Promise<void>}
    */
   clearLoadingState() {
@@ -1263,7 +1267,7 @@ class InputDialog {
    * @private
    */
   hasMessage() {
-    return Boolean(this.props.loadingMessage || this.props.status);
+    return Boolean(this.getLoadingState() || this.props.status);
   }
 
   render() {
@@ -1341,11 +1345,11 @@ class InputDialog {
     const filtering = this.isFiltering();
     const filterProgress = this.shouldShowFilteringProgress();
     const pending = actionPending || filterProgress;
-    const refreshing = !pending && this.usesInlineSourceProgress();
+    const refreshMessage = !pending && this.inlineSourceProgressMessage();
     return $.div(
       {
         ref: "queryRow",
-        className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}${refreshing ? " is-refreshing" : ""}`,
+        className: `query-row${this.itemActionsAvailable || filtering ? " has-item-actions" : ""}${refreshMessage ? " is-refreshing" : ""}`,
       },
       $(ContentView, { element }),
       this.props.internalActionPalette
@@ -1390,23 +1394,20 @@ class InputDialog {
                 })
               : "",
           ),
-      refreshing
+      refreshMessage
         ? $.span({
             className: "source-progress loading-spinner-tiny",
             role: "status",
             attributes: {
-              "aria-label":
-                typeof this.props.loadingMessage === "string"
-                  ? this.props.loadingMessage
-                  : "Loading…",
+              "aria-label": typeof refreshMessage === "string" ? refreshMessage : "Loading…",
             },
           })
         : "",
     );
   }
 
-  usesInlineSourceProgress() {
-    return false;
+  inlineSourceProgressMessage() {
+    return null;
   }
 
   /** @private SelectList reports local filtering separately from source loading. */
@@ -1457,17 +1458,16 @@ class InputDialog {
         { className: "message-line status text-warning", role: "status" },
         this.queryBudgetMessage(),
       );
-    if (this.props.loadingMessage && !this.usesInlineSourceProgress()) {
+    const loading = this.getLoadingState();
+    if (loading && !this.inlineSourceProgressMessage()) {
       return $.div(
         { className: "message-line loading" },
         // The spinner is the loading indicator, not an option: a message that
         // says work is in flight while sitting perfectly still is the one
         // thing it must not look like.
         $.span({ className: "loading-spinner-tiny" }),
-        $.div({ ref: "loadingMessage", className: "loading-message" }, this.props.loadingMessage),
-        this.props.loadingBadge
-          ? $.span({ ref: "loadingBadge", className: "badge" }, this.props.loadingBadge)
-          : "",
+        $.div({ ref: "loadingMessage", className: "loading-message" }, loading.message),
+        loading.badge ? $.span({ ref: "loadingBadge", className: "badge" }, loading.badge) : "",
       );
     }
 

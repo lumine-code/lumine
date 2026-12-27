@@ -106,4 +106,58 @@ describe("SelectList source progress", () => {
     assert.equal(fixture.find(".message-line.loading .badge").textContent, "3");
     assert.equal(fixture.find(".source-progress"), null);
   });
+
+  it("keeps a manual message and badge when a retained-row refresh finishes", async () => {
+    const finish = Promise.withResolvers();
+    const view = fixture.textItems({
+      items,
+      source: { mode: "snapshot", loadingMessage: message, load: () => finish.promise },
+    });
+    globalThis.attachToDOM(view.getElement());
+    const reload = view.reload();
+    const manual = { message: "Checking out…", badge: 3 };
+    try {
+      await view.updateComponent();
+      checkRefresh(view);
+      await view.setLoadingState(manual);
+      assert.equal(fixture.find(".source-progress"), null);
+      assert.equal(fixture.find(".loading-message").textContent, manual.message);
+      assert.equal(fixture.find(".message-line.loading .badge").textContent, "3");
+    } finally {
+      finish.resolve([...items, "new branch"]);
+      await reload;
+    }
+    await view.updateComponent();
+    assert.equal(view.isLoading(), false);
+    assert.deepEqual(view.getLoadingState(), manual);
+    assert.equal(fixture.find(".message-line.loading .badge").textContent, "3");
+    await view.clearLoadingState();
+    assert.equal(view.getLoadingState(), null);
+  });
+
+  it("resumes inline progress after clearing a message and keeps a later message on cancellation", async () => {
+    const finish = Promise.withResolvers();
+    const view = fixture.textItems({
+      items,
+      loadingMessage: "Preparing…",
+      source: { mode: "snapshot", loadingMessage: message, load: () => finish.promise },
+    });
+    globalThis.attachToDOM(view.getElement());
+    const reload = view.reload();
+    try {
+      await view.updateComponent();
+      assert.equal(fixture.find(".loading-message").textContent, "Preparing…");
+      await view.clearLoadingState();
+      checkRefresh(view);
+      await view.update({ loadingMessage: "Saving…", loadingBadge: 2 });
+      await view.setSource(null);
+      await reload;
+      assert.equal(view.isLoading(), false);
+      assert.deepEqual(view.getLoadingState(), { message: "Saving…", badge: 2 });
+      assert.equal(fixture.find(".source-progress"), null);
+    } finally {
+      finish.resolve();
+      await reload;
+    }
+  });
 });
