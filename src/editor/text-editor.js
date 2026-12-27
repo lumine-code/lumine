@@ -8499,11 +8499,26 @@ module.exports = class TextEditor {
     }
   }
 
+  #draftIndentationRequest;
+
+  // A prepared edit runs ordinary commands and insertion advice on its private
+  // editor. Collect their row requests only while that synchronous edit runs.
+  withDraftIndentationRequests(request, callback) {
+    const previous = this.#draftIndentationRequest;
+    this.#draftIndentationRequest = request;
+    try {
+      return callback(this);
+    } finally {
+      this.#draftIndentationRequest = previous;
+    }
+  }
+
   // Given a buffer row, indent it.
   //
   // * bufferRow - The row `Number`.
   // * options - An `Object` of options to pass through to {@link TextEditor#setIndentationForBufferRow}.
   autoIndentBufferRow(bufferRow, options) {
+    if (this.#draftIndentationRequest) return this.#draftIndentationRequest(bufferRow, options);
     return require("./operations/auto-indent").autoIndentBufferRow(this, bufferRow, options);
   }
 
@@ -8512,6 +8527,10 @@ module.exports = class TextEditor {
   // * startRow - The row `Number` to start at
   // * endRow - The row `Number` to end at
   autoIndentBufferRows(startRow, endRow, options = {}) {
+    if (this.#draftIndentationRequest) {
+      for (let row = startRow; row <= endRow; row++) this.#draftIndentationRequest(row, options);
+      return;
+    }
     return require("./operations/auto-indent").autoIndentBufferRows(
       this,
       startRow,
@@ -8532,6 +8551,10 @@ module.exports = class TextEditor {
    * @returns {Object|undefined|Promise<Object|undefined>} The changed flag and resulting revision, or undefined when obsolete.
    */
   autoIndentBufferRowsAtRows(rows, options = {}) {
+    if (this.#draftIndentationRequest) {
+      for (const row of rows) this.#draftIndentationRequest(row, options);
+      return;
+    }
     return require("./operations/auto-indent").autoIndentBufferRowsAtRows(this, rows, options);
   }
 
@@ -8542,6 +8565,8 @@ module.exports = class TextEditor {
   }
 
   autoDecreaseIndentForBufferRow(bufferRow, options = {}) {
+    if (this.#draftIndentationRequest)
+      return this.#draftIndentationRequest(bufferRow, options, true);
     return require("./operations/auto-indent").autoDecreaseIndentForBufferRow(
       this,
       bufferRow,
@@ -8553,6 +8578,7 @@ module.exports = class TextEditor {
   // was supposed to happen during that transaction. May be called multiple
   // times, but will result in a maximum of one post-transaction adjustment.
   scheduleIndentAdjustment(force = false, options = {}) {
+    if (this.#draftIndentationRequest) return;
     return require("./operations/auto-indent").scheduleIndentAdjustment(this, force, options);
   }
 
