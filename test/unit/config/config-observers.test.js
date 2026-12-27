@@ -2,6 +2,20 @@ const { it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createConfig } = require("../../helpers/config");
 
+it("keeps the affected paths consistent with the immutable records handed to observers", (t) => {
+  const config = createConfig(t);
+  const record = { keyPath: "pinned.setting", source: "provider" };
+  let event;
+  config.onDidChangeConfiguration((value) => {
+    event = value;
+  });
+  config.emitChangeEvent(record);
+  record.keyPath = "changed";
+  assert.equal(event.changes[0].keyPath, "pinned.setting");
+  assert.equal(event.affectsConfiguration("pinned"), true);
+  assert.equal(event.affectsConfiguration("changed"), false);
+});
+
 it("skips reads for duplicate, scoped and sibling subscriptions outside a changed path", (t) => {
   const config = createConfig(t);
   const callback = t.mock.fn();

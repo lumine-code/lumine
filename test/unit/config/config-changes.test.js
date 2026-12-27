@@ -177,6 +177,115 @@ describe(".transact(callback)", () => {
 });
 
 describe(".transactAsync(callback)", () => {
+  it("flushes overlapping sync and async transactions only after the last callback", async () => {
+    const changes = [];
+    config.onDidChange(key, ({ newValue }) => changes.push(newValue));
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const a = config.transactAsync(async () => {
+      config.set(key, 1);
+      await first.promise;
+      config.set(key, 3);
+    });
+    const b = config.transactAsync(async () => {
+      config.transact(() => config.set(key, 2));
+      await second.promise;
+      config.set(key, 4);
+    });
+    first.resolve();
+    await a;
+    assert.deepEqual(changes, []);
+    second.resolve();
+    await b;
+    assert.deepEqual(changes, [4]);
+    assert.equal(config.transactDepth, 0);
+  });
+
+  it("closes a callback that finishes synchronously without a promise", async () => {
+    const changes = [];
+    config.onDidChange(key, ({ newValue }) => changes.push(newValue));
+    await config.transactAsync(() => {
+      config.set(key, 1);
+      config.set(key, 2);
+    });
+    config.set(key, 3);
+    assert.deepEqual(changes, [2, 3]);
+  });
+
+  it("keeps notifications from an interrupted dispatch out of the replacement configuration", () => {
+    const changes = [];
+    const stale = [];
+    config.onDidChange(key, () => {
+      config.clear();
+      config.resetUserSettings({});
+      config.onDidChangeConfiguration(({ changes: records }) =>
+        changes.push(records.map(({ keyPath }) => keyPath)),
+      );
+      config.set(key, 2);
+    });
+    config.onDidChange(key, (event) => stale.push(event));
+    config.set(key, 1);
+    assert.deepEqual(changes, [[key]]);
+    assert.deepEqual(stale, []);
+  });
+
+  it("closes a transaction exactly once when a change observer throws", async () => {
+    const error = new Error("observer failed");
+    const bad = config.onDidChange(key, () => {
+      throw error;
+    });
+    await assert.rejects(
+      config.transactAsync(async () => config.set(key, 1)),
+      (e) => e === error,
+    );
+    bad.dispose();
+    const changes = [];
+    config.onDidChange(key, ({ newValue }) => changes.push(newValue));
+    config.transact(() => {
+      config.set(key, 2);
+      config.set(key, 3);
+    });
+    assert.deepEqual(changes, [3]);
+  });
+
+  it("reports both the rejected operation and a failing notification without closing twice", async () => {
+    const operation = new Error("operation failed");
+    const notification = new Error("notification failed");
+    config.onDidChange(key, () => {
+      throw notification;
+    });
+    await assert.rejects(
+      config.transactAsync(async () => {
+        config.set(key, 1);
+        throw operation;
+      }),
+      (error) => {
+        assert.equal(error.cause, operation);
+        assert.deepEqual(error.errors, [operation, notification]);
+        return true;
+      },
+    );
+    assert.equal(config.transactDepth, 0);
+  });
+
+  it("does not flush a new generation when an older transaction settles", async () => {
+    const first = Promise.withResolvers();
+    const old = config.transactAsync(() => first.promise);
+    config.clear();
+    config.resetUserSettings({});
+    const changes = [];
+    config.onDidChange(key, ({ newValue }) => changes.push(newValue));
+    await config.transactAsync(async () => {
+      config.set(key, 1);
+      first.resolve();
+      await old;
+      assert.deepEqual(changes, []);
+      config.set(key, 2);
+    });
+    assert.deepEqual(changes, [2]);
+    assert.equal(config.transactDepth, 0);
+  });
+
   for (const [title, outcome] of [
     [
       "allows only one change event for the duration of the given promise if it gets resolved",

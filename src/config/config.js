@@ -1,6 +1,7 @@
 const debounce = require("../base/debounce");
 const valuesEqual = require("../base/values-equal");
-const { Emitter } = require("@lumine-code/event-kit");
+const ConfigObservers = require("./observers");
+const changeEventForRecords = require("./change-event");
 const {
   getOwn,
   setOwn,
@@ -12,7 +13,14 @@ const {
 } = require("./key-path");
 const Color = require("./color");
 const SelectorStore = require("@lumine-code/selector-store");
-const ScopeDescriptor = require("../syntax/scope-descriptor");
+const {
+  resolveGlobal,
+  resolveValue,
+  resolveAll,
+  resolveScopedStore,
+  inspect,
+  normalizedSelectorStrings,
+} = require("./value-resolution");
 
 const {
   addSchemaEnforcer,
@@ -440,6 +448,16 @@ const {
  * * Don't depend on (or write to) configuration keys outside of your keypath.
  */
 class Config {
+  #observers;
+
+  get emitter() {
+    return this.#observers.emitter;
+  }
+
+  get transactDepth() {
+    return this.#observers.transactions.depth;
+  }
+
   static addSchemaEnforcer(typeName, enforcerFunction) {
     return addSchemaEnforcer(typeName, enforcerFunction);
   }
@@ -471,7 +489,8 @@ class Config {
 
   clear() {
     this.requestSave?.cancel();
-    this.emitter = new Emitter();
+    this.#observers?.dispose();
+    this.#observers = new ConfigObservers(this);
     this.schema = {
       type: "object",
       properties: {},
@@ -488,11 +507,7 @@ class Config {
     this.resolvedScopedSettingsStore = null;
 
     this.settingsLoaded = false;
-    this.transactDepth = 0;
     this.pendingOperations = [];
-    this.pendingChangeRecords = [];
-    this.refreshAllObservers = false;
-    this.notifyingObservers = false;
     this.requestSave = debounce(() => this.save(), 1);
   }
 
@@ -552,11 +567,11 @@ class Config {
       return;
     }
 
-    if (scopeDescriptor != null) {
-      return this.observeScopedKeyPath(scopeDescriptor, keyPath, options, callback);
-    } else {
-      return this.observeKeyPath(keyPath, options ?? {}, callback);
-    }
+    return this.#observers.observe(
+      keyPath,
+      scopeDescriptor == null ? (options ?? {}) : { ...options, scope: scopeDescriptor },
+      callback,
+    );
   }
 
   /**
@@ -595,11 +610,11 @@ class Config {
       scopeDescriptor = options.scope;
     }
 
-    if (scopeDescriptor != null) {
-      return this.onDidChangeScopedKeyPath(scopeDescriptor, keyPath, options, callback);
-    } else {
-      return this.onDidChangeKeyPath(keyPath, {}, callback);
-    }
+    return this.#observers.onDidChange(
+      keyPath,
+      scopeDescriptor == null ? {} : { ...options, scope: scopeDescriptor },
+      callback,
+    );
   }
 
   /**
@@ -672,36 +687,10 @@ class Config {
    * @returns {*} The resolved value, including this window's local user
    *   overrides, in the type specified by the configuration schema.
    */
-  get(...args) {
-    let keyPath, options, scope;
-    if (args.length > 1) {
-      if (typeof args[0] === "string" || args[0] == null) {
-        [keyPath, options] = args;
-        if (options.scopeSelector != null) {
-          throw new TypeError("Config::get reads with 'scope', not 'scopeSelector'");
-        }
-        ({ scope } = options);
-      }
-    } else {
-      [keyPath] = args;
-    }
-
-    if (scope != null) {
-      // The selector store shares a hit across reads. Merge defaults into
-      // the caller's copy so later reads can use the current global value.
-      const scoped = this.getRawScopedValue(scope, keyPath, options);
-      const value = scoped && typeof scoped === "object" ? this.deepClone(scoped) : scoped;
-      const globalValue = this.getRawValue(keyPath, options);
-      if (value != null) {
-        if (isPlainObject(value) && isPlainObject(globalValue)) {
-          return this.deepDefaults(value, globalValue);
-        }
-        return value;
-      }
-      return globalValue;
-    } else {
-      return this.getRawValue(keyPath, options);
-    }
+  get(keyPath, options) {
+    if (options?.scopeSelector != null)
+      throw new TypeError("Config::get reads with 'scope', not 'scopeSelector'");
+    return resolveValue(this, keyPath, options);
   }
 
   /**
@@ -717,30 +706,7 @@ class Config {
    * @returns {Array<Object>} of objects containing a `scopeSelector` string and its corresponding `value`, ordered from the most specific matching selector to the global `*` value.
    */
   getAll(keyPath, options) {
-    let globalValue, result, scope;
-    if (options != null) {
-      if (options.scopeSelector != null) {
-        throw new TypeError("Config::getAll reads with 'scope', not 'scopeSelector'");
-      }
-      ({ scope } = options);
-    }
-
-    if (scope != null) {
-      const scopeDescriptor = ScopeDescriptor.fromObject(scope);
-      // The cached rows must never acquire a global entry or a caller's edits.
-      result = this.getScopedSettingsStore(options)
-        .getAll(scopeDescriptor.getScopeChain(), keyPath, options)
-        .map(({ scopeSelector, value }) => ({ scopeSelector, value: this.deepClone(value) }));
-    } else {
-      result = [];
-    }
-
-    globalValue = this.getRawValue(keyPath, options);
-    if (globalValue != null) {
-      result.push({ scopeSelector: "*", value: globalValue });
-    }
-
-    return result;
+    return resolveAll(this, keyPath, options);
   }
 
   /**
@@ -1002,7 +968,7 @@ class Config {
     } else if (keyPath == null) {
       this.localSettings = this.deepClone(value);
     } else {
-      setObservedValue(this, this.localSettings, keyPath, this.deepClone(value));
+      this.#observers.setValue(this.localSettings, keyPath, this.deepClone(value));
     }
     this.emitChangeEvent({
       keyPath,
@@ -1043,7 +1009,7 @@ class Config {
       if (keyPath == null) this.localSettings = {};
       else {
         // Pruning can also remove empty siblings.
-        this.refreshAllObservers = true;
+        this.#observers.invalidate();
         deleteValueAtKeyPath(this.localSettings, keyPath);
         this.localSettings = withoutEmptyObjects(this.localSettings) ?? {};
       }
@@ -1058,70 +1024,7 @@ class Config {
 
   /** @private */
   getScopedSettingsStore(options = {}) {
-    const includeLocal =
-      options.includeLocal !== false && this.localScopedSettingsStore.propertySets.length > 0;
-    const omitted = options.withoutOverride;
-    if (!includeLocal && (!omitted || omitted.local || omitted.scopeSelector == null))
-      return this.scopedSettingsStore;
-    if (includeLocal && !omitted && this.resolvedScopedSettingsStore)
-      return this.resolvedScopedSettingsStore;
-    const store = new SelectorStore();
-    const localProperties = includeLocal
-      ? this.deepClone(this.localScopedSettingsStore.propertiesForSource(this.mainSource))
-      : {};
-    const omittedSelectors =
-      omitted?.scopeSelector != null ? normalizedSelectorStrings(omitted.scopeSelector) : new Set();
-    if (omitted?.local) {
-      for (const selector of omittedSelectors) {
-        if (localProperties[selector])
-          deleteStoredValue(localProperties[selector], omitted.keyPath);
-      }
-    }
-    const localSets = new Map();
-    if (includeLocal) {
-      for (const set of this.localScopedSettingsStore.propertySets) {
-        localSets.set(set.selector.toString(), set);
-      }
-    }
-    store.propertySets = this.scopedSettingsStore.propertySets.map((propertySet) => {
-      if (!includeLocal && propertySet.source !== omitted.source) return propertySet;
-      const selector = propertySet.selector.toString();
-      let properties = propertySet.properties;
-      let selectorObject = propertySet.selector;
-      if (
-        omitted &&
-        !omitted.local &&
-        propertySet.source === omitted.source &&
-        omittedSelectors.has(selector)
-      ) {
-        properties = this.deepClone(properties);
-        deleteStoredValue(properties, omitted.keyPath);
-      }
-      if (
-        propertySet.source === this.mainSource &&
-        Object.hasOwn(localProperties, selector) &&
-        Object.keys(localProperties[selector]).length
-      ) {
-        properties = this.deepDefaults(this.deepClone(localProperties[selector]), properties);
-        selectorObject = localSets.get(selector).selector;
-        delete localProperties[selector];
-      }
-      if (properties === propertySet.properties) return propertySet;
-      return new propertySet.constructor(propertySet.source, selectorObject, properties);
-    });
-    for (const [selector, properties] of Object.entries(localProperties)) {
-      if (Object.keys(properties).length) {
-        const propertySet = localSets.get(selector);
-        store.propertySets.push(
-          new propertySet.constructor(this.mainSource, propertySet.selector, properties),
-        );
-      }
-    }
-    // Removing a value preserves selector priorities. Only local overlays
-    // can introduce a different selector or change the order.
-    if (includeLocal) store.propertySets.sort((left, right) => left.compare(right));
-    if (includeLocal && !omitted) this.resolvedScopedSettingsStore = store;
-    return store;
+    return resolveScopedStore(this, options);
   }
 
   /**
@@ -1157,89 +1060,7 @@ class Config {
    *   `allowLocal` is false when the key or a parent schema forbids local writes.
    */
   inspect(keyPath, options = {}) {
-    if (options.scope != null) {
-      throw new TypeError("Config::inspect identifies storage with 'scopeSelector', not 'scope'");
-    }
-    this.validateLocalSource(options);
-    const { local = false, source = this.mainSource } = options;
-    const scopeSelector = options.scopeSelector === "*" ? undefined : options.scopeSelector;
-    const baseValue = this.get(keyPath);
-    const values = new Map();
-    let hasScopedSource = false;
-    if (scopeSelector != null) {
-      const declarations = this.scopedSettingsStore.propertiesBySourceForSelector(scopeSelector);
-      hasScopedSource = declarations.has(source);
-      for (const [entrySource, properties] of declarations) {
-        const value = getValueAtKeyPath(properties, keyPath);
-        if (value !== undefined) values.set(entrySource, this.deepClone(value));
-      }
-    } else {
-      const userValue = getValueAtKeyPath(this.settings, keyPath);
-      if (userValue !== undefined) values.set(this.mainSource, this.deepClone(userValue));
-      const projectValue = getValueAtKeyPath(this.projectSettings, keyPath);
-      if (this.projectFile != null && projectValue !== undefined)
-        values.set(this.projectFile, this.deepClone(projectValue));
-    }
-
-    const localProperties =
-      scopeSelector != null
-        ? this.localScopedSettingsStore.propertiesForSourceAndSelector(
-            this.mainSource,
-            scopeSelector,
-          )
-        : this.localSettings;
-    const localValue = this.deepClone(getValueAtKeyPath(localProperties, keyPath));
-    const overrideValue = local ? localValue : values.get(source);
-    const scopes = scopesForSimpleSelector(scopeSelector);
-    let inheritedValue;
-    let effectiveValue;
-    const readOptions = { includeLocal: local, scope: scopes ?? undefined };
-    const canOmit =
-      scopeSelector == null || (local ? Object.keys(localProperties).length > 0 : hasScopedSource);
-    const withoutOverride = canOmit ? { keyPath, scopeSelector, source, local } : undefined;
-    const editableOptions =
-      this.projectFile == null
-        ? readOptions
-        : { ...readOptions, excludeSources: [this.projectFile] };
-    let editableValue;
-    let editableInheritedValue = this.get(keyPath, { ...editableOptions, withoutOverride });
-    if (scopeSelector != null && !scopes) {
-      editableInheritedValue = local
-        ? this.deepDefaults(this.deepClone(values.get(this.mainSource)), editableInheritedValue)
-        : editableInheritedValue;
-      editableValue =
-        overrideValue === undefined
-          ? editableInheritedValue
-          : this.deepDefaults(this.deepClone(overrideValue), editableInheritedValue);
-    } else {
-      editableValue = withoutOverride
-        ? this.get(keyPath, editableOptions)
-        : this.deepClone(editableInheritedValue);
-      effectiveValue = scopes ? this.get(keyPath, { scope: scopes }) : this.deepClone(baseValue);
-      inheritedValue =
-        this.projectFile == null
-          ? this.deepClone(editableInheritedValue)
-          : this.get(keyPath, { ...readOptions, withoutOverride });
-    }
-
-    return {
-      keyPath,
-      schema: this.getSchema(keyPath),
-      scopeSelector: scopeSelector ?? null,
-      baseValue,
-      overrideValue,
-      hasOverride: overrideValue !== undefined,
-      valuesBySource: Object.fromEntries(values),
-      inheritedValue,
-      effectiveValue,
-      editableValue,
-      editableInheritedValue,
-      localValue,
-      hasLocalOverride: localValue !== undefined,
-      allowLocal: this.allowsLocalValue(keyPath),
-      variableByMatch: scopeSelector != null && !scopes,
-      projectValue: this.projectFile != null ? values.get(this.projectFile) : undefined,
-    };
+    return inspect(this, keyPath, options);
   }
 
   /**
@@ -1255,13 +1076,6 @@ class Config {
    */
   valuesEqual(left, right) {
     return valuesEqual(left, right);
-  }
-
-  getScopedValueWithoutExactSource(keyPath, scopes, scopeSelector, source) {
-    return this.get(keyPath, {
-      scope: scopes,
-      withoutOverride: { keyPath, scopeSelector, source, local: false },
-    });
   }
 
   /**
@@ -1315,12 +1129,7 @@ class Config {
    * @returns {*} The value returned by `callback`.
    */
   transact(callback) {
-    this.beginTransaction();
-    try {
-      return callback();
-    } finally {
-      this.endTransaction();
-    }
+    return this.#observers.transactions.run(callback);
   }
 
   /**
@@ -1338,32 +1147,7 @@ class Config {
    * @private
    */
   transactAsync(callback) {
-    let endTransaction;
-    this.beginTransaction();
-    try {
-      endTransaction =
-        (fn) =>
-        (...args) => {
-          this.endTransaction();
-          return fn(...args);
-        };
-      const result = callback();
-      return new Promise((resolve, reject) => {
-        return result.then(endTransaction(resolve)).catch(endTransaction(reject));
-      });
-    } catch (error) {
-      this.endTransaction();
-      return Promise.reject(error);
-    }
-  }
-
-  beginTransaction() {
-    this.transactDepth++;
-  }
-
-  endTransaction() {
-    this.transactDepth--;
-    this.emitChangeEvent();
+    return this.#observers.transactions.runAsync(callback);
   }
 
   pushAtKeyPath(keyPath, value) {
@@ -1542,85 +1326,7 @@ class Config {
   }
 
   getRawValue(keyPath, options = {}) {
-    let { excludeSources, sources } = options;
-    let value;
-    // If `excludeSources` is missing or does not exclude the main source…
-    if (!excludeSources || !excludeSources.includes(this.mainSource)) {
-      let userSettings = this.settings;
-      let localSettings = this.localSettings;
-      const omitted = options.withoutOverride;
-      if (omitted && omitted.scopeSelector == null && omitted.source === this.mainSource) {
-        if (omitted.local) {
-          localSettings = this.deepClone(localSettings);
-          deleteStoredValue(localSettings, omitted.keyPath);
-        } else {
-          userSettings = this.deepClone(userSettings);
-          deleteStoredValue(userSettings, omitted.keyPath);
-        }
-      }
-      value = getValueAtKeyPath(userSettings, keyPath);
-      if (options.includeLocal !== false) {
-        const localValue = getValueAtKeyPath(localSettings, keyPath);
-        if (localValue !== undefined) {
-          value =
-            isPlainObject(localValue) && isPlainObject(value)
-              ? this.deepDefaults(this.deepClone(localValue), value)
-              : localValue;
-        }
-      }
-      // we should prefer the project specific setting as long as…
-      if (
-        this.projectFile != null &&
-        // `excludeSources` is missing or does not include the project-specific
-        // source, and…
-        (!excludeSources || !excludeSources.includes(this.projectFile)) &&
-        // `sources` is missing or includes the project-specific source.
-        (!sources || sources.includes(this.projectFile))
-      ) {
-        let projectSettings = this.projectSettings;
-        if (
-          omitted &&
-          !omitted.local &&
-          omitted.scopeSelector == null &&
-          omitted.source === this.projectFile
-        ) {
-          projectSettings = this.deepClone(projectSettings);
-          deleteStoredValue(projectSettings, omitted.keyPath);
-        }
-        let projectValue = getValueAtKeyPath(projectSettings, keyPath);
-        if (projectValue === undefined) {
-          // There is no project-specific override for this key path. `value`
-          // stays as `value` and we pretend this never happened.
-        } else if (isPlainObject(value) && isPlainObject(projectValue)) {
-          // This key path returned an object, so we need to merge the contents
-          // of the two objects into a third composite object. First we clone
-          // the project object so as not to modify it…
-          projectValue = this.deepClone(projectValue);
-          // …then we copy over the regular value's properties, preferring the
-          // project-specific value wherever there is overlap.
-          this.deepDefaults(projectValue, value);
-          value = projectValue;
-        } else {
-          // This is a single value, so we prefer the project version.
-          value = projectValue;
-        }
-      }
-    }
-
-    let defaultValue;
-    if (!options.sources || options.sources.length === 0) {
-      defaultValue = getValueAtKeyPath(this.defaultSettings, keyPath);
-    }
-
-    if (value != null) {
-      value = this.deepClone(value);
-      if (isPlainObject(value) && isPlainObject(defaultValue)) {
-        this.deepDefaults(value, defaultValue);
-      }
-      return value;
-    } else {
-      return this.deepClone(defaultValue);
-    }
+    return resolveGlobal(this, keyPath, options);
   }
 
   setRawValue(keyPath, value, options = {}) {
@@ -1636,7 +1342,7 @@ class Config {
       }
     } else {
       if (keyPath != null) {
-        setObservedValue(this, this[settingsToChange], keyPath, value);
+        this.#observers.setValue(this[settingsToChange], keyPath, value);
       } else {
         this[settingsToChange] = value;
       }
@@ -1648,26 +1354,8 @@ class Config {
     });
   }
 
-  observeKeyPath(keyPath, options, callback) {
-    callback(this.get(keyPath, options));
-    return this.onDidChangeKeyPath(keyPath, options, (event) => callback(event.newValue));
-  }
-
-  onDidChangeKeyPath(keyPath, options, callback) {
-    let oldValue = this.get(keyPath, options);
-    return this.emitter.on("did-change", (mayAffect) => {
-      if (keyPath && mayAffect && !mayAffect(keyPath, options.scope != null)) return;
-      const newValue = this.get(keyPath, options);
-      if (!valuesEqual(oldValue, newValue)) {
-        const event = { oldValue, newValue };
-        oldValue = newValue;
-        return callback(event);
-      }
-    });
-  }
-
   setRawDefault(keyPath, value) {
-    setObservedValue(this, this.defaultSettings, keyPath, this.deepClone(value));
+    this.#observers.setValue(this.defaultSettings, keyPath, this.deepClone(value));
     return this.emitChangeEvent({
       keyPath,
       scopeSelector: null,
@@ -1789,7 +1477,7 @@ class Config {
   // that do not conform to the schema. This will reset make them conform.
   resetSettingsForSchemaChange(source) {
     // Coercion can change values outside the recorded default paths.
-    if (this.emitter.listenerCountForEventName("did-change")) this.refreshAllObservers = true;
+    this.#observers.invalidate();
     if (source == null) {
       source = this.mainSource;
     }
@@ -1841,86 +1529,11 @@ class Config {
 
   emitChangeEvent(change) {
     if (change) this.resolvedScopedSettingsStore = null;
-    if (change) this.pendingChangeRecords.push(change);
-    if (this.transactDepth > 0 || this.pendingChangeRecords.length === 0) return;
-
-    const changes = this.pendingChangeRecords;
-    this.pendingChangeRecords = [];
-
-    const event = Config.changeEventForRecords(changes);
-    const nested = this.notifyingObservers;
-    let mayAffect;
-    if (
-      !nested &&
-      !this.refreshAllObservers &&
-      this.emitter.listenerCountForEventName("did-change")
-    ) {
-      // Re-registering a selector can change its precedence for sibling
-      // properties too. Keep resolving scoped reads against the live store.
-      const scoped = changes.some((change) => change.scopeSelector != null);
-      const exact = changes.length === 1 ? changes[0].keyPath : null;
-      // The emitter walks a snapshot. If an earlier listener writes, the
-      // queue fills or is replaced and this batch alone is no longer enough.
-      const pending = this.pendingChangeRecords;
-      mayAffect = (keyPath, hasScope) =>
-        keyPath === exact ||
-        pending !== this.pendingChangeRecords ||
-        pending.length > 0 ||
-        this.refreshAllObservers ||
-        (scoped && hasScope) ||
-        event.affectsConfiguration(keyPath);
-    }
-
-    // A nested write must see the outer changes even for listeners whose
-    // turn hasn't come yet. An interrupted dispatch needs the same catch-up.
-    this.refreshAllObservers = false;
-    this.notifyingObservers = true;
-    try {
-      return this.emitter.emit("did-change", mayAffect);
-    } catch (error) {
-      this.refreshAllObservers = true;
-      throw error;
-    } finally {
-      this.notifyingObservers = nested;
-      this.emitter.emit("did-change-configuration", event);
-    }
+    return this.#observers.transactions.record(change);
   }
 
   static changeEventForRecords(changes) {
-    const storesBySelector = new Map();
-    let paths;
-    function matchesScope(selector, scopeChain) {
-      if (scopeChain == null || typeof selector !== "string") return true;
-      let store = storesBySelector.get(selector);
-      if (!store) {
-        store = new SelectorStore();
-        store.addProperties("change", { [selector]: { changed: true } });
-        storesBySelector.set(selector, store);
-      }
-      return !store.propertySets.length || !!store.getPropertyValue(scopeChain, "changed");
-    }
-
-    return Object.freeze({
-      changes: Object.freeze(changes.map((record) => Object.freeze(Object.assign({}, record)))),
-      affectsConfiguration: (keyPath, options = {}) => {
-        if (options.scopeSelector != null) {
-          throw new TypeError("Configuration change checks read with 'scope', not 'scopeSelector'");
-        }
-        const scope = options.scope == null ? null : ScopeDescriptor.fromObject(options.scope);
-        const scopeChain = options.matchScope && scope ? scope.getScopeChain() : null;
-
-        if (changes.length === 1) {
-          const change = changes[0];
-          return (
-            pathsOverlap(keyPath, change.keyPath) && matchesScope(change.scopeSelector, scopeChain)
-          );
-        }
-        if (keyPath == null)
-          return changes.some((change) => matchesScope(change.scopeSelector, scopeChain));
-        paths ??= indexChangePaths(changes);
-        return paths(keyPath, scopeChain ? (selector) => matchesScope(selector, scopeChain) : null);
-      },
-    });
+    return changeEventForRecords(changes);
   }
 
   resetScopedSettings(newScopedSettings, options = {}) {
@@ -1984,86 +1597,6 @@ class Config {
     }
     return this.emitChangeEvent({ keyPath, scopeSelector: selector, source });
   }
-
-  getRawScopedValue(scopeDescriptor, keyPath, options) {
-    scopeDescriptor = ScopeDescriptor.fromObject(scopeDescriptor);
-    const result = this.getScopedSettingsStore(options).getPropertyValue(
-      scopeDescriptor.getScopeChain(),
-      keyPath,
-      options,
-    );
-
-    return result;
-  }
-
-  observeScopedKeyPath(scope, keyPath, options, callback) {
-    const scopedOptions = Object.assign({}, options, { scope });
-    callback(this.get(keyPath, scopedOptions));
-    return this.onDidChangeScopedKeyPath(scope, keyPath, options, (event) =>
-      callback(event.newValue),
-    );
-  }
-
-  onDidChangeScopedKeyPath(scope, keyPath, options, callback) {
-    return this.onDidChangeKeyPath(keyPath, { ...options, scope }, callback);
-  }
-}
-
-// A write through an array index can grow length, and assigning length can
-// truncate other indices. Replacing a primitive also drops its own fields.
-function setObservedValue(config, settings, keyPath, value) {
-  if (!config.refreshAllObservers && config.emitter.listenerCountForEventName("did-change")) {
-    const keys = splitKeyPath(keyPath);
-    let parent = settings;
-    for (let i = 0; i < keys.length - 1; i++) {
-      parent = getOwn(parent, keys[i]);
-      if (parent === undefined) break;
-      if (!isPlainObject(parent)) {
-        config.refreshAllObservers = true;
-        break;
-      }
-    }
-  }
-  setValueAtKeyPath(settings, keyPath, value);
-}
-
-// A single write is the common case. A path is a prefix only at a real
-// separator, never at the escaped dot in a literal setting name.
-function pathsOverlap(left, right) {
-  if (left == null || typeof right !== "string" || left === right) return true;
-  const parent = left.length < right.length ? left : right;
-  const child = left.length < right.length ? right : left;
-  return (
-    child[parent.length] === "." && parent[parent.length - 1] !== "\\" && child.startsWith(parent)
-  );
-}
-
-// Index a batch once. Check exact writes at each ancestor, then all
-// declarations under the requested branch, including the branch itself.
-function indexChangePaths(changes) {
-  const root = { exact: [], branch: [] };
-  for (const { keyPath, scopeSelector } of changes) {
-    let node = root;
-    if (typeof keyPath === "string") {
-      for (const part of splitKeyPath(keyPath)) {
-        const children = (node.children ??= new Map());
-        let child = children.get(part);
-        if (!child) children.set(part, (child = { exact: [], branch: [] }));
-        node = child;
-        node.branch.push(scopeSelector);
-      }
-    }
-    node.exact.push(scopeSelector);
-  }
-  return (keyPath, matches) => {
-    let node = root;
-    for (const part of splitKeyPath(keyPath)) {
-      if (matches ? node.exact.some(matches) : node.exact.length) return true;
-      node = node.children?.get(part);
-      if (!node) return false;
-    }
-    return matches ? node.branch.some(matches) : node.branch.length > 0;
-  };
 }
 
 function cloneValue(object) {
@@ -2086,13 +1619,6 @@ function cloneValue(object) {
   }
 }
 
-function deleteStoredValue(settings, keyPath) {
-  if (!settings) return;
-  if (keyPath == null) {
-    for (const key of Object.keys(settings)) delete settings[key];
-  } else deleteValueAtKeyPath(settings, keyPath);
-}
-
 function changedKeyPaths(previous, next, keyPath = null) {
   if (valuesEqual(previous, next)) return [];
   if (
@@ -2106,20 +1632,6 @@ function changedKeyPaths(previous, next, keyPath = null) {
       );
   }
   return [keyPath];
-}
-
-function scopesForSimpleSelector(selector) {
-  if (typeof selector !== "string" || selector.trim() === "") return null;
-  if (/[,:[\]#>+~]/.test(selector)) return null;
-  const components = selector.trim().split(/\s+/);
-  if (!components.every((component) => /^\.[A-Za-z0-9_.-]+$/.test(component))) return null;
-  return components;
-}
-
-function normalizedSelectorStrings(selector) {
-  const store = new SelectorStore();
-  store.addProperties("normalize", { [selector]: {} });
-  return new Set(store.propertySets.map((propertySet) => propertySet.selector.toString()));
 }
 
 const sortObject = (value) => {
