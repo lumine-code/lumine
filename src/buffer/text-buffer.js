@@ -11,6 +11,7 @@ const {
   immutableTransaction,
 } = require("./change-event");
 const { Emitter } = require("@lumine-code/event-kit");
+const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
 const File = require("./file/buffer-file");
 const diff = require("diff");
 const fs = require("fs");
@@ -833,7 +834,13 @@ class TextBuffer {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidDestroy(callback) {
-    return this.emitter.on("did-destroy", callback);
+    if (typeof callback !== "function") throw new Error("Handler must be a function");
+    // Both editors and the project release ownership in this notification.
+    // Keep the renderer's exception handler and the emitter's snapshot order,
+    // but do not let an unhandled listener skip the remaining owners.
+    return this.emitter.on("did-destroy", (failures) =>
+      captureLifecycleError(failures, () => Emitter.dispatch(callback)),
+    );
   }
 
   /**
@@ -4008,36 +4015,43 @@ class TextBuffer {
     if (this.atomicEditContext || this.finalizingTransactionMarkers) this.assertCanEdit();
     if (this.destroyed) return;
     this.destroyed = true;
-    this.debouncedEmitDidStopChangingEvent.cancel();
+    const failures = [];
+    const release = (callback) => captureLifecycleError(failures, callback);
+    release(() => this.debouncedEmitDidStopChangingEvent.cancel());
     this.changesSinceLastStoppedChangingEvent.length = 0;
     this.transactionsSinceLastStoppedChangingEvent.length = 0;
     this.syntaxSnapshotToken = null;
-    this.pendingConfirmedSave?.cancel();
-    this.emitter.emit("did-destroy");
-    this.emitter.clear();
-
-    this.fileSubscriptions?.dispose();
-
-    for (const id in this.markerLayers) {
-      const markerLayer = this.markerLayers[id];
-      markerLayer.destroy();
-    }
+    release(() => this.pendingConfirmedSave?.cancel());
+    release(() => this.emitter.emit("did-destroy", failures));
+    release(() => this.emitter.clear());
+    release(() => this.fileSubscriptions?.dispose());
+    release(() => this.oldFileSubscriptions?.dispose());
+    this.fileSubscriptions = this.oldFileSubscriptions = null;
+    this.reconcileWatchedFile = null;
+    for (const layer of Object.values(this.markerLayers)) release(() => layer.destroy());
     this.cachedText = null;
-    if (this.outstandingSaveCount === 0) this.resetDestroyedText();
-    if (typeof this.historyProvider.clear === "function") this.historyProvider.clear();
-    if (typeof this.languageMode.destroy === "function") this.languageMode.destroy();
+    if (this.outstandingSaveCount === 0) release(() => this.resetDestroyedText());
+    release(() => this.historyProvider.clear?.());
+    release(() => this.languageMode.destroy?.());
+    throwLifecycleErrors(failures, "Unable to release all buffer resources");
   }
 
   /** @private */
   resetDestroyedText() {
+    const failures = [];
     if (this.#persistedDigest instanceof PendingDigest) this.#persistedDigest = false;
-    this.buffer.reset("");
+    captureLifecycleError(failures, () => this.buffer.reset(""));
     this.cachedText = null;
     this._textRevision++;
     // Editors detach their own layers during destruction. Standalone layers
     // and copies may still cache rows until the last pending save releases
     // the text, including rows read while that save was in progress.
-    for (const id in this.displayLayers) this.displayLayers[id].destroy();
+    for (const layer of Object.values(this.displayLayers))
+      captureLifecycleError(failures, () => layer.destroy());
+    throwLifecycleErrors(
+      failures,
+      "Unable to release the destroyed document and its display layers",
+    );
   }
 
   isAlive() {

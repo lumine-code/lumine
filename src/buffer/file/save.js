@@ -113,6 +113,9 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
 
   if (operation) operation.started = true;
   const operations = owner.fileOperations;
+  // A queued write still belongs to the project that started it, even if a
+  // save hook outlives the project's subscription to this buffer.
+  const prepareRecovery = owner.prepareSaveRecovery;
   const saveRequest = operations.beginSave();
   let finishWrite;
   let writeSucceeded = false;
@@ -145,8 +148,8 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
 
     if (localFile) await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
     let releaseRecovery;
-    if (owner.prepareSaveRecovery) {
-      releaseRecovery = await owner.prepareSaveRecovery(filePath);
+    if (prepareRecovery) {
+      releaseRecovery = await prepareRecovery.call(owner, filePath);
     }
     try {
       assertSaveTargetCurrent(owner, file, useCurrentFile, operation);
