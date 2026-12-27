@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
 const Project = require("../../../src/project/project");
-const ProjectDirectory = require("../../../src/project/project-directory");
+const ProjectDirectory = require("../../../src/project/directories/project-directory");
 
 function makeProject(t, makeDirectory, options = {}) {
   const project = new Project({
@@ -59,6 +59,27 @@ test("late provider subscriptions are released once and cannot publish after a r
     refresh.mock.calls.map((call) => call.arguments),
     [[{ rootPaths: [root] }]],
   );
+});
+
+test("reports a rejected provider disposer without leaving an unhandled rejection", async (t) => {
+  const failure = new Error("failed to release provider watch");
+  const report = t.mock.method(console, "error", () => {});
+  const root = "project://late-watch";
+  const project = makeProject(t, () => ({
+    getPath: () => root,
+    existsSync: () => true,
+    onDidChangeFiles: () =>
+      Promise.resolve({
+        dispose: async () => {
+          throw failure;
+        },
+      }),
+  }));
+  project.addPath(root);
+  project.destroy();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(report.mock.callCount(), 1);
+  assert.equal(report.mock.calls[0].arguments[1], failure);
 });
 
 test("reordering live roots preserves provider watches and publishes one complete permutation", async (t) => {

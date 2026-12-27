@@ -1,6 +1,6 @@
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
-const BufferPathObserver = require("../../project/buffer-path-observer");
+const BufferPathObserver = require("../../project/buffers/buffer-path-observer");
 const orderedPaneItems = require("./item-order");
 const TextEditor = require("../../editor/text-editor");
 

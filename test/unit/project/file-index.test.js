@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Disposable } = require("@lumine-code/event-kit");
-const FileIndex = require("../../../src/project/file-index");
-const FileIndexDirectoryTree = require("../../../src/project/file-index-directory-tree");
+const FileIndex = require("../../../src/project/index/file-index");
+const FileIndexDirectoryTree = require("../../../src/project/index/file-index-directory-tree");
 
 const root = path.resolve("index-fixture");
 const under = (...parts) => path.join(root, ...parts);

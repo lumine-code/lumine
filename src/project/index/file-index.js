@@ -2,8 +2,8 @@ const path = require("path");
 
 const fs = require("@lumine-code/fs-plus");
 const { Emitter, CompositeDisposable } = require("@lumine-code/event-kit");
-const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
-const { AlwaysIgnoredNames, compile } = require("./ignored-names");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
+const { AlwaysIgnoredNames, compile } = require("../directories/ignored-names");
 const FileIndexDirectoryTree = require("./file-index-directory-tree");
 const FileIndexLinks = require("./file-index-links");
 

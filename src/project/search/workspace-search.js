@@ -1,6 +1,6 @@
 const path = require("path");
 const { Disposable } = require("@lumine-code/event-kit");
-const { AlwaysIgnoredNames, compile, merge } = require("../ignored-names");
+const { AlwaysIgnoredNames, compile, merge } = require("../directories/ignored-names");
 const { plans } = require("./project-search-replacements");
 const RipgrepDirectorySearcher = require("./ripgrep-directory-searcher");
 const Task = require("../../platform/process/task");

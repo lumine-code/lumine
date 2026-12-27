@@ -8,8 +8,8 @@ const path = require("path");
 const { Emitter } = require("@lumine-code/event-kit");
 
 const fsPlus = require("@lumine-code/fs-plus");
-const FileIndex = require("../../../src/project/file-index");
-const ProjectDirectory = require("../../../src/project/project-directory");
+const FileIndex = require("../../../src/project/index/file-index");
+const ProjectDirectory = require("../../../src/project/directories/project-directory");
 
 // The index compares paths the way the filesystem does, so a spec that stands in
 // for a symlinked root has to fold its stand-in the same way.
@@ -1193,7 +1193,7 @@ describe("FileIndex with a real crawl and watcher", () => {
     const excludedByRipgrep = withoutNames.filter((p) => !kept.has(p));
     assert.ok(excludedByRipgrep.length > 0);
 
-    const FileIndexClass = require("../../../src/project/file-index");
+    const FileIndexClass = require("../../../src/project/index/file-index");
     const predicate = new FileIndexClass({
       config: { get: (key) => (key === "core.ignoredNames" ? ignoredNames : null) },
     });

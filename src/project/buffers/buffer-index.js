@@ -1,6 +1,6 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const BufferPathObserver = require("./buffer-path-observer");
-const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 
 function append(groups, key, entry) {
   let group = groups.get(key);

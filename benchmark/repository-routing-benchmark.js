@@ -21,18 +21,21 @@ if (args.length) {
   const historical = new Module(filename, module);
   historical.filename = filename;
   historical.paths = Module._nodeModulePaths(path.dirname(filename));
-  if (flat) {
-    const resolve = Module.createRequire(filename);
-    const moved = {
-      "./git-host-client": "./host/client",
-      "./git-diff-options": "./diff/diff-options",
-      "./repository-operation-manager": "./operations/operation-manager",
-      "./complete-cleanup": "../base/complete-cleanup",
-      "./repository-operations": "./operations/repository-operations",
-      "./project-directory": "../project/project-directory",
-    };
-    historical.require = (request) => resolve(moved[request] ?? request);
-  }
+  const resolve = Module.createRequire(filename);
+  const moved = {
+    "./git-host-client": "./host/client",
+    "./git-diff-options": "./diff/diff-options",
+    "./repository-operation-manager": "./operations/operation-manager",
+    "./complete-cleanup": "../base/complete-cleanup",
+    "./repository-operations": "./operations/repository-operations",
+    "./project-directory": "../project/directories/project-directory",
+    "../project/project-directory": "../project/directories/project-directory",
+    "../project/project-path-index": "../project/directories/project-path-index",
+    "./repository-selection": "./registry/repository-selection",
+    "./repository-discovery": "./registry/repository-discovery",
+    "./repository-path-observer": "./registry/repository-path-observer",
+  };
+  historical.require = (request) => resolve(moved[request] ?? request);
   require.cache[filename] = historical;
   historical._compile(source, filename);
   historical.loaded = true;

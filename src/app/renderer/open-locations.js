@@ -1,4 +1,4 @@
-const classifyPaths = require("../../project/classify-paths");
+const classifyPaths = require("../../project/directories/classify-paths");
 // Caps how many files one bulk open — a drop of many files, or a command
 // line naming them — will add, at `core.maxTextEditors`. The files past the
 // cap are never opened, rather than opened and closed again, which would cost

@@ -29,8 +29,8 @@ const path = require("path");
 const { CompositeDisposable, Disposable, Emitter } = require("@lumine-code/event-kit");
 const RepositoryOperations = require("./operations/repository-operations");
 const RepositoryPathObserver = require("./registry/repository-path-observer");
-const ProjectDirectory = require("../project/project-directory");
-const ProjectPathIndex = require("../project/project-path-index");
+const ProjectDirectory = require("../project/directories/project-directory");
+const ProjectPathIndex = require("../project/directories/project-path-index");
 const bufferGitStatus = require("./buffer-git-status");
 const { inspectRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 

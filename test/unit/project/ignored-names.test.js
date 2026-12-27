@@ -7,7 +7,7 @@ const {
   merge,
   toRipgrepGlobArgs,
   toRipgrepGlobs,
-} = require("../../../src/project/ignored-names");
+} = require("../../../src/project/directories/ignored-names");
 
 describe("ignored names", () => {
   it("exposes cloneable background rules with the same matching semantics", () => {

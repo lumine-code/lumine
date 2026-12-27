@@ -371,6 +371,26 @@ test("an aborted grammar registration releases its lease and both index keys", (
   assert.deepEqual(project.getBuffers(), []);
 });
 
+test("restoring buffers derives file requirements without mutating a reusable snapshot", async (t) => {
+  const project = createProject(t);
+  const saved = Object.freeze({
+    id: "clean",
+    fileState: "unmodified",
+    digestWhenLastPersisted: "digest",
+  });
+  const draft = Object.freeze({ id: "draft", fileState: "modified" });
+  const state = Object.freeze({ paths: [], buffers: Object.freeze([saved, draft]) });
+  const read = t.mock.method(TextBuffer, "deserialize", async () => null);
+  await project.deserialize(state);
+  await project.deserialize(state);
+  assert.deepEqual(
+    read.mock.calls.map(({ arguments: [options] }) => options.mustExist),
+    [true, false, true, false],
+  );
+  assert.equal(Object.hasOwn(saved, "mustExist"), false);
+  assert.equal(Object.hasOwn(draft, "mustExist"), false);
+});
+
 test("a late restore cannot replace buffers added after project reset", async (t) => {
   const project = createProject(t);
   const pending = Promise.withResolvers();

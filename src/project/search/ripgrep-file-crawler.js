@@ -1,7 +1,7 @@
 const { spawn, fork } = require("child_process");
 const { lstat, stat } = require("node:fs/promises");
 const path = require("path");
-const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("../ignored-names");
+const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("../directories/ignored-names");
 const RipgrepProcessQueue = require("./ripgrep-process-queue");
 
 // How many paths to accumulate before handing a batch to the caller. Streaming

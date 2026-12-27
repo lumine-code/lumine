@@ -1,7 +1,7 @@
 "use strict";
 
 const fs = require("node:fs/promises");
-const waitWithSignal = require("../base/wait-with-signal");
+const waitWithSignal = require("../../base/wait-with-signal");
 
 const CONCURRENCY = 16;
 

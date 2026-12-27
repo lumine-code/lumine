@@ -4,8 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
-const classifyPaths = require("../../../src/project/classify-paths");
-const ProjectPathIndex = require("../../../src/project/project-path-index");
+const classifyPaths = require("../../../src/project/directories/classify-paths");
+const ProjectPathIndex = require("../../../src/project/directories/project-path-index");
 const temporaryDirectory = require("../../helpers/temp-directory");
 
 function contains(root, file) {

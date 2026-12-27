@@ -5,7 +5,7 @@ const fs = require("node:fs");
 
 const GitRepository = require("../../../src/git/git-repository");
 const GitRepositoryProvider = require("../../../src/git/providers/repository-provider");
-const ProjectPathIndex = require("../../../src/project/project-path-index");
+const ProjectPathIndex = require("../../../src/project/directories/project-path-index");
 const {
   createRegistry,
   FakeRepository,

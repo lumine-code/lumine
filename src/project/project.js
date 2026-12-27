@@ -3,18 +3,21 @@ const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const { Emitter, Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../buffer/text-buffer");
-const ProjectBufferIndex = require("./buffer-index");
+const ProjectBufferIndex = require("./buffers/buffer-index");
 const ProjectServices = require("./project-services");
 const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
-const { BufferLoad, BufferOpening } = require("./buffer-load");
-const waitWithSignal = require("../base/wait-with-signal");
-const ProjectWrites = require("./writes");
-const { watchDirectory } = require("../platform/file-watch/file-watch");
+const { BufferLoad, BufferOpening, buildBuffer } = require("./buffers/buffer-load");
+const restoreBuffers = require("./buffers/restore");
+const ProjectWrites = require("./buffers/writes");
+const watchRoot = require("./directories/root-watch");
 
-const DefaultDirectoryProvider = require("./default-directory-provider");
-const DirectoryLookup = require("./directory-lookup");
+const DefaultDirectoryProvider = require("./directories/default-directory-provider");
+const DirectoryLookup = require("./directories/directory-lookup");
 const Model = require("../base/model");
-const { compile: compileIgnoredNames, merge: mergeIgnoredNames } = require("./ignored-names");
+const {
+  compile: compileIgnoredNames,
+  merge: mergeIgnoredNames,
+} = require("./directories/ignored-names");
 
 /**
  * @public
@@ -179,137 +182,8 @@ module.exports = class Project extends Model {
    * @category Serialization
    */
 
-  async deserialize(state, _deserializers, options = {}, assertCurrent = () => {}) {
-    const { preserveRetainedBuffers = false } = options;
-    const loads = this.loadPromisesByPath;
-    let cancelled = false;
-    const checkCurrent = () => {
-      try {
-        assertCurrent();
-        if (!this.isAlive() || this.loadPromisesByPath !== loads) {
-          throw Object.assign(new Error("Project restoration was cancelled"), {
-            code: "ABORT_ERR",
-          });
-        }
-      } catch (error) {
-        cancelled = true;
-        throw error;
-      }
-    };
-    checkCurrent();
-
-    // Buffer reads can finish after reset replaces this bookkeeping. Keep each
-    // restoration's metadata local until its buffers can be adopted together.
-    const retiredBufferIDs = new Set();
-    const retiredBufferPaths = new Set();
-    const restoredBufferAliases = new Map();
-    const retainedBuffers = new Set(
-      preserveRetainedBuffers ? this.buffers.filter((buffer) => buffer.isRetained()) : [],
-    );
-    const ownedBuffers = new Set();
-    const cleanupFailures = [];
-    const disposeOwnedBuffer = (buffer) => {
-      ownedBuffers.delete(buffer);
-      try {
-        buffer.destroy();
-      } catch (error) {
-        cleanupFailures.push(error);
-      }
-    };
-    let abandoned = false;
-    let adopted = false;
-
-    const handleBufferState = (bufferState) => {
-      // Docks remain in this window when only the center follows the project.
-      // Their live buffers take precedence over copies from the saved session.
-      const retained = this.bufferIndex.retainedFor(bufferState, retainedBuffers);
-      if (retained) {
-        restoredBufferAliases.set(bufferState.id, { buffer: retained, state: bufferState });
-        return Promise.resolve(retained);
-      }
-      // Use a little guilty knowledge of the way TextBuffers are serialized.
-      // This allows TextBuffers that have never been saved (but have filePaths) to be deserialized, but prevents
-      // clean TextBuffers backed by files that have been deleted from being
-      // restored. Dirty buffers are retained as `removed` so their text can be
-      // recovered.
-      bufferState.mustExist =
-        bufferState.fileState === "unmodified" && bufferState.digestWhenLastPersisted !== false;
-
-      return TextBuffer.deserialize({
-        ...bufferState,
-        fileWatchClient: this.fileWatchClient,
-      }).then(
-        (buffer) => {
-          // Unsupported serialized versions intentionally produce no buffer.
-          if (!buffer) {
-            if (!abandoned && !cancelled) checkCurrent();
-            return buffer;
-          }
-          // Another read may have cancelled the aggregate before this one
-          // finishes. Such a buffer never belonged to the current project.
-          if (abandoned || cancelled) {
-            disposeOwnedBuffer(buffer);
-            return null;
-          }
-          ownedBuffers.add(buffer);
-          checkCurrent();
-          return buffer;
-        },
-        () => {
-          if (abandoned || cancelled) return null;
-          checkCurrent();
-          retiredBufferIDs.add(bufferState.id);
-          retiredBufferPaths.add(bufferState.filePath);
-          return null;
-        },
-      );
-    };
-
-    const bufferPromises = [];
-    try {
-      for (let bufferState of state.buffers) {
-        checkCurrent();
-        bufferPromises.push(handleBufferState(bufferState));
-      }
-      const buffers = await Promise.all(bufferPromises);
-      // Disk reads can run during startup resource discovery. Choose the
-      // language once, after every installed grammar and setting can compete.
-      const startup = ownedBuffers.size > 0 && this.packageManager.getPendingInitialActivation();
-      if (startup) await startup;
-      checkCurrent();
-      this.retiredBufferIDs = retiredBufferIDs;
-      this.retiredBufferPaths = retiredBufferPaths;
-      this.restoredBufferAliases = restoredBufferAliases;
-      this.buffers = [...retainedBuffers, ...buffers];
-      adopted = true;
-      for (const buffer of this.buffers) {
-        if (retainedBuffers.has(buffer)) continue;
-        checkCurrent();
-        this.initializeBuffer(buffer, true, checkCurrent);
-      }
-      checkCurrent();
-      this.setPaths(state.paths || [], { mustExist: true, exact: true });
-      checkCurrent();
-    } catch (error) {
-      if (cancelled || !adopted) {
-        abandoned = true;
-        for (const buffer of ownedBuffers) disposeOwnedBuffer(buffer);
-        // Every started read still owns its eventual result. Observe late
-        // completions and their cleanup before this aggregate releases ownership.
-        await Promise.allSettled(bufferPromises);
-        for (const buffer of ownedBuffers) disposeOwnedBuffer(buffer);
-        if (cleanupFailures.length > 0) {
-          throw new AggregateError(
-            [error, ...cleanupFailures],
-            "Unable to cancel project restoration and dispose its buffers",
-            { cause: error },
-          );
-        }
-      }
-      throw error;
-    } finally {
-      ownedBuffers.clear();
-    }
+  deserialize(state, _deserializers, options = {}, assertCurrent = () => {}) {
+    return restoreBuffers(this, state, options, assertCurrent);
   }
 
   serialize({ retainTextSnapshots = false } = {}) {
@@ -686,77 +560,7 @@ module.exports = class Project extends Model {
       }
     }
 
-    const root = directory.getPath();
-    if (this.watchersByPath.has(root)) return;
-    // A provider can reuse its directory object after a root is removed.
-    // The registration, not the directory or path, owns these callbacks.
-    const registration = { directory, handle: null };
-    this.watchersByPath.set(root, registration);
-    this.rootDirectories.push(directory);
-    this.directoryLookup = null;
-    const current = () => this.watchersByPath.get(root) === registration;
-    const changed = (events) => {
-      if (current()) this.emitter.emit("did-change-files", events);
-    };
-
-    let handle;
-    try {
-      if (directory.onDidChangeFiles) {
-        const subscription = Promise.resolve(directory.onDidChangeFiles(changed));
-        let disposed = false;
-        handle = {
-          ready: subscription.then(() => {}),
-          dispose() {
-            if (disposed) return;
-            disposed = true;
-            subscription.then(
-              (value) => value.dispose(),
-              () => {},
-            );
-          },
-        };
-      } else {
-        handle = this.fileWatchClient
-          ? this.fileWatchClient.watchDirectory(root, { recursive: true })
-          : watchDirectory(root, { recursive: true });
-        handle.onDidChange(changed);
-        handle.onDidInvalidate(({ reason, generation }) => {
-          if (current()) {
-            this.emitter.emit("did-invalidate-files", { rootPaths: [root], reason, generation });
-          }
-        });
-        handle.onDidError((error) => {
-          if (current() && error.code !== "ABORT_ERR") {
-            this.notificationManager.addWarning("Unable to observe project files", {
-              detail: root + ": " + error.message,
-              dismissable: true,
-            });
-          }
-        });
-      }
-    } catch (error) {
-      if (current()) {
-        this.watchersByPath.delete(root);
-        this.rootDirectories.splice(this.rootDirectories.indexOf(directory), 1);
-        this.directoryLookup = null;
-      }
-      handle?.dispose();
-      throw error;
-    }
-    handle.ready.then(
-      () => {
-        // An index may already have scanned while this source was arming.
-        if (current()) this.fileIndex?.refresh({ rootPaths: [root] });
-      },
-      () => {},
-    );
-    // A synchronous provider callback can remove or replace this registration.
-    if (!current()) {
-      handle.dispose();
-      return;
-    }
-    registration.handle = handle;
-
+    if (!watchRoot(this, directory)) return;
     if (options.reconcileRepositories !== false) {
       this.repositoryRegistry.setProjectRoots(this.rootDirectories);
     }
@@ -1239,7 +1043,7 @@ module.exports = class Project extends Model {
   fileIndexOrBuild() {
     if (!this.fileIndex) {
       // Deferred like the crawler above, to keep it out of the startup snapshot.
-      const FileIndex = require("./file-index");
+      const FileIndex = require("./index/file-index");
       this.fileIndex = new FileIndex({ config: this.config });
       this.fileIndex.attachProject(this);
     }
@@ -1364,91 +1168,8 @@ module.exports = class Project extends Model {
   // * `text` The `String` text to use as a buffer.
   //
   // Returns a `Promise` that resolves to the {@link TextBuffer}.
-  async buildBuffer(absoluteFilePath, opening) {
-    const loads = this.loadPromisesByPath;
-    let load;
-    const isCurrent = () =>
-      this.isAlive() && this.loadPromisesByPath === loads && !load?.signal.aborted;
-    const cancellationError = (cause) =>
-      Object.assign(new Error("Project buffer load was cancelled", { cause }), {
-        code: "ABORT_ERR",
-      });
-    if (!isCurrent()) throw cancellationError();
-
-    const publishBuffer = (buffer) => {
-      let disposed = false;
-      const assertCurrent = (cause) => {
-        if (isCurrent()) return;
-        const error = cancellationError(cause);
-        if (!disposed && !buffer.isDestroyed()) {
-          disposed = true;
-          let cleanupFailure;
-          try {
-            buffer.destroy();
-          } catch (cleanupError) {
-            cleanupFailure = cleanupError;
-          }
-          if (cleanupFailure) {
-            throw new AggregateError(
-              [error, cleanupFailure],
-              "Unable to dispose a cancelled buffer",
-              {
-                cause: error,
-              },
-            );
-          }
-        }
-        throw error;
-      };
-      try {
-        assertCurrent();
-        return this.addBuffer(buffer, {}, assertCurrent);
-      } catch (error) {
-        if (error?.code !== "ABORT_ERR" && error?.errors?.[0]?.code !== "ABORT_ERR") {
-          assertCurrent(error);
-        }
-        throw error;
-      }
-    };
-
-    const existing = absoluteFilePath == null ? null : loads[absoluteFilePath];
-    if (existing) return existing.join(opening);
-
-    // Share the slot before starting I/O, including reentrant opens from
-    // file providers. Untitled buffers have no shared path.
-    load = new BufferLoad(() => {
-      if (loads[absoluteFilePath] === load) delete loads[absoluteFilePath];
-    });
-    if (absoluteFilePath != null) loads[absoluteFilePath] = load;
-    const result = load.join(opening);
-    const start = async () => {
-      let buffer;
-      try {
-        if (absoluteFilePath != null) {
-          buffer = await TextBuffer.load(absoluteFilePath, {
-            fileWatchClient: this.fileWatchClient,
-            signal: load.signal,
-            initialFileSize: opening?.initialFileSize,
-          });
-        }
-        const startup = this.packageManager.getPendingInitialActivation();
-        if (startup) await waitWithSignal(startup, load.signal, () => undefined);
-      } catch (error) {
-        buffer?.destroy();
-        throw isCurrent() ? error : cancellationError(error);
-      }
-      if (!buffer) {
-        if (!isCurrent()) throw cancellationError();
-        buffer = new TextBuffer({ fileWatchClient: this.fileWatchClient });
-      }
-      load.preparing(buffer);
-      return publishBuffer(buffer);
-    };
-    start().then(
-      (buffer) => load.resolve(buffer),
-      (error) => load.reject(error),
-    );
-    return result;
+  buildBuffer(absoluteFilePath, opening) {
+    return buildBuffer(this, absoluteFilePath, opening);
   }
 
   addBuffer(buffer, _options = {}, assertCurrent = () => {}) {

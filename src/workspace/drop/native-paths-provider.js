@@ -1,4 +1,4 @@
-const classifyPaths = require("../../project/classify-paths");
+const classifyPaths = require("../../project/directories/classify-paths");
 const { webUtils } = require("electron");
 const { isPathURI } = require("../items/path-opener-registry");
 const { uniqueStrings } = require("./drop-protocol");

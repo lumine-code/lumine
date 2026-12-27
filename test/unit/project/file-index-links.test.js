@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const path = require("node:path");
-const FileIndexLinks = require("../../../src/project/file-index-links");
+const FileIndexLinks = require("../../../src/project/index/file-index-links");
 
 function fixture(t) {
   const handles = new Map();

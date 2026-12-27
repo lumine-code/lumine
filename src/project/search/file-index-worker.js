@@ -7,7 +7,7 @@ const { once } = require("node:events");
 const path = require("node:path");
 const os = require("node:os");
 const ignore = require("ignore");
-const { compile } = require("../ignored-names");
+const { compile } = require("../directories/ignored-names");
 
 const parallelism = 12;
 const posix = (name) => name.split(path.sep).join("/");

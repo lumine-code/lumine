@@ -1,7 +1,7 @@
 const { spawn } = require("child_process");
 const { stat, lstat } = require("fs/promises");
 const path = require("path");
-const { toRipgrepGlobArgs } = require("../ignored-names");
+const { toRipgrepGlobArgs } = require("../directories/ignored-names");
 const BoundedJsonLines = require("../../base/bounded-json-lines");
 const RipgrepProcessQueue = require("./ripgrep-process-queue");
 const {

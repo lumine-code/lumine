@@ -2,7 +2,7 @@ const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
-const ProjectDirectory = require("../../../src/project/project-directory");
+const ProjectDirectory = require("../../../src/project/directories/project-directory");
 const GitRepository = require("../../../src/git/git-repository");
 const GitRepositoryProvider = require("../../../src/git/providers/repository-provider");
 

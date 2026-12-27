@@ -1,6 +1,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { captureLifecycleError, throwLifecycleErrors } = require("../base/lifecycle-errors");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 
 // Logical watches share physical sources in the file-watch worker. Bound the
 // number of native subscriptions being armed, even during overlapping scans.

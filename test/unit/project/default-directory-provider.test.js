@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const DefaultDirectoryProvider = require("../../../src/project/default-directory-provider");
+const DefaultDirectoryProvider = require("../../../src/project/directories/default-directory-provider");
 
 describe("DefaultDirectoryProvider", () => {
   let root, provider;

@@ -6,7 +6,7 @@ const fs = require("@lumine-code/fs-plus");
 const Project = require("../../../src/project/project");
 const RepositoryDiscovery = require("../../../src/git/registry/repository-discovery");
 const GitRepository = require("../../../src/git/git-repository");
-const ProjectDirectory = require("../../../src/project/project-directory");
+const ProjectDirectory = require("../../../src/project/directories/project-directory");
 
 describe("Project repositories", () => {
   const specRoot = path.resolve(__dirname, "../../../spec");
