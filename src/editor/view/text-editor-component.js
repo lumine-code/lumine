@@ -3653,8 +3653,8 @@ module.exports = class TextEditorComponent {
     );
   }
 
-  // Callers such as Git Panel compare the supplied anchor by identity before
-  // clearing it. The tracked position is resolved only when using the anchor.
+  // Keep the anchor's identity until release. A tracked position is resolved
+  // only when using the anchor.
   get pendingScrollAnchor() {
     return this.pendingScrollAnchorState?.anchor ?? null;
   }
@@ -4649,6 +4649,35 @@ module.exports = class TextEditorComponent {
     const buffer = trackBufferPosition ? this.props.model.getBuffer() : null;
     this.pendingScrollAnchorState = anchor ? new PendingScrollAnchor(anchor, buffer) : null;
     this.scheduleUpdate();
+  }
+
+  holdScrollAnchor(anchor) {
+    // Two consumers may apply the very same snapshot. Each acquisition needs
+    // its own identity so a late disposal cannot cancel its replacement.
+    const owned = { ...anchor };
+    if (owned.type === "row" && Number.isFinite(owned.offset)) {
+      owned.bufferPosition = this.props.model.clipBufferPosition(owned.bufferPosition).copy();
+    } else if (owned.type !== "bottom" || !Number.isFinite(owned.bottomOffset)) {
+      throw new TypeError("Expected a row or bottom scroll anchor");
+    }
+    this.setScrollAnchor(owned);
+    const isActive = () =>
+      this.pendingScrollAnchor === owned ||
+      this.settlingScrollAnchor === owned ||
+      this.pendingReflowScrollAnchor === owned;
+    return {
+      isActive,
+      restore: () => {
+        if (!isActive()) return false;
+        this.restoreScrollAnchor(owned);
+        return isActive();
+      },
+      dispose: () => {
+        if (this.pendingScrollAnchor === owned) this.pendingScrollAnchor = null;
+        if (this.settlingScrollAnchor === owned) this.settlingScrollAnchor = null;
+        if (this.pendingReflowScrollAnchor === owned) this.pendingReflowScrollAnchor = null;
+      },
+    };
   }
 
   // Returns whether the scroll position changed.

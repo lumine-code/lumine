@@ -665,6 +665,55 @@ class TextEditorElement extends HTMLElement {
    * @public
    * @status experimental
    *
+   * Capture the viewport relative to a buffer position or the end of the document.
+   * Pass the result to {@link #holdScrollAnchor} when changing layouts.
+   * @param {Object} [options] - How to choose the reference row.
+   * @param {Boolean} [options.anchorTop=false] - Use the first visible row.
+   * @returns {Object|null} A row or bottom anchor, or null until the view has been measured.
+   * @category Scrolling
+   */
+  captureScrollAnchor(options) {
+    return this.getComponent().captureScrollAnchor(options);
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Hold a scroll position while the layout settles. Scrolling or acquiring
+   * another anchor releases the hold. Dispose it when measurement completes.
+   * @param {Object} anchor - A captured anchor or a row anchor with type
+   *   `"row"`, a `bufferPosition` and a signed pixel `offset` from the viewport top.
+   * @returns {Object} A handle with `isActive()`, `restore()` and `dispose()`.
+   *   Restoring reapplies the position synchronously and returns whether this
+   *   handle still owns the anchor. Disposal leaves any newer anchor intact.
+   * @category Scrolling
+   */
+  holdScrollAnchor(anchor) {
+    return this.getComponent().holdScrollAnchor(anchor);
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Reapply the current anchor after measuring block decorations. This keeps
+   * an inherited position through layout changes without acquiring a new hold.
+   * @returns {Boolean} Whether there was a pending or settling anchor.
+   * @category Scrolling
+   */
+  restoreLayoutScrollAnchor() {
+    const component = this.component;
+    const anchor = component?.pendingScrollAnchor ?? component?.settlingScrollAnchor;
+    if (!anchor) return false;
+    component.restoreScrollAnchor(anchor);
+    return true;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
    * Holds the viewport against a block decoration while the user drags its size,
    * instead of against the first visible row.
    *
