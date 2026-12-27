@@ -813,6 +813,39 @@ describe("native package module loading", () => {
     );
   });
 
+  it("keeps ordinary mentions of using on the CommonJS fast path across a package update", () => {
+    write("package.json", '{"name":"using-in-tips"}');
+    const main = write(
+      "main.js",
+      '// using resource = acquire()\nmodule.exports = () => { using resource = null; return "using a formatter"; };',
+    );
+    const before = lumine.runtime.getModuleCacheStats();
+    const first = require(main);
+    const after = lumine.runtime.getModuleCacheStats();
+    assert.equal(after.analysisMisses, before.analysisMisses);
+    assert.equal(after.analysisHits, before.analysisHits);
+    assert.equal(first(), "using a formatter");
+
+    ModuleLoader.invalidatePackage(directory);
+    const updated = require(main);
+    assert.notEqual(updated, first);
+    assert.equal(updated(), first());
+  });
+
+  it("falls back to full analysis for wrapper-only returns and module-only declarations", async () => {
+    write("package.json", '{"name":"using-scopes"}');
+    const early = write("early.js", "// using\nmodule.exports = 42; return;");
+    const shadow = write("shadow.js", "const module = 1; // using");
+    const asyncResource = write("async.js", "await using resource = null;");
+    for (let generation = 0; generation < 2; generation++) {
+      if (generation) ModuleLoader.invalidatePackage(directory);
+      assert.equal(require(early), 42);
+      assert.ok(require("node:util").types.isModuleNamespaceObject(require(shadow)));
+      const imported = await import(pathToFileURL(asyncResource).href);
+      assert.ok(require("node:util").types.isModuleNamespaceObject(imported));
+    }
+  });
+
   it("selects the same format for top-level using on either side of an update", () => {
     write("package.json", '{"name":"ambiguous-using"}');
     const main = write("using.js", "using resource = null;");

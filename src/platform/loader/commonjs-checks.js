@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { cachedDataVersionTag } = require("node:v8");
 const { createHash, randomUUID } = require("node:crypto");
-const { compileFunction } = require("node:vm");
+const { compileFunction, Script } = require("node:vm");
 
 const parameters = ["exports", "require", "module", "__filename", "__dirname"];
 const MAX_ENTRIES = 4096;
@@ -33,12 +33,13 @@ module.exports = class CommonJSChecks {
   }
 
   accepts(source) {
-    // A top-level using declaration is valid inside a function but the
-    // unwrapped parser selects ESM. Leave it to the full analysis.
-    if (source.includes("using")) return false;
     const key = createHash("sha256").update(source, "utf16le").digest("hex");
     if (this.verified.has(key)) return true;
     try {
+      // Top-level using is valid in a function but requires a module outside
+      // it. Let V8 distinguish it from comments, strings and nested declarations
+      // without executing the script. Ambiguous cases still get full analysis.
+      if (source.includes("using")) new Script(source);
       compileFunction(source, parameters);
     } catch {
       return false;

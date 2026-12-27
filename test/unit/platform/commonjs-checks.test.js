@@ -32,6 +32,34 @@ test("warm checks recognize only the exact accepted source without running the m
   assert.equal(warm.dirty, true);
 });
 
+test("checks using in both script and wrapper scopes before caching a positive result", (t) => {
+  const dir = directory(t);
+  const accepted = [
+    'throw new Error("using a formatter");',
+    "/* using item = make() */ exports.x = true;",
+    "function dispose() { using item = null; }",
+    "{ using item = null; }",
+    "const reusing = 1;",
+  ];
+  const ambiguous = [
+    "using item = null;",
+    "using/**/item = null;",
+    "await using item = null;",
+    "const module = 1; // using",
+    "// using\nreturn 1;",
+    'export const message = "using";',
+  ];
+  const cold = new CommonJSChecks(dir);
+  for (const source of accepted) assert.equal(cold.accepts(source), true, source);
+  for (const source of ambiguous) assert.equal(cold.accepts(source), false, source);
+  cold.save();
+  const warm = new CommonJSChecks(dir);
+  assert.equal(warm.verified.size, accepted.length);
+  for (const source of accepted) assert.equal(warm.accepts(source), true, source);
+  for (const source of ambiguous) assert.equal(warm.accepts(source), false, source);
+  assert.equal(warm.dirty, false);
+});
+
 test("incomplete or unavailable caches cannot prevent syntax detection", (t) => {
   const dir = directory(t);
   const cache = new CommonJSChecks(dir);
