@@ -1,0 +1,466 @@
+"use strict";
+
+const { collectTextDecoration, renderTextDecorations } = require("./text-decorations");
+const Point = require("../../../text/point");
+const Range = require("../../../text/range");
+const TextEditor = require("../../text-editor");
+
+function constrainRangeToRows(range, startRow, endRow) {
+  if (range.start.row < startRow || range.end.row >= endRow) {
+    range = range.copy();
+    if (range.start.row < startRow) {
+      range.start.row = startRow;
+      range.start.column = 0;
+    }
+    if (range.end.row >= endRow) {
+      range.end.row = endRow;
+      range.end.column = 0;
+    }
+  }
+  return range;
+}
+
+module.exports = {
+  queryDecorationsToRender(view) {
+    const previouslyRenderedBlockDecorationElements = view.renderedBlockDecorationElements;
+    view.renderedBlockDecorationElements = new Set();
+    view.blockDecorationSelectionRanges = null;
+    view.decorationsToRender.lineNumbers.clear();
+    view.decorationsToRender.lines = [];
+    view.decorationsToRender.overlays.length = 0;
+    view.decorationsToRender.customGutter.clear();
+    view.decorationsToRender.blocks = new Map();
+    view.decorationsToRender.text = [];
+    view.decorationsToMeasure.highlights.length = 0;
+    view.decorationsToMeasure.cursors.clear();
+    view.textDecorationState.byMarker.clear();
+    view.textDecorationState.boundaries.length = 0;
+    view.textDecorationState.cursorAnchors.clear();
+
+    const { model } = view.props;
+    const session = model.columnSelection;
+    view.columnPreview = session?.end
+      ? session.screenEntries(view.getRenderedStartRow(), view.getRenderedEndRow() - 1)
+      : null;
+    const decorationsByMarker =
+      model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
+        view.getRenderedStartRow(),
+        view.getRenderedEndRow(),
+      );
+    const batch = view.getUnobservedDecorationScreenRanges(decorationsByMarker);
+
+    decorationsByMarker.forEach((decorations, marker) => {
+      const selectionMarker = view.columnPreview && marker.layer === model.selectionsMarkerLayer;
+      const entry = batch?.ranges.get(marker);
+      const displayLayer = view.props.model.displayLayer;
+      const canUseBatch =
+        entry &&
+        !marker.hasChangeObservers &&
+        !marker.isDestroyed() &&
+        displayLayer.mappingGeneration === batch.mappingGeneration &&
+        displayLayer.layoutState === batch.layoutState &&
+        displayLayer.ratioForCharacter === batch.ratioForCharacter &&
+        displayLayer.isWrapBoundary === batch.isWrapBoundary &&
+        displayLayer.atomicSoftTabs === batch.atomicSoftTabs &&
+        marker.layer.screenPositionGeneration === entry.screenGeneration &&
+        marker.layer.bufferMarkerPositionGeneration === entry.bufferGeneration &&
+        marker.bufferMarker.positionGeneration === entry.markerGeneration;
+      const screenRange = canUseBatch ? entry.range : marker.getScreenRange();
+      const reversed = marker.isReversed();
+      for (let i = 0; i < decorations.length; i++) {
+        const decoration = decorations[i];
+        if (selectionMarker) {
+          if (decoration.type === "line" && decoration.class === "cursor-line") continue;
+          if (
+            decoration.type === "cursor" ||
+            (decoration.type === "highlight" && decoration.class === "selection")
+          )
+            continue;
+        }
+        view.addDecorationToRender(decoration.type, decoration, marker, screenRange, reversed);
+      }
+    });
+
+    if (view.columnPreview) {
+      let index = 0;
+      for (const { screenRange, reversed } of view.columnPreview) {
+        const key = "column-" + index++;
+        view.addHighlightDecorationToMeasure({ class: "selection" }, screenRange, key);
+        view.addCursorDecorationToMeasure({}, key, screenRange, reversed);
+      }
+    }
+
+    for (const element of previouslyRenderedBlockDecorationElements) {
+      if (!view.renderedBlockDecorationElements.has(element)) {
+        element.removeAttribute("data-block-decoration-selected");
+      }
+    }
+
+    // Overlays contend for the sides of a line, so the order they are resolved
+    // in has to be decided rather than inherited: the markers arrive in spatial
+    // order, which shifts as they move past one another. Ascending priority,
+    // ties broken on the decoration's monotonic id — a total order, which is
+    // what lets each placement depend only on the ones resolved before it and
+    // settle in a single pass. Ascending is also the order the DOM wants, since
+    // a later sibling paints over an earlier one.
+    if (view.decorationsToRender.overlays.length > 1) {
+      view.decorationsToRender.overlays.sort((a, b) => a.priority - b.priority || a.id - b.id);
+    }
+
+    renderTextDecorations(view);
+  },
+
+  getUnobservedDecorationScreenRanges(view, decorationsByMarker) {
+    const displayLayer = view.props.model.displayLayer;
+    if (
+      decorationsByMarker.size < 32 ||
+      !displayLayer.hasStandardCharacterWidth() ||
+      !displayLayer.hasStandardWrapBoundary() ||
+      displayLayer.spatialIndex.getChangeCount() === 0
+    )
+      return null;
+
+    let batch;
+    let markers;
+    let points;
+    decorationsByMarker.forEach((_decorations, marker) => {
+      if (marker.hasChangeObservers || marker.isDestroyed() || marker.layer.projectionOptions)
+        return;
+      // Cached-only decoration sets need neither iterator-result objects nor
+      // empty arrays/maps. Stamp the first uncached read before calling it.
+      if (!batch) {
+        batch = {
+          ranges: new Map(),
+          layoutState: displayLayer.layoutState,
+          mappingGeneration: displayLayer.mappingGeneration,
+          ratioForCharacter: displayLayer.ratioForCharacter,
+          isWrapBoundary: displayLayer.isWrapBoundary,
+          atomicSoftTabs: displayLayer.atomicSoftTabs,
+        };
+        markers = [];
+        points = [];
+      }
+      const range = marker.getBufferRange();
+      markers.push(marker);
+      points.push(range.start, range.end);
+      batch.ranges.set(marker, {
+        screenGeneration: marker.layer.screenPositionGeneration,
+        bufferGeneration: marker.layer.bufferMarkerPositionGeneration,
+        markerGeneration: marker.bufferMarker.positionGeneration,
+      });
+    });
+    if (!batch || points.length < 64) return null;
+    const positions = displayLayer.translateBufferPositions(points);
+    for (let index = 0; index < markers.length; index++) {
+      const marker = markers[index];
+      batch.ranges.get(marker).range = Range(positions[index * 2], positions[index * 2 + 1]);
+    }
+    return batch;
+  },
+
+  addDecorationToRender(view, type, decoration, marker, screenRange, reversed) {
+    if (Array.isArray(type)) {
+      for (let i = 0, length = type.length; i < length; i++) {
+        view.addDecorationToRender(type[i], decoration, marker, screenRange, reversed);
+      }
+    } else {
+      switch (type) {
+        case "line":
+        case "line-number":
+          view.addLineDecorationToRender(type, decoration, screenRange, reversed);
+          break;
+        case "highlight":
+          view.addHighlightDecorationToMeasure(decoration, screenRange, marker.id);
+          break;
+        case "cursor":
+          view.addCursorDecorationToMeasure(decoration, marker, screenRange, reversed);
+          break;
+        case "overlay":
+          view.addOverlayDecorationToRender(decoration, marker);
+          break;
+        case "gutter":
+          view.addCustomGutterDecorationToRender(decoration, screenRange);
+          break;
+        case "block":
+          view.addBlockDecorationToRender(decoration, screenRange, reversed);
+          break;
+        case "text":
+          collectTextDecoration(view.textDecorationState, decoration, screenRange, marker);
+          break;
+      }
+    }
+  },
+
+  addLineDecorationToRender(view, type, decoration, screenRange, reversed, target) {
+    let decorationsToRender;
+    if (type === "line") {
+      decorationsToRender = target?.lines ?? view.decorationsToRender.lines;
+    } else {
+      const gutterName = decoration.gutterName || "line-number";
+      decorationsToRender = view.decorationsToRender.lineNumbers.get(gutterName);
+      if (!decorationsToRender) {
+        decorationsToRender = [];
+        view.decorationsToRender.lineNumbers.set(gutterName, decorationsToRender);
+      }
+    }
+
+    let omitLastRow = false;
+    if (screenRange.isEmpty()) {
+      if (decoration.onlyNonEmpty) return;
+    } else {
+      if (decoration.onlyEmpty) return;
+      if (decoration.omitEmptyLastRow !== false) {
+        omitLastRow = screenRange.end.column === 0;
+      }
+    }
+
+    const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
+    const renderedEndRow = target?.endRow ?? view.getRenderedEndRow();
+    let rangeStartRow = screenRange.start.row;
+    let rangeEndRow = screenRange.end.row;
+
+    if (decoration.onlyHead) {
+      if (reversed) {
+        rangeEndRow = rangeStartRow;
+      } else {
+        rangeStartRow = rangeEndRow;
+      }
+      // The head is a position, not a span: a forward selection ending at column 0
+      // still has its head on that row, so the empty-last-row rule does not apply.
+      omitLastRow = false;
+    }
+
+    rangeStartRow = Math.max(rangeStartRow, renderedStartRow);
+    rangeEndRow = Math.min(rangeEndRow, renderedEndRow - 1);
+
+    for (let row = rangeStartRow; row <= rangeEndRow; row++) {
+      if (omitLastRow && row === screenRange.end.row) break;
+      const currentClassName = decorationsToRender[row - renderedStartRow];
+      const newClassName = currentClassName
+        ? currentClassName + " " + decoration.class
+        : decoration.class;
+      decorationsToRender[row - renderedStartRow] = newClassName;
+    }
+  },
+
+  addHighlightDecorationToMeasure(view, decoration, screenRange, key) {
+    screenRange = constrainRangeToRows(
+      screenRange,
+      view.getRenderedStartRow(),
+      view.getRenderedEndRow(),
+    );
+    if (screenRange.isEmpty()) return;
+
+    const { class: className, flashRequested, flashClass, flashDuration } = decoration;
+    decoration.flashRequested = false;
+    view.decorationsToMeasure.highlights.push({
+      screenRange,
+      key,
+      className,
+      flashRequested,
+      flashClass,
+      flashDuration,
+    });
+    view.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
+    view.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
+  },
+
+  addCursorDecorationToMeasure(view, decoration, marker, screenRange, reversed) {
+    const { model } = view.props;
+
+    let decorationToMeasure = view.decorationsToMeasure.cursors.get(marker);
+    if (!decorationToMeasure) {
+      const isLastCursor = model.getLastCursor().getMarker() === marker;
+      const rawScreenPosition = reversed ? screenRange.start : screenRange.end;
+      const { row } = rawScreenPosition;
+      let { column } = rawScreenPosition;
+
+      if (row < view.getRenderedStartRow() || row >= view.getRenderedEndRow()) return;
+
+      // Clamp column to line length to prevent cursor rendering at invalid
+      // positions due to intermittent timing issues with display layer updates
+      const lineLength = model.lineLengthForScreenRow(row);
+      if (column > lineLength) {
+        column = lineLength;
+      }
+
+      const screenPosition = { row, column };
+      view.requestHorizontalMeasurement(row, column);
+      let columnWidth = 0;
+      if (lineLength > column) {
+        columnWidth = 1;
+        view.requestHorizontalMeasurement(row, column + 1);
+      }
+      decorationToMeasure = { screenPosition, columnWidth, isLastCursor };
+      view.decorationsToMeasure.cursors.set(marker, decorationToMeasure);
+    }
+
+    if (decoration.class) {
+      if (decorationToMeasure.className) {
+        decorationToMeasure.className += " " + decoration.class;
+      } else {
+        decorationToMeasure.className = decoration.class;
+      }
+    }
+
+    if (decoration.style) {
+      if (decorationToMeasure.style) {
+        Object.assign(decorationToMeasure.style, decoration.style);
+      } else {
+        decorationToMeasure.style = Object.assign({}, decoration.style);
+      }
+    }
+  },
+
+  addOverlayDecorationToRender(view, decoration, marker) {
+    const {
+      class: className,
+      item,
+      position,
+      avoidOverflow,
+      side,
+      lockSide,
+      priority,
+      id,
+    } = decoration;
+    const element = TextEditor.viewForItem(item);
+    const overlayComponent = view.overlayComponentsByElement.get(element);
+    const screenPosition =
+      position === "tail" ? marker.getTailScreenPosition() : marker.getHeadScreenPosition();
+
+    view.requestHorizontalMeasurement(screenPosition.row, screenPosition.column);
+    view.decorationsToRender.overlays.push({
+      className,
+      element,
+      avoidOverflow,
+      screenPosition,
+      side: side === "above" ? "above" : "below",
+      lockSide: lockSide === true,
+      // A new decoration may reuse the same content element before the old
+      // wrapper is removed. Its first placement still gets a fresh choice.
+      lockedSide:
+        lockSide === true && overlayComponent?.props.id === id
+          ? overlayComponent.props.lockedSide
+          : null,
+      priority: priority || 0,
+      id,
+    });
+  },
+
+  addCustomGutterDecorationToRender(view, decoration, screenRange) {
+    let decorations = view.decorationsToRender.customGutter.get(decoration.gutterName);
+    if (!decorations) {
+      decorations = [];
+      view.decorationsToRender.customGutter.set(decoration.gutterName, decorations);
+    }
+    const top = view.pixelPositionAfterBlocksForRow(screenRange.start.row);
+    const height = view.pixelPositionBeforeBlocksForRow(screenRange.end.row + 1) - top;
+
+    decorations.push({
+      className: "decoration" + (decoration.class ? " " + decoration.class : ""),
+      element: decoration.item == null ? null : TextEditor.viewForItem(decoration.item),
+      top,
+      height,
+    });
+  },
+
+  addBlockDecorationToRender(view, decoration, screenRange, reversed) {
+    const { row } = reversed ? screenRange.start : screenRange.end;
+    if (row < view.getRenderedStartRow() || row >= view.getRenderedEndRow()) return;
+
+    const tileStartRow = view.tileStartRowForRow(row);
+    const screenLine = view.renderedScreenLines[row - view.getRenderedStartRow()];
+    const element = TextEditor.viewForItem(decoration.item);
+    // A horizontally windowed line exposes only the painted slice. The
+    // block still follows the end of the complete screen row.
+    const lineLength = screenLine.totalScreenLineLength ?? screenLine.lineText.length;
+    element.toggleAttribute(
+      "data-block-decoration-selected",
+      view.isBlockDecorationSelected(decoration, row, lineLength),
+    );
+    view.renderedBlockDecorationElements.add(element);
+
+    let decorationsByScreenLine = view.decorationsToRender.blocks.get(tileStartRow);
+    if (!decorationsByScreenLine) {
+      decorationsByScreenLine = new Map();
+      view.decorationsToRender.blocks.set(tileStartRow, decorationsByScreenLine);
+    }
+
+    let decorations = decorationsByScreenLine.get(screenLine.id);
+    if (!decorations) {
+      decorations = [];
+      decorationsByScreenLine.set(screenLine.id, decorations);
+    }
+    decorations.push(decoration);
+
+    // Order block decorations by increasing values of their "order" property. Break ties with "id", which mirrors
+    // their creation sequence.
+    decorations.sort((a, b) => (a.order !== b.order ? a.order - b.order : a.id - b.id));
+  },
+
+  isBlockDecorationSelected(view, decoration, screenRow, lineLength) {
+    const after = decoration.position === "after";
+    const boundary = Point(screenRow, after ? lineLength : 0);
+    const ranges = view.getBlockDecorationSelectionRanges();
+
+    // A "before" block is immediately before the row-start position, whereas
+    // an "after" block is immediately after the row-end position. The strict
+    // side of each comparison keeps a selection beginning or ending on the
+    // far side of that block from claiming it.
+    let low = 0;
+    let high = ranges.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      const comparison = ranges[middle].start.compare(boundary);
+      if (comparison < 0 || (after && comparison === 0)) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+
+    const range = ranges[low - 1];
+    if (!range) return false;
+    const endComparison = range.end.compare(boundary);
+    return endComparison > 0 || (!after && endComparison === 0);
+  },
+
+  getBlockDecorationSelectionRanges(view) {
+    if (view.blockDecorationSelectionRanges) return view.blockDecorationSelectionRanges;
+
+    const { model } = view.props;
+    model.createLastSelectionIfNeeded();
+    const ranges = [];
+    if (view.columnPreview) {
+      for (const { screenRange } of view.columnPreview) {
+        if (!screenRange.isEmpty()) ranges.push(screenRange);
+      }
+    } else {
+      for (const selection of model.selections) {
+        if (!selection.isEmpty()) ranges.push(selection.getScreenRange());
+      }
+    }
+    view.blockDecorationSelectionRanges = ranges;
+    if (ranges.length < 2) return ranges;
+    ranges.sort(
+      (rangeA, rangeB) => rangeA.start.compare(rangeB.start) || rangeA.end.compare(rangeB.end),
+    );
+
+    // Compact the render-local list without copying or sorting the model's selections.
+    let count = 1;
+    for (let index = 1; index < ranges.length; index++) {
+      const range = ranges[index];
+      const previousRange = ranges[count - 1];
+      if (range.start.compare(previousRange.end) <= 0) {
+        if (range.end.compare(previousRange.end) > 0) {
+          ranges[count - 1] = new Range(previousRange.start, range.end);
+        }
+      } else {
+        ranges[count++] = range;
+      }
+    }
+
+    ranges.length = count;
+    return ranges;
+  },
+};

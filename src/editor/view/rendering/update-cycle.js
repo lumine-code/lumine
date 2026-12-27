@@ -1,0 +1,495 @@
+"use strict";
+
+const { UPDATE_MODE_NORMAL } = require("../component-helpers");
+const { originForOffset } = require("../scrolling/scroll-coordinate-space");
+
+// The document scheduler used to batch DOM reads and writes across editor
+// updates. In a Lumine window this is the view registry (`lumine.views`),
+// installed at window initialization. Standalone component usage outside a
+// full editor environment falls back to etch's default scheduler — the module
+// is loaded in every window anyway for the dock and several bundled packages.
+let scheduler = null;
+
+function getScheduler() {
+  if (!scheduler) scheduler = require("@lumine-code/etch").getScheduler();
+  return scheduler;
+}
+
+module.exports = {
+  getScheduler,
+
+  setScheduler(newScheduler) {
+    scheduler = newScheduler;
+  },
+
+  scheduleUpdate(view, nextUpdateOnlyBlinksCursors = false) {
+    // These bail-outs resolve any pending update promise for the same reason
+    // the mirrored ones in `updateSync` do: no update is going to happen, so a
+    // caller already awaiting `getNextUpdatePromise()` would hang forever.
+    const { model } = view.props;
+    if (
+      (!view.visible && (!view.attached || !model.getAutoHeight())) ||
+      view.suppressUpdates ||
+      model.isDestroyed()
+    ) {
+      // A destroyed editor must never render. Destroying an attached editor
+      // emits synchronous marker and decoration events mid-teardown; rendering
+      // from those would repopulate the destroyed display layer's spatial index
+      // and read a buffer whose native resources may already be released.
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      return;
+    }
+
+    view.nextUpdateOnlyBlinksCursors =
+      view.nextUpdateOnlyBlinksCursors !== false && nextUpdateOnlyBlinksCursors === true;
+
+    if (view.updatedSynchronously) {
+      view.updateSync();
+    } else if (!view.updateScheduled) {
+      view.updateScheduled = true;
+      getScheduler().updateDocument(() => {
+        if (view.updateScheduled) view.updateSync({ useScheduler: true });
+      });
+    }
+  },
+
+  updateSync(view, { useScheduler = false, updateMode = UPDATE_MODE_NORMAL } = {}) {
+    // Don't proceed if the model was destroyed (see scheduleUpdate; an
+    // already-scheduled update can also land after a synchronous destroy).
+    if (view.props.model.isDestroyed()) {
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      view.updateScheduled = false;
+      return;
+    }
+
+    // An auto-height editor contributes its content height to its parent's
+    // layout even outside the viewport. Keep that geometry current without
+    // marking it visible or starting its language mode's visible work. A
+    // display:none ancestor has no layout box and still suppresses updates.
+    // Resolve rather than leak an update promise when no update can happen.
+    if (!view.visible && !view.canMeasureOffscreenAutoHeight()) {
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      view.updateScheduled = false;
+      return;
+    }
+
+    // A collapsed ancestor can conceal the editor during didAttach. The
+    // first resize after it expands may arrive while the editor remains
+    // outside the viewport, before IntersectionObserver ever calls didShow.
+    if (!view.hasInitialMeasurements) view.measureDimensions();
+    const scrollbarPresentationChanged = view.updateScrollbarPresentation();
+
+    // Don't proceed if we have to pay for a measurement anyway and detect
+    // that we are no longer visible.
+    if (
+      (view.remeasureCharacterDimensions || view.remeasureAllBlockDecorations) &&
+      !view.isVisible()
+    ) {
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      view.updateScheduled = false;
+      return;
+    }
+
+    const onlyBlinkingCursors = view.nextUpdateOnlyBlinksCursors;
+    view.nextUpdateOnlyBlinksCursors = null;
+    if (useScheduler && onlyBlinkingCursors && !scrollbarPresentationChanged) {
+      view.refs.cursorsAndInput.updateCursorBlinkSync(view.cursorsBlinkedOff);
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      view.updateScheduled = false;
+      return;
+    }
+
+    if (view.remeasureCharacterDimensions) {
+      view.screenLineWindows?.clear();
+      const originalLineHeight = view.getLineHeight();
+      const originalBaseCharacterWidth = view.getBaseCharacterWidth();
+      const scrollIntentVersion = view.scrollIntentVersion;
+      const scrollAnchor =
+        view.settlingScrollAnchor ?? view.captureScrollAnchor({ anchorTop: true });
+      const scrollLeftColumn = view.getScrollLeftColumn();
+
+      view.measureCharacterDimensions();
+      view.measureGutterDimensions();
+      view.queryLongestLine();
+
+      const characterWidthChanged = view.getBaseCharacterWidth() !== originalBaseCharacterWidth;
+      if (
+        (view.getLineHeight() !== originalLineHeight || characterWidthChanged) &&
+        view.scrollIntentVersion === scrollIntentVersion &&
+        !view.pendingScrollAnchor &&
+        !view.pendingAutoscroll
+      ) {
+        // A font change can rewrap the text in this same pass. Restore the
+        // original reference once both character metrics and wrapping agree.
+        view.pendingReflowScrollAnchor ??= scrollAnchor;
+      }
+      if (characterWidthChanged && view.scrollIntentVersion === scrollIntentVersion) {
+        view.setScrollLeftColumn(scrollLeftColumn);
+      }
+      view.remeasureCharacterDimensions = false;
+    }
+
+    if (!view.visible && !view.preparingOffscreenLines && view.updateOffscreenAutoHeightLayout()) {
+      if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+      view.updateScheduled = false;
+      return;
+    }
+
+    if (
+      (view.remeasureAllBlockDecorations || view.blockDecorationsToMeasure.size > 0) &&
+      view.isVisible()
+    )
+      view.measureBlockDecorations();
+
+    const autoscroll = view.updateSyncBeforeMeasuringContent(updateMode);
+    if (autoscroll === false) {
+      view.updateScheduled = false;
+      return;
+    }
+    if (useScheduler === true) {
+      const documentScheduler = getScheduler();
+      view.pendingScheduledUpdates++;
+      documentScheduler.readDocument(() => {
+        // The scheduler flushes on a later animation frame, so the editor can
+        // be destroyed between scheduling and this read. A destroyed editor
+        // must never render (see scheduleUpdate); resolve rather than leak the
+        // pending update promise, as every other bail-out in this method does.
+        let queuedWriter = false;
+        try {
+          if (view.props.model.isDestroyed()) {
+            if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+            return;
+          }
+          const restartFrame = view.measureContentDuringUpdateSync(autoscroll);
+          documentScheduler.updateDocument(() => {
+            try {
+              // Another writer can destroy the editor after the read above.
+              if (view.props.model.isDestroyed()) {
+                if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+                return;
+              }
+              if (restartFrame) {
+                view.updateSync({ useScheduler: true, updateMode });
+              } else {
+                view.updateSyncAfterMeasuringContent(updateMode);
+              }
+            } finally {
+              view.pendingScheduledUpdates--;
+            }
+          });
+          queuedWriter = true;
+        } finally {
+          if (!queuedWriter) view.pendingScheduledUpdates--;
+        }
+      });
+    } else {
+      const restartFrame = view.measureContentDuringUpdateSync(autoscroll);
+      if (restartFrame) {
+        view.updateSync({ updateMode });
+      } else {
+        view.updateSyncAfterMeasuringContent(updateMode);
+      }
+    }
+
+    view.updateScheduled = false;
+    if (view.pendingAutoscroll && view.pendingAutoscroll !== autoscroll?.request)
+      view.scheduleUpdate();
+  },
+
+  updateOffscreenAutoHeightLayout(view) {
+    const { model } = view.props;
+    // Wrapping within the viewport needs no longest-line DOM measurement or
+    // horizontal scrollbar space. A minimum/fixed column wider than the view
+    // retains the full measurement path, including its horizontal rail.
+    if (!model.isSoftWrapped() || model.getAutoWidth() || view.blockDecorationElements.size > 0) {
+      return false;
+    }
+
+    view.queryMaxLineNumberDigits();
+    view.queryGuttersToRender();
+    // A gutter's width changes the wrapping width. Reconcile its measurement
+    // placeholder through the full path when its digits or configuration
+    // change; ordinary offscreen sizing keeps the existing gutter shell.
+    if (
+      view.remeasureGutterDimensions ||
+      view.showLineNumbers !== model.doesShowLineNumbers() ||
+      view.guttersToRender.some(
+        (gutter) => gutter !== model.getLineNumberGutter() && gutter.isVisible(),
+      )
+    ) {
+      return false;
+    }
+
+    view.derivedDimensionsCache = {};
+    view.updateModelSoftWrapColumn();
+    if (!view.softWrapFitsViewport()) return false;
+    // Auto-height is part of the parent's layout, so its full wrapped extent
+    // must be exact even though none of its lines needs to paint yet.
+    model.getScreenLineCount();
+    view.derivedDimensionsCache = {};
+    view.updateRootElement();
+    view.updateClientContainerElement();
+    view.updateScrollContainerElement();
+    view.updateContentElement();
+    view.updateLineTilesElement();
+    view.syncScrollbars();
+    view.emitScrollGeometryChange();
+    return true;
+  },
+
+  updateSyncBeforeMeasuringContent(view, updateMode = UPDATE_MODE_NORMAL) {
+    view.measuredContent = false;
+    if (view.remeasureScrollbars) {
+      view.measureScrollbarDimensions();
+      view.remeasureScrollbars = false;
+    }
+    view.derivedDimensionsCache = {};
+    view.updateModelSoftWrapColumn();
+    view.flushBlockProjection();
+    const request = view.pendingAutoscroll;
+    const screenRange = request && view.getAutoscrollScreenRange(request);
+    let autoscroll;
+    if (screenRange) {
+      const { options } = request;
+      autoscroll = {
+        request,
+        screenRange,
+        generation: view.props.model.displayLayer.mappingGeneration,
+      };
+      request.screenRange = screenRange;
+      view.autoscrollVertically(screenRange, options);
+    } else if (request) {
+      view.clearPendingAutoscroll();
+    }
+    if (autoscroll && request === view.pendingAutoscroll) {
+      const layer = view.props.model.displayLayer;
+      const target = view.getAutoscrollScreenPosition();
+      if (layer.requiresScreenLineWindow(target.row)) {
+        const width = view.getBaseCharacterWidth();
+        view.measurements.longestLineWidth = Math.max(
+          view.measurements.longestLineWidth,
+          layer.getUnwrappedRowPixelGeometry(target.row).pixelLength * width,
+        );
+        view.derivedDimensionsCache = {};
+        const left = layer.pixelColumnForScreenColumn(target.row, target.column) * width;
+        if (left < view.getScrollLeft() || left > view.getScrollRight()) {
+          view.setScrollLeft(Math.max(0, left - view.getScrollContainerClientWidth() / 2));
+        }
+      }
+    }
+    view.populateVisibleRowRange(view.getRenderedStartRow());
+    view.populateVisibleTiles();
+    // Now that the visible rows are indexed again, apply a copy's inherited
+    // anchor once the layout is real, or re-apply the anchor captured before a
+    // display-layer reset (soft-wrap toggle, resize, tab width, etc.). Scroll
+    // geometry is trustworthy here, so a past-end/bottom anchor lands
+    // correctly. If it moved the viewport, repopulate for the corrected range.
+    const anchorRestored = view.pendingScrollAnchor
+      ? view.flushPendingCopyScrollAnchor()
+      : view.flushPendingReflowScrollAnchor();
+    if (anchorRestored) {
+      view.populateVisibleRowRange(view.getRenderedStartRow());
+      view.populateVisibleTiles();
+    }
+    view.queryScreenLinesToRender();
+    // Measure against the destination tiles. A distant reveal would otherwise
+    // build a separate window for the target before its row reaches the view.
+    if (autoscroll && request === view.pendingAutoscroll) {
+      view.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
+      view.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
+    }
+    view.queryLongestLine();
+    view.queryLineNumbersToRender();
+    view.queryGuttersToRender();
+    view.queryDecorationsToRender();
+    view.queryExtraScreenLinesToRender();
+    view.renderSync(updateMode);
+    view.updateClassList();
+    view.didMeasureVisibleBlockDecoration = false;
+    return autoscroll;
+  },
+
+  measureContentDuringUpdateSync(view, autoscroll) {
+    view.updateShapingBoundaries();
+    for (const {
+      props: { screenLine },
+    } of view.lineGeometryUpdates) {
+      if (view.previousLongestLine === screenLine) view.longestLineToMeasure = screenLine;
+    }
+    view.lineGeometryUpdates.clear();
+
+    let gutterDimensionsChanged = false;
+    if (view.remeasureGutterDimensions) {
+      gutterDimensionsChanged = view.measureGutterDimensions();
+      view.remeasureGutterDimensions = false;
+    }
+    const wasHorizontalScrollbarVisible =
+      view.canScrollHorizontally() && view.getHorizontalScrollbarHeight() > 0;
+
+    view.stabilizeHorizontalWindows();
+    view.measureLongestLineWidth();
+    // Fixed/minimum wrapping can outlive the horizontal overflow that allowed
+    // scrolling. A wider viewport need not reset its unchanged text geometry.
+    if (view.props.model.isSoftWrapped() && view.getScrollLeft() > 0)
+      view.setScrollLeft(view.getScrollLeft());
+    view.measureHorizontalPositions();
+    view.updateAbsolutePositionedDecorations();
+
+    const isHorizontalScrollbarVisible =
+      view.canScrollHorizontally() && view.getHorizontalScrollbarHeight() > 0;
+
+    let retryAutoscroll = false;
+    let remeasureCursor = false;
+    if (autoscroll && autoscroll.request === view.pendingAutoscroll) {
+      view.derivedDimensionsCache = {};
+      const { request, screenRange, generation } = autoscroll;
+      retryAutoscroll = generation !== view.props.model.displayLayer.mappingGeneration;
+      if (!retryAutoscroll) {
+        view.autoscrollHorizontally(screenRange, request.options, request.target);
+        if (
+          request === view.pendingAutoscroll &&
+          !wasHorizontalScrollbarVisible &&
+          isHorizontalScrollbarVisible
+        ) {
+          view.autoscrollVertically(screenRange, request.options);
+        }
+        if (request === view.pendingAutoscroll) {
+          view.clearPendingAutoscroll();
+          // A horizontal correction can cancel an animation. Retarget only
+          // after both axes have settled and the request is still current.
+          if (request.animatedTop != null) {
+            view.keyboardScroll.followCursor(request, screenRange.start.row);
+            // Pinning the line can change its CSS after the horizontal pass.
+            remeasureCursor = view.lineGeometryUpdates.size > 0;
+          }
+        }
+      }
+    }
+
+    view.linesToMeasure.clear();
+    view.measuredContent = true;
+
+    return (
+      gutterDimensionsChanged ||
+      remeasureCursor ||
+      retryAutoscroll ||
+      wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible ||
+      originForOffset(view.getScrollLeft()) !== (view.renderOriginLeft || 0) ||
+      view.horizontalWindowMissesViewport()
+    );
+  },
+
+  queueMountedShapingUpdates(view) {
+    for (const line of view.lineComponentsByScreenLineId.values()) line.queueShapingUpdate();
+  },
+
+  updateShapingBoundaries(view) {
+    if (view.shapingUpdates.size === 0) return;
+    const colors = new Map();
+    const updates = [];
+    // Resolve the CSS cascade on the mounted rows. Collect every read before
+    // writing so later rows don't trigger additional style recalculations.
+    for (const line of view.shapingUpdates) {
+      if (!line.destroyed && line.ownsElement() && line.element.isConnected) {
+        const boundaries = line.readShapingBoundaries(colors);
+        if (boundaries.length || line.shapingBoundaries) updates.push({ line, boundaries });
+      }
+    }
+    view.shapingUpdates.clear();
+    for (const { line, boundaries } of updates) line.applyShapingBoundaries(boundaries);
+  },
+
+  updateSyncAfterMeasuringContent(view, updateMode = UPDATE_MODE_NORMAL) {
+    view.derivedDimensionsCache = {};
+    view.renderSync(updateMode);
+
+    view.currentFrameLineNumberGutterProps = null;
+    view.scrollTopPending = false;
+    view.scrollLeftPending = false;
+
+    view.mountedTileStartRow = view.getRenderedStartRow();
+    view.mountedTileEndRow = view.getRenderedEndRow();
+    view.derivedDimensionsCache = {};
+    view.emitScrollGeometryChange();
+    if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
+    view.emitVisibleLineLayout();
+  },
+
+  emitVisibleLineLayout(view) {
+    if (
+      !view.visible ||
+      !view.hasInitialMeasurements ||
+      view.emittingLineLayout ||
+      !view.element.emitter.listenerCountForEventName("did-layout-visible-lines")
+    )
+      return;
+    // A listener can request a synchronous pixel measurement. Keep that
+    // nested update from recursively notifying the same overlay.
+    view.emittingLineLayout = true;
+    try {
+      view.element.emitter.emit(
+        "did-layout-visible-lines",
+        Object.freeze({
+          firstScreenRow: view.getFirstVisibleRow(),
+          lastScreenRow: view.getLastVisibleRow(),
+          scrollTop: view.getScrollTop(),
+          scrollLeft: view.getScrollLeft(),
+        }),
+      );
+    } finally {
+      view.emittingLineLayout = false;
+    }
+  },
+
+  emitScrollGeometryChange(view) {
+    if (!view.hasInitialMeasurements) return;
+    const geometry = {
+      layout: view.getScrollbarLayout(),
+      viewportWidth: view.getScrollContainerClientWidth(),
+      viewportHeight: view.getScrollContainerClientHeight(),
+      scrollWidth: view.getScrollWidth(),
+      scrollHeight: view.getScrollHeight(),
+      verticalSize: view.getVerticalScrollbarWidth(),
+      horizontalSize: view.getHorizontalScrollbarHeight(),
+      scrollEndInset: view.getScrollEndInset(),
+      verticalTrackSize: Math.max(0, view.getScrollContainerHeight()),
+      horizontalTrackSize: Math.max(
+        0,
+        view.getScrollContainerWidth() - view.getHorizontalScrollbarTrackInset(),
+      ),
+      rowGeometryVersion: view.getRowGeometryVersion(),
+    };
+    if (
+      view.lastScrollGeometry &&
+      Object.keys(geometry).every((key) => geometry[key] === view.lastScrollGeometry[key])
+    )
+      return;
+    view.lastScrollGeometry = Object.freeze(geometry);
+    view.element.emitter.emit("did-change-scroll-geometry", view.lastScrollGeometry);
+  },
+
+  // A read-only example can prepare its tiles and receive syntax results
+  // before the first reveal. It remains hidden to visibility subscribers.
+  prepareOffscreenLines(view) {
+    const { model } = view.props;
+    if (
+      view.visible ||
+      view.preparingOffscreenLines ||
+      model.isDestroyed() ||
+      !model.isReadOnly() ||
+      !view.canMeasureOffscreenAutoHeight()
+    )
+      return false;
+    view.preparingOffscreenLines = true;
+    view.updateSync();
+    return true;
+  },
+
+  queueShapingForRootClassChange(view) {
+    const className = view.element.className;
+    if (className === view.shapingClassName) return false;
+    view.shapingClassName = className;
+    view.queueMountedShapingUpdates();
+    return view.shapingUpdates.size > 0;
+  },
+};

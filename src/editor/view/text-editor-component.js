@@ -1,3 +1,13 @@
+const updateCycle = require("./rendering/update-cycle");
+const screenLines = require("./rendering/screen-lines");
+const decorationProjection = require("./rendering/decoration-projection");
+const blockDecorations = require("./measurement/block-decorations");
+const dimensions = require("./measurement/dimensions");
+const clipboardEvents = require("./input/clipboard-events");
+const textInput = require("./input/text-input");
+const scrollAnchors = require("./scrolling/scroll-anchors");
+const autoscrollOperations = require("./scrolling/autoscroll");
+const decorationLayout = require("./overlays/decoration-layout");
 const {
   measureHorizontalPositionsOnLine,
   screenPositionForPixelPosition,
@@ -8,13 +18,9 @@ const {
   handleMouseDragUntilMouseUp,
   autoscrollOnMouseDrag,
 } = require("./input/mouse-selection");
-const { updateOverlaysToRender } = require("./overlays/overlay-layout");
-const { collectTextDecoration, renderTextDecorations } = require("./rendering/text-decorations");
 const { syncLineTiles } = require("./rendering/line-tiles");
 const { prepareModelUpdate, finishModelUpdate } = require("./rendering/model-update");
-const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const debounce = require("../../base/debounce");
-const Point = require("../../text/point");
 const Range = require("../../text/range");
 const LineTopIndex = require("./measurement/line-top-index");
 const TextEditor = require("../text-editor");
@@ -26,54 +32,24 @@ const { originForOffset, physicalExtent } = require("./scrolling/scroll-coordina
 const { idleDisposals } = require("../../base/idle-disposal-queue");
 const NodePool = require("./rendering/node-pool");
 const EditorScrollbarComponent = require("./scrolling/scrollbar-component");
-const {
-  ScrollbarActivity,
-  scrollbarSize,
-  scrollbarPresentation,
-} = require("../../ui/scroll/overlay-scrollbar");
+const { ScrollbarActivity, scrollbarPresentation } = require("../../ui/scroll/overlay-scrollbar");
 const GutterContainerComponent = require("./rendering/gutter-container-component");
 const CursorsAndInputComponent = require("./input/cursors-and-input-component");
 const HighlightsComponent = require("./overlays/highlights-component");
-const OverlayComponent = require("./overlays/overlay-component");
-const { isLayoutResizeActive, onDidEndLayoutResize } = require("../../ui/layout-resize");
+const { onDidEndLayoutResize } = require("../../ui/layout-resize");
 const {
   roundToPhysicalPixelBoundary,
   ceilToPhysicalPixelBoundary,
   UPDATE_MODE_NORMAL,
   UPDATE_MODE_SCROLL_TILES,
 } = require("./component-helpers");
-const {
-  boundingClientRectForTextNodes,
-  clientRectsForTextNodes,
-  rectRelativeToOrigin,
-} = require("./measurement/dom-measurement");
-
 const DEFAULT_ROWS_PER_TILE = 6;
 const NORMAL_WIDTH_CHARACTER = "x";
-// PRIMARY updates happen on every selection gesture, without an explicit Copy
-// command. Bound their materialization and IPC cost to one Mi UTF-16 units.
-const MAX_SELECTION_CLIPBOARD_LENGTH = 1024 * 1024;
-
-function isPromise(value) {
-  return value != null && typeof value.then === "function";
-}
 const DOUBLE_WIDTH_CHARACTER = "我";
 const HALF_WIDTH_CHARACTER = "ﾊ";
 const KOREAN_CHARACTER = "세";
 const CURSOR_BLINK_RESUME_DELAY = 300;
 const CURSOR_BLINK_PERIOD = 800;
-
-// The document scheduler used to batch DOM reads and writes across editor
-// updates. In a Lumine window this is the view registry (`lumine.views`),
-// installed at window initialization. Standalone component usage outside a
-// full editor environment falls back to etch's default scheduler — the module
-// is loaded in every window anyway for the dock and several bundled packages.
-let scheduler = null;
-
-function getScheduler() {
-  if (!scheduler) scheduler = require("@lumine-code/etch").getScheduler();
-  return scheduler;
-}
 
 module.exports = class TextEditorComponent {
   get document() {
@@ -84,11 +60,11 @@ module.exports = class TextEditorComponent {
     return this.document.defaultView;
   }
   static setScheduler(newScheduler) {
-    scheduler = newScheduler;
+    updateCycle.setScheduler(newScheduler);
   }
 
   static getScheduler() {
-    return getScheduler();
+    return updateCycle.getScheduler();
   }
 
   static didUpdateStyles() {
@@ -402,195 +378,16 @@ module.exports = class TextEditorComponent {
     return { top, left };
   }
 
-  scheduleUpdate(nextUpdateOnlyBlinksCursors = false) {
-    // These bail-outs resolve any pending update promise for the same reason
-    // the mirrored ones in `updateSync` do: no update is going to happen, so a
-    // caller already awaiting `getNextUpdatePromise()` would hang forever.
-    const { model } = this.props;
-    if (
-      (!this.visible && (!this.attached || !model.getAutoHeight())) ||
-      this.suppressUpdates ||
-      model.isDestroyed()
-    ) {
-      // A destroyed editor must never render. Destroying an attached editor
-      // emits synchronous marker and decoration events mid-teardown; rendering
-      // from those would repopulate the destroyed display layer's spatial index
-      // and read a buffer whose native resources may already be released.
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      return;
-    }
-
-    this.nextUpdateOnlyBlinksCursors =
-      this.nextUpdateOnlyBlinksCursors !== false && nextUpdateOnlyBlinksCursors === true;
-
-    if (this.updatedSynchronously) {
-      this.updateSync();
-    } else if (!this.updateScheduled) {
-      this.updateScheduled = true;
-      getScheduler().updateDocument(() => {
-        if (this.updateScheduled) this.updateSync({ useScheduler: true });
-      });
-    }
+  scheduleUpdate(nextUpdateOnlyBlinksCursors) {
+    return updateCycle.scheduleUpdate(this, nextUpdateOnlyBlinksCursors);
   }
 
-  updateSync({ useScheduler = false, updateMode = UPDATE_MODE_NORMAL } = {}) {
-    // Don't proceed if the model was destroyed (see scheduleUpdate; an
-    // already-scheduled update can also land after a synchronous destroy).
-    if (this.props.model.isDestroyed()) {
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      this.updateScheduled = false;
-      return;
-    }
-
-    // An auto-height editor contributes its content height to its parent's
-    // layout even outside the viewport. Keep that geometry current without
-    // marking it visible or starting its language mode's visible work. A
-    // display:none ancestor has no layout box and still suppresses updates.
-    // Resolve rather than leak an update promise when no update can happen.
-    if (!this.visible && !this.canMeasureOffscreenAutoHeight()) {
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      this.updateScheduled = false;
-      return;
-    }
-
-    // A collapsed ancestor can conceal the editor during didAttach. The
-    // first resize after it expands may arrive while the editor remains
-    // outside the viewport, before IntersectionObserver ever calls didShow.
-    if (!this.hasInitialMeasurements) this.measureDimensions();
-    const scrollbarPresentationChanged = this.updateScrollbarPresentation();
-
-    // Don't proceed if we have to pay for a measurement anyway and detect
-    // that we are no longer visible.
-    if (
-      (this.remeasureCharacterDimensions || this.remeasureAllBlockDecorations) &&
-      !this.isVisible()
-    ) {
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      this.updateScheduled = false;
-      return;
-    }
-
-    const onlyBlinkingCursors = this.nextUpdateOnlyBlinksCursors;
-    this.nextUpdateOnlyBlinksCursors = null;
-    if (useScheduler && onlyBlinkingCursors && !scrollbarPresentationChanged) {
-      this.refs.cursorsAndInput.updateCursorBlinkSync(this.cursorsBlinkedOff);
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      this.updateScheduled = false;
-      return;
-    }
-
-    if (this.remeasureCharacterDimensions) {
-      this.screenLineWindows?.clear();
-      const originalLineHeight = this.getLineHeight();
-      const originalBaseCharacterWidth = this.getBaseCharacterWidth();
-      const scrollIntentVersion = this.scrollIntentVersion;
-      const scrollAnchor =
-        this.settlingScrollAnchor ?? this.captureScrollAnchor({ anchorTop: true });
-      const scrollLeftColumn = this.getScrollLeftColumn();
-
-      this.measureCharacterDimensions();
-      this.measureGutterDimensions();
-      this.queryLongestLine();
-
-      const characterWidthChanged = this.getBaseCharacterWidth() !== originalBaseCharacterWidth;
-      if (
-        (this.getLineHeight() !== originalLineHeight || characterWidthChanged) &&
-        this.scrollIntentVersion === scrollIntentVersion &&
-        !this.pendingScrollAnchor &&
-        !this.pendingAutoscroll
-      ) {
-        // A font change can rewrap the text in this same pass. Restore the
-        // original reference once both character metrics and wrapping agree.
-        this.pendingReflowScrollAnchor ??= scrollAnchor;
-      }
-      if (characterWidthChanged && this.scrollIntentVersion === scrollIntentVersion) {
-        this.setScrollLeftColumn(scrollLeftColumn);
-      }
-      this.remeasureCharacterDimensions = false;
-    }
-
-    if (!this.visible && !this.preparingOffscreenLines && this.updateOffscreenAutoHeightLayout()) {
-      if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-      this.updateScheduled = false;
-      return;
-    }
-
-    if (
-      (this.remeasureAllBlockDecorations || this.blockDecorationsToMeasure.size > 0) &&
-      this.isVisible()
-    )
-      this.measureBlockDecorations();
-
-    const autoscroll = this.updateSyncBeforeMeasuringContent(updateMode);
-    if (autoscroll === false) {
-      this.updateScheduled = false;
-      return;
-    }
-    if (useScheduler === true) {
-      const documentScheduler = getScheduler();
-      this.pendingScheduledUpdates++;
-      documentScheduler.readDocument(() => {
-        // The scheduler flushes on a later animation frame, so the editor can
-        // be destroyed between scheduling and this read. A destroyed editor
-        // must never render (see scheduleUpdate); resolve rather than leak the
-        // pending update promise, as every other bail-out in this method does.
-        let queuedWriter = false;
-        try {
-          if (this.props.model.isDestroyed()) {
-            if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-            return;
-          }
-          const restartFrame = this.measureContentDuringUpdateSync(autoscroll);
-          documentScheduler.updateDocument(() => {
-            try {
-              // Another writer can destroy the editor after the read above.
-              if (this.props.model.isDestroyed()) {
-                if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-                return;
-              }
-              if (restartFrame) {
-                this.updateSync({ useScheduler: true, updateMode });
-              } else {
-                this.updateSyncAfterMeasuringContent(updateMode);
-              }
-            } finally {
-              this.pendingScheduledUpdates--;
-            }
-          });
-          queuedWriter = true;
-        } finally {
-          if (!queuedWriter) this.pendingScheduledUpdates--;
-        }
-      });
-    } else {
-      const restartFrame = this.measureContentDuringUpdateSync(autoscroll);
-      if (restartFrame) {
-        this.updateSync({ updateMode });
-      } else {
-        this.updateSyncAfterMeasuringContent(updateMode);
-      }
-    }
-
-    this.updateScheduled = false;
-    if (this.pendingAutoscroll && this.pendingAutoscroll !== autoscroll?.request)
-      this.scheduleUpdate();
+  updateSync(options) {
+    return updateCycle.updateSync(this, options);
   }
 
-  // A read-only example can prepare its tiles and receive syntax results
-  // before the first reveal. It remains hidden to visibility subscribers.
   prepareOffscreenLines() {
-    const { model } = this.props;
-    if (
-      this.visible ||
-      this.preparingOffscreenLines ||
-      model.isDestroyed() ||
-      !model.isReadOnly() ||
-      !this.canMeasureOffscreenAutoHeight()
-    )
-      return false;
-    this.preparingOffscreenLines = true;
-    this.updateSync();
-    return true;
+    return updateCycle.prepareOffscreenLines(this);
   }
 
   canMeasureOffscreenAutoHeight() {
@@ -600,44 +397,7 @@ module.exports = class TextEditorComponent {
   }
 
   updateOffscreenAutoHeightLayout() {
-    const { model } = this.props;
-    // Wrapping within the viewport needs no longest-line DOM measurement or
-    // horizontal scrollbar space. A minimum/fixed column wider than the view
-    // retains the full measurement path, including its horizontal rail.
-    if (!model.isSoftWrapped() || model.getAutoWidth() || this.blockDecorationElements.size > 0) {
-      return false;
-    }
-
-    this.queryMaxLineNumberDigits();
-    this.queryGuttersToRender();
-    // A gutter's width changes the wrapping width. Reconcile its measurement
-    // placeholder through the full path when its digits or configuration
-    // change; ordinary offscreen sizing keeps the existing gutter shell.
-    if (
-      this.remeasureGutterDimensions ||
-      this.showLineNumbers !== model.doesShowLineNumbers() ||
-      this.guttersToRender.some(
-        (gutter) => gutter !== model.getLineNumberGutter() && gutter.isVisible(),
-      )
-    ) {
-      return false;
-    }
-
-    this.derivedDimensionsCache = {};
-    this.updateModelSoftWrapColumn();
-    if (!this.softWrapFitsViewport()) return false;
-    // Auto-height is part of the parent's layout, so its full wrapped extent
-    // must be exact even though none of its lines needs to paint yet.
-    model.getScreenLineCount();
-    this.derivedDimensionsCache = {};
-    this.updateRootElement();
-    this.updateClientContainerElement();
-    this.updateScrollContainerElement();
-    this.updateContentElement();
-    this.updateLineTilesElement();
-    this.syncScrollbars();
-    this.emitScrollGeometryChange();
-    return true;
+    return updateCycle.updateOffscreenAutoHeightLayout(this);
   }
 
   // Smooth scrolling normally changes only the viewport position. If the
@@ -740,351 +500,39 @@ module.exports = class TextEditorComponent {
   }
 
   measureBlockDecorations() {
-    if (this.remeasureAllBlockDecorations) {
-      this.remeasureAllBlockDecorations = false;
-
-      // Only a viewport width change requests this pass. Keep new blocks and
-      // explicit invalidations queued, including width-independent spacers.
-      for (const [decoration, state] of this.blockDecorationStates) {
-        if (state.element && decoration.getProperties().heightDependsOnWidth !== false) {
-          this.blockDecorationsToMeasure.add(decoration);
-        }
-      }
-
-      // Update the width of the line tiles to ensure block decorations are
-      // measured with the most recent width.
-      if (this.blockDecorationsToMeasure.size > 0) {
-        this.updateSyncBeforeMeasuringContent();
-        // A block can depend on the space after a line even when wrapping
-        // is fixed or disabled. Let its owner patch the DOM before sampling
-        // heights, once per editor rather than once per decoration.
-        this.element.emitter.emit("will-measure-block-decorations");
-      }
-    }
-
-    if (this.blockProjectionPending) {
-      this.updateModelSoftWrapColumn();
-      this.flushBlockProjection();
-    }
-
-    if (this.blockDecorationsToMeasure.size > 0) {
-      const { blockDecorationMeasurementArea } = this.refs;
-      const sentinelElements = new Set();
-
-      blockDecorationMeasurementArea.appendChild(this.document.createElement("div"));
-      this.blockDecorationsToMeasure.forEach((decoration) => {
-        const { item } = decoration.getProperties();
-        const decorationElement = TextEditor.viewForItem(item);
-        if (this.document.contains(decorationElement)) {
-          const parentElement = decorationElement.parentElement;
-
-          if (!decorationElement.previousSibling) {
-            const sentinelElement = this.blockDecorationSentinel.cloneNode();
-            parentElement.insertBefore(sentinelElement, decorationElement);
-            sentinelElements.add(sentinelElement);
-          }
-
-          if (!decorationElement.nextSibling) {
-            const sentinelElement = this.blockDecorationSentinel.cloneNode();
-            parentElement.appendChild(sentinelElement);
-            sentinelElements.add(sentinelElement);
-          }
-
-          this.didMeasureVisibleBlockDecoration = true;
-        } else {
-          blockDecorationMeasurementArea.appendChild(this.blockDecorationSentinel.cloneNode());
-          blockDecorationMeasurementArea.appendChild(decorationElement);
-          blockDecorationMeasurementArea.appendChild(this.blockDecorationSentinel.cloneNode());
-        }
-      });
-
-      if (this.resizeBlockDecorationMeasurementsArea) {
-        this.resizeBlockDecorationMeasurementsArea = false;
-        const width = this.getScrollWidth() + "px";
-        this.refs.blockDecorationMeasurementArea.style.width = width;
-        this.lastBlockDecorationMeasurementAreaWidth = width;
-      }
-
-      const measurements = [];
-      let heightsChanged = false;
-      this.blockDecorationsToMeasure.forEach((decoration) => {
-        const { item } = decoration.getProperties();
-        const decorationElement = TextEditor.viewForItem(item);
-        const { previousSibling, nextSibling } = decorationElement;
-        const height =
-          nextSibling.getBoundingClientRect().top - previousSibling.getBoundingClientRect().bottom;
-        if (height !== this.heightsByBlockDecoration.get(decoration)) {
-          heightsChanged = true;
-        }
-        measurements.push([decoration, height]);
-      });
-
-      // Apply every height measured in this frame under one viewport anchor.
-      // New block decorations enter the index at height 0, and rich content can
-      // resize repeatedly after it renders; neither should push a visible
-      // cursor (or the viewport fallback anchor) around the screen.
-      this.withScrollAnchor(() => {
-        for (const [decoration, height] of measurements) {
-          this.heightsByBlockDecoration.set(decoration, height);
-          this.lineTopIndex.resizeBlock(decoration, height);
-        }
-      });
-
-      sentinelElements.forEach((sentinelElement) => sentinelElement.remove());
-      while (blockDecorationMeasurementArea.firstChild) {
-        blockDecorationMeasurementArea.firstChild.remove();
-      }
-      this.blockDecorationsToMeasure.clear();
-
-      // A measured height is decoration state like any other: a consumer
-      // projecting rows to pixels — a scrollbar map, a minimap — reads it, and
-      // an off-screen decoration growing is invisible to every observer that
-      // consumer could arm itself. Announce the change like the mutation
-      // paths do, so those projections redraw without waiting for a scroll to
-      // re-render the range.
-      if (heightsChanged) {
-        this.props.model.decorationManager.didMeasureBlockDecorations();
-      }
-    }
+    return blockDecorations.measureBlockDecorations(this);
   }
 
-  updateSyncBeforeMeasuringContent(updateMode = UPDATE_MODE_NORMAL) {
-    this.measuredContent = false;
-    if (this.remeasureScrollbars) {
-      this.measureScrollbarDimensions();
-      this.remeasureScrollbars = false;
-    }
-    this.derivedDimensionsCache = {};
-    this.updateModelSoftWrapColumn();
-    this.flushBlockProjection();
-    const request = this.pendingAutoscroll;
-    const screenRange = request && this.getAutoscrollScreenRange(request);
-    let autoscroll;
-    if (screenRange) {
-      const { options } = request;
-      autoscroll = {
-        request,
-        screenRange,
-        generation: this.props.model.displayLayer.mappingGeneration,
-      };
-      request.screenRange = screenRange;
-      this.autoscrollVertically(screenRange, options);
-    } else if (request) {
-      this.clearPendingAutoscroll();
-    }
-    if (autoscroll && request === this.pendingAutoscroll) {
-      const layer = this.props.model.displayLayer;
-      const target = this.getAutoscrollScreenPosition();
-      if (layer.requiresScreenLineWindow(target.row)) {
-        const width = this.getBaseCharacterWidth();
-        this.measurements.longestLineWidth = Math.max(
-          this.measurements.longestLineWidth,
-          layer.getUnwrappedRowPixelGeometry(target.row).pixelLength * width,
-        );
-        this.derivedDimensionsCache = {};
-        const left = layer.pixelColumnForScreenColumn(target.row, target.column) * width;
-        if (left < this.getScrollLeft() || left > this.getScrollRight()) {
-          this.setScrollLeft(Math.max(0, left - this.getScrollContainerClientWidth() / 2));
-        }
-      }
-    }
-    this.populateVisibleRowRange(this.getRenderedStartRow());
-    this.populateVisibleTiles();
-    // Now that the visible rows are indexed again, apply a copy's inherited
-    // anchor once the layout is real, or re-apply the anchor captured before a
-    // display-layer reset (soft-wrap toggle, resize, tab width, etc.). Scroll
-    // geometry is trustworthy here, so a past-end/bottom anchor lands
-    // correctly. If it moved the viewport, repopulate for the corrected range.
-    const anchorRestored = this.pendingScrollAnchor
-      ? this.flushPendingCopyScrollAnchor()
-      : this.flushPendingReflowScrollAnchor();
-    if (anchorRestored) {
-      this.populateVisibleRowRange(this.getRenderedStartRow());
-      this.populateVisibleTiles();
-    }
-    this.queryScreenLinesToRender();
-    // Measure against the destination tiles. A distant reveal would otherwise
-    // build a separate window for the target before its row reaches the view.
-    if (autoscroll && request === this.pendingAutoscroll) {
-      this.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
-      this.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
-    }
-    this.queryLongestLine();
-    this.queryLineNumbersToRender();
-    this.queryGuttersToRender();
-    this.queryDecorationsToRender();
-    this.queryExtraScreenLinesToRender();
-    this.renderSync(updateMode);
-    this.updateClassList();
-    this.didMeasureVisibleBlockDecoration = false;
-    return autoscroll;
+  updateSyncBeforeMeasuringContent(updateMode) {
+    return updateCycle.updateSyncBeforeMeasuringContent(this, updateMode);
   }
 
   measureContentDuringUpdateSync(autoscroll) {
-    this.updateShapingBoundaries();
-    for (const {
-      props: { screenLine },
-    } of this.lineGeometryUpdates) {
-      if (this.previousLongestLine === screenLine) this.longestLineToMeasure = screenLine;
-    }
-    this.lineGeometryUpdates.clear();
-
-    let gutterDimensionsChanged = false;
-    if (this.remeasureGutterDimensions) {
-      gutterDimensionsChanged = this.measureGutterDimensions();
-      this.remeasureGutterDimensions = false;
-    }
-    const wasHorizontalScrollbarVisible =
-      this.canScrollHorizontally() && this.getHorizontalScrollbarHeight() > 0;
-
-    this.stabilizeHorizontalWindows();
-    this.measureLongestLineWidth();
-    // Fixed/minimum wrapping can outlive the horizontal overflow that allowed
-    // scrolling. A wider viewport need not reset its unchanged text geometry.
-    if (this.props.model.isSoftWrapped() && this.getScrollLeft() > 0)
-      this.setScrollLeft(this.getScrollLeft());
-    this.measureHorizontalPositions();
-    this.updateAbsolutePositionedDecorations();
-
-    const isHorizontalScrollbarVisible =
-      this.canScrollHorizontally() && this.getHorizontalScrollbarHeight() > 0;
-
-    let retryAutoscroll = false;
-    let remeasureCursor = false;
-    if (autoscroll && autoscroll.request === this.pendingAutoscroll) {
-      this.derivedDimensionsCache = {};
-      const { request, screenRange, generation } = autoscroll;
-      retryAutoscroll = generation !== this.props.model.displayLayer.mappingGeneration;
-      if (!retryAutoscroll) {
-        this.autoscrollHorizontally(screenRange, request.options, request.target);
-        if (
-          request === this.pendingAutoscroll &&
-          !wasHorizontalScrollbarVisible &&
-          isHorizontalScrollbarVisible
-        ) {
-          this.autoscrollVertically(screenRange, request.options);
-        }
-        if (request === this.pendingAutoscroll) {
-          this.clearPendingAutoscroll();
-          // A horizontal correction can cancel an animation. Retarget only
-          // after both axes have settled and the request is still current.
-          if (request.animatedTop != null) {
-            this.keyboardScroll.followCursor(request, screenRange.start.row);
-            // Pinning the line can change its CSS after the horizontal pass.
-            remeasureCursor = this.lineGeometryUpdates.size > 0;
-          }
-        }
-      }
-    }
-
-    this.linesToMeasure.clear();
-    this.measuredContent = true;
-
-    return (
-      gutterDimensionsChanged ||
-      remeasureCursor ||
-      retryAutoscroll ||
-      wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible ||
-      originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
-      this.horizontalWindowMissesViewport()
-    );
+    return updateCycle.measureContentDuringUpdateSync(this, autoscroll);
   }
 
   queueMountedShapingUpdates() {
-    for (const line of this.lineComponentsByScreenLineId.values()) line.queueShapingUpdate();
+    return updateCycle.queueMountedShapingUpdates(this);
   }
 
   queueShapingForRootClassChange() {
-    const className = this.element.className;
-    if (className === this.shapingClassName) return false;
-    this.shapingClassName = className;
-    this.queueMountedShapingUpdates();
-    return this.shapingUpdates.size > 0;
+    return updateCycle.queueShapingForRootClassChange(this);
   }
 
   updateShapingBoundaries() {
-    if (this.shapingUpdates.size === 0) return;
-    const colors = new Map();
-    const updates = [];
-    // Resolve the CSS cascade on the mounted rows. Collect every read before
-    // writing so later rows don't trigger additional style recalculations.
-    for (const line of this.shapingUpdates) {
-      if (!line.destroyed && line.ownsElement() && line.element.isConnected) {
-        const boundaries = line.readShapingBoundaries(colors);
-        if (boundaries.length || line.shapingBoundaries) updates.push({ line, boundaries });
-      }
-    }
-    this.shapingUpdates.clear();
-    for (const { line, boundaries } of updates) line.applyShapingBoundaries(boundaries);
+    return updateCycle.updateShapingBoundaries(this);
   }
 
-  updateSyncAfterMeasuringContent(updateMode = UPDATE_MODE_NORMAL) {
-    this.derivedDimensionsCache = {};
-    this.renderSync(updateMode);
-
-    this.currentFrameLineNumberGutterProps = null;
-    this.scrollTopPending = false;
-    this.scrollLeftPending = false;
-
-    this.mountedTileStartRow = this.getRenderedStartRow();
-    this.mountedTileEndRow = this.getRenderedEndRow();
-    this.derivedDimensionsCache = {};
-    this.emitScrollGeometryChange();
-    if (this.resolveNextUpdatePromise) this.resolveNextUpdatePromise();
-    this.emitVisibleLineLayout();
+  updateSyncAfterMeasuringContent(updateMode) {
+    return updateCycle.updateSyncAfterMeasuringContent(this, updateMode);
   }
 
   emitVisibleLineLayout() {
-    if (
-      !this.visible ||
-      !this.hasInitialMeasurements ||
-      this.emittingLineLayout ||
-      !this.element.emitter.listenerCountForEventName("did-layout-visible-lines")
-    )
-      return;
-    // A listener can request a synchronous pixel measurement. Keep that
-    // nested update from recursively notifying the same overlay.
-    this.emittingLineLayout = true;
-    try {
-      this.element.emitter.emit(
-        "did-layout-visible-lines",
-        Object.freeze({
-          firstScreenRow: this.getFirstVisibleRow(),
-          lastScreenRow: this.getLastVisibleRow(),
-          scrollTop: this.getScrollTop(),
-          scrollLeft: this.getScrollLeft(),
-        }),
-      );
-    } finally {
-      this.emittingLineLayout = false;
-    }
+    return updateCycle.emitVisibleLineLayout(this);
   }
 
   emitScrollGeometryChange() {
-    if (!this.hasInitialMeasurements) return;
-    const geometry = {
-      layout: this.getScrollbarLayout(),
-      viewportWidth: this.getScrollContainerClientWidth(),
-      viewportHeight: this.getScrollContainerClientHeight(),
-      scrollWidth: this.getScrollWidth(),
-      scrollHeight: this.getScrollHeight(),
-      verticalSize: this.getVerticalScrollbarWidth(),
-      horizontalSize: this.getHorizontalScrollbarHeight(),
-      scrollEndInset: this.getScrollEndInset(),
-      verticalTrackSize: Math.max(0, this.getScrollContainerHeight()),
-      horizontalTrackSize: Math.max(
-        0,
-        this.getScrollContainerWidth() - this.getHorizontalScrollbarTrackInset(),
-      ),
-      rowGeometryVersion: this.getRowGeometryVersion(),
-    };
-    if (
-      this.lastScrollGeometry &&
-      Object.keys(geometry).every((key) => geometry[key] === this.lastScrollGeometry[key])
-    )
-      return;
-    this.lastScrollGeometry = Object.freeze(geometry);
-    this.element.emitter.emit("did-change-scroll-geometry", this.lastScrollGeometry);
+    return updateCycle.emitScrollGeometryChange(this);
   }
 
   // Builds the static DOM shell once, at construction. All dynamic
@@ -1632,60 +1080,8 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  // Reconciles overlay decoration components, keyed by their content element,
-  // as children of the root element following the client container.
   syncOverlayDecorations() {
-    if (this.decorationsToRender.overlays.length === 0) {
-      if (!this.overlayComponentsByElement.size) return;
-      // Removing a custom element can synchronously rebind the editor and
-      // mount new overlays. Retire only the old owners before touching DOM.
-      const stale = [...this.overlayComponentsByElement.values()];
-      this.overlayComponentsByElement.clear();
-      for (const overlay of stale) overlay.destroy();
-      for (const overlay of stale) overlay.element.remove();
-      return;
-    }
-    const seenOverlayElements = new Set();
-    const orderedElements = [];
-
-    for (let i = 0; i < this.decorationsToRender.overlays.length; i++) {
-      const overlayProps = this.decorationsToRender.overlays[i];
-      seenOverlayElements.add(overlayProps.element);
-
-      const componentProps = Object.assign(
-        {
-          overlayComponents: this.overlayComponents,
-          didResize: this.didResizeOverlay,
-        },
-        overlayProps,
-      );
-
-      let overlayComponent = this.overlayComponentsByElement.get(overlayProps.element);
-      if (overlayComponent) {
-        overlayComponent.update(componentProps);
-      } else {
-        overlayComponent = new OverlayComponent(componentProps);
-        this.overlayComponentsByElement.set(overlayProps.element, overlayComponent);
-      }
-      orderedElements.push(overlayComponent.element);
-    }
-
-    this.overlayComponentsByElement.forEach((overlayComponent, element) => {
-      if (!seenOverlayElements.has(element)) {
-        overlayComponent.destroy();
-        overlayComponent.element.remove();
-        this.overlayComponentsByElement.delete(element);
-      }
-    });
-
-    let nextElement = null;
-    for (let i = orderedElements.length - 1; i >= 0; i--) {
-      const element = orderedElements[i];
-      if (element.parentNode !== this.element || element.nextSibling !== nextElement) {
-        this.element.insertBefore(element, nextElement);
-      }
-      nextElement = element;
-    }
+    return decorationLayout.syncOverlayDecorations(this);
   }
 
   // Imperatively manipulate the class list of the root element to avoid
@@ -1728,380 +1124,55 @@ module.exports = class TextEditorComponent {
   }
 
   queryScreenLinesToRender() {
-    const layer = this.props.model.displayLayer;
-    const startRow = this.getRenderedStartRow();
-    const endRow = this.getRenderedEndRow();
-    // Choosing a window can hit-test shaped text. Keep that measurement local
-    // to this pass so syntax and paint use the same columns, even during reveal.
-    const { mappingGeneration, windowGeneration } = layer;
-    let windows;
-    layer.prepareHighlightingForScreenRows(startRow, endRow, layer, {
-      columnsForRow: (row, length) => {
-        const range = this.viewportWindowRange(row, length);
-        (windows ??= new Map()).set(row, range);
-        return range;
-      },
-    });
-    // Preparing scopes may synchronously invalidate the previous screen lines.
-    if (
-      mappingGeneration !== layer.mappingGeneration ||
-      windowGeneration !== layer.windowGeneration
-    )
-      windows = undefined;
-    this.renderedScreenLines = this.screenLinesForRendering(startRow, endRow, windows);
-    this.renderedScreenLinesStartRow = startRow;
-    if (layer.softWrapColumn === Infinity) {
-      // A batch can retire the cached width of an unchanged visible line.
-      // Use the rendered text to pick one candidate without measuring the
-      // entire buffer, or even every row in the viewport.
-      let widest = layer.getApproximateRightmostScreenPosition().column;
-      let candidate;
-      for (let i = 0; i < this.renderedScreenLines.length; i++) {
-        const length = this.renderedScreenLines[i].lineText.length;
-        if (length > widest) {
-          widest = length;
-          candidate = startRow + i;
-        }
-      }
-      if (candidate != null) layer.lineLengthForScreenRow(candidate);
-    }
+    return screenLines.queryScreenLinesToRender(this);
   }
 
   screenLinesForRendering(startRow, endRow, windows) {
-    const layer = this.props.model.displayLayer;
-    if (layer.softWrapColumn !== Infinity) {
-      return layer.screenLineBuilder.buildScreenLines(startRow, endRow);
-    }
-    const lines = [];
-    let batchStart = startRow;
-    for (let row = startRow; row < endRow; row++) {
-      const prepared = windows?.get(row);
-      if (!prepared && !layer.requiresScreenLineWindow(row)) continue;
-      if (batchStart < row)
-        lines.push(...layer.screenLineBuilder.buildScreenLines(batchStart, row));
-      const range = prepared ?? this.viewportWindowRange(row);
-      lines.push(this.renderScreenLineWindow(row, range, layer));
-      batchStart = row + 1;
-    }
-    if (batchStart < endRow)
-      lines.push(...layer.screenLineBuilder.buildScreenLines(batchStart, endRow));
-    return lines;
+    return screenLines.screenLinesForRendering(this, startRow, endRow, windows);
   }
 
   queryLongestLine() {
-    const { model } = this.props;
-
-    const longestLineRow = model.getApproximateLongestScreenRow();
-    const length = model.lineLengthForScreenRow(longestLineRow);
-    if (model.displayLayer.requiresScreenLineWindow(longestLineRow, length)) {
-      // Equal-length edits can change glyph widths outside the rendered
-      // window. Keep a measured line end only while its estimate is current.
-      const estimate =
-        model.displayLayer.getUnwrappedRowPixelGeometry(longestLineRow).pixelLength *
-        this.getBaseCharacterWidth();
-      if (this.longestWindowLength !== length || this.longestWindowEstimate !== estimate) {
-        this.measurements.longestLineWidth = estimate;
-        this.longestWindowLength = length;
-        this.longestWindowEstimate = estimate;
-      }
-      const line =
-        this.renderedScreenLineForRow(longestLineRow) ||
-        this.screenLineForRendering(longestLineRow);
-      if (line.startScreenColumn + line.lineText.length >= length) {
-        this.requestLineToMeasure(longestLineRow, line);
-        this.longestLineToMeasure = line;
-      } else this.longestLineToMeasure = null;
-      return;
-    }
-    this.longestWindowLength = null;
-    this.longestWindowEstimate = null;
-    const longestLine = model.screenLineForScreenRow(longestLineRow);
-    if (longestLine !== this.previousLongestLine || this.remeasureCharacterDimensions) {
-      this.requestLineToMeasure(longestLineRow, longestLine);
-      this.longestLineToMeasure = longestLine;
-      this.previousLongestLine = longestLine;
-    }
+    return screenLines.queryLongestLine(this);
   }
 
   screenLineForRendering(row, preferredColumn) {
-    const layer = this.props.model.displayLayer;
-    const length = layer.lineLengthForScreenRow(row);
-    if (length == null) return null;
-    if (!layer.requiresScreenLineWindow(row, length)) return layer.getScreenLine(row, layer);
-    return this.renderScreenLineWindow(
-      row,
-      this.screenLineWindowRange(row, preferredColumn, length),
-    );
+    return screenLines.screenLineForRendering(this, row, preferredColumn);
   }
 
   renderScreenLineWindow(row, range, highlightingOwner) {
-    const layer = this.props.model.displayLayer;
-    const { cache, previous, generation, correction, start, end, key } = range;
-    if (previous?.key === key) return previous.line;
-    const line = layer.getScreenLineWindow(row, start, end, highlightingOwner);
-    line.startPixelColumn += correction;
-    if (previous?.generation === generation) {
-      const oldLine = previous.line;
-      const oldComponent = this.lineComponentsByScreenLineId.get(oldLine.id);
-      const overlapStart = Math.max(oldLine.startScreenColumn, line.startScreenColumn);
-      const overlapEnd = Math.min(
-        oldLine.startScreenColumn + oldLine.lineText.length,
-        line.startScreenColumn + line.lineText.length,
-      );
-      if (oldComponent && overlapEnd > overlapStart) {
-        const anchorColumn = layer.clipScreenPosition([
-          row,
-          Math.floor((overlapStart + overlapEnd) / 2),
-        ]).column;
-        const positions = new Map();
-        this.measureHorizontalPositionsOnLine(
-          oldComponent.element,
-          oldComponent.textNodes,
-          [anchorColumn],
-          positions,
-          oldLine,
-          row,
-        );
-        line.horizontalAnchor = { column: anchorColumn, pixel: positions.get(anchorColumn) };
-      }
-    }
-    cache.delete(row);
-    cache.set(row, { key, generation, line });
-    while (cache.size > 256) cache.delete(cache.keys().next().value);
-    return line;
+    return screenLines.renderScreenLineWindow(this, row, range, highlightingOwner);
   }
 
   viewportWindowRange(row, length) {
-    const target = this.getAutoscrollScreenPosition();
-    const preferredColumn = target?.row === row ? target.column : undefined;
-    return this.screenLineWindowRange(row, preferredColumn, length);
+    return screenLines.viewportWindowRange(this, row, length);
   }
 
   screenLineWindowRange(row, preferredColumn, length) {
-    const layer = this.props.model.displayLayer;
-    length ??= layer.lineLengthForScreenRow(row);
-    const left = this.getScrollLeft();
-    const characterWidth = this.getBaseCharacterWidth() || 1;
-    const cache = (this.screenLineWindows ??= new Map());
-    const previous = cache.get(row);
-    const generation = `${layer.mappingGeneration}:${layer.windowGeneration}`;
-    const correction =
-      previous?.generation === generation
-        ? previous.line.startPixelColumn -
-          layer.pixelColumnForScreenColumn(row, previous.line.startScreenColumn)
-        : 0;
-    let column = preferredColumn;
-    if (
-      column == null &&
-      previous?.generation === generation &&
-      this.renderedScreenLineForRow(row) === previous.line
-    ) {
-      const oldComponent = this.lineComponentsByScreenLineId.get(previous.line.id);
-      if (oldComponent) {
-        const bounds = boundingClientRectForTextNodes(oldComponent.textNodes);
-        const target =
-          this.refs.lineTiles.getBoundingClientRect().left + left - (this.renderOriginLeft || 0);
-        // A small scroll stays within already-shaped text. Use that measured
-        // geometry to choose the next window, including joined emoji and
-        // proportional advances that a prefix estimate cannot predict.
-        if (target >= bounds.left && target <= bounds.right) {
-          column = this.screenPositionForPixelPosition({
-            top: this.pixelPositionAfterBlocksForRow(row),
-            left: left,
-          }).column;
-        }
-      }
-    }
-    column ??= layer.screenColumnForPixelColumn(row, left / characterWidth - correction);
-    const count = Math.max(
-      4096,
-      Math.ceil(this.getScrollContainerClientWidth() / characterWidth) + 2048,
-    );
-    const start = Math.max(0, Math.min(length - count, Math.floor(column / 1024) * 1024 - 1024));
-    const end = Math.min(length, start + count);
-    const key = `${generation}:${start}:${end}`;
-    return { cache, previous, generation, correction, start, end, key };
+    return screenLines.screenLineWindowRange(this, row, preferredColumn, length);
   }
 
   stabilizeHorizontalWindows() {
-    const lines = [...this.renderedScreenLines, ...this.extraRenderedScreenLines.values()];
-    for (const line of lines) {
-      const anchor = line.horizontalAnchor;
-      if (!anchor || !Number.isFinite(anchor.pixel)) continue;
-      const component = this.lineComponentsByScreenLineId.get(line.id);
-      if (!component) continue;
-      const positions = new Map();
-      this.measureHorizontalPositionsOnLine(
-        component.element,
-        component.textNodes,
-        [anchor.column],
-        positions,
-        line,
-        component.props.screenRow,
-      );
-      const correction = anchor.pixel - positions.get(anchor.column);
-      if (Number.isFinite(correction) && correction !== 0) {
-        line.startPixelColumn += correction / this.getBaseCharacterWidth();
-        component.updateHorizontalPosition({});
-        this.horizontalPixelPositionsByScreenLineId.delete(line.id);
-      }
-      delete line.horizontalAnchor;
-    }
+    return screenLines.stabilizeHorizontalWindows(this);
   }
 
   horizontalWindowMissesViewport() {
-    if (
-      !this.canScrollHorizontally() ||
-      !this.renderedScreenLines.some((line) => line.startScreenColumn != null)
-    )
-      return false;
-    if (this.horizontalRefinementTarget !== this.getScrollLeft()) {
-      this.horizontalRefinementTarget = this.getScrollLeft();
-      this.horizontalRefinementCount = 0;
-    }
-    const origin = this.refs.lineTiles.getBoundingClientRect().left;
-    for (const line of this.renderedScreenLines) {
-      if (line.startScreenColumn == null) continue;
-      const component = this.lineComponentsByScreenLineId.get(line.id);
-      if (!component) continue;
-      const bounds = boundingClientRectForTextNodes(component.textNodes);
-      const left = bounds.left - origin + (this.renderOriginLeft || 0);
-      const right = bounds.right - origin + (this.renderOriginLeft || 0);
-      if (
-        (line.startScreenColumn > 0 && left > this.getScrollLeft()) ||
-        (line.startScreenColumn + line.lineText.length < line.totalScreenLineLength &&
-          right < this.getScrollRight())
-      ) {
-        // Broken/zero-advance custom fonts must not turn a refinement into an
-        // unbounded synchronous render loop. Subsequent input can remeasure.
-        return ++this.horizontalRefinementCount <= 3;
-      }
-    }
-    this.horizontalRefinementCount = 0;
-    return false;
+    return screenLines.horizontalWindowMissesViewport(this);
   }
 
   queryExtraScreenLinesToRender() {
-    this.extraRenderedScreenLines.clear();
-    this.extraLineDecorations.clear();
-    this.linesToMeasure.forEach((screenLine, row) => {
-      if (row < this.getRenderedStartRow() || row >= this.getRenderedEndRow()) {
-        this.extraRenderedScreenLines.set(row, screenLine);
-        const decorations = this.queryExtraLineDecorations(row);
-        if (decorations) this.extraLineDecorations.set(row, decorations);
-      }
-    });
+    return screenLines.queryExtraScreenLinesToRender(this);
   }
 
   queryExtraLineDecorations(row) {
-    // Measure the requested row in the same font and inline styles it will
-    // have in a tile. The gap between it and the viewport is never rendered.
-    const decorationsByMarker =
-      this.props.model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
-        row,
-        row + 1,
-      );
-    let target;
-    for (const [marker, decorations] of decorationsByMarker) {
-      let screenRange;
-      for (const decoration of decorations) {
-        const { type } = decoration;
-        const line = type === "line" || (Array.isArray(type) && type.includes("line"));
-        const text = type === "text" || (Array.isArray(type) && type.includes("text"));
-        if (!line && !text) continue;
-        target ??= {
-          startRow: row,
-          endRow: row + 1,
-          lines: [],
-          text: [],
-          byMarker: new Map(),
-          boundaries: [],
-          cursorAnchors: new Map(),
-        };
-        screenRange ??= marker.getScreenRange();
-        if (line) {
-          this.addLineDecorationToRender(
-            "line",
-            decoration,
-            screenRange,
-            marker.isReversed(),
-            target,
-          );
-        }
-        if (text) collectTextDecoration(target, decoration, screenRange, marker);
-      }
-    }
-    if (target?.boundaries.length) renderTextDecorations(this, target);
-    if (target) {
-      return { lineDecoration: target.lines[0], textDecorations: target.text[0] };
-    }
+    return screenLines.queryExtraLineDecorations(this, row);
   }
 
   queryLineNumbersToRender() {
-    const { model } = this.props;
-    if (!model.anyLineNumberGutterVisible()) return;
-    if (this.showLineNumbers !== model.doesShowLineNumbers()) {
-      this.remeasureGutterDimensions = true;
-      this.showLineNumbers = model.doesShowLineNumbers();
-    }
-
-    this.queryMaxLineNumberDigits();
-
-    const startRow = this.getRenderedStartRow();
-    const endRow = this.getRenderedEndRow();
-    const renderedRowCount = this.getRenderedRowCount();
-
-    const bufferRows = model.bufferRowsForScreenRows(startRow, endRow);
-    const screenRows = new Array(renderedRowCount);
-    const keys = new Array(renderedRowCount);
-    const foldableFlags = new Array(renderedRowCount);
-    const softWrappedFlags = new Array(renderedRowCount);
-
-    let previousBufferRow = startRow > 0 ? model.bufferRowForScreenRow(startRow - 1) : -1;
-    let softWrapCount = 0;
-    for (let row = startRow; row < endRow; row++) {
-      const i = row - startRow;
-      const bufferRow = bufferRows[i];
-      if (bufferRow === previousBufferRow) {
-        softWrapCount++;
-        softWrappedFlags[i] = true;
-        keys[i] = bufferRow + "-" + softWrapCount;
-      } else {
-        softWrapCount = 0;
-        softWrappedFlags[i] = false;
-        keys[i] = bufferRow;
-      }
-
-      const nextBufferRow = bufferRows[i + 1];
-      if (bufferRow !== nextBufferRow) {
-        foldableFlags[i] = model.isFoldableAtBufferRowForRendering(bufferRow);
-      } else {
-        foldableFlags[i] = false;
-      }
-
-      screenRows[i] = row;
-      previousBufferRow = bufferRow;
-    }
-
-    // Delete extra buffer row at the end because it's not currently on screen.
-    bufferRows.pop();
-
-    this.lineNumbersToRender.bufferRows = bufferRows;
-    this.lineNumbersToRender.screenRows = screenRows;
-    this.lineNumbersToRender.keys = keys;
-    this.lineNumbersToRender.foldableFlags = foldableFlags;
-    this.lineNumbersToRender.softWrappedFlags = softWrappedFlags;
+    return screenLines.queryLineNumbersToRender(this);
   }
 
   queryMaxLineNumberDigits() {
-    const { model } = this.props;
-    if (model.anyLineNumberGutterVisible()) {
-      const maxDigits = Math.max(2, model.getLineCount().toString().length);
-      if (maxDigits !== this.lineNumbersToRender.maxDigits) {
-        this.remeasureGutterDimensions = true;
-        this.lineNumbersToRender.maxDigits = maxDigits;
-      }
-    }
+    return screenLines.queryMaxLineNumberDigits(this);
   }
 
   renderedScreenLineForRow(row) {
@@ -2133,640 +1204,95 @@ module.exports = class TextEditorComponent {
   }
 
   queryDecorationsToRender() {
-    const previouslyRenderedBlockDecorationElements = this.renderedBlockDecorationElements;
-    this.renderedBlockDecorationElements = new Set();
-    this.blockDecorationSelectionRanges = null;
-    this.decorationsToRender.lineNumbers.clear();
-    this.decorationsToRender.lines = [];
-    this.decorationsToRender.overlays.length = 0;
-    this.decorationsToRender.customGutter.clear();
-    this.decorationsToRender.blocks = new Map();
-    this.decorationsToRender.text = [];
-    this.decorationsToMeasure.highlights.length = 0;
-    this.decorationsToMeasure.cursors.clear();
-    this.textDecorationState.byMarker.clear();
-    this.textDecorationState.boundaries.length = 0;
-    this.textDecorationState.cursorAnchors.clear();
-
-    const { model } = this.props;
-    const session = model.columnSelection;
-    this.columnPreview = session?.end
-      ? session.screenEntries(this.getRenderedStartRow(), this.getRenderedEndRow() - 1)
-      : null;
-    const decorationsByMarker =
-      model.decorationManager.decorationPropertiesByMarkerForScreenRowRange(
-        this.getRenderedStartRow(),
-        this.getRenderedEndRow(),
-      );
-    const batch = this.getUnobservedDecorationScreenRanges(decorationsByMarker);
-
-    decorationsByMarker.forEach((decorations, marker) => {
-      const selectionMarker = this.columnPreview && marker.layer === model.selectionsMarkerLayer;
-      const entry = batch?.ranges.get(marker);
-      const displayLayer = this.props.model.displayLayer;
-      const canUseBatch =
-        entry &&
-        !marker.hasChangeObservers &&
-        !marker.isDestroyed() &&
-        displayLayer.mappingGeneration === batch.mappingGeneration &&
-        displayLayer.layoutState === batch.layoutState &&
-        displayLayer.ratioForCharacter === batch.ratioForCharacter &&
-        displayLayer.isWrapBoundary === batch.isWrapBoundary &&
-        displayLayer.atomicSoftTabs === batch.atomicSoftTabs &&
-        marker.layer.screenPositionGeneration === entry.screenGeneration &&
-        marker.layer.bufferMarkerPositionGeneration === entry.bufferGeneration &&
-        marker.bufferMarker.positionGeneration === entry.markerGeneration;
-      const screenRange = canUseBatch ? entry.range : marker.getScreenRange();
-      const reversed = marker.isReversed();
-      for (let i = 0; i < decorations.length; i++) {
-        const decoration = decorations[i];
-        if (selectionMarker) {
-          if (decoration.type === "line" && decoration.class === "cursor-line") continue;
-          if (
-            decoration.type === "cursor" ||
-            (decoration.type === "highlight" && decoration.class === "selection")
-          )
-            continue;
-        }
-        this.addDecorationToRender(decoration.type, decoration, marker, screenRange, reversed);
-      }
-    });
-
-    if (this.columnPreview) {
-      let index = 0;
-      for (const { screenRange, reversed } of this.columnPreview) {
-        const key = "column-" + index++;
-        this.addHighlightDecorationToMeasure({ class: "selection" }, screenRange, key);
-        this.addCursorDecorationToMeasure({}, key, screenRange, reversed);
-      }
-    }
-
-    for (const element of previouslyRenderedBlockDecorationElements) {
-      if (!this.renderedBlockDecorationElements.has(element)) {
-        element.removeAttribute("data-block-decoration-selected");
-      }
-    }
-
-    // Overlays contend for the sides of a line, so the order they are resolved
-    // in has to be decided rather than inherited: the markers arrive in spatial
-    // order, which shifts as they move past one another. Ascending priority,
-    // ties broken on the decoration's monotonic id — a total order, which is
-    // what lets each placement depend only on the ones resolved before it and
-    // settle in a single pass. Ascending is also the order the DOM wants, since
-    // a later sibling paints over an earlier one.
-    if (this.decorationsToRender.overlays.length > 1) {
-      this.decorationsToRender.overlays.sort((a, b) => a.priority - b.priority || a.id - b.id);
-    }
-
-    renderTextDecorations(this);
+    return decorationProjection.queryDecorationsToRender(this);
   }
 
   getUnobservedDecorationScreenRanges(decorationsByMarker) {
-    const displayLayer = this.props.model.displayLayer;
-    if (
-      decorationsByMarker.size < 32 ||
-      !displayLayer.hasStandardCharacterWidth() ||
-      !displayLayer.hasStandardWrapBoundary() ||
-      displayLayer.spatialIndex.getChangeCount() === 0
-    )
-      return null;
-
-    let batch;
-    let markers;
-    let points;
-    decorationsByMarker.forEach((_decorations, marker) => {
-      if (marker.hasChangeObservers || marker.isDestroyed() || marker.layer.projectionOptions)
-        return;
-      // Cached-only decoration sets need neither iterator-result objects nor
-      // empty arrays/maps. Stamp the first uncached read before calling it.
-      if (!batch) {
-        batch = {
-          ranges: new Map(),
-          layoutState: displayLayer.layoutState,
-          mappingGeneration: displayLayer.mappingGeneration,
-          ratioForCharacter: displayLayer.ratioForCharacter,
-          isWrapBoundary: displayLayer.isWrapBoundary,
-          atomicSoftTabs: displayLayer.atomicSoftTabs,
-        };
-        markers = [];
-        points = [];
-      }
-      const range = marker.getBufferRange();
-      markers.push(marker);
-      points.push(range.start, range.end);
-      batch.ranges.set(marker, {
-        screenGeneration: marker.layer.screenPositionGeneration,
-        bufferGeneration: marker.layer.bufferMarkerPositionGeneration,
-        markerGeneration: marker.bufferMarker.positionGeneration,
-      });
-    });
-    if (!batch || points.length < 64) return null;
-    const positions = displayLayer.translateBufferPositions(points);
-    for (let index = 0; index < markers.length; index++) {
-      const marker = markers[index];
-      batch.ranges.get(marker).range = Range(positions[index * 2], positions[index * 2 + 1]);
-    }
-    return batch;
+    return decorationProjection.getUnobservedDecorationScreenRanges(this, decorationsByMarker);
   }
 
   addDecorationToRender(type, decoration, marker, screenRange, reversed) {
-    if (Array.isArray(type)) {
-      for (let i = 0, length = type.length; i < length; i++) {
-        this.addDecorationToRender(type[i], decoration, marker, screenRange, reversed);
-      }
-    } else {
-      switch (type) {
-        case "line":
-        case "line-number":
-          this.addLineDecorationToRender(type, decoration, screenRange, reversed);
-          break;
-        case "highlight":
-          this.addHighlightDecorationToMeasure(decoration, screenRange, marker.id);
-          break;
-        case "cursor":
-          this.addCursorDecorationToMeasure(decoration, marker, screenRange, reversed);
-          break;
-        case "overlay":
-          this.addOverlayDecorationToRender(decoration, marker);
-          break;
-        case "gutter":
-          this.addCustomGutterDecorationToRender(decoration, screenRange);
-          break;
-        case "block":
-          this.addBlockDecorationToRender(decoration, screenRange, reversed);
-          break;
-        case "text":
-          collectTextDecoration(this.textDecorationState, decoration, screenRange, marker);
-          break;
-      }
-    }
+    return decorationProjection.addDecorationToRender(
+      this,
+      type,
+      decoration,
+      marker,
+      screenRange,
+      reversed,
+    );
   }
 
   addLineDecorationToRender(type, decoration, screenRange, reversed, target) {
-    let decorationsToRender;
-    if (type === "line") {
-      decorationsToRender = target?.lines ?? this.decorationsToRender.lines;
-    } else {
-      const gutterName = decoration.gutterName || "line-number";
-      decorationsToRender = this.decorationsToRender.lineNumbers.get(gutterName);
-      if (!decorationsToRender) {
-        decorationsToRender = [];
-        this.decorationsToRender.lineNumbers.set(gutterName, decorationsToRender);
-      }
-    }
-
-    let omitLastRow = false;
-    if (screenRange.isEmpty()) {
-      if (decoration.onlyNonEmpty) return;
-    } else {
-      if (decoration.onlyEmpty) return;
-      if (decoration.omitEmptyLastRow !== false) {
-        omitLastRow = screenRange.end.column === 0;
-      }
-    }
-
-    const renderedStartRow = target?.startRow ?? this.getRenderedStartRow();
-    const renderedEndRow = target?.endRow ?? this.getRenderedEndRow();
-    let rangeStartRow = screenRange.start.row;
-    let rangeEndRow = screenRange.end.row;
-
-    if (decoration.onlyHead) {
-      if (reversed) {
-        rangeEndRow = rangeStartRow;
-      } else {
-        rangeStartRow = rangeEndRow;
-      }
-      // The head is a position, not a span: a forward selection ending at column 0
-      // still has its head on that row, so the empty-last-row rule does not apply.
-      omitLastRow = false;
-    }
-
-    rangeStartRow = Math.max(rangeStartRow, renderedStartRow);
-    rangeEndRow = Math.min(rangeEndRow, renderedEndRow - 1);
-
-    for (let row = rangeStartRow; row <= rangeEndRow; row++) {
-      if (omitLastRow && row === screenRange.end.row) break;
-      const currentClassName = decorationsToRender[row - renderedStartRow];
-      const newClassName = currentClassName
-        ? currentClassName + " " + decoration.class
-        : decoration.class;
-      decorationsToRender[row - renderedStartRow] = newClassName;
-    }
+    return decorationProjection.addLineDecorationToRender(
+      this,
+      type,
+      decoration,
+      screenRange,
+      reversed,
+      target,
+    );
   }
 
   addHighlightDecorationToMeasure(decoration, screenRange, key) {
-    screenRange = constrainRangeToRows(
-      screenRange,
-      this.getRenderedStartRow(),
-      this.getRenderedEndRow(),
-    );
-    if (screenRange.isEmpty()) return;
-
-    const { class: className, flashRequested, flashClass, flashDuration } = decoration;
-    decoration.flashRequested = false;
-    this.decorationsToMeasure.highlights.push({
-      screenRange,
-      key,
-      className,
-      flashRequested,
-      flashClass,
-      flashDuration,
-    });
-    this.requestHorizontalMeasurement(screenRange.start.row, screenRange.start.column);
-    this.requestHorizontalMeasurement(screenRange.end.row, screenRange.end.column);
+    return decorationProjection.addHighlightDecorationToMeasure(this, decoration, screenRange, key);
   }
 
   addCursorDecorationToMeasure(decoration, marker, screenRange, reversed) {
-    const { model } = this.props;
-
-    let decorationToMeasure = this.decorationsToMeasure.cursors.get(marker);
-    if (!decorationToMeasure) {
-      const isLastCursor = model.getLastCursor().getMarker() === marker;
-      const rawScreenPosition = reversed ? screenRange.start : screenRange.end;
-      const { row } = rawScreenPosition;
-      let { column } = rawScreenPosition;
-
-      if (row < this.getRenderedStartRow() || row >= this.getRenderedEndRow()) return;
-
-      // Clamp column to line length to prevent cursor rendering at invalid
-      // positions due to intermittent timing issues with display layer updates
-      const lineLength = model.lineLengthForScreenRow(row);
-      if (column > lineLength) {
-        column = lineLength;
-      }
-
-      const screenPosition = { row, column };
-      this.requestHorizontalMeasurement(row, column);
-      let columnWidth = 0;
-      if (lineLength > column) {
-        columnWidth = 1;
-        this.requestHorizontalMeasurement(row, column + 1);
-      }
-      decorationToMeasure = { screenPosition, columnWidth, isLastCursor };
-      this.decorationsToMeasure.cursors.set(marker, decorationToMeasure);
-    }
-
-    if (decoration.class) {
-      if (decorationToMeasure.className) {
-        decorationToMeasure.className += " " + decoration.class;
-      } else {
-        decorationToMeasure.className = decoration.class;
-      }
-    }
-
-    if (decoration.style) {
-      if (decorationToMeasure.style) {
-        Object.assign(decorationToMeasure.style, decoration.style);
-      } else {
-        decorationToMeasure.style = Object.assign({}, decoration.style);
-      }
-    }
+    return decorationProjection.addCursorDecorationToMeasure(
+      this,
+      decoration,
+      marker,
+      screenRange,
+      reversed,
+    );
   }
 
   addOverlayDecorationToRender(decoration, marker) {
-    const {
-      class: className,
-      item,
-      position,
-      avoidOverflow,
-      side,
-      lockSide,
-      priority,
-      id,
-    } = decoration;
-    const element = TextEditor.viewForItem(item);
-    const overlayComponent = this.overlayComponentsByElement.get(element);
-    const screenPosition =
-      position === "tail" ? marker.getTailScreenPosition() : marker.getHeadScreenPosition();
-
-    this.requestHorizontalMeasurement(screenPosition.row, screenPosition.column);
-    this.decorationsToRender.overlays.push({
-      className,
-      element,
-      avoidOverflow,
-      screenPosition,
-      side: side === "above" ? "above" : "below",
-      lockSide: lockSide === true,
-      // A new decoration may reuse the same content element before the old
-      // wrapper is removed. Its first placement still gets a fresh choice.
-      lockedSide:
-        lockSide === true && overlayComponent?.props.id === id
-          ? overlayComponent.props.lockedSide
-          : null,
-      priority: priority || 0,
-      id,
-    });
+    return decorationProjection.addOverlayDecorationToRender(this, decoration, marker);
   }
 
   addCustomGutterDecorationToRender(decoration, screenRange) {
-    let decorations = this.decorationsToRender.customGutter.get(decoration.gutterName);
-    if (!decorations) {
-      decorations = [];
-      this.decorationsToRender.customGutter.set(decoration.gutterName, decorations);
-    }
-    const top = this.pixelPositionAfterBlocksForRow(screenRange.start.row);
-    const height = this.pixelPositionBeforeBlocksForRow(screenRange.end.row + 1) - top;
-
-    decorations.push({
-      className: "decoration" + (decoration.class ? " " + decoration.class : ""),
-      element: decoration.item == null ? null : TextEditor.viewForItem(decoration.item),
-      top,
-      height,
-    });
+    return decorationProjection.addCustomGutterDecorationToRender(this, decoration, screenRange);
   }
 
   addBlockDecorationToRender(decoration, screenRange, reversed) {
-    const { row } = reversed ? screenRange.start : screenRange.end;
-    if (row < this.getRenderedStartRow() || row >= this.getRenderedEndRow()) return;
-
-    const tileStartRow = this.tileStartRowForRow(row);
-    const screenLine = this.renderedScreenLines[row - this.getRenderedStartRow()];
-    const element = TextEditor.viewForItem(decoration.item);
-    // A horizontally windowed line exposes only the painted slice. The
-    // block still follows the end of the complete screen row.
-    const lineLength = screenLine.totalScreenLineLength ?? screenLine.lineText.length;
-    element.toggleAttribute(
-      "data-block-decoration-selected",
-      this.isBlockDecorationSelected(decoration, row, lineLength),
-    );
-    this.renderedBlockDecorationElements.add(element);
-
-    let decorationsByScreenLine = this.decorationsToRender.blocks.get(tileStartRow);
-    if (!decorationsByScreenLine) {
-      decorationsByScreenLine = new Map();
-      this.decorationsToRender.blocks.set(tileStartRow, decorationsByScreenLine);
-    }
-
-    let decorations = decorationsByScreenLine.get(screenLine.id);
-    if (!decorations) {
-      decorations = [];
-      decorationsByScreenLine.set(screenLine.id, decorations);
-    }
-    decorations.push(decoration);
-
-    // Order block decorations by increasing values of their "order" property. Break ties with "id", which mirrors
-    // their creation sequence.
-    decorations.sort((a, b) => (a.order !== b.order ? a.order - b.order : a.id - b.id));
+    return decorationProjection.addBlockDecorationToRender(this, decoration, screenRange, reversed);
   }
 
   isBlockDecorationSelected(decoration, screenRow, lineLength) {
-    const after = decoration.position === "after";
-    const boundary = Point(screenRow, after ? lineLength : 0);
-    const ranges = this.getBlockDecorationSelectionRanges();
-
-    // A "before" block is immediately before the row-start position, whereas
-    // an "after" block is immediately after the row-end position. The strict
-    // side of each comparison keeps a selection beginning or ending on the
-    // far side of that block from claiming it.
-    let low = 0;
-    let high = ranges.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      const comparison = ranges[middle].start.compare(boundary);
-      if (comparison < 0 || (after && comparison === 0)) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-
-    const range = ranges[low - 1];
-    if (!range) return false;
-    const endComparison = range.end.compare(boundary);
-    return endComparison > 0 || (!after && endComparison === 0);
+    return decorationProjection.isBlockDecorationSelected(this, decoration, screenRow, lineLength);
   }
 
   getBlockDecorationSelectionRanges() {
-    if (this.blockDecorationSelectionRanges) return this.blockDecorationSelectionRanges;
-
-    const { model } = this.props;
-    model.createLastSelectionIfNeeded();
-    const ranges = [];
-    if (this.columnPreview) {
-      for (const { screenRange } of this.columnPreview) {
-        if (!screenRange.isEmpty()) ranges.push(screenRange);
-      }
-    } else {
-      for (const selection of model.selections) {
-        if (!selection.isEmpty()) ranges.push(selection.getScreenRange());
-      }
-    }
-    this.blockDecorationSelectionRanges = ranges;
-    if (ranges.length < 2) return ranges;
-    ranges.sort(
-      (rangeA, rangeB) => rangeA.start.compare(rangeB.start) || rangeA.end.compare(rangeB.end),
-    );
-
-    // Compact the render-local list without copying or sorting the model's selections.
-    let count = 1;
-    for (let index = 1; index < ranges.length; index++) {
-      const range = ranges[index];
-      const previousRange = ranges[count - 1];
-      if (range.start.compare(previousRange.end) <= 0) {
-        if (range.end.compare(previousRange.end) > 0) {
-          ranges[count - 1] = new Range(previousRange.start, range.end);
-        }
-      } else {
-        ranges[count++] = range;
-      }
-    }
-
-    ranges.length = count;
-    return ranges;
+    return decorationProjection.getBlockDecorationSelectionRanges(this);
   }
 
   updateAbsolutePositionedDecorations() {
-    this.updateHighlightsToRender();
-    this.updateCursorsToRender();
-    this.updateOverlaysToRender();
+    return decorationLayout.updateAbsolutePositionedDecorations(this);
   }
 
   updateHighlightsToRender() {
-    // HighlightsComponent compares against the previous list. Publish a new
-    // list per measurement so both render passes can share it safely.
-    this.decorationsToRender.highlights = [];
-    if (this.decorationsToMeasure.highlights.length === 0) return;
-    const originRect = this.refs.lineTiles.getBoundingClientRect();
-    const lineHeight = this.getLineHeight();
-    const relativeRect = (rect) => rectRelativeToOrigin(rect, originRect);
-    for (let i = 0; i < this.decorationsToMeasure.highlights.length; i++) {
-      const highlight = this.decorationsToMeasure.highlights[i];
-      const { start, end } = highlight.screenRange;
-
-      // To know where to draw the selection highlights, we'll inspect the text
-      // nodes themselves and get some `ClientRects`.
-      const singleRow = start.row === end.row;
-      const screenLineStart = this.renderedScreenLineForRow(start.row);
-      const screenLineEnd = singleRow ? screenLineStart : this.renderedScreenLineForRow(end.row);
-      // A buffer change between measuring and rendering (e.g. a suggestion's
-      // text edit inserting a newline) can shift screen lines so the marked
-      // rows are no longer rendered. Skip the highlight for this frame; the
-      // next update sees consistent state.
-      const startComponent =
-        screenLineStart && this.lineComponentsByScreenLineId.get(screenLineStart.id);
-      const endComponent = singleRow
-        ? startComponent
-        : screenLineEnd && this.lineComponentsByScreenLineId.get(screenLineEnd.id);
-      if (!startComponent || !endComponent) continue;
-      const { textNodes: startTextNodes } = startComponent;
-      const { textNodes: endTextNodes } = endComponent;
-
-      let startClientRects;
-      let endClientRects = null;
-      const startColumn = Math.max(0, start.column - (screenLineStart.startScreenColumn || 0));
-      const endColumn = Math.max(0, end.column - (screenLineEnd.startScreenColumn || 0));
-      if (!singleRow) {
-        startClientRects = clientRectsForTextNodes(
-          startTextNodes,
-          Math.min(startColumn, screenLineStart.lineText.length),
-          Math.max(0, screenLineStart.lineText.length),
-        );
-        endClientRects = clientRectsForTextNodes(
-          endTextNodes,
-          0,
-          Math.min(endColumn, screenLineEnd.lineText.length),
-        );
-      } else {
-        startClientRects = clientRectsForTextNodes(
-          startTextNodes,
-          Math.min(startColumn, screenLineStart.lineText.length),
-          Math.min(endColumn, screenLineStart.lineText.length),
-        );
-      }
-
-      highlight.startPixelTop = this.pixelPositionAfterBlocksForRow(start.row);
-      // We use these `ClientRect`s for their X-axis coordinates;
-      // `startPixelTop` above tells us where to start the highlight on the
-      // Y-axis.
-      highlight.startRects = startClientRects.map(relativeRect);
-      const endTop = singleRow
-        ? highlight.startPixelTop
-        : this.pixelPositionAfterBlocksForRow(end.row);
-      highlight.endPixelTop = endTop + lineHeight;
-      highlight.endRects = endClientRects ? endClientRects.map(relativeRect) : null;
-
-      this.decorationsToRender.highlights.push(highlight);
-    }
+    return decorationLayout.updateHighlightsToRender(this);
   }
 
   updateCursorsToRender() {
-    this.decorationsToRender.cursors.length = 0;
-    // A cursor outside the rendered range has no input anchor this frame.
-    // Keeping its old position can make browser focus reveal an obsolete row
-    // after a bulk edit, even beyond the newly shortened content.
-    this.hiddenInputPosition = null;
-    this.measuredInputCursorAnchor = null;
-
-    this.decorationsToMeasure.cursors.forEach((cursor) => {
-      const { screenPosition, className, style } = cursor;
-      const { row, column } = screenPosition;
-      const windowLine = this.renderedScreenLineForRow(row);
-      if (
-        windowLine?.startScreenColumn != null &&
-        (column < windowLine.startScreenColumn ||
-          column > windowLine.startScreenColumn + windowLine.lineText.length)
-      )
-        return;
-
-      const pixelTop = this.pixelPositionAfterBlocksForRow(row);
-      const pixelLeft = this.pixelLeftForRowAndColumn(row, column);
-      // A buffer change between measuring and rendering can shift screen lines
-      // so this row's horizontal position was never measured. Skip the cursor
-      // for this frame (as highlights do) rather than pushing a NaN pixelLeft/
-      // pixelWidth; the next update sees consistent state.
-      if (pixelLeft == null) return;
-      let pixelWidth;
-      if (cursor.columnWidth === 0) {
-        pixelWidth = this.getBaseCharacterWidth();
-      } else {
-        const nextPixelLeft = this.pixelLeftForRowAndColumn(row, column + 1);
-        pixelWidth =
-          nextPixelLeft == null ? this.getBaseCharacterWidth() : nextPixelLeft - pixelLeft;
-      }
-
-      const anchorLeft = this.pixelLeftForCursorAnchor(windowLine, column);
-      const cursorPosition = {
-        pixelTop,
-        pixelLeft: anchorLeft ?? pixelLeft,
-        pixelWidth,
-        className,
-        style,
-      };
-      this.decorationsToRender.cursors.push(cursorPosition);
-      if (cursor.isLastCursor) {
-        this.hiddenInputPosition = cursorPosition;
-        if (anchorLeft != null && this.pendingAutoscroll?.target?.cursor) {
-          this.measuredInputCursorAnchor = { row, column, left: anchorLeft };
-        }
-      }
-    });
+    return decorationLayout.updateCursorsToRender(this);
   }
 
   pixelLeftForCursorAnchor(screenLine, column) {
-    if (
-      !screenLine ||
-      (!this.textDecorationState.cursorAnchors.size && !this.extraLineDecorations.size)
-    )
-      return;
-    const line = this.lineComponentsByScreenLineId.get(screenLine.id);
-    const anchor = line?.cursorAnchors?.get(column - (screenLine.startScreenColumn || 0));
-    if (!anchor) return;
-
-    // Glyph measurements still describe the real text shifted by the
-    // decoration. Only the caret and its native input share this boundary.
-    return roundToPhysicalPixelBoundary(
-      anchor.getBoundingClientRect().left -
-        line.element.getBoundingClientRect().left +
-        (this.renderOriginLeft || 0),
-      this.window.devicePixelRatio,
-    );
+    return decorationLayout.pixelLeftForCursorAnchor(this, screenLine, column);
   }
 
   updateOverlaysToRender() {
-    return updateOverlaysToRender(this);
+    return decorationLayout.updateOverlaysToRender(this);
   }
 
-  // An overlay whose content settled to a new size may no longer fit the side
-  // it was given, and the side it vacates may be what another overlay wanted,
-  // so the whole pass runs again rather than this one overlay being re-placed
-  // against a picture that has moved on. Safe here: `decorationsToRender` is
-  // cleared only at the start of the next frame, so it still describes this
-  // one, and the observer that reported the resize is disconnected until the
-  // next tick.
   didResizeOverlay(resizedComponent) {
-    this.updateOverlayPositions(resizedComponent);
+    return decorationLayout.didResizeOverlay(this, resizedComponent);
   }
 
   updateOverlayPositions(resizedComponent) {
-    if (this.updatingOverlays || this.decorationsToRender.overlays.length === 0) return;
-    this.updatingOverlays = true;
-    try {
-      this.updateOverlaysToRender();
-      for (const overlayProps of this.decorationsToRender.overlays) {
-        const component = this.overlayComponentsByElement.get(overlayProps.element);
-        if (!component) continue;
-        // The overlay that reported the resize is always updated, even when it
-        // did not move: it is waiting on the update promise that resolves.
-        // The rest are left alone unless their placement changed or they are
-        // awaiting this update (fractional motion may round to the same pixel) —
-        // their own observers are still connected, and writing to them for no
-        // reason is how a resize in one becomes a resize in another.
-        if (
-          component === resizedComponent ||
-          component.resolveNextUpdatePromise ||
-          component.props.pixelTop !== overlayProps.pixelTop ||
-          component.props.pixelLeft !== overlayProps.pixelLeft ||
-          component.props.flipped !== overlayProps.flipped ||
-          component.props.displaced !== overlayProps.displaced ||
-          component.props.anchorOffset !== overlayProps.anchorOffset ||
-          component.props.marginLeft !== overlayProps.marginLeft
-        ) {
-          component.update(overlayProps);
-        }
-      }
-    } finally {
-      this.updatingOverlays = false;
-    }
+    return decorationLayout.updateOverlayPositions(this, resizedComponent);
   }
 
   didAttach() {
@@ -3163,7 +1689,7 @@ module.exports = class TextEditorComponent {
   scheduleResizeVerification() {
     if (this.resizeVerificationScheduled) return;
     this.resizeVerificationScheduled = true;
-    getScheduler().updateDocument(() => {
+    updateCycle.getScheduler().updateDocument(() => {
       this.resizeVerificationScheduled = false;
       if (this.attached) this.didResize();
     });
@@ -3251,309 +1777,71 @@ module.exports = class TextEditorComponent {
   }
 
   copySelectedText() {
-    return this.performClipboardOperation("copy", false);
+    return clipboardEvents.copySelectedText(this);
   }
 
   copyOnlySelectedText() {
-    return this.performClipboardOperation("copy", true);
+    return clipboardEvents.copyOnlySelectedText(this);
   }
 
   cutSelectedText() {
-    return this.performClipboardOperation("cut", false);
+    return clipboardEvents.cutSelectedText(this);
   }
 
-  pasteText(options = {}, commandEvent = null) {
-    if (
-      commandEvent?.originalEvent?.type === "keydown" &&
-      typeof commandEvent.abortKeyBinding === "function"
-    ) {
-      const nativeOperation = { options };
-      this.pendingNativePasteOperation = nativeOperation;
-      commandEvent.abortKeyBinding();
-      setTimeout(() => {
-        if (this.pendingNativePasteOperation === nativeOperation) {
-          this.pendingNativePasteOperation = null;
-        }
-      }, 0);
-      return;
-    }
-
-    // Renderer-initiated `execCommand("paste")` never fires a ClipboardEvent
-    // (Chromium reserves paste for native keystrokes and menu actions), so a
-    // paste command that did not arrive as a keystroke reads the clipboard
-    // directly. Metadata copied in another window is unavailable here.
-    const { skipPasteProviders, ...editorOptions } = options;
-    const model = this.props.model;
-    return model.dispatchTextInput({ kind: "paste" }, () => {
-      const publish = require("../input/input-queue").capturePublication(model);
-      const isCurrent = model.captureTextMutationGuard(editorOptions);
-      return model.transact(model.getUndoGroupingInterval(), () => {
-        const handledByProvider =
-          !skipPasteProviders &&
-          this.handlePasteProviders({
-            clipboard: model.constructor.clipboard,
-            options: editorOptions,
-          });
-        const pasteDefault = (handled) =>
-          handled || (isCurrent() && publish(() => model.pasteText(editorOptions)));
-        return isPromise(handledByProvider)
-          ? handledByProvider.then(pasteDefault)
-          : pasteDefault(handledByProvider);
-      });
-    });
+  pasteText(options, commandEvent) {
+    return clipboardEvents.pasteText(this, options, commandEvent);
   }
 
-  handlePasteProviders({ clipboard, clipboardData = null, options = {} }) {
-    const { model } = this.props;
-    const registry = model.constructor.pasteProviderRegistry;
-    if (!registry) return false;
-
-    return registry.handlePaste({
-      target: { type: "text-editor", editor: model },
-      clipboard,
-      clipboardData,
-      options,
-    });
+  handlePasteProviders(options) {
+    return clipboardEvents.handlePasteProviders(this, options);
   }
 
   performClipboardOperation(type, onlySelectedText) {
-    const operation = { type, onlySelectedText, handled: false };
-    this.pendingClipboardOperation = operation;
-
-    try {
-      this.getHiddenInput().focus({ preventScroll: true });
-      const { ownerDocument } = this.element;
-      if (typeof ownerDocument.execCommand === "function") ownerDocument.execCommand(type);
-    } catch {
-      // Fall through to the existing direct clipboard implementation below.
-    } finally {
-      this.pendingClipboardOperation = null;
-    }
-
-    if (!operation.handled) {
-      if (type === "cut") {
-        return this.props.model.cutSelectedText();
-      } else if (onlySelectedText) {
-        return this.props.model.copyOnlySelectedText();
-      } else {
-        return this.props.model.copySelectedText();
-      }
-    }
+    return clipboardEvents.performClipboardOperation(this, type, onlySelectedText);
   }
 
   didCopy(event) {
-    this.writeClipboardEvent(event, false);
+    return clipboardEvents.didCopy(this, event);
   }
 
   didCut(event) {
-    this.writeClipboardEvent(event, true);
+    return clipboardEvents.didCut(this, event);
   }
 
   writeClipboardEvent(event, isCut) {
-    if (!event.clipboardData) return;
-
-    const clipboard = this.props.model.constructor.clipboard.createDataTransferClipboard(
-      event.clipboardData,
-    );
-    const operation = this.pendingClipboardOperation;
-
-    const result = require("../input/settle-editor-command")(
-      () => {
-        if (isCut) return this.props.model.cutSelectedText({ clipboard });
-        if (operation?.onlySelectedText) return this.props.model.copyOnlySelectedText(clipboard);
-        return this.props.model.copySelectedText(clipboard);
-      },
-      lumine.notifications,
-      isCut ? "core:cut" : "core:copy",
-    );
-
-    const matchesPendingOperation = operation && operation.type === (isCut ? "cut" : "copy");
-    if (clipboard.didWrite() || matchesPendingOperation || result === false || isPromise(result)) {
-      event.preventDefault();
-      if (matchesPendingOperation) operation.handled = true;
-    }
-    return result;
+    return clipboardEvents.writeClipboardEvent(this, event, isCut);
   }
 
   didPaste(event) {
-    const nativeOperation = this.pendingNativePasteOperation;
-    this.pendingNativePasteOperation = null;
-    if (event.clipboardData && (this.getPlatform() !== "linux" || nativeOperation)) {
-      const clipboard = this.props.model.constructor.clipboard.createDataTransferClipboard(
-        event.clipboardData,
-      );
-      const options = nativeOperation?.options || {};
-      const { skipPasteProviders, ...editorOptions } = options;
-      const model = this.props.model;
-      model.commitSelectionPreview();
-      const isCurrent = model.captureTextMutationGuard(editorOptions);
-      const handledByProvider =
-        !skipPasteProviders &&
-        this.handlePasteProviders({
-          clipboard,
-          clipboardData: event.clipboardData,
-          options: editorOptions,
-        });
-      event.preventDefault();
-      const pasteDefault = (handled) => {
-        if (!handled && isCurrent()) {
-          return model.dispatchTextInput(
-            { kind: "paste" },
-            () => isCurrent() && model.pasteText({ ...editorOptions, clipboard }),
-          );
-        }
-      };
-      if (isPromise(handledByProvider)) handledByProvider.then(pasteDefault);
-      else pasteDefault(handledByProvider);
-    } else if (this.getPlatform() === "linux") {
-      // Chromium translates a middle-button mouse click into a mousedown and a
-      // paste event on Linux. Preserve Lumine's existing suppression unless the
-      // paste event was explicitly requested by the editor command above.
-      event.preventDefault();
-    }
+    return clipboardEvents.didPaste(this, event);
   }
 
   didTextInput(event) {
-    if (this.keyboardScroll.pin) this.scrollAnimator.finish();
-    const kind = this.compositionCheckpoint ? "composition" : "insert";
-    if (this.compositionCheckpoint) {
-      this.props.model.revertToCheckpoint(this.compositionCheckpoint);
-      this.compositionCheckpoint = null;
-    }
-
-    if (this.isInputEnabled()) {
-      event.stopPropagation();
-
-      // Prevent the default insertion into the hidden input for every
-      // character, space included. The space exemption this branch used to
-      // carry (a cancelled space fell back to the spacebar's page-scroll
-      // action, while an un-cancelled one made the browser force-scroll the
-      // scroll container to reveal the off-screen input — see
-      // https://github.com/atom/atom/issues/16046) no longer reproduces on
-      // Electron 43, verified with trusted `webContents.sendInputEvent`
-      // input; see the hidden-input spec. Preventing space also keeps it
-      // from scrolling scrollable ancestors outside the editor to reveal
-      // the input, which no other character does.
-      event.preventDefault();
-
-      // If the input event is fired while the accented character menu is open it
-      // means that the user has chosen one of the accented alternatives. Thus, we
-      // will replace the original non accented character with the selected
-      // alternative.
-      if (this.accentedCharacterMenuIsOpen) {
-        this.props.model.commitSelectionPreview();
-        this.props.model.selectLeft();
-      }
-
-      // In overtype mode, expand empty selections over the following character
-      // so the typed text overwrites it instead of being inserted before it.
-      const model = this.props.model;
-      const text = event.data;
-      model.dispatchTextInput({ kind, text }, () => {
-        model.applyOvertype();
-        return model.insertText(text, { groupUndo: true });
-      });
-    }
+    return textInput.didTextInput(this, event);
   }
 
-  // We need to get clever to detect when the accented character menu is
-  // opened on macOS. Usually, every keydown event that could cause input is
-  // followed by a corresponding keypress. However, pressing and holding
-  // long enough to open the accented character menu causes additional keydown
-  // events to fire that aren't followed by their own keypress and textInput
-  // events.
-  //
-  // Therefore, we assume the accented character menu has been deployed if,
-  // before observing any keyup event, we observe events in the following
-  // sequence:
-  //
-  // keydown(code: X), keypress, keydown(code: X)
-  //
-  // The code X must be the same in the keydown events that bracket the
-  // keypress, meaning we're *holding* the _same_ key we initially pressed.
-  // Got that?
   didKeydown(event) {
-    this.keyboardScroll.keydown(event);
-    // Stop dragging when user interacts with the keyboard. This prevents
-    // unwanted selections in the case edits are performed while selecting text
-    // at the same time. Modifier keys are exempt to preserve the ability to
-    // add selections, shift-scroll horizontally while selecting.
-    if (
-      this.stopDragging &&
-      event.key !== "Control" &&
-      event.key !== "Alt" &&
-      event.key !== "Meta" &&
-      event.key !== "Shift"
-    ) {
-      this.stopDragging();
-    }
-
-    if (this.lastKeydownBeforeKeypress != null) {
-      if (this.lastKeydownBeforeKeypress.code === event.code) {
-        this.accentedCharacterMenuIsOpen = true;
-      }
-
-      this.lastKeydownBeforeKeypress = null;
-    }
-
-    this.lastKeydown = event;
+    return textInput.didKeydown(this, event);
   }
 
   didKeypress(_event) {
-    this.lastKeydownBeforeKeypress = this.lastKeydown;
-
-    // This cancels the accented character behavior if we type a key normally
-    // with the menu open.
-    this.accentedCharacterMenuIsOpen = false;
+    return textInput.didKeypress(this, _event);
   }
 
   didKeyup(event) {
-    this.keyboardScroll.keyup(event);
-    if (this.lastKeydownBeforeKeypress && this.lastKeydownBeforeKeypress.code === event.code) {
-      this.lastKeydownBeforeKeypress = null;
-    }
+    return textInput.didKeyup(this, event);
   }
 
-  // The IME composition events work like this:
-  //
-  // User types 's', chromium pops up the completion helper
-  //   1. compositionstart fired
-  //   2. compositionupdate fired; event.data == 's'
-  // User hits arrow keys to move around in completion helper
-  //   3. compositionupdate fired; event.data == 's' for each arry key press
-  // User escape to cancel OR User chooses a completion
-  //   4. compositionend fired
-  //   5. textInput fired; event.data == the completion string
   didCompositionStart() {
-    if (this.keyboardScroll.pin) this.scrollAnimator.finish();
-    // Workaround for Chromium not preventing composition events when
-    // preventDefault is called on the keydown event that precipitated them.
-    if (this.lastKeydown && this.lastKeydown.defaultPrevented) {
-      this.getHiddenInput().disabled = true;
-      process.nextTick(() => {
-        // Disabling the hidden input makes it lose focus as well, so we have to
-        // re-enable and re-focus it.
-        this.getHiddenInput().disabled = false;
-        this.getHiddenInput().focus({ preventScroll: true });
-      });
-      return;
-    }
-
-    this.props.model.commitSelectionPreview();
-    this.compositionCheckpoint = this.props.model.createCheckpoint();
-    if (this.accentedCharacterMenuIsOpen) {
-      this.props.model.selectLeft();
-    }
+    return textInput.didCompositionStart(this);
   }
 
   didCompositionUpdate(event) {
-    require("../input/input-queue")(this.props.model, () =>
-      this.props.model.insertText(event.data, { select: true }),
-    );
+    return textInput.didCompositionUpdate(this, event);
   }
 
   didCompositionEnd(event) {
-    event.target.value = "";
+    return textInput.didCompositionEnd(this, event);
   }
 
   didMouseDownOnContent(event) {
@@ -3644,56 +1932,27 @@ module.exports = class TextEditorComponent {
   }
 
   didRequestAutoscroll(autoscroll, target) {
-    this.takeOverScroll();
-    this.pendingScrollLeftColumn = null;
-    const position = target?.bufferPosition;
-    const tracker = position && this.props.model.getBuffer().trackTransactionPosition(position);
-    const direction = target?.cursor ? this.keyboardScroll.direction : 0;
-    this.pendingAutoscroll = { ...autoscroll, target, tracker, direction };
-    if (this.scrollAnimator.isAnimating() && this.keyboardScroll.pin?.direction !== direction)
-      this.scrollAnimator.cancel();
-    this.scheduleUpdate();
+    return autoscrollOperations.didRequestAutoscroll(this, autoscroll, target);
   }
 
   clearPendingAutoscroll() {
-    this.pendingAutoscroll?.tracker?.dispose();
-    this.pendingAutoscroll = null;
+    return autoscrollOperations.clearPendingAutoscroll(this);
   }
 
-  getAutoscrollScreenRange({ screenRange, target, tracker }) {
-    if (tracker) {
-      const position = this.props.model.screenPositionForBufferPosition(tracker.position);
-      return Range(position, position);
-    }
-    const owner = target?.cursor ?? target?.selection;
-    if (!owner) return screenRange;
-    if (owner.marker.isDestroyed()) return null;
-    return owner.getScreenRange();
+  getAutoscrollScreenRange(options) {
+    return autoscrollOperations.getAutoscrollScreenRange(this, options);
   }
 
   getAutoscrollScreenPosition() {
-    if (!this.pendingAutoscroll) return;
-    const { screenRange, options } = this.pendingAutoscroll;
-    return options?.reversed === false ? screenRange?.end : screenRange?.start;
+    return autoscrollOperations.getAutoscrollScreenPosition(this);
   }
 
-  takeOverScroll({ horizontalOnly = false } = {}) {
-    this.clearPendingAutoscroll();
-    if (horizontalOnly) {
-      this.pendingScrollLeftColumn = null;
-      return;
-    }
-    this.scrollIntentVersion++;
-    this.pendingScrollAnchor = null;
-    this.pendingScrollTopRow = null;
-    this.pendingReflowScrollAnchor = null;
-    this.settlingScrollAnchor = null;
+  takeOverScroll(options) {
+    return autoscrollOperations.takeOverScroll(this, options);
   }
 
   isCurrentScrollIntent(model, version) {
-    return (
-      this.props.model === model && this.scrollIntentVersion === version && !model.isDestroyed()
-    );
+    return autoscrollOperations.isCurrentScrollIntent(this, model, version);
   }
 
   // Keep the anchor's identity until release. A tracked position is resolved
@@ -3709,131 +1968,30 @@ module.exports = class TextEditorComponent {
   }
 
   flushPendingLogicalScrollPosition() {
-    let changedScrollTop = false;
-    if (this.pendingScrollAnchor) {
-      // May decline (and stay pending) while the container has no real height;
-      // updateSyncBeforeMeasuringContent retries once the layout is real.
-      changedScrollTop = this.flushPendingCopyScrollAnchor();
-      if (!changedScrollTop && this.pendingScrollAnchor) {
-        // Still pending: position provisionally (without consuming the anchor)
-        // so any frame painted before the layout settles already shows the
-        // right region instead of the top of the buffer. A row anchor doesn't
-        // depend on the viewport height, so this is usually already exact; the
-        // authoritative restore corrects any residue before the next paint.
-        changedScrollTop = this.restoreScrollAnchor(this.pendingScrollAnchorState.snapshot());
-      }
-    } else if (this.pendingScrollTopRow > 0) {
-      changedScrollTop = this.setScrollTopRow(this.pendingScrollTopRow, false);
-      this.pendingScrollTopRow = null;
-    }
-
-    let changedScrollLeft = false;
-    if (this.pendingScrollLeftColumn > 0) {
-      changedScrollLeft = this.setScrollLeftColumn(this.pendingScrollLeftColumn, false);
-      this.pendingScrollLeftColumn = null;
-    }
-
-    if (changedScrollTop || changedScrollLeft) {
-      this.updateSync();
-    }
+    return autoscrollOperations.flushPendingLogicalScrollPosition(this);
   }
 
-  // Applies the viewport anchor inherited from the editor this one was copied
-  // from, restoring the source's visual position through this editor's own
-  // (possibly different) soft-wrap geometry. Declines while the scroll
-  // container has no real height yet — a freshly split pane is measured before
-  // the layout settles, and an anchor restored (and later re-captured) against
-  // that placeholder geometry drifts the viewport away from the source.
   flushPendingCopyScrollAnchor() {
-    if (!this.pendingScrollAnchor || !this.hasInitialMeasurements) return false;
-    if (this.getScrollContainerClientHeight() <= 0) return false;
-
-    const anchor = this.pendingScrollAnchorState.snapshot();
-    this.pendingScrollAnchor = null;
-    this.pendingScrollTopRow = null;
-    // Keep re-applying this anchor across the reflows a new split pane goes
-    // through while the panes resize into place; drop any reflow anchor
-    // captured from the transient geometry before this authoritative restore.
-    this.settlingScrollAnchor = anchor;
-    this.pendingReflowScrollAnchor = null;
-    return this.restoreScrollAnchor(anchor);
+    return scrollAnchors.flushPendingCopyScrollAnchor(this);
   }
 
   autoscrollVertically(screenRange, options) {
-    if (this.pendingAutoscroll) this.pendingAutoscroll.animatedTop = null;
-    const screenRangeTop = this.pixelPositionAfterBlocksForRow(screenRange.start.row);
-    const screenRangeBottom =
-      this.pixelPositionAfterBlocksForRow(screenRange.end.row) + this.getLineHeight();
-    const verticalScrollMargin = this.getVerticalAutoscrollMargin();
+    return autoscrollOperations.autoscrollVertically(this, screenRange, options);
+  }
 
-    this.autoscrollVerticallyIntoZone(
-      screenRangeTop,
-      screenRangeBottom,
-      options?.mode ?? [0, 100],
-      verticalScrollMargin,
-      options?.reversed !== false,
+  autoscrollVerticallyIntoZone(rangeTop, rangeBottom, zone, margin, reversed) {
+    return autoscrollOperations.autoscrollVerticallyIntoZone(
+      this,
+      rangeTop,
+      rangeBottom,
+      zone,
+      margin,
+      reversed,
     );
-    return false;
   }
 
-  // Brings the range to rest somewhere inside a caller-defined band of the
-  // viewport. The two percentages say where the range lands after it leaves the
-  // band through the top and after it leaves through the bottom; between them
-  // they also describe the band, so nothing moves while the range is already
-  // inside it. Ordered, they name the edge the range just crossed, which moves
-  // it the least. Inverted, they name the opposite edge, which throws it across
-  // the viewport and leaves the most room ahead of it. Equal, there is no band
-  // left and the range is pinned to that one spot.
-  //
-  // A percentage measures the signed travel the range has between the two
-  // autoscroll margins, so 0 rests its start against the top margin and 100
-  // rests its end against the bottom one. When the range is taller than that
-  // space, the travel is negative and no resting band can contain it; the
-  // active end then chooses which landing percentage wins. This makes
-  // `[0, 100]` precisely the default behaviour and `50` precisely `center` for
-  // ranges of every height.
-  autoscrollVerticallyIntoZone(
-    rangeTop,
-    rangeBottom,
-    [afterLeavingTop, afterLeavingBottom],
-    margin,
-    reversed,
-  ) {
-    const travel = this.getContentViewportHeight() - 2 * margin - (rangeBottom - rangeTop);
-    const offsetForPercentage = (percentage) => margin + travel * (percentage / 100);
-    const topOffset = offsetForPercentage(afterLeavingTop);
-    const bottomOffset = offsetForPercentage(afterLeavingBottom);
-
-    if (travel < 0) {
-      this.setAutoscrollTop(rangeTop - (reversed ? topOffset : bottomOffset));
-      return;
-    }
-
-    const relativeTop = rangeTop - this.getScrollTop();
-
-    if (relativeTop < Math.min(topOffset, bottomOffset)) {
-      this.setAutoscrollTop(rangeTop - topOffset, margin);
-    } else if (relativeTop > Math.max(topOffset, bottomOffset)) {
-      this.setAutoscrollTop(rangeTop - bottomOffset, margin);
-    }
-  }
-
-  setAutoscrollTop(top, margin = 0) {
-    const request = this.pendingAutoscroll;
-    if (
-      request?.direction &&
-      this.visible &&
-      top >= 0 &&
-      Math.round(top) <= this.getMaxScrollTop()
-    ) {
-      const distance = (top - this.getScrollTop()) * request.direction;
-      // Keep the real insertion row on screen even during a burst of input.
-      if (distance > 0 && distance <= margin) {
-        request.animatedTop = top;
-        return;
-      }
-    }
-    return this.setScrollTop(top);
+  setAutoscrollTop(top, margin) {
+    return autoscrollOperations.setAutoscrollTop(this, top, margin);
   }
 
   lineComponentForRow(row) {
@@ -3842,244 +2000,51 @@ module.exports = class TextEditorComponent {
   }
 
   pinCursor(row, y) {
-    this.refs.cursorsAndInput.pinCursor(
-      this.refs,
-      this.lineComponentForRow(row),
-      y,
-      this.getLineHeight(),
-    );
+    return autoscrollOperations.pinCursor(this, row, y);
   }
 
   releaseCursorPin() {
-    if (!this.refs.cursorsAndInput.releasePin()) return;
-    // A pending reveal or a measurement in progress already owns the next pass.
-    if (
-      this.measuredContent &&
-      !this.pendingAutoscroll &&
-      this.attached &&
-      this.visible &&
-      !this.suppressUpdates &&
-      !this.props.model.isDestroyed()
-    )
-      this.updateSync();
+    return autoscrollOperations.releaseCursorPin(this);
   }
 
   autoscrollHorizontally(screenRange, options, target) {
-    const horizontalScrollMargin = this.getHorizontalAutoscrollMargin();
-    const gutterContainerWidth = this.getGutterContainerWidth();
-    const { start, end } = screenRange;
-    let left = this.pixelLeftForRowAndColumn(start.row, start.column);
-    let right = this.pixelLeftForRowAndColumn(end.row, end.column);
-    let preferLeft = options?.reversed !== false;
-    if (target?.cursor) {
-      const measured = this.measuredInputCursorAnchor;
-      const caret =
-        measured?.row === start.row && measured.column === start.column
-          ? measured.left
-          : this.pixelLeftForCursorAnchor(this.renderedScreenLineForRow(start.row), start.column);
-      if (caret != null) {
-        left = caret;
-        right = caret + this.getBaseCharacterWidth();
-      }
-    }
-    if (left > right) {
-      // Document order and horizontal order can differ across rows. The
-      // requested active end still wins when both ends cannot fit.
-      [left, right] = [right, left];
-      preferLeft = !preferLeft;
-    }
-    const min =
-      right == null
-        ? -Infinity
-        : Math.min(this.getScrollWidth(), right + horizontalScrollMargin + gutterContainerWidth) -
-          this.getContentViewportWidth();
-    const max = left == null ? Infinity : Math.max(0, left - horizontalScrollMargin);
-    const scrollLeft = this.getScrollLeft();
-    const targetScrollLeft = preferLeft
-      ? Math.min(Math.max(scrollLeft, min), max)
-      : Math.max(Math.min(scrollLeft, max), min);
-    if (scrollLeft !== 0 || targetScrollLeft !== 0) this.setScrollLeft(targetScrollLeft);
+    return autoscrollOperations.autoscrollHorizontally(this, screenRange, options, target);
   }
 
   getVerticalAutoscrollMargin() {
-    const maxMarginInLines = Math.floor(
-      (this.getContentViewportHeight() / this.getLineHeight() - 1) / 2,
-    );
-    const marginInLines = Math.min(this.props.model.verticalScrollMargin, maxMarginInLines);
-    return marginInLines * this.getLineHeight();
+    return autoscrollOperations.getVerticalAutoscrollMargin(this);
   }
 
   getHorizontalAutoscrollMargin() {
-    const maxMarginInBaseCharacters = Math.floor(
-      (this.getContentViewportWidth() / this.getBaseCharacterWidth() - 1) / 2,
-    );
-    const marginInBaseCharacters = Math.min(
-      this.props.model.horizontalScrollMargin,
-      maxMarginInBaseCharacters,
-    );
-    return marginInBaseCharacters * this.getBaseCharacterWidth();
+    return autoscrollOperations.getHorizontalAutoscrollMargin(this);
   }
 
-  // This method is called at the beginning of a frame render to relay any
-  // potential changes in the editor's width into the model before proceeding.
   updateModelSoftWrapColumn() {
-    const { model } = this.props;
-    const newEditorWidthInChars = this.getScrollContainerClientWidthInBaseCharacters();
-    if (newEditorWidthInChars === model.getEditorWidthInChars()) {
-      this.flushingSoftWrapColumn = false;
-      return;
-    }
-
-    // A continuous resize moves the width once per frame, so re-wrapping in the
-    // callback that reports the change spends a full reflow on a width the next
-    // frame abandons. A one-shot width change (a dock toggle, a pane split,
-    // a copy's pane settling, a package resizing the client container)
-    // re-wraps on the frame it happens, exactly as it does with the debounce
-    // turned off. Pausing still re-wraps once the width has held for the
-    // interval; ending the session flushes at once, in didEndLayoutResize.
-    const debounceInterval = model.getSoftWrapDebounceInterval();
-    if (
-      debounceInterval > 0 &&
-      this.hasInitialMeasurements &&
-      !this.flushingSoftWrapColumn &&
-      model.isSoftWrapped() &&
-      isLayoutResizeActive()
-    ) {
-      clearTimeout(this.softWrapDebounceTimer);
-      this.softWrapDebounceTimer = setTimeout(() => {
-        this.softWrapDebounceTimer = null;
-        this.flushingSoftWrapColumn = true;
-        this.scheduleUpdate();
-      }, debounceInterval);
-      return;
-    }
-    this.flushingSoftWrapColumn = false;
-
-    this.suppressUpdates = true;
-
-    const renderedStartRow = this.getRenderedStartRow();
-    this.props.model.setEditorWidthInChars(newEditorWidthInChars);
-
-    // Relaying a change in to the editor's client width may cause the
-    // vertical scrollbar to appear or disappear, which causes the editor's
-    // client width to change *again*. Make sure the display layer is fully
-    // populated for the visible area before recalculating the editor's
-    // width in characters. Then update the display layer *again* just in
-    // case a change in scrollbar visibility causes lines to wrap
-    // differently. We capture the renderedStartRow before resetting the
-    // display layer because once it has been reset, we can't compute the
-    // rendered start row accurately. 😥
-    this.populateVisibleRowRange(renderedStartRow);
-    this.props.model.setEditorWidthInChars(this.getScrollContainerClientWidthInBaseCharacters());
-    this.derivedDimensionsCache = {};
-
-    this.suppressUpdates = false;
+    return dimensions.updateModelSoftWrapColumn(this);
   }
 
-  // This method exists because it existed in the previous implementation and some
-  // package tests relied on it
   measureDimensions() {
-    this.updateScrollbarPresentation();
-    this.measureCharacterDimensions();
-    this.measureGutterDimensions();
-    this.measureClientContainerHeight();
-    this.measureClientContainerWidth();
-    this.measureScrollbarDimensions();
-    // Derived dimensions computed before these measurements existed are
-    // garbage: the constructor's initial renderSync caches a NaN
-    // firstVisibleRow (scroll top 0 divided by the line-top index's default
-    // line height of 0), and NaN passes the `== null` cache check forever.
-    // The first reveal reads that cache before updateSyncBeforeMeasuringContent
-    // resets it - measureBlockDecorations anchors the viewport through
-    // captureScrollAnchor - so the anchor built Point(NaN, 0) and threw.
-    this.derivedDimensionsCache = {};
-    this.hasInitialMeasurements = true;
+    return dimensions.measureDimensions(this);
   }
 
   measureCharacterDimensions() {
-    this.measurements.lineHeight = Math.max(
-      1,
-      // Each of the four characters below exists inside its own block-level
-      // element, but each of those containers should have the same height. We
-      // don't need to check more than one.
-      this.refs.normalWidthCharacterSpan.parentNode.getBoundingClientRect().height,
-    );
-
-    this.measurements.baseCharacterWidth =
-      this.refs.normalWidthCharacterSpan.getBoundingClientRect().width;
-    this.measurements.doubleWidthCharacterWidth =
-      this.refs.doubleWidthCharacterSpan.getBoundingClientRect().width;
-    this.measurements.halfWidthCharacterWidth =
-      this.refs.halfWidthCharacterSpan.getBoundingClientRect().width;
-    this.measurements.koreanCharacterWidth =
-      this.refs.koreanCharacterSpan.getBoundingClientRect().width;
-
-    this.props.model.setLineHeightInPixels(this.measurements.lineHeight);
-    this.props.model.setDefaultCharWidth(
-      this.measurements.baseCharacterWidth,
-      this.measurements.doubleWidthCharacterWidth,
-      this.measurements.halfWidthCharacterWidth,
-      this.measurements.koreanCharacterWidth,
-    );
-    this.lineTopIndex.setDefaultLineHeight(this.measurements.lineHeight);
+    return dimensions.measureCharacterDimensions(this);
   }
 
   measureGutterDimensions() {
-    let dimensionsChanged = false;
-
-    if (this.refs.gutterContainer) {
-      const gutterContainerWidth = this.refs.gutterContainer.element.offsetWidth;
-      if (gutterContainerWidth !== this.measurements.gutterContainerWidth) {
-        dimensionsChanged = true;
-        this.measurements.gutterContainerWidth = gutterContainerWidth;
-      }
-    } else {
-      this.measurements.gutterContainerWidth = 0;
-    }
-
-    if (this.refs.gutterContainer && this.refs.gutterContainer.refs.lineNumberGutter) {
-      const lineNumberGutterWidth =
-        this.refs.gutterContainer.refs.lineNumberGutter.element.offsetWidth;
-      if (lineNumberGutterWidth !== this.measurements.lineNumberGutterWidth) {
-        dimensionsChanged = true;
-        this.measurements.lineNumberGutterWidth = lineNumberGutterWidth;
-      }
-    } else {
-      this.measurements.lineNumberGutterWidth = 0;
-    }
-
-    return dimensionsChanged;
+    return dimensions.measureGutterDimensions(this);
   }
 
   measureClientContainerHeight() {
-    const clientContainerHeight = this.refs.clientContainer.offsetHeight;
-    if (clientContainerHeight !== this.measurements.clientContainerHeight) {
-      this.measurements.clientContainerHeight = clientContainerHeight;
-      return true;
-    } else {
-      return false;
-    }
+    return dimensions.measureClientContainerHeight(this);
   }
 
   measureClientContainerWidth() {
-    const clientContainerWidth = this.refs.clientContainer.offsetWidth;
-    if (clientContainerWidth !== this.measurements.clientContainerWidth) {
-      this.measurements.clientContainerWidth = clientContainerWidth;
-      return true;
-    } else {
-      return false;
-    }
+    return dimensions.measureClientContainerWidth(this);
   }
 
   measureScrollbarDimensions() {
-    if (this.props.model.isMini()) {
-      this.measurements.verticalScrollbarWidth = 0;
-      this.measurements.horizontalScrollbarHeight = 0;
-    } else {
-      const thickness = scrollbarSize(this.element, true);
-      this.measurements.verticalScrollbarWidth = thickness;
-      this.measurements.horizontalScrollbarHeight = thickness;
-    }
+    return dimensions.measureScrollbarDimensions(this);
   }
 
   updateScrollbarPresentation() {
@@ -4165,33 +2130,7 @@ module.exports = class TextEditorComponent {
   }
 
   measureLongestLineWidth() {
-    if (this.longestLineToMeasure) {
-      const line = this.longestLineToMeasure;
-      this.longestLineToMeasure = null;
-      const lineComponent = this.lineComponentsByScreenLineId.get(line.id);
-      const content = lineComponent?.element?.firstChild;
-      // A gutter teardown or reflow can retire a queued line between rendering
-      // and measurement. Keep the last valid width and let the next query
-      // request the current line again instead of poisoning every later frame.
-      if (!content?.getBoundingClientRect) {
-        if (this.previousLongestLine === line) this.previousLongestLine = null;
-        return;
-      }
-      // This width must live on the same pixel grid as the horizontal
-      // positions (see measureHorizontalPositionsOnLine): `.lines` width is
-      // derived from it and the width specs assert it against the measured
-      // position of the longest line's end, so the two paths must quantize
-      // identically. Snapping the fractional bounding-box width to the
-      // physical pixel grid guarantees that at every device pixel ratio; at a
-      // ratio of 1 it equals the old integer `offsetWidth`. Do not mix grids
-      // here (raw fractional or plain offsetWidth) — that desyncs the paths
-      // and shifts `getContentWidth` by a pixel.
-      this.measurements.longestLineWidth = roundToPhysicalPixelBoundary(
-        content.getBoundingClientRect().width +
-          (line.startPixelColumn || 0) * this.getBaseCharacterWidth(),
-        this.window.devicePixelRatio,
-      );
-    }
+    return dimensions.measureLongestLineWidth(this);
   }
 
   requestLineToMeasure(row, screenLine) {
@@ -4328,27 +2267,8 @@ module.exports = class TextEditorComponent {
     return screenPositionForPixelPosition(this, position, options);
   }
 
-  // Called by the model just before the display layer resets its screen-row
-  // geometry. Records where the viewport is anchored (in buffer coordinates)
-  // while the old geometry is still fully populated and queryable, so the next
-  // update can put the same content back under the viewport after re-wrapping.
   willResetDisplayLayer() {
-    if (this.pendingAutoscroll) return;
-    // A copy's inherited anchor hasn't been applied yet; there is no viewport
-    // state worth capturing, and the pending anchor is restored later anyway.
-    if (this.pendingScrollAnchor) return;
-    // A single reflow can reset the display layer more than once (e.g.
-    // updateModelSoftWrapColumn relays the width twice around a scrollbar
-    // measurement). Only capture on the first reset of a cycle so the anchor
-    // reflects the settled pre-reflow geometry rather than a half-reset,
-    // not-yet-restored intermediate state.
-    if (this.pendingReflowScrollAnchor) return;
-    // While a freshly copied editor's layout is still settling, re-apply its
-    // exact source anchor across each reflow instead of re-capturing (which
-    // would drift with the transient width and placeholder height).
-    const anchor = this.settlingScrollAnchor || this.captureScrollAnchor();
-    this.pendingReflowScrollAnchor = anchor;
-    return anchor;
+    return scrollAnchors.willResetDisplayLayer(this);
   }
 
   didResetDisplayLayer() {
@@ -4377,44 +2297,15 @@ module.exports = class TextEditorComponent {
   }
 
   getScrollAnchorForState() {
-    return (
-      this.pendingScrollAnchorState?.snapshot() ??
-      this.reflowScrollAnchor?.snapshot() ??
-      this.captureScrollAnchor()
-    );
+    return scrollAnchors.getScrollAnchorForState(this);
   }
 
   flushPendingReflowScrollAnchor() {
-    if (!this.pendingReflowScrollAnchor || !this.hasInitialMeasurements) return false;
-    const anchor = this.reflowScrollAnchor.snapshot();
-    this.pendingReflowScrollAnchor = null;
-    return this.restoreScrollAnchor(anchor);
+    return scrollAnchors.flushPendingReflowScrollAnchor(this);
   }
 
-  captureEditScrollAnchor(insertionPoint, { anchorTextBoundary = true } = {}) {
-    if (
-      !this.hasInitialMeasurements ||
-      this.pendingScrollAnchor ||
-      this.pendingReflowScrollAnchor ||
-      this.pendingAutoscroll ||
-      (insertionPoint && this.focused)
-    )
-      return null;
-    const scrollTop = this.scrollTop;
-    const row = this.rowForPixelPosition(scrollTop);
-    const bufferPosition = this.props.model.displayLayer.bufferPositionForPreviousScreenPosition(
-      Point(row, 0),
-      { indexedOnly: true },
-    );
-    if (!bufferPosition || (insertionPoint && !insertionPoint.isEqual(bufferPosition))) return null;
-    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary });
-    return {
-      type: "row",
-      bufferPosition,
-      rowEdge,
-      offset: this.pixelPositionForRowEdge(row, rowEdge) - scrollTop,
-      scrollIntentVersion: this.scrollIntentVersion,
-    };
+  captureEditScrollAnchor(insertionPoint, options) {
+    return scrollAnchors.captureEditScrollAnchor(this, insertionPoint, options);
   }
 
   refreshMountedHighlighting(changes) {
@@ -4569,552 +2460,99 @@ module.exports = class TextEditorComponent {
    * @returns {Disposable}
    */
   pinScrollAnchorToBlockDecoration(decoration) {
-    this.scrollAnchorBlockDecoration = decoration;
-    return new Disposable(() => {
-      // Only if it is still ours: a second gesture that started before this one
-      // was disposed owns the pin, and must not have it taken away.
-      if (this.scrollAnchorBlockDecoration === decoration) {
-        this.scrollAnchorBlockDecoration = null;
-      }
-    });
+    return scrollAnchors.pinScrollAnchorToBlockDecoration(this, decoration);
   }
 
-  // Records a viewport anchor in buffer coordinates that survives a soft-wrap
-  // reflow. A block decoration pinned by a resize gesture wins outright; failing
-  // that the last cursor is anchored whenever it is on-screen, regardless of how
-  // the viewport last moved; otherwise the row at the vertical midpoint of the
-  // viewport is anchored. With `anchorTop` — the block-geometry path — the
-  // cursor never decides and the first (partially) visible row is anchored
-  // instead of the midpoint. The row edge distinguishes text from the blocks
-  // around it so rewrapping or remeasurement can restore the same pixel offset.
-  captureScrollAnchor({ anchorTop = false } = {}) {
-    if (!this.hasInitialMeasurements) return null;
-
-    const { model } = this.props;
-    const scrollTop = this.getScrollTop();
-    const preserveScrollExtent = this.preservedScrollTop > 0;
-    anchorTop ||= preserveScrollExtent;
-
-    let screenRow = null;
-    let bufferPosition = null;
-    let rowEdge;
-
-    const pinned = this.scrollAnchorBlockDecoration;
-    if (pinned && !pinned.isDestroyed()) {
-      const marker = pinned.getMarker();
-      if (marker.isValid()) {
-        bufferPosition = marker.getStartBufferPosition();
-        screenRow = model.screenPositionForBufferPosition(bufferPosition).row;
-      }
-    }
-
-    if (screenRow === null && !anchorTop) {
-      const cursorRow = model.getCursorScreenPosition().row;
-      const cursorTop = this.pixelPositionAfterBlocksForRow(cursorRow);
-      if (
-        cursorTop < scrollTop + this.getContentViewportHeight() &&
-        cursorTop + this.getLineHeight() > scrollTop
-      ) {
-        screenRow = cursorRow;
-        // A caret at the unadorned viewport edge shares the origin with a
-        // block that may be measured in this reflow. Keep that block visible.
-        rowEdge =
-          cursorTop === scrollTop
-            ? this.rowEdgeForPixelPosition(cursorRow, cursorTop)
-            : "text-start";
-        // Anchor the cursor's actual buffer position, not column 0 of its
-        // current wrapped screen row. After the width changes, that wrapped
-        // segment may start at a different buffer column; anchoring its old
-        // start would therefore preserve the wrong visual row.
-        bufferPosition = model.getCursorBufferPosition();
-      }
-    }
-    if (screenRow === null) {
-      const referencePixel = anchorTop
-        ? scrollTop
-        : scrollTop + this.getContentViewportHeight() / 2;
-      // The block path never takes the bottom anchor: scrollPastEnd caps the
-      // scroll three lines above the content bottom, so a first visible row
-      // always exists, and anchoring it lets a block at the end grow into the
-      // past-end gap instead of scrolling the text up to preserve the gap.
-      if (!anchorTop && referencePixel > this.getContentHeight()) {
-        // Scrolled more than half a screen past the end (scrollPastEnd): anchor
-        // the distance from the maximum scroll so the empty past-end gap below
-        // the content keeps its size. This is relative to the scroll extent
-        // rather than a buffer position, so it survives a reflow that wraps to a
-        // different height (where a content-relative anchor drifts, since the
-        // content height is only approximate for the unrendered rows).
-        return {
-          type: "bottom",
-          bottomOffset: Math.max(0, this.getMaxScrollTop() - scrollTop),
-        };
-      }
-      screenRow = this.rowForPixelPosition(referencePixel);
-      rowEdge = this.rowEdgeForPixelPosition(screenRow, referencePixel);
-    }
-
-    if (bufferPosition === null) {
-      bufferPosition = model.bufferPositionForScreenPosition(Point(screenRow, 0));
-    }
-    const rowPixel = this.pixelPositionForRowEdge(screenRow, rowEdge);
-    const anchor = {
-      type: "row",
-      bufferPosition,
-      offset: rowPixel - scrollTop,
-    };
-    if (rowEdge) anchor.rowEdge = rowEdge;
-    if (preserveScrollExtent) anchor.preserveScrollExtent = true;
-    return anchor;
+  captureScrollAnchor(options) {
+    return scrollAnchors.captureScrollAnchor(this, options);
   }
 
   pixelPositionForRowEdge(row, edge) {
-    if (edge === "text-start") return this.pixelPositionAfterBlocksForRow(row);
-    if (edge === "text-end") return this.pixelPositionAfterBlocksForRow(row) + this.getLineHeight();
-    return this.pixelPositionBeforeBlocksForRow(row);
+    return scrollAnchors.pixelPositionForRowEdge(this, row, edge);
   }
 
-  rowEdgeForPixelPosition(row, pixel, { anchorTextBoundary = false } = {}) {
-    const textTop = this.pixelPositionAfterBlocksForRow(row);
-    if (pixel < textTop) return;
-    if (pixel >= textTop + this.getLineHeight() && this.heightForBlockDecorationsAfterRow(row) > 0)
-      return "text-end";
-    // At an unadorned row boundary a newly inserted block should be visible.
-    if (anchorTextBoundary || pixel > this.pixelPositionBeforeBlocksForRow(row))
-      return "text-start";
+  rowEdgeForPixelPosition(row, pixel, options) {
+    return scrollAnchors.rowEdgeForPixelPosition(this, row, pixel, options);
   }
 
-  // Queue an externally supplied buffer-based anchor for restoration once the
-  // editor's current layout has been measured. It stays authoritative through
-  // the reflows of a newly attached or resized pane, just like an anchor
-  // inherited by TextEditor::copy.
-  setScrollAnchor(anchor, { trackBufferPosition = false } = {}) {
-    this.takeOverScroll();
-    const buffer = trackBufferPosition ? this.props.model.getBuffer() : null;
-    this.pendingScrollAnchorState = anchor ? new PendingScrollAnchor(anchor, buffer) : null;
-    this.scheduleUpdate();
+  setScrollAnchor(anchor, options) {
+    return scrollAnchors.setScrollAnchor(this, anchor, options);
   }
 
   holdScrollAnchor(anchor) {
-    // Two consumers may apply the very same snapshot. Each acquisition needs
-    // its own identity so a late disposal cannot cancel its replacement.
-    const owned = { ...anchor };
-    if (owned.type === "row" && Number.isFinite(owned.offset)) {
-      owned.bufferPosition = this.props.model.clipBufferPosition(owned.bufferPosition).copy();
-    } else if (owned.type !== "bottom" || !Number.isFinite(owned.bottomOffset)) {
-      throw new TypeError("Expected a row or bottom scroll anchor");
-    }
-    this.setScrollAnchor(owned);
-    const isActive = () =>
-      this.pendingScrollAnchor === owned ||
-      this.settlingScrollAnchor === owned ||
-      this.pendingReflowScrollAnchor === owned;
-    return {
-      isActive,
-      restore: () => {
-        if (!isActive()) return false;
-        this.restoreScrollAnchor(owned);
-        return isActive();
-      },
-      dispose: () => {
-        if (this.pendingScrollAnchor === owned) this.pendingScrollAnchor = null;
-        if (this.settlingScrollAnchor === owned) this.settlingScrollAnchor = null;
-        if (this.pendingReflowScrollAnchor === owned) this.pendingReflowScrollAnchor = null;
-      },
-    };
+    return scrollAnchors.holdScrollAnchor(this, anchor);
   }
 
-  // Returns whether the scroll position changed.
   restoreScrollAnchor(anchor) {
-    if (!anchor || !this.hasInitialMeasurements) return false;
-
-    let changed;
-    if (anchor.type === "bottom") {
-      // Populate the spatial index through the end of the buffer so
-      // getMaxScrollTop reflects the real wrapped height rather than the
-      // approximation derived from the rows indexed so far. A bottom anchor
-      // means the viewport is at the very end, so this work is needed to
-      // render there anyway.
-      const { model } = this.props;
-      model.screenPositionForBufferPosition(model.getBuffer().getEndPosition());
-      this.derivedDimensionsCache = {};
-      const target = this.getMaxScrollTop() - anchor.bottomOffset;
-      changed = this.setScrollTop(target);
-      return changed;
-    }
-
-    const screenPosition = this.props.model.screenPositionForBufferPosition(anchor.bufferPosition);
-    let target = this.pixelPositionForRowEdge(screenPosition.row, anchor.rowEdge) - anchor.offset;
-    if (anchor.preserveScrollExtent) {
-      target = Math.min(target, this.getContentHeight());
-      this.preservedScrollTop = Math.max(0, target);
-      this.derivedDimensionsCache = {};
-    }
-    changed = this.setScrollTop(target);
-    return changed;
+    return scrollAnchors.restoreScrollAnchor(this, anchor);
   }
 
-  // Keep the first visible content through the edit and its publication.
   preserveScrollPosition(callback) {
-    const { model } = this.props;
-    if (!this.hasInitialMeasurements || model.getAutoHeight() || model.isMini()) return callback();
-
-    const buffer = model.getBuffer();
-    const source = buffer.getTextSnapshot();
-    const revision = buffer.getTextRevision();
-    const scrollIntentVersion = this.scrollIntentVersion;
-    const displayLayer = model.displayLayer;
-    const pendingChanges = displayLayer.hasPendingChanges();
-    const scrollTop = pendingChanges ? this.scrollTop : this.getScrollTop();
-    const row = this.rowForPixelPosition(scrollTop);
-    const rowEdge = this.rowEdgeForPixelPosition(row, scrollTop, { anchorTextBoundary: true });
-    const offset = this.pixelPositionForRowEdge(row, rowEdge) - scrollTop;
-    const screenPosition = Point(row, 0);
-    const bufferPosition = pendingChanges
-      ? displayLayer.bufferPositionForPreviousScreenPosition(screenPosition)
-      : model.bufferPositionForScreenPosition(screenPosition);
-    const tracker = buffer.trackTransactionPosition(bufferPosition);
-    const restore = () => {
-      const currentPosition = tracker.position;
-      tracker.dispose();
-      if (currentPosition && this.isCurrentScrollIntent(model, scrollIntentVersion)) {
-        // Keep enough scroll extent at EOF even when rows below disappear.
-        this.restoreScrollAnchor({
-          type: "row",
-          bufferPosition: currentPosition,
-          rowEdge,
-          offset,
-          preserveScrollExtent: true,
-        });
-        this.scheduleUpdate();
-      }
-    };
-    const finish = (changed) => {
-      if (!changed || this.pendingEditScrollRestoration === buffer) {
-        tracker.dispose();
-        return;
-      }
-      if (
-        buffer.deferTransactionCompletion((committed) => {
-          if (this.pendingEditScrollRestoration === buffer)
-            this.pendingEditScrollRestoration = null;
-          if (committed) restore();
-          else tracker.dispose();
-        })
-      ) {
-        // Keep the first anchor across multiple operations in the same edit.
-        // Each subsequent splice already moves that marker through the buffer.
-        this.pendingEditScrollRestoration = buffer;
-      } else {
-        restore();
-      }
-    };
-    let result;
-    try {
-      result = callback();
-    } catch (error) {
-      finish(buffer.getTextRevision() !== revision && !buffer.getTextSnapshot().equals(source));
-      throw error;
-    }
-    finish(buffer.getTextRevision() !== revision);
-    return result;
+    return scrollAnchors.preserveScrollPosition(this, callback);
   }
 
-  // Runs a synchronous spatial-index mutation while preserving the editor's
-  // current visual anchor. Explicit cursor autoscroll remains authoritative:
-  // pending autoscroll is applied later in the same update after block
-  // decoration measurements have settled.
   withScrollAnchor(callback) {
-    const { model } = this.props;
-    if (model.isDestroyed()) return callback();
-    if (this.shouldDeferBlockProjection()) {
-      if (!this.blockProjectionPending) {
-        this.pendingReflowScrollAnchor ??= this.captureEditScrollAnchor(null, {
-          anchorTextBoundary: false,
-        });
-        this.blockProjectionPending = true;
-      }
-      return callback();
-    }
-
-    // Block geometry changed in place — content resized itself underneath the
-    // user, no gesture of theirs caused it — so the top edge of the viewport
-    // is what holds still, never the cursor: which row a stale caret happens
-    // to sit on must not decide where the viewport lands.
-    const version = this.scrollIntentVersion;
-    const anchor = this.captureScrollAnchor({ anchorTop: true });
-    try {
-      return callback();
-    } finally {
-      if (this.isCurrentScrollIntent(model, version)) this.restoreScrollAnchor(anchor);
-    }
+    return scrollAnchors.withScrollAnchor(this, callback);
   }
 
   didChangeSelectionRange(event) {
-    const { model } = this.props;
-    if (this.keyboardScroll.pin && !this.keyboardScroll.direction) this.scrollAnimator.cancel();
-
-    if (this.getPlatform() === "linux") {
-      // Buffer edits move selections to follow their text; they are not a new
-      // selection gesture and must not replace the user's PRIMARY clipboard.
-      if (event?.textChanged || event?.origin === "reload") return;
-
-      if (this.selectionClipboardImmediateId) {
-        clearImmediate(this.selectionClipboardImmediateId);
-        this.selectionClipboardImmediateId = null;
-      }
-
-      // Match getSelectedText's last-selection contract. Cancel an older
-      // pending gesture even when the new selection cannot be copied cheaply.
-      const range = model.getSelectedBufferRange();
-      if (range.isEmpty()) return;
-      if (model.getBuffer().getTextLengthInRange(range) > MAX_SELECTION_CLIPBOARD_LENGTH) return;
-
-      // Capture the selection gesture's text now. A reload can arrive before
-      // the deferred write without changing what the user selected.
-      const selectedText = model.getSelectedText();
-
-      this.selectionClipboardImmediateId = setImmediate(() => {
-        this.selectionClipboardImmediateId = null;
-
-        if (model.isDestroyed()) return;
-
-        if (selectedText) {
-          // Fire and forget: a selection change must not wait for a
-          // main-process round trip while the user is dragging.
-          const didWrite = model.constructor.clipboard.writeSelectionText(selectedText);
-          if (isPromise(didWrite)) didWrite.catch(() => {});
-        }
-      });
-    }
+    return clipboardEvents.didChangeSelectionRange(this, event);
   }
 
   observeBlockDecorations() {
-    const { model } = this.props;
-    const decorations = model.getDecorations().filter((decoration) => decoration.isType("block"));
-    for (let i = 0; i < decorations.length; i++) {
-      this.addBlockDecoration(decorations[i]);
-    }
+    return blockDecorations.observeBlockDecorations(this);
   }
 
   bindBlockDecorationLifetime() {
-    const owner = { model: this.props.model, retired: false };
-    this.blockDecorationOwner = owner;
-    owner.lifetime = owner.model.onDidDestroy(() => {
-      if (this.blockDecorationOwner === owner) this.destroyBlockDecorations();
-    });
-    this.blockDecorationLifetime = owner.lifetime;
+    return blockDecorations.bindBlockDecorationLifetime(this);
   }
 
   ownsBlockDecoration(decoration, state) {
-    return (
-      !state.owner.retired &&
-      this.blockDecorationOwner === state.owner &&
-      this.props.model === state.owner.model &&
-      this.blockDecorationStates.get(decoration) === state
-    );
+    return blockDecorations.ownsBlockDecoration(this, decoration, state);
   }
 
   addBlockDecoration(decoration) {
-    const owner = this.blockDecorationOwner;
-    if (
-      !owner ||
-      owner.retired ||
-      decoration.decorationManager.editor !== owner.model ||
-      this.props.model.isDestroyed() ||
-      this.blockDecorationStates.has(decoration) ||
-      decoration.isDestroyed()
-    )
-      return;
-    const marker = decoration.getMarker();
-    const state = { owner, element: null, after: false, subscriptions: new CompositeDisposable() };
-    this.blockDecorationStates.set(decoration, state);
-    const owns = () => this.ownsBlockDecoration(decoration, state);
-    state.subscriptions.add(
-      marker.bufferMarker.onDidChange(({ textChanged }) => {
-        if (!owns()) return;
-        const active = marker.isValid() && decoration.isType("block");
-        if (Boolean(state.element) !== active) {
-          this.updateBlockDecoration(decoration, state);
-        } else if (state.element && !textChanged) {
-          this.withScrollAnchor(() => {
-            if (
-              !this.blockProjectionPending &&
-              owns() &&
-              state.element &&
-              marker.isValid() &&
-              decoration.isType("block")
-            ) {
-              this.lineTopIndex.moveBlock(decoration, marker.getHeadScreenPosition().row);
-            }
-          });
-          this.scheduleUpdate();
-        }
-      }),
-      decoration.onDidChangeProperties(() => {
-        if (owns()) this.updateBlockDecoration(decoration, state);
-      }),
-      decoration.onDidDestroy(() => this.removeBlockDecoration(decoration, state)),
-    );
-    this.updateBlockDecoration(decoration, state);
+    return blockDecorations.addBlockDecoration(this, decoration);
   }
 
   updateBlockDecoration(decoration, state) {
-    const marker = decoration.getMarker();
-    const properties = decoration.getProperties();
-    const active = marker.isValid() && decoration.isType("block");
-    const element = active ? TextEditor.viewForItem(properties.item) : null;
-    const after = properties.position === "after";
-    if (
-      !this.ownsBlockDecoration(decoration, state) ||
-      decoration.isDestroyed() ||
-      decoration.getProperties() !== properties ||
-      active !== (marker.isValid() && decoration.isType("block"))
-    )
-      return;
-    if (element === state.element && (!element || after === state.after)) return;
-    const height =
-      element === state.element ? (this.heightsByBlockDecoration.get(decoration) ?? 0) : 0;
-    const row =
-      element && !this.shouldDeferBlockProjection() ? marker.getHeadScreenPosition().row : null;
-    if (
-      !this.ownsBlockDecoration(decoration, state) ||
-      decoration.isDestroyed() ||
-      decoration.getProperties() !== properties ||
-      active !== (marker.isValid() && decoration.isType("block"))
-    )
-      return;
-
-    this.withScrollAnchor(() => {
-      this.removeBlockDecorationGeometry(decoration, state);
-      // Item resolution and selection attributes can invoke package elements.
-      // A nested property change or retirement owns the resulting state.
-      if (
-        !this.ownsBlockDecoration(decoration, state) ||
-        decoration.isDestroyed() ||
-        !marker.isValid() ||
-        !decoration.isType("block") ||
-        decoration.getProperties() !== properties ||
-        state.element ||
-        !element
-      )
-        return;
-      state.element = element;
-      state.after = after;
-      if (row !== null && !this.blockProjectionPending)
-        this.lineTopIndex.insertBlock(decoration, row, height, after);
-      this.heightsByBlockDecoration.set(decoration, height);
-      this.blockDecorationsToMeasure.add(decoration);
-      this.blockDecorationsByElement.set(element, decoration);
-      this.blockDecorationElements.add(element);
-      this.blockDecorationResizeObserver.observe(element);
-    });
-    this.scheduleUpdate();
+    return blockDecorations.updateBlockDecoration(this, decoration, state);
   }
 
   removeBlockDecorationGeometry(decoration, state) {
-    const element = state.element;
-    if (!element) return;
-    state.element = null;
-    state.after = false;
-    this.blockDecorationsToMeasure.delete(decoration);
-    this.heightsByBlockDecoration.delete(decoration);
-    this.blockDecorationsByElement.delete(element);
-    this.blockDecorationResizeObserver.unobserve(element);
-    this.blockDecorationElements.delete(element);
-    if (this.lineTopIndex.hasBlock(decoration)) this.lineTopIndex.removeBlock(decoration);
-    element.removeAttribute("data-block-decoration-selected");
+    return blockDecorations.removeBlockDecorationGeometry(this, decoration, state);
   }
 
-  removeBlockDecoration(decoration, state = this.blockDecorationStates.get(decoration)) {
-    if (!state || this.blockDecorationStates.get(decoration) !== state) return;
-    this.blockDecorationStates.delete(decoration);
-    state.subscriptions.dispose();
-    this.withScrollAnchor(() => this.removeBlockDecorationGeometry(decoration, state));
-    this.scheduleUpdate();
+  removeBlockDecoration(decoration, state) {
+    return blockDecorations.removeBlockDecoration(this, decoration, state);
   }
 
   destroyBlockDecorations() {
-    const owner = this.blockDecorationOwner;
-    if (!owner || owner.retired) return;
-    owner.retired = true;
-    this.blockDecorationOwner = null;
-    this.blockDecorationLifetime = null;
-    owner.lifetime.dispose();
-    for (const [decoration, state] of [...this.blockDecorationStates]) {
-      if (state.owner === owner) this.removeBlockDecoration(decoration, state);
-    }
-    if (!this.blockDecorationOwner) {
-      this.blockProjectionPending = false;
-      this.blockDecorationResizeObserver.disconnect();
-    }
+    return blockDecorations.destroyBlockDecorations(this);
   }
 
   didResizeBlockDecorations(entries) {
-    // Auto-height blocks still size their parent outside the viewport. The
-    // observer must preserve that geometry when asynchronous content grows.
-    if (!this.visible && !this.canMeasureOffscreenAutoHeight()) return;
-
-    let changed = false;
-    for (let i = 0; i < entries.length; i++) {
-      const { target, contentRect } = entries[i];
-      const decoration = this.blockDecorationsByElement.get(target);
-      if (this.blockDecorationStates.get(decoration)?.element !== target) continue;
-      const previousHeight = this.heightsByBlockDecoration.get(decoration);
-      if (this.element.contains(target) && contentRect.height !== previousHeight) {
-        this.blockDecorationsToMeasure.add(decoration);
-        changed = true;
-      }
-    }
-    // The resized block has already displaced the lines in its own tile.
-    // Move the remaining tiles and gutters in the same paint, in one batch.
-    if (changed) {
-      // The gutter may have changed width in this very delivery as well.
-      if (this.measureGutterDimensions()) this.remeasureAllBlockDecorations = true;
-      this.updateSyncWithGutterObserverPaused();
-    }
+    return blockDecorations.didResizeBlockDecorations(this, entries);
   }
 
   invalidateBlockDecorationDimensions(decoration) {
-    this.blockDecorationsToMeasure.add(decoration);
-    this.scheduleUpdate();
+    return blockDecorations.invalidateBlockDecorationDimensions(this, decoration);
   }
 
   shouldDeferBlockProjection() {
-    return this.blockProjectionPending || (!this.visible && !this.canMeasureOffscreenAutoHeight());
+    return blockDecorations.shouldDeferBlockProjection(this);
   }
 
   resetBlockProjection() {
-    if (this.shouldDeferBlockProjection()) {
-      this.blockProjectionPending ||= !this.lineTopIndex.isEmpty();
-    } else {
-      this.spliceLineTopIndex(0, Infinity, Infinity);
-    }
+    return blockDecorations.resetBlockProjection(this);
   }
 
   flushBlockProjection() {
-    if (!this.blockProjectionPending) return;
-    this.blockProjectionPending = false;
-    this.lineTopIndex.clearBlocks();
-    for (const [decoration, state] of this.blockDecorationStates) {
-      const marker = decoration.getMarker();
-      if (!state.element || !marker.isValid()) continue;
-      this.lineTopIndex.insertBlock(
-        decoration,
-        marker.getHeadScreenPosition().row,
-        this.heightsByBlockDecoration.get(decoration),
-        state.after,
-      );
-    }
-    this.derivedDimensionsCache = {};
+    return blockDecorations.flushBlockProjection(this);
   }
 
   spliceLineTopIndex(startRow, oldExtent, newExtent) {
-    if (this.blockProjectionPending) return;
-    const invalidatedBlockDecorations = this.lineTopIndex.splice(startRow, oldExtent, newExtent);
-    invalidatedBlockDecorations.forEach((decoration) => {
-      const newPosition = decoration.getMarker().getHeadScreenPosition();
-      this.lineTopIndex.moveBlock(decoration, newPosition.row);
-    });
+    return blockDecorations.spliceLineTopIndex(this, startRow, oldExtent, newExtent);
   }
 
   // An editor sized from its own content in both directions has no size until
@@ -5668,18 +3106,3 @@ module.exports = class TextEditorComponent {
     return this.props.chromeVersion || parseInt(process.versions.chrome);
   }
 };
-
-function constrainRangeToRows(range, startRow, endRow) {
-  if (range.start.row < startRow || range.end.row >= endRow) {
-    range = range.copy();
-    if (range.start.row < startRow) {
-      range.start.row = startRow;
-      range.start.column = 0;
-    }
-    if (range.end.row >= endRow) {
-      range.end.row = endRow;
-      range.end.column = 0;
-    }
-  }
-  return range;
-}
