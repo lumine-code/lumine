@@ -3,6 +3,14 @@
 exports.PAINT_TILE_ROWS = 128;
 exports.PAINT_PACKET_EVENTS = 4096;
 exports.PREVIEW_DOCUMENT_UNITS = 16 * 1024;
+exports.SNAPSHOT_PACKET_UNITS = 64 * 1024;
+// This is the only request that may run before the last snapshot packet.
+exports.isOpeningPaint = (operation, data) =>
+  operation === "view" &&
+  data.allowPreview &&
+  data.stream &&
+  !data.optional &&
+  Array.isArray(data.ranges?.[0]);
 
 // A bounded prepared-indent reply can travel with its result, avoiding the
 // streamed packet/acknowledgement round trip for an ordinary keystroke.

@@ -4,14 +4,17 @@ const TextBuffer = require("../../../buffer/text-buffer");
 const Range = require("../../../text/range");
 const runtime = require("../../tree-sitter/runtime");
 const { createInputSnapshot, isWhitespaceInsertion } = require("../../tree-sitter/input/snapshot");
-const { INLINE_INDENT_ROWS } = require("../protocol");
+const { INLINE_INDENT_ROWS, SNAPSHOT_PACKET_UNITS } = require("../protocol");
 const { aborted, waitFor } = require("./request");
 
 const INPUT_PARSE_PRIORITY = -100;
 
 function openSession(host, data) {
   if (host.sessions.has(data.session)) throw new Error("Duplicate syntax session");
-  const buffer = new TextBuffer({ text: "" });
+  const text = data.initialText ?? "";
+  if (typeof text !== "string" || text.length > SNAPSHOT_PACKET_UNITS)
+    throw new RangeError("Invalid initial syntax packet");
+  const buffer = new TextBuffer({ text });
   buffer.getPath = () => data.path;
   const session = {
     id: data.session,

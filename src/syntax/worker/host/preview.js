@@ -4,8 +4,13 @@ const runtime = require("../../tree-sitter/runtime");
 const waitWithSignal = require("../../../base/wait-with-signal");
 
 const { PREVIEW_DOCUMENT_UNITS: MAX_UNITS } = require("../protocol");
+const LOOKAHEAD_ROWS = 16;
 
-function selectPreviewWindow(source, { startRow, endRow }, { maxUnits = MAX_UNITS } = {}) {
+function selectPreviewWindow(
+  source,
+  { startRow, endRow },
+  { maxUnits = MAX_UNITS, prefix = false } = {},
+) {
   if (
     !Number.isSafeInteger(startRow) ||
     !Number.isSafeInteger(endRow) ||
@@ -15,25 +20,31 @@ function selectPreviewWindow(source, { startRow, endRow }, { maxUnits = MAX_UNIT
     throw new RangeError("Invalid syntax preview rows");
   if (!Number.isSafeInteger(maxUnits) || maxUnits < 2 || maxUnits > MAX_UNITS)
     throw new RangeError("Invalid syntax preview size");
-  // No fixed amount of preceding text proves lexical context. A comment,
-  // string or injected language can begin arbitrarily far before a viewport.
-  // Only a complete bounded document is safe to parse independently.
-  if (source.length > maxUnits) return null;
+  // Never start in the middle of an unknown comment, string or injection.
+  // An opening view can use a prefix ending at a complete line boundary.
+  let end = source.length;
+  if (end > maxUnits) {
+    if (!prefix) return null;
+    const last = source.positionAt(maxUnits).row;
+    if (last <= startRow) return null;
+    endRow = Math.min(endRow, last - 1);
+    end = source.lineStart(Math.min(last, endRow + 1 + LOOKAHEAD_ROWS));
+  }
   startRow = Math.min(startRow, source.lineCount - 1);
   endRow = Math.min(endRow, source.lineCount - 1);
   const requestedEndIndex =
     endRow + 1 < source.lineCount ? source.lineStart(endRow + 1) : source.length;
   return {
-    text: source.slice(0, source.length),
+    text: source.slice(0, end),
     startRow: 0,
     startColumn: 0,
     sourceStartIndex: 0,
-    sourceEndIndex: source.length,
+    sourceEndIndex: end,
     requestedStart: { row: startRow, column: 0 },
     requestedEnd: source.positionAt(requestedEndIndex),
     requestedEndIndex,
     quality: "provisional",
-    limited: false,
+    limited: end < source.length,
   };
 }
 
@@ -47,6 +58,26 @@ function requiresRecovery(error) {
       cause.failure?.code === "memory-pressure"
     )
       return true;
+  return false;
+}
+
+// A truncated block comment or template may be recovered as ordinary code.
+// Do not paint through a recovery in or before the viewport. An absent
+// closing brace in the lookahead beyond it need not suppress useful paint.
+function recoveredInView(mode, endIndex) {
+  for (const layer of mode.getAllLanguageLayers()) {
+    const root = layer?.tree?.rootNode;
+    if (!root?.hasError) continue;
+    const pending = [root];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.isError || node.isMissing) return true;
+      for (const child of node.children) {
+        if (child.startIndex >= endIndex) break;
+        if (child.hasError) pending.push(child);
+      }
+    }
+  }
   return false;
 }
 
@@ -105,23 +136,27 @@ class SyntaxPreview {
     this.closed = false;
   }
 
-  async get(session, range, { signal, context } = {}) {
+  async get(session, range, { signal, context, prefix = false } = {}) {
     if (session.closed || session.mode?.publicationPending === false) this.release(session);
     if (
       this.closed ||
       signal?.aborted ||
       session.closed ||
-      session.mode?.publicationPending === false ||
-      session.buffer.getLength() > MAX_UNITS
+      session.mode?.publicationPending === false
     )
       return null;
+    const large = session.buffer.getLength() > MAX_UNITS;
+    if (large && !prefix) return null;
     // Root-range policies describe real document ownership. A policy cannot be
     // applied unchanged to local coordinates in an arbitrary source fragment.
     if (this.grammars.rootLanguageRangesByBuffer?.has(session.buffer)) {
       this.release(session);
       return null;
     }
-    const revision = session.buffer.getTextRevision();
+    // Appends extend the mirror of one immutable revision. Until initialize,
+    // these cannot alter the complete lines already selected for the preview.
+    const revision =
+      session.initialized === false && large ? null : session.buffer.getTextRevision();
     const key = `${session.revision}:${session.generation}:${revision}:${range.startRow}:${range.endRow}`;
     let entry = this.entries.get(session.id);
     if (entry && (entry.key !== key || entry.sourceMode !== session.mode)) {
@@ -144,14 +179,16 @@ class SyntaxPreview {
       };
       this.entries.set(session.id, entry);
       const invalidate = () => this.disposeEntry(entry);
-      entry.subscriptions.push(
-        session.buffer.onDidApplyChanges(invalidate),
-        session.buffer.onDidDestroy(invalidate),
-      );
+      entry.subscriptions.push(session.buffer.onDidDestroy(invalidate));
+      if (revision !== null) entry.subscriptions.push(session.buffer.onDidApplyChanges(invalidate));
       if (session.buffer.onDidChangeLanguageMode)
         entry.subscriptions.push(session.buffer.onDidChangeLanguageMode(invalidate));
-      entry.timer = setTimeout(invalidate, this.timeoutMs);
-      entry.promise = this.prepare(entry, range, context).finally(() => clearTimeout(entry.timer));
+      // A cold prefix can also pay for loading WASM and compiling queries.
+      // Neither its deadline nor its preparation blocks the real parser.
+      entry.timer = setTimeout(invalidate, large ? 3 * this.timeoutMs : this.timeoutMs);
+      entry.promise = this.prepare(entry, range, context, prefix).finally(() =>
+        clearTimeout(entry.timer),
+      );
       // The cache owns preparation even when a requesting viewport is cancelled.
       entry.promise.catch(() => {});
     }
@@ -172,14 +209,16 @@ class SyntaxPreview {
       entry.session.generation === entry.generation &&
       entry.session.mode === entry.sourceMode &&
       entry.session.mode?.publicationPending !== false &&
-      entry.session.buffer.getTextRevision() === entry.revision
+      (entry.revision === null
+        ? !entry.session.initialized
+        : entry.session.buffer.getTextRevision() === entry.revision)
     );
   }
 
-  async prepare(entry, range, context) {
+  async prepare(entry, range, context, prefix) {
     try {
       const session = entry.session;
-      const window = selectPreviewWindow(session.buffer.getTextSnapshot(), range);
+      const window = selectPreviewWindow(session.buffer.getTextSnapshot(), range, { prefix });
       if (!window) {
         this.disposeEntry(entry);
         return null;
@@ -230,7 +269,13 @@ class SyntaxPreview {
       // a hard WASM trap, even when settlement returns an error as data.
       if (recoveryError) throw recoveryError;
       if (parseError && this.runtime.failure) throw parseError;
-      if (!transaction || parseError || entry.queryFailed || !this.current(entry)) {
+      if (
+        !transaction ||
+        parseError ||
+        entry.queryFailed ||
+        !this.current(entry) ||
+        (window.limited && recoveredInView(mode, window.requestedEndIndex))
+      ) {
         this.disposeEntry(entry);
         return null;
       }

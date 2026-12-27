@@ -6,7 +6,11 @@ const Range = require("../../text/range");
 const RangeList = require("./range-list");
 const SyntaxPaintRetries = require("../syntax-paint-retries");
 const { paintWindows, rangeKey } = require("../syntax-paint-window");
-const { PAINT_TILE_ROWS: TILE_ROWS, PREVIEW_DOCUMENT_UNITS } = require("../worker/protocol");
+const {
+  PAINT_TILE_ROWS: TILE_ROWS,
+  PREVIEW_DOCUMENT_UNITS,
+  SNAPSHOT_PACKET_UNITS,
+} = require("../worker/protocol");
 const {
   setTimeout: scheduleInitialPaint,
   clearTimeout: cancelInitialPaint,
@@ -82,7 +86,14 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       this.dormantPathSubscription = buffer.onDidChangePath(() => this.dormantEpoch++);
     } else {
       this.startSyntax();
-      this.requestHighlighting(this.defaultOwner, [[0, 63]]);
+      // Send the opening view before editor construction and layout can
+      // occupy the renderer for a full turn. Exact settlement stays separate.
+      const early = buffer.getLength() > SNAPSHOT_PACKET_UNITS;
+      this.requestHighlighting(this.defaultOwner, [[0, 63]], !early);
+      if (early)
+        queueMicrotask(() => {
+          if (this.canRefresh()) void this.refresh().catch((error) => this.failed(error));
+        });
     }
   }
 
@@ -931,7 +942,10 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
               allowPreview:
                 !first.optional &&
                 Array.isArray(first.range) &&
-                this.buffer.getLength() <= PREVIEW_DOCUMENT_UNITS &&
+                (this.buffer.getLength() <= PREVIEW_DOCUMENT_UNITS ||
+                  (!this.tokenized &&
+                    this.buffer.getTextSnapshot().lineStart(first.range[0]) <
+                      PREVIEW_DOCUMENT_UNITS)) &&
                 !paintCovered(this, first.range),
               presentation,
             },

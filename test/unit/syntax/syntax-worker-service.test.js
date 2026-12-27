@@ -436,6 +436,53 @@ test("a crash during startup sends the full environment before reopening the doc
   }
 });
 
+test("syntax warmup skips inline mode, small files, suspended sizes and unloading windows", () => {
+  const Registry = require("../../../src/syntax/grammar-registry");
+  let limit = 40;
+  const registry = new Registry({ config: { get: () => limit } });
+  const requests = [];
+  registry.syntaxWorkerService = { warmUp: (path) => requests.push(path), dispose() {} };
+  try {
+    registry.prepareFileSyntax("inline.dat", 100000);
+    registry.syntaxExecution = "worker";
+    registry.prepareFileSyntax("small.dat", 4096);
+    registry.prepareFileSyntax("paused.dat", 20 * 1024 * 1024);
+    registry.prepareFileSyntax("active.dat", 100000);
+    limit = 0;
+    registry.prepareFileSyntax("enabled.dat", 56 * 1024 * 1024);
+    registry.beginWindowUnload();
+    registry.prepareFileSyntax("closed.dat", 100000);
+    assert.deepEqual(requests, ["active.dat", "enabled.dat"]);
+  } finally {
+    registry.clear();
+  }
+});
+
+test("a foreground file can warm the worker without opening a syntax document", async (t) => {
+  const { service, clients } = setup();
+  t.after(() => service.dispose());
+  service.warmUp("first.js");
+  service.warmUp("second.js");
+  const client = clients[0];
+  const send = client.request.bind(client);
+  const hints = [];
+  client.request = (operation, data, options) => {
+    if (operation === "environment") hints.push(data.warmPath);
+    return send(operation, data, options);
+  };
+  await enterEnvironmentYield();
+  await nextTurn();
+  assert.deepEqual(hints, ["first.js"]);
+  assert.deepEqual(client.operations, ["environment"]);
+  assert.equal(service.sessions.size, 0);
+  const buffer = new TextBuffer("const a = 1;");
+  t.after(() => buffer.destroy());
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  await session.chain;
+  assert.equal(clients.length, 1);
+  assert.deepEqual(client.operations, ["environment", "open", "append", "initialize"]);
+});
+
 test("startup fills bounded packets while preserving split surrogate pairs and CRLF", async (t) => {
   const { service } = setup();
   const packetSize = 64 * 1024;
@@ -445,6 +492,7 @@ test("startup fills bounded packets while preserving split surrogate pairs and C
   const request = client.request.bind(client);
   const packets = [];
   client.request = (operation, data, options) => {
+    if (operation === "open" && data.initialText) packets.push(data.initialText);
     if (operation === "append") packets.push(data.text);
     return request(operation, data, options);
   };
@@ -466,6 +514,98 @@ test("startup fills bounded packets while preserving split surrogate pairs and C
   assert.equal(packets.join(""), text);
   assert.equal(client.operations.at(-1), "initialize");
 });
+
+test("a cold viewport can read the first packet while semantic requests wait for the full mirror", async (t) => {
+  const { service } = setup();
+  const buffer = new TextBuffer({ text: "const x = 1;\n".repeat(15000) });
+  const client = service.connect();
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const events = [];
+  let packets = 0;
+  client.request = async (operation, data) => {
+    events.push(operation);
+    if (operation === "append" && ++packets === 2) {
+      entered.resolve();
+      await gate.promise;
+    }
+    return {
+      revision: data.revision,
+      generation: 0,
+      value: operation,
+      syntaxReady: operation !== "view",
+    };
+  };
+  const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+  t.after(() => {
+    gate.resolve();
+    service.dispose();
+    buffer.destroy();
+  });
+  const view = service.request(session, "view", {
+    allowPreview: true,
+    stream: true,
+    ranges: [[0, 12]],
+  });
+  const analysis = service.request(session, "analyze");
+  await entered.promise;
+  await nextTurn();
+  assert.ok(events.includes("view"));
+  assert.equal(await view, "view");
+  assert.ok(!events.includes("initialize") && !events.includes("analyze"));
+  gate.resolve();
+  assert.equal(await analysis, "analyze");
+  assert.ok(events.indexOf("initialize") < events.indexOf("analyze"));
+});
+
+for (const reason of ["edit", "root ranges", "path", "prefetch", "close"]) {
+  test(`opening paint cannot bypass the document barrier after ${reason}`, async (t) => {
+    const { service } = setup();
+    const buffer = new TextBuffer({ text: "line\n".repeat(20000) });
+    const client = service.connect();
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    t.after(() => {
+      gate.resolve();
+      service.dispose();
+      buffer.destroy();
+    });
+    const operations = [];
+    client.request = async (operation, data) => {
+      operations.push(operation);
+      if (operation === "append") {
+        entered.resolve();
+        await gate.promise;
+      }
+      return { revision: data.revision, generation: 0, value: operation, syntaxReady: true };
+    };
+    if (reason === "root ranges")
+      service.grammars.rootLanguageRangesByBuffer.set(buffer, {
+        descriptor: { module: "example" },
+      });
+    const session = service.acquire(buffer, { scopeName: "source.js" }, () => {});
+    await entered.promise;
+    if (reason === "edit") buffer.append("change");
+    if (reason === "path") buffer.emitter.emit("did-change-path", "new.js");
+    const view = service.request(session, "view", {
+      allowPreview: true,
+      stream: true,
+      optional: reason === "prefetch",
+      ranges: [[0, 12]],
+    });
+    if (reason === "close") {
+      service.release(session);
+      await assert.rejects(view, { name: "AbortError" });
+    }
+    await nextTurn();
+    assert.ok(!operations.includes("view"));
+    gate.resolve();
+    if (reason !== "close") {
+      assert.equal(await view, "view");
+      assert.ok(operations.indexOf("initialize") < operations.indexOf("view"));
+    }
+  });
+}
 
 test("closing a starting document retires its snapshot before packing the next slice", async (t) => {
   const { service } = setup();

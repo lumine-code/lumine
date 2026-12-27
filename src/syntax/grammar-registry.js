@@ -449,6 +449,27 @@ module.exports = class GrammarRegistry {
     this.selectBufferGrammar(buffer, grammar);
   }
 
+  /** @private Overlap cold worker startup with reading large foreground files. */
+  prepareFileSyntax(filePath, fileSize) {
+    if (
+      this.syntaxExecution !== "worker" ||
+      this.windowUnloading ||
+      !filePath ||
+      !(fileSize >= 64 * 1024)
+    )
+      return;
+    // The byte count is a conservative warmup hint for common ASCII files.
+    // Admission still uses the decoded snapshot and its UTF-16 length.
+    const limit = this.config?.get("core.grammarLoadLimit");
+    if (limit > 0 && fileSize * 2 >= limit * 1048576) return;
+    this.#workerService().warmUp(filePath);
+  }
+
+  #workerService() {
+    const Service = require("./worker/service");
+    return (this.syntaxWorkerService ??= new Service(this));
+  }
+
   languageModeForGrammarAndBuffer(grammar, buffer, { workerService } = {}) {
     if (grammar === NullGrammar) {
       return new NullLanguageMode({ grammar, buffer });
@@ -470,10 +491,7 @@ module.exports = class GrammarRegistry {
     let mode;
     if (workerService || this.syntaxExecution === "worker") {
       const Mode = require("./tree-sitter/worker-language-mode");
-      if (!workerService) {
-        const Service = require("./worker/service");
-        workerService = this.syntaxWorkerService ??= new Service(this);
-      }
+      workerService ??= this.#workerService();
       const deferred = this.deferredRestoredSyntax.has(buffer);
       mode = new Mode({
         grammar,

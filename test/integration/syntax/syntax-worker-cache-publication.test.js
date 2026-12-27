@@ -6,6 +6,54 @@ const InlineMode = require("../../../src/syntax/tree-sitter/language-mode");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 
 describe("Worker paint cache after row edits", () => {
+  it("paints an opening viewport before the rest of the document arrives", async (t) => {
+    await lumine.packages.activatePackage("language-javascript");
+    const grammar = lumine.grammars.grammarForScopeName("source.js");
+    const service = new Service(lumine.grammars);
+    const client = service.connect();
+    const request = client.request.bind(client);
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const buffer = new TextBuffer("const value = 3;\r\n".repeat(5000));
+    const warm = new TextBuffer("const a = 0;");
+    try {
+      // Avoid testing filesystem or WASM compilation time on a loaded host.
+      warm.setLanguageMode(new WorkerMode({ buffer: warm, grammar, service }));
+      await warm.getLanguageMode().atGrammarSettlement();
+      t.mock.method(client, "request", async (operation, data, options) => {
+        if (operation === "append") {
+          entered.resolve();
+          await gate.promise;
+        }
+        return request(operation, data, options);
+      });
+      const mode = new WorkerMode({ buffer, grammar, service });
+      buffer.setLanguageMode(mode);
+      await entered.promise;
+      await conditionPromise(() => mode.getHighlightingStatus().state === "provisional");
+      assert.equal(mode.tokenized, false);
+      assert.equal(mode.publicationPending, true);
+      assert.equal(buffer.getSyntaxSnapshotToken(), null);
+      assert.equal(mode.folds.size, 0);
+      const scopes = () =>
+        mode.scopeDescriptorForPosition(new TextBuffer.Point(1, 14)).getScopesArray();
+      const preview = scopes();
+      assert.ok(preview.some((name) => name.startsWith("constant.numeric")));
+      gate.resolve();
+      await mode.atGrammarSettlement();
+      await mode.refresh();
+      await conditionPromise(() => mode.getHighlightingStatus().state === "ready");
+      assert.deepEqual(scopes(), preview);
+      assert.equal(mode.tokenized, true);
+      assert.ok(buffer.getSyntaxSnapshotToken());
+    } finally {
+      gate.resolve();
+      buffer.destroy();
+      warm.destroy();
+      service.dispose();
+    }
+  });
+
   for (const newline of ["\n", "\r\n"]) {
     it(`matches a fresh parse after newlines, deletion, undo and redo (${JSON.stringify(newline)})`, async () => {
       await lumine.packages.activatePackage("language-python");

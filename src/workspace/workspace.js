@@ -3278,6 +3278,8 @@ module.exports = class Workspace extends Model {
     const opening = this.project.openBufferForEditor(filePath, signal, fileSize);
     let buffer, editor;
     try {
+      if (options.activateItem !== false)
+        this.grammarRegistry?.prepareFileSyntax?.(filePath, fileSize);
       buffer = await opening.result;
       if (!isCurrent() || buffer.isDestroyed()) return;
       let initialMetrics;

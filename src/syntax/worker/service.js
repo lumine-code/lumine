@@ -1,7 +1,12 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const Client = require("./client");
 const SyntaxWorkerConnection = require("./connection");
-const { canInlineIndentation, canPrepareInputIndentation } = require("./protocol");
+const {
+  canInlineIndentation,
+  canPrepareInputIndentation,
+  isOpeningPaint,
+  SNAPSHOT_PACKET_UNITS,
+} = require("./protocol");
 const waitWithSignal = require("../../base/wait-with-signal");
 const insertedSource = (change) => change.newTextSource ?? change.inserted ?? change.newText;
 const MAX_EDIT_PACKET_CHANGES = 128;
@@ -60,6 +65,17 @@ class SyntaxWorkerService {
     if (this.terminalError) throw this.terminalError;
     clearTimeout(this.idleTimer);
     return this.#connection.connect();
+  }
+
+  warmUp(filePath) {
+    if (this.closed || this.terminalError || this.client || this.sessions.size) return;
+    try {
+      const client = this.connect();
+      void this.#connection.ensureEnvironment(client, filePath).catch(() => {});
+      this.idleTimer = setTimeout(() => this.disconnect(), 5000);
+    } catch {
+      // Optional startup must not prevent a file from opening.
+    }
   }
 
   focusBuffer(buffer) {
@@ -429,6 +445,8 @@ class SyntaxWorkerService {
     const rootRanges = this.grammars.rootLanguageRangesByBuffer.get(buffer);
     if (rootRanges && !rootRanges.descriptor)
       throw new TypeError("Worker root ranges require a syntax module descriptor");
+    const epoch = session.epoch;
+    session.opening = null;
     session.chain = (async () => {
       await this.ensureEnvironment();
       const options = { signal: controller.signal };
@@ -439,10 +457,16 @@ class SyntaxWorkerService {
       const snapshot = buffer.getTextSnapshot();
       const revision = buffer.getTextRevision();
       session.awaitingSnapshot = false;
-      await client.request(
+      const packetSize = SNAPSHOT_PACKET_UNITS;
+      // The worker receives messages in order. Posting the first bounded
+      // packet with open lets a cold viewport follow it immediately.
+      const initialText =
+        snapshot.length > packetSize && !rootRanges ? snapshot.slice(0, packetSize) : "";
+      const opened = client.request(
         "open",
         {
           session: session.id,
+          initialText,
           scopeName: grammar.scopeName,
           path: buffer.getPath(),
           revision,
@@ -450,10 +474,11 @@ class SyntaxWorkerService {
         },
         options,
       );
+      if (initialText) session.opening = { revision, epoch };
+      await opened;
       // Only bounded strings cross the boundary. Capturing this immutable root
       // does not flatten the document. Fill each packet across piece boundaries.
-      const packetSize = 64 * 1024;
-      for (let offset = 0; offset < snapshot.length; offset += packetSize) {
+      for (let offset = initialText.length; offset < snapshot.length; offset += packetSize) {
         options.signal.throwIfAborted();
         if (session.client !== client) throw Client.abortError("Syntax worker was replaced");
         await client.request(
@@ -462,6 +487,7 @@ class SyntaxWorkerService {
           options,
         );
       }
+      if (session.client === client) session.opening = null;
       await client.request("initialize", { session: session.id }, options);
     })();
     this.observeChain(session, client);
@@ -723,7 +749,14 @@ class SyntaxWorkerService {
     const syntaxEpoch = this.syntaxEpoch,
       sessionEpoch = session.epoch;
     await waitForReadiness(this.ensureEnvironment(), combined);
-    await waitForReadiness(session.chain, combined);
+    // Nothing except a cold paint can observe an in-progress transfer.
+    // A queued edit, path change or root policy must use the full barrier.
+    const early =
+      session.opening &&
+      isOpeningPaint(operation, data) &&
+      session.opening.revision === revision &&
+      session.opening.epoch === sessionEpoch;
+    if (!early) await waitForReadiness(session.chain, combined);
     return this.#afterConfiguration(combined, async () => {
       const client = this.client,
         generation = session.generation,

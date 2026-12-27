@@ -7,6 +7,7 @@ const { aborted, waitFor, beginQuery } = require("./request");
 const { forkSession } = require("./sessions");
 const { preparedIndent, streamIndent } = require("./indentation");
 const { pointQueries, runBuiltin, analyze } = require("./analysis");
+const { SNAPSHOT_PACKET_UNITS, isOpeningPaint } = require("../protocol");
 
 // A view can deliver a provisional tile before its grammar transaction
 // settles. Other reads wait for the same revision to finish parsing.
@@ -72,7 +73,23 @@ async function runQuery(host, session, operation, data, options) {
   const request = beginQuery(host, session, operation, data, options);
   const { revision, generation, mode, current, signal: combined, emit } = request;
   try {
-    if (!session.initialized) throw new Error("Syntax document is not initialized");
+    if (!session.initialized) {
+      if (
+        !isOpeningPaint(operation, data) ||
+        session.buffer.getLength() < SNAPSHOT_PACKET_UNITS ||
+        session.parent ||
+        session.rootRanges
+      )
+        throw new Error("Syntax document is not initialized");
+      try {
+        await host.previewView(session, data.ranges[0], emit, current, combined);
+      } catch (error) {
+        host.failSession(session, error);
+        throw error;
+      }
+      current();
+      return { revision, generation, value: { syntaxReady: false }, syntaxReady: false };
+    }
     if (operation === "points") {
       const value = await pointQueries(host, session, data, request);
       current();

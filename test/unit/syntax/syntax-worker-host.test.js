@@ -343,6 +343,114 @@ test("indentation iterators preserve virtual indentation across acknowledged wor
   }
 });
 
+test("startup colors keep the complete prefix and never publish a partial semantic document", async () => {
+  const { host } = await setup();
+  const data = { session: 2, revision: 0, scopeName: "source.js", path: "large.js" };
+  const first = "function f(){\r\n" + "const visible = 1;\r\n".repeat(4000);
+  const last = "}\r\n";
+  try {
+    await host.dispatch("open", { ...data, initialText: first.slice(0, 65536) });
+    host.previews.timeoutMs = 2000;
+    const packets = [];
+    await assert.rejects(host.dispatch("settle", data), /not initialized/);
+    const view = await host.dispatch(
+      "view",
+      { ...data, allowPreview: true, stream: true, ranges: [[10, 13]] },
+      {
+        emit(packet) {
+          packets.push(packet);
+        },
+      },
+    );
+    assert.equal(view.syntaxReady, false);
+    assert.equal(packets[0].quality, "provisional");
+    assert.ok(packets[0].names.some(([, name]) => name.includes("constant.numeric")));
+    assert.deepEqual(packets[0].start, { row: 10, column: 0 });
+    assert.deepEqual(packets[0].end, { row: 14, column: 0 });
+    assert.ok(packets.every((packet) => !packet.folds?.length));
+    const session = host.sessions.get(data.session);
+    assert.equal(session.mode, undefined);
+    await host.dispatch("append", { ...data, text: first.slice(65536) + last });
+    await host.dispatch("initialize", data);
+    await host.dispatch("settle", data);
+    assert.equal(host.previews.entries.has(data.session), false);
+    assert.equal(session.mode.rootLanguageLayer.tree.rootNode.endIndex, first.length + last.length);
+    assert.equal(session.mode.rootLanguageLayer.tree.rootNode.hasError, false);
+  } finally {
+    host.close();
+  }
+});
+
+test("opening previews ignore cancellation but propagate worker memory pressure", async () => {
+  const { host } = await setup();
+  const data = { session: 2, scopeName: "source.js", revision: 0 };
+  try {
+    await host.dispatch("open", { ...data, initialText: "x".repeat(65536) });
+    const failures = [];
+    host.notify = (event) => {
+      if (event.event === "failure") failures.push(event.failure);
+    };
+    const view = () =>
+      host.dispatch(
+        "view",
+        { ...data, allowPreview: true, stream: true, ranges: [[0, 1]] },
+        { emit() {} },
+      );
+    const cancel = Object.assign(new Error("cancel"), { name: "AbortError" });
+    const pressure = Object.assign(new Error("pressure"), {
+      failure: { code: "memory-pressure", recycle: true },
+    });
+    host.previews.get = async () => {
+      throw cancel;
+    };
+    await assert.rejects(view(), cancel);
+    assert.ok(host.sessions.has(data.session));
+    assert.deepEqual(failures, []);
+    host.previews.get = async () => {
+      throw pressure;
+    };
+    await assert.rejects(view(), pressure);
+    assert.equal(host.sessions.has(data.session), false);
+    assert.deepEqual(
+      failures.map((failure) => failure.code),
+      ["memory-pressure"],
+    );
+  } finally {
+    host.close();
+  }
+});
+
+test("an opening view cannot color code recovered from an unfinished comment or template", async () => {
+  const { host } = await setup();
+  try {
+    const data = { session: 2, scopeName: "source.js", revision: 0 };
+    await assert.rejects(
+      host.dispatch("open", { ...data, initialText: "x".repeat(65537) }),
+      /initial syntax packet/,
+    );
+    for (const opening of ["/*\r\n", "const t = `\n"]) {
+      const source = opening + "const hidden = 1;\n".repeat(4000);
+      const packets = [];
+      await host.dispatch("open", { ...data, initialText: source.slice(0, 65536) });
+      const result = await host.dispatch(
+        "view",
+        { ...data, allowPreview: true, stream: true, ranges: [[8, 24]] },
+        {
+          emit(packet) {
+            packets.push(packet);
+          },
+        },
+      );
+      assert.equal(result.syntaxReady, false);
+      assert.deepEqual(packets, []);
+      assert.equal(host.previews.entries.has(data.session), false);
+      await host.dispatch("close", data);
+    }
+  } finally {
+    host.close();
+  }
+});
+
 test("provisional view packets remain separate from exact semantics and yield to exact settlement", async () => {
   const { host, data } = await setup("const value = 3;\n".repeat(20));
   try {

@@ -54,7 +54,7 @@ module.exports = class SyntaxWorkerConnection {
     return service.client;
   }
 
-  ensureEnvironment(client) {
+  ensureEnvironment(client, warmPath) {
     const service = this.#service;
     if (!this.#syncing) {
       this.#syncing = client;
@@ -82,6 +82,7 @@ module.exports = class SyntaxWorkerConnection {
                   devMode: service.grammars.isDevMode?.() ?? false,
                   specMode: service.grammars.isSpecMode?.() ?? false,
                 });
+                if (warmPath) data.warmPath = warmPath;
                 await client.request("environment", data);
               } else
                 await client.request("configure", {

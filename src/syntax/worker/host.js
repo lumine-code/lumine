@@ -204,7 +204,7 @@ class SyntaxWorkerHost {
   }
 
   updateEnvironment(data, configurationChanged = false) {
-    const { configuration, changes, version, ...environment } = data;
+    const { configuration, changes, version, warmPath, ...environment } = data;
     this.environment = environment;
     this.environmentVersion = version;
     this.devMode = data.devMode;
@@ -246,7 +246,20 @@ class SyntaxWorkerHost {
     }
     for (const session of this.sessions.values())
       if (session.initialized) this.installMode(session);
+    if (warmPath && !this.sessions.size) void this.warmGrammar(warmPath);
     return version;
+  }
+
+  async warmGrammar(filePath) {
+    try {
+      // Speculate only on a filename. Real selection still uses the buffer.
+      const grammar = this.grammars.selectGrammar(filePath, "");
+      if (grammar?.type !== "tree-sitter") return;
+      await grammar.getLanguage();
+      await Promise.all([grammar.getQuery("highlightsQuery"), grammar.getQuery("injectionsQuery")]);
+    } catch {
+      // The eventual session owns diagnostics for the grammar it actually uses.
+    }
   }
 
   invalidate(session, configuration) {
@@ -884,13 +897,14 @@ class SyntaxWorkerHost {
       { startRow, endRow },
       {
         signal,
+        prefix: true,
         context: () => this.contextFor(session, "preview"),
       },
     );
     const input = this.waitForInput(current, signal);
     if (input) await input;
     current();
-    if (!preview || !session.mode.publicationPending) return null;
+    if (!preview || session.mode?.publicationPending === false) return null;
     try {
       const localStart = new Point(startRow - preview.startRow, 0);
       const localEndRow = Math.min(endRow - preview.startRow, preview.buffer.getLastRow());
@@ -930,15 +944,15 @@ class SyntaxWorkerHost {
           const input = this.waitForInput(current, signal);
           if (input) await input;
           current();
-          if (!session.mode.publicationPending)
+          if (session.mode?.publicationPending === false)
             throw aborted("Exact syntax superseded the preview");
         }
       }
       current();
-      if (!session.mode.publicationPending) return null;
+      if (session.mode?.publicationPending === false) return null;
       await emit(serialize({ ...header, kind: "end", events, folds: [], names: [...names] }));
       current();
-      if (!session.mode.publicationPending) return null;
+      if (session.mode?.publicationPending === false) return null;
       return { queries: [], grammars: [session.scopeName], syntaxReady: false };
     } catch (error) {
       if (

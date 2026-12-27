@@ -81,7 +81,41 @@ test("incomplete documents are rejected without reading a guessed context window
   );
 });
 
-test("large source documents never allocate a fragment parser", async () => {
+test("an opening prefix includes the lexical origin and only complete lines", () => {
+  const text = "/*\r\n" + "🦉\r\n".repeat(20) + "*/";
+  const source = new PieceTree(text);
+  for (const maxUnits of [13, 14, 15, 16]) {
+    const window = selectPreviewWindow(
+      source,
+      { startRow: 1, endRow: 9 },
+      { prefix: true, maxUnits },
+    );
+    const end = source.lineStart(source.positionAt(maxUnits).row);
+    assert.equal(window.text, text.slice(0, end));
+    assert.equal(window.sourceStartIndex, 0);
+    assert.equal(window.sourceEndIndex, end);
+    assert.equal(window.requestedEndIndex, end);
+    assert.equal(window.text.endsWith("\r\n"), true);
+    assert.equal(window.limited, true);
+    assert.equal(window.quality, "provisional");
+    assert.deepEqual(window.requestedStart, { row: 1, column: 0 });
+  }
+});
+
+test("a prefix cannot guess the middle of a document or split a long first line", () => {
+  for (const [source, row] of [
+    [new PieceTree("/*\n" + "body\n".repeat(5000)), 4000],
+    [new PieceTree("x".repeat(30000)), 0],
+  ]) {
+    source.slice = () => assert.fail("out-of-budget source was read");
+    assert.equal(
+      selectPreviewWindow(source, { startRow: row, endRow: row + 10 }, { prefix: true }),
+      null,
+    );
+  }
+});
+
+test("large documents without an opening request never allocate a fragment parser", async () => {
   const state = fixture("x\n".repeat(10000));
   try {
     state.source.getTextSnapshot = () => assert.fail("large preview must not copy its source");
