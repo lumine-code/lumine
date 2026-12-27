@@ -1,6 +1,9 @@
+const { appendLifecycleError, throwLifecycleErrors } = require("./lifecycle-errors");
+
 function completeCleanup(actions, message, initialFailures = []) {
-  const failures = [...initialFailures];
-  const collectError = (error) => failures.push(error);
+  const failures = [];
+  const collectError = (error) => appendLifecycleError(failures, error);
+  for (const error of initialFailures) collectError(error);
   for (const action of actions) {
     try {
       action(collectError);
@@ -8,10 +11,7 @@ function completeCleanup(actions, message, initialFailures = []) {
       collectError(error);
     }
   }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) {
-    throw new AggregateError(failures, message, { cause: failures[0] });
-  }
+  throwLifecycleErrors(failures, message);
 }
 
 module.exports = completeCleanup;

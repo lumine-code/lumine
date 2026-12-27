@@ -1,5 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const completeCleanup = require("../../../src/base/complete-cleanup");
 const {
   appendLifecycleError,
   awaitLifecycleCleanup,
@@ -9,6 +10,47 @@ const {
 } = require("../../../src/base/lifecycle-errors");
 
 describe("package lifecycle cleanup errors", () => {
+  it("preserves failure order across cleanup actions and lifecycle phases", () => {
+    const cause = new Error("Failed to start");
+    const cleanup = new Error("Subscription failed");
+    const external = new AggregateError([new Error("Package")], "Package cleanup");
+    const later = new Error("Late cleanup");
+    const failures = [];
+    captureLifecycleError(failures, () =>
+      completeCleanup(
+        [
+          (report) => report(cleanup),
+          () => {
+            throw external;
+          },
+          () => {
+            throw later;
+          },
+        ],
+        "Dispose resources",
+        [cause],
+      ),
+    );
+    assert.deepEqual(failures, [cause, cleanup, external, later]);
+    assert.equal(combineLifecycleErrors(failures, "Shutdown").cause, cause);
+  });
+
+  it("keeps a single external aggregate intact during synchronous cleanup", () => {
+    const failure = new AggregateError([new Error("One"), new Error("Two")]);
+    assert.throws(
+      () =>
+        completeCleanup(
+          [
+            () => {
+              throw failure;
+            },
+          ],
+          "Cleanup",
+        ),
+      (error) => error === failure,
+    );
+  });
+
   it("retains the exact frozen primary error when cleanup succeeds", async () => {
     const primary = Object.freeze(new Error("Initialization failed"));
     const failures = [];
