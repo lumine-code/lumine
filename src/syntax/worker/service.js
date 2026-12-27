@@ -285,7 +285,8 @@ class SyntaxWorkerService {
       buffer.onDidApplyChanges((batch) => {
         if (session.closed || session.failure || session.awaitingSnapshot) return;
         const client = session.client;
-        session.chain = session.chain.then(() => this.sendEdits(client, session, batch));
+        const chain = session.chain.then(() => this.sendEdits(client, session, batch, chain));
+        session.chain = chain;
         this.observeChain(session, client);
       }),
       buffer.onDidChangePath(() => {
@@ -315,7 +316,7 @@ class SyntaxWorkerService {
     });
   }
 
-  async sendEdits(client, session, batch) {
+  async sendEdits(client, session, batch, chain) {
     this.noteInteraction();
     const changes = batch.changes,
       options = { signal: session.controller.signal };
@@ -327,8 +328,8 @@ class SyntaxWorkerService {
         size += insertedSource(change).length;
         if (size > MAX_EDIT_PACKET_TEXT_UNITS) break;
       }
-    if (changeCountFits && size <= MAX_EDIT_PACKET_TEXT_UNITS)
-      return client.request(
+    if (changeCountFits && size <= MAX_EDIT_PACKET_TEXT_UNITS) {
+      const confirmed = client.request(
         "edit",
         {
           session: session.id,
@@ -346,6 +347,17 @@ class SyntaxWorkerService {
         },
         options,
       );
+      // The worker applies a compact edit synchronously, in message order.
+      // Its successor can already be in transit while the reply travels back.
+      if (!chain || chain !== session.chain) return confirmed;
+      const posted = { chain, revision: batch.afterRevision, client };
+      session.postedEdit = posted;
+      try {
+        return await confirmed;
+      } finally {
+        if (session.postedEdit === posted) session.postedEdit = null;
+      }
+    }
     let packet = [],
       units = 0;
     const flush = async () => {
@@ -676,7 +688,7 @@ class SyntaxWorkerService {
           {
             signal,
             revision,
-            onChunk: deliver,
+            onChunk: operation === "input-indent" ? undefined : deliver,
           },
         );
         check();
@@ -758,14 +770,28 @@ class SyntaxWorkerService {
     if (!this.#connection.warming || !isOpeningPaint(operation, data))
       await waitForReadiness(this.ensureEnvironment(), combined);
     else await Promise.resolve();
-    // Nothing except a cold paint can observe an in-progress transfer.
-    // A queued edit, path change or root policy must use the full barrier.
+    // Only cold paint may observe a partial document transfer.
     const early =
       session.opening &&
       isOpeningPaint(operation, data) &&
       session.opening.revision === revision &&
       session.opening.epoch === sessionEpoch;
-    if (!early) await waitForReadiness(session.chain, combined);
+    // A bounded input reply has no streamed side effects. Send its private
+    // plan directly behind the edit for this revision, ahead of queued paint.
+    // An intervening edit, path update or new mirror replaces the chain.
+    const edit = session.postedEdit;
+    const predecessor =
+      edit &&
+      operation === "input-indent" &&
+      data.inline &&
+      data.target != null &&
+      !onChunk &&
+      edit.chain === session.chain &&
+      edit.client === this.client &&
+      edit.revision === revision
+        ? edit.chain
+        : null;
+    if (!early && !predecessor) await waitForReadiness(session.chain, combined);
     return this.#afterConfiguration(combined, async () => {
       const client = this.client,
         generation = session.generation,
@@ -785,14 +811,14 @@ class SyntaxWorkerService {
           throw Client.abortError("Syntax response is obsolete");
       };
       check();
-      const result =
+      const reply =
         operation === "settle"
-          ? await this.#requestSettlement(
+          ? this.#requestSettlement(
               session,
               { client, syntaxEpoch, sessionEpoch, revision, generation, configurationEpoch },
               combined,
             )
-          : await client.request(
+          : client.request(
               operation,
               { ...data, session: session.id, revision },
               {
@@ -806,6 +832,11 @@ class SyntaxWorkerService {
                     })),
               },
             );
+      // Even if an input reply wins the race, it cannot publish before the
+      // mirror confirms the edit and all normal currency checks pass.
+      const result = predecessor
+        ? (await Promise.all([reply, waitForReadiness(predecessor, combined)]))[0]
+        : await reply;
       return this.#afterConfiguration(combined, () => {
         check();
         if (result.revision !== revision || result.generation !== generation)
