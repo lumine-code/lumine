@@ -7,6 +7,13 @@ const NO_SELECTION = Symbol("no-selection");
 const PreparedRecordMatcher = Symbol("prepared-record-matcher");
 const { setImmediate } = require("node:timers");
 
+// Both ranking paths publish a flat result set. Keep the original section
+// identity without carrying its visual boundary or recency into the results.
+function queryResultRecord(record) {
+  if (record.sectionId === null && !record.recent) return record;
+  return Object.freeze({ ...record, sectionId: null, sectionIndex: -1, recent: false });
+}
+
 // Dense result sets do not need another hash table of every source ID. Resolve
 // an ID through the existing source table and keep only its result position.
 function denseResultIndex(positions, recordById) {
@@ -732,35 +739,22 @@ module.exports = class SelectListModel {
     if (state.query) {
       records = this._searchRecords(state);
       if (state.search.sort) records = this._sortRecords(records, state);
-      // Flat source records already have no section and recent=false. Search
-      // returns an owned array, so there is no presentation metadata to rewrite.
-      if (state.source.kind === "items") return records;
-    } else {
-      if (!state.search.sort && state.recentIds.length === 0) return state.records;
-      records = state.records.slice();
-      if (state.search.sort) {
-        records =
-          state.source.kind === "sections"
-            ? this._sortRecordsWithinSections(records, state)
-            : this._sortRecords(records, state);
-      }
-      records = this._applyRecentOrder(records, state.recentIds);
+      return state.source.kind === "items" ? records : records.map(queryResultRecord);
     }
 
-    const recentSet = state.query ? new Set() : new Set(state.recentIds);
+    if (!state.search.sort && state.recentIds.length === 0) return state.records;
+    records = state.records.slice();
+    if (state.search.sort) {
+      records =
+        state.source.kind === "sections"
+          ? this._sortRecordsWithinSections(records, state)
+          : this._sortRecords(records, state);
+    }
+    records = this._applyRecentOrder(records, state.recentIds);
+    const recentSet = new Set(state.recentIds);
     return records.map((record) => {
       const recent = recentSet.has(record.id);
-      if ((!state.query || record.sectionId === null) && record.recent === recent) return record;
-      return Object.freeze({
-        ...record,
-        // A query is one ranked result set; source groups no longer create
-        // visual boundaries. Keep the source section separately for callers
-        // inside core that need provenance.
-        sourceSectionId: record.sectionId,
-        sectionId: state.query ? null : record.sectionId,
-        sectionIndex: state.query ? -1 : record.sectionIndex,
-        recent,
-      });
+      return record.recent === recent ? record : Object.freeze({ ...record, recent });
     });
   }
 
@@ -983,5 +977,7 @@ module.exports = class SelectListModel {
 };
 
 module.exports.DEFAULT_PAGE_SIZE = DEFAULT_PAGE_SIZE;
+module.exports.PRESERVE_POSITION = Object.freeze({ mode: "preserve-position" });
+module.exports.queryResultRecord = queryResultRecord;
 module.exports.PreparedRecordMatcher = PreparedRecordMatcher;
 module.exports.normalizeInitialSelection = normalizeInitialSelection;

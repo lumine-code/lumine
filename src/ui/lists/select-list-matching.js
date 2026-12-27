@@ -15,7 +15,7 @@ function copyHighlights(highlights) {
 }
 
 // A list's local matcher and worker own their prepared candidates and ranking
-// state. Query publication, selection, and progress belong to the list.
+// state. SelectListQueryController handles publication and progress.
 module.exports = class SelectListMatching {
   #getFilterText;
   #getHighlightCount;

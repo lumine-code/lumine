@@ -522,38 +522,67 @@ describe("SelectList worker search", () => {
     assert.ok(list.getMatchCount() < values.length);
   });
 
-  it("delays the filtering indicator for 250 ms and preserves it across superseded queries", (t) => {
+  it("delays the filtering indicator for 250 ms and preserves it across superseded queries", async (t) => {
     list = lumine.workspace.buildSelectList(options());
     const componentUpdate = Promise.resolve();
     t.mock.method(list, "updateComponent", () => componentUpdate);
     const clock = t.mock.timers;
     clock.enable({ apis: ["setTimeout"] });
-    const pending = () => ({ controller: new AbortController(), promise: Promise.resolve() });
+    const pending = [];
     try {
-      list.queryWork = pending();
-      list.startFilteringProgress();
-      clock.tick(249);
+      pending.push(list.setQuery("sample"));
+      clock.tick(125);
+      pending.push(list.setQuery("sample4"));
+      list.updateComponent.mock.resetCalls();
+      clock.tick(124);
       assert.equal(list.shouldShowFilteringProgress(), false);
+      assert.equal(list.updateComponent.mock.callCount(), 0);
       clock.tick(1);
       assert.equal(list.shouldShowFilteringProgress(), true);
-      list.cancelQueryWork(true);
-      list.queryWork = pending();
-      list.startFilteringProgress();
+      assert.equal(list.updateComponent.mock.callCount(), 1);
+      pending.push(list.setQuery("sample42"));
       assert.equal(list.shouldShowFilteringProgress(), true);
-      list.cancelQueryWork();
+      pending.push(list.setQuery(""));
       assert.equal(list.shouldShowFilteringProgress(), false);
-      list.queryWork = pending();
-      list.startFilteringProgress();
+      pending.push(list.setQuery("again"));
       clock.tick(100);
-      list.cancelQueryWork();
+      pending.push(list.setQuery(""));
+      list.updateComponent.mock.resetCalls();
       clock.tick(1000);
       assert.equal(list.shouldShowFilteringProgress(), false);
-      assert.equal(list.updateComponent.mock.callCount(), 1);
+      assert.equal(list.updateComponent.mock.callCount(), 0);
     } finally {
       clock.reset();
-      list.cancelQueryWork();
+      await Promise.all(pending);
     }
   });
+
+  it("keeps a later query and package status when an earlier render fails", async (t) => {
+    list = lumine.workspace.buildSelectList({ items: ["alpha", "beta"] });
+    const started = Promise.withResolvers();
+    const render = Promise.withResolvers();
+    t.mock.method(list, "updateComponent", () => {
+      if (list.getQuery() === "alpha" && !list.isFiltering()) {
+        started.resolve();
+        return render.promise;
+      }
+      return Promise.resolve();
+    });
+    const first = list.setQuery("alpha");
+    await started.promise;
+    await list.setQuery("beta");
+    const prepared = list.workerPreparation;
+    assert.ok(prepared);
+    const status = { type: "info", message: "Ready" };
+    await list.setStatus(status);
+    const failure = new Error("Old render failed");
+    render.reject(failure);
+    await assert.rejects(first, failure);
+    assert.deepEqual(list.getFilteredItems(), ["beta"]);
+    assert.strictEqual(list.getStatus(), status);
+    assert.strictEqual(list.workerPreparation, prepared);
+  });
+
   it("discards superseded results, replaces the worker with its source and terminates it", async () => {
     list = lumine.workspace.buildSelectList(options());
     await list.setQuery("s");
