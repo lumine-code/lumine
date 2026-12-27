@@ -12,6 +12,25 @@ describe("Wheel input", () => {
     return input.isDirect({ deltaY, timeStamp, ...extra }, owner);
   }
 
+  it("brings in the glide gradually at the boundary with precise input", () => {
+    assert.equal(classify(16, 0), true);
+    assert.equal(classify(32, 8), true);
+    assert.equal(classify(17, 300), false);
+    for (const [pixels, duration] of [
+      [15, 0],
+      [16, 0],
+      [17, 5],
+      [24, 40],
+      [40, 120],
+      [100, 120],
+    ]) {
+      assert.equal(WheelInput.durationFor(120, 0, pixels, 1), duration);
+      assert.equal(WheelInput.durationFor(120, -pixels * 8, 0, 8), duration);
+      assert.equal(WheelInput.durationFor(60, pixels, 0, 1), duration / 2);
+      assert.equal(WheelInput.durationFor(0, pixels, 0, 1), 0);
+    }
+  });
+
   it("keeps a detented wheel smooth as pulses accelerate and coalesce", () => {
     for (const [i, delta] of [100, 100, 200, 300, 400, 200, -100].entries())
       assert.equal(classify(delta, i * 4), false);

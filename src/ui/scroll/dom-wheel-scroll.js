@@ -117,7 +117,8 @@ module.exports = class DOMWheelScroll {
     if (!event.deltaX && !event.deltaY) return;
     // A managed child has already had the first chance to cancel the event.
     // Auto-height notebook editors and lists at an edge can hand off to us.
-    // Native controls and independent scrollers keep Chromium's default.
+    // Checkboxes and radios have no wheel action. Keep the same trajectory
+    // when the moving form takes the pointer from a label onto its toggle.
     for (
       let node = event.target;
       node && node !== event.currentTarget && node !== this.element;
@@ -125,7 +126,7 @@ module.exports = class DOMWheelScroll {
     ) {
       if (
         node.matches?.(
-          ".lumine-scrollport:not([data-scroll-wheel]), input, textarea, select, [contenteditable=true]",
+          ".lumine-scrollport:not([data-scroll-wheel]), input:not([type=checkbox],[type=radio]), textarea, select, [contenteditable=true]",
         )
       )
         return;
@@ -146,7 +147,9 @@ module.exports = class DOMWheelScroll {
     // Huge canvas tables compress logical rows into a smaller DOM extent.
     // Convert the input distance once, before accumulating subpixel deltas.
     const verticalScale = this.options.getVerticalScale?.() ?? 1;
-    const duration = nav.smoothScrolling ? nav.setting("wheelScrollDuration") : 0;
+    const duration = nav.smoothScrolling
+      ? WheelInput.durationFor(nav.setting("wheelScrollDuration"), x, y, distanceScale)
+      : 0;
     if (
       this.animator.scrollBy({
         x: x * this.sign,

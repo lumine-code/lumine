@@ -4,6 +4,7 @@
 const GESTURE_GAP = 160;
 const RAPID_INTERVAL = 40;
 const SMALL_DELTA = 16;
+const FULL_GLIDE_DELTA = 40;
 
 function integral(value) {
   return Math.abs(value - Math.round(value)) < 0.001;
@@ -22,6 +23,15 @@ function sharedStep(a, b) {
 }
 
 module.exports = class WheelInput {
+  // Fade in the configured glide over short normalized steps. At 120 ms
+  // a 17 px pulse takes 5 ms, while a 40 px detent keeps its whole curve.
+  // Measure before editor gain and grid compression and undo the Alt boost.
+  static durationFor(duration, x, y, distanceScale) {
+    const distance = Math.max(Math.abs(x), Math.abs(y)) / distanceScale;
+    if (distance >= FULL_GLIDE_DELTA) return duration;
+    return (duration * Math.max(0, distance - SMALL_DELTA)) / (FULL_GLIDE_DELTA - SMALL_DELTA);
+  }
+
   reducedMotion(owner) {
     if (!owner) return true;
     this.media ??= new WeakMap();
@@ -58,7 +68,7 @@ module.exports = class WheelInput {
       !!event.momentum ||
       (continuing && this.direct) ||
       !!(x && y) ||
-      delta < SMALL_DELTA ||
+      delta <= SMALL_DELTA ||
       fractional ||
       varying;
     return this.direct;

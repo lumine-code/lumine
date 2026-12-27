@@ -115,6 +115,41 @@ describe("DOM scrollbar navigation", () => {
       assert.equal(paint.mock.callCount(), 0);
     });
 
+    it("keeps one animated gesture over a label, checkboxes and radio buttons", async () => {
+      enableMotion();
+      const label = document.createElement("label");
+      content.append(label);
+      for (const type of ["checkbox", "radio"]) {
+        const field = document.createElement("input");
+        field.type = type;
+        label.append(field);
+        for (const target of [label, field]) {
+          const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
+          target.dispatchEvent(event);
+          assert.ok(event.defaultPrevented);
+          assert.equal(binding.active, true);
+        }
+        assert.equal(field.checked, false);
+      }
+      assert.equal(element.scrollTop, 0);
+      await binding.finished;
+      assert.equal(element.scrollTop, 400);
+    });
+
+    it("preserves native wheel handling on editable fields, pickers and ranges", () => {
+      for (const type of ["text", "number", "color", "range", "textarea", "select"]) {
+        const field = document.createElement(
+          ["textarea", "select"].includes(type) ? type : "input",
+        );
+        if (field.localName === "input") field.type = type;
+        content.append(field);
+        const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
+        field.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, false);
+      }
+      assert.equal(binding.active, false);
+    });
+
     it("keeps the original wheel distance when the text editor multiplier changes", async () => {
       enableMotion();
       for (const multiplier of [0.1, 0.5, 3]) {

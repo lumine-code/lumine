@@ -2957,7 +2957,9 @@ module.exports = class TextEditorComponent {
     const smooth = model.getSmoothScrolling() && !model.isMini();
     return this.applyScrollDelta(x * wheelScrollMultiplier, y * wheelScrollMultiplier, {
       smooth,
-      duration: smooth ? model.getWheelScrollDuration() : undefined,
+      duration: smooth
+        ? WheelInput.durationFor(model.getWheelScrollDuration(), x, y, distanceScale)
+        : undefined,
       direct: direct || (smooth && this.wheelInput.reducedMotion(this.window)),
       timestamp,
       distanceScale,
