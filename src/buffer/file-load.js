@@ -229,7 +229,7 @@ function finishLoading(owner, checkpoint, patch, options) {
   if (owner.loaded && checkpoint == null && patch != null) {
     // The file was read successfully, but its contents were already equal
     // to the buffer's base text, so there is no patch or reload event.
-    owner.digestWhenLastPersisted = owner.buffer.baseTextDigest();
+    owner.digestWhenLastPersisted = owner.buffer.captureBaseDigest();
     owner.updateFileStateFromBuffer({ resolveStickyState: true });
     if (options && options.discardChanges) {
       owner.emitter.emit("did-reload");
@@ -237,7 +237,7 @@ function finishLoading(owner, checkpoint, patch, options) {
     return;
   }
 
-  owner.digestWhenLastPersisted = owner.buffer.baseTextDigest();
+  owner.digestWhenLastPersisted = owner.buffer.captureBaseDigest();
   owner.cachedText = null;
   let failure;
   const attempt = (callback) => {

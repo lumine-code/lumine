@@ -119,6 +119,45 @@ describe("TextBuffer deferred file observation", () => {
     assert.equal(check.mock.calls.filter(({ arguments: [name] }) => name === file).length, 0);
   });
 
+  it("serializes the saved digest immediately while edits keep their own text", async (t) => {
+    const file = path.join(directory, "saved.lst");
+    const source = "\ufeff" + "x".repeat(65531) + "😀\r\nend";
+    fs.writeFileSync(file, source);
+    const expected = require("node:crypto")
+      .createHash("sha256")
+      .update(source, "utf16le")
+      .digest("hex");
+    const PendingDigest = require("../../../src/buffer/pending-digest");
+    const advance = t.mock.method(PendingDigest.prototype, "advance");
+    buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    assert.equal(advance.mock.callCount(), 0);
+    buffer.append("unsaved");
+    const saved = buffer.serialize();
+    assert.equal(saved.digestWhenLastPersisted, expected);
+    assert.equal(buffer.digestWhenLastPersisted, expected);
+    assert.equal(buffer.buffer.baseTextDigest(), expected);
+    assert.equal(advance.mock.callCount(), 1);
+    const restored = await TextBuffer.deserialize(saved);
+    try {
+      assert.equal(restored.getText(), source + "unsaved");
+      assert.equal(restored.getFileState(), "modified");
+    } finally {
+      restored.destroy();
+    }
+  });
+
+  it("stops a pending digest when a large buffer closes before its first slice", async (t) => {
+    const file = path.join(directory, "closing.lst");
+    fs.writeFileSync(file, "x".repeat(65537));
+    const PendingDigest = require("../../../src/buffer/pending-digest");
+    const stop = t.mock.method(PendingDigest.prototype, "stop");
+    const advance = t.mock.method(PendingDigest.prototype, "advance");
+    buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
+    buffer.destroy();
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(advance.mock.callCount(), 0);
+  });
+
   it("reconciles an invalidation that arrives during the first watched read", async (t) => {
     const file = path.join(directory, "during.txt");
     fs.writeFileSync(file, "before");

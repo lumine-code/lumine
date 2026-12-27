@@ -17,6 +17,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const timers = require("node:timers");
 const TextStore = require("./text-store");
+const PendingDigest = require("./pending-digest");
 const { INLINE_TEXT_LIMIT, serializeText, deserializeText } = require("./serialized-text");
 const { PieceTree, TextChangeMap } = require("../text/model/text-model");
 const {
@@ -118,6 +119,18 @@ class TextBuffer {
   // During recovery the store loads the current disk text for comparison.
   // That is not necessarily the revision the user's draft was based on.
   #recoveredBaseDigest;
+  #persistedDigest = false;
+
+  /** @private A synchronous consumer can finish an in-progress digest of the saved text. */
+  get digestWhenLastPersisted() {
+    return this.#persistedDigest instanceof PendingDigest
+      ? this.#persistedDigest.finish()
+      : this.#persistedDigest;
+  }
+
+  set digestWhenLastPersisted(value) {
+    this.#persistedDigest = value;
+  }
 
   /**
    * @category Construction
@@ -215,7 +228,6 @@ class TextBuffer {
     this.transactCallDepth = 0;
     this.transactionCompletionCallbacks = null;
     this.markerUpdateBatchDepth = 0;
-    this.digestWhenLastPersisted = false;
 
     if (params.filePath) {
       this.setPath(params.filePath);
@@ -4057,6 +4069,7 @@ class TextBuffer {
 
   /** @private */
   resetDestroyedText() {
+    if (this.#persistedDigest instanceof PendingDigest) this.#persistedDigest = false;
     this.buffer.reset("");
     this.cachedText = null;
     this._textRevision++;

@@ -6,6 +6,7 @@ const { finished } = require("node:stream/promises");
 const { TextDecoder } = require("node:util");
 const iconv = require("iconv-lite");
 const { diffChars, diffLines } = require("diff");
+const PendingDigest = require("./pending-digest");
 const { PieceTree, DocumentCore, TextPatch: Patch } = require("../text/model/text-model");
 const zero = { row: 0, column: 0 };
 const traverse = (a, b) => ({ row: a.row + b.row, column: b.row ? b.column : a.column + b.column });
@@ -826,14 +827,13 @@ class TextStore {
   }
   reset(text) {
     this.#wordIndex?.clear();
-    const base = asText(text),
-      digest = base === this.#base ? this.#digest : null;
+    const base = asText(text);
+    if (base !== this.#base) this.#replaceDigest(null);
     this.#base = base;
     this.#comparisonBase = undefined;
     this.#document = new DocumentCore(this.#base, { historyLimit: 0 });
     this.#invalidateLines();
     this.#changes = livePatch();
-    this.#digest = digest;
     this.#revision++;
     this.#resetGeneration++;
   }
@@ -848,7 +848,18 @@ class TextStore {
   diff(text) {
     return diff(this.#text, asText(text));
   }
+  #replaceDigest(digest) {
+    if (this.#digest instanceof PendingDigest) this.#digest.stop();
+    this.#digest = digest;
+    if (digest instanceof PendingDigest) digest.start();
+  }
+  // Capture the exact saved version even if a save or reload replaces the
+  // store's base before the owner first needs the hexadecimal string.
+  captureBaseDigest() {
+    return this.#digest ?? this.baseTextDigest();
+  }
   baseTextDigest() {
+    if (this.#digest instanceof PendingDigest) return this.#digest.finish();
     if (!this.#digest) {
       const hash = crypto.createHash("sha256");
       for (const chunk of this.#base.chunks()) hash.update(Buffer.from(chunk, "utf16le"));
@@ -876,10 +887,14 @@ class TextStore {
     }
     if (!options.force && this.isModified()) return null;
     const before = this.#text;
-    // Initial editor loads always need a saved-base digest. Hash bounded
-    // decoded chunks between reads instead of blocking on the whole document
-    // at EOF. Publish nothing until the same guards accept the new text.
-    const digest = options.digestOnLoad ? crypto.createHash("sha256") : null;
+    // Large initial native reads can make the text available before the
+    // digest is needed. Never schedule work for a rejected or superseded read.
+    const defer = options.readAhead && typeof source === "string" && !this.#base.length;
+    const digest = !options.digestOnLoad
+      ? null
+      : defer
+        ? new PendingDigest()
+        : crypto.createHash("sha256");
     const { text, hasDecodingErrors } = await readSource(source, this.#base, options, digest);
     if (!options.force && (this.isModified() || !this.#text.equals(before))) return null;
     const patch = options.patch === false ? null : diff(this.#text, text);
@@ -891,7 +906,8 @@ class TextStore {
     }
     if (!options.force && !this.#text.equals(before)) return null;
     this.reset(text);
-    if (digest) this.#digest = digest.digest("hex");
+    if (digest)
+      this.#replaceDigest(digest instanceof PendingDigest ? digest : digest.digest("hex"));
     options.didLoad?.(hasDecodingErrors);
     if (error) throw error;
     return patch;
@@ -941,7 +957,7 @@ class TextStore {
         this.#lastSaved = sequence;
         this.#base = snapshot;
         this.#comparisonBase = undefined;
-        this.#digest = null;
+        this.#replaceDigest(null);
         this.#changes = diff(snapshot, this.#text);
       }
     };
