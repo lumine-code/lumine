@@ -64,6 +64,38 @@ describe("Window package resources", () => {
       );
   }
 
+  it("publishes the startup batch atomically and keeps replacements after late unloads", async () => {
+    const handler = createHandler({ safeMode: true });
+    const read = await renderer(handler);
+    const root = packageRoot("node_modules/one", { "value.txt": "one" });
+    const other = packageRoot("node_modules/two", { "value.txt": "two" });
+    const first = { name: "one", root, owner: "first" };
+    const second = { name: "two", root: other, owner: "second" };
+    const generation = handler.generation;
+    const batch = (...entries) =>
+      handler.updatePackage({ generation, action: "add-batch", entries });
+    assert.throws(() => batch(first, { ...second, root: directory }), /Safe mode/);
+    assert.throws(() => batch(first, { ...second, root: "relative" }), /absolute/);
+    assert.throws(() => batch(first, { ...second, name: "" }), /name/);
+    const incomplete = [first];
+    incomplete.length = 2;
+    assert.throws(
+      () => handler.updatePackage({ generation, action: "add-batch", entries: incomplete }),
+      TypeError,
+    );
+    assert.equal(handler.packages.size, 0);
+    assert.equal(handler.packageHosts.size, 0);
+    assert.equal(batch(first, second), true);
+    assert.equal((await read("lumine://one/value.txt")).text, "one");
+    assert.equal((await read("lumine://two/value.txt")).text, "two");
+    publish(handler, "one", other);
+    handler.updatePackage({ generation, action: "remove", ...first });
+    assert.equal((await read("lumine://one/value.txt")).text, "two");
+    handler.beginGeneration();
+    assert.equal(batch(first, second), false);
+    assert.equal(handler.packages.size, 0);
+  });
+
   it("serves the exact loaded generation after a live replacement in the same renderer", async () => {
     const bundled = packageRoot("node_modules/resource-package", {
       "value.txt": "bundled",

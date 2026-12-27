@@ -73,6 +73,7 @@ function settlesWithin(promise, ms) {
  */
 module.exports = class PackageManager {
   #initialDiscovery;
+  #initialRoutes;
 
   constructor(params) {
     ({
@@ -855,11 +856,26 @@ module.exports = class PackageManager {
 
     const disabledPackageNames = new Set(this.config.get("core.disabledPackages"));
     const availablePackages = index?.winners ?? this.getAvailablePackages();
-    this.config.transact(() => {
-      for (const pack of availablePackages) {
-        this.loadAvailablePackage(pack, disabledPackageNames, initialResources?.get(pack));
+    const reservations =
+      initialResources && !this.#initialRoutes
+        ? this.#reserveInitialResources(availablePackages, disabledPackageNames)
+        : null;
+    if (reservations) this.#initialRoutes = reservations;
+    try {
+      this.config.transact(() => {
+        for (const pack of availablePackages) {
+          this.loadAvailablePackage(pack, disabledPackageNames, initialResources?.get(pack));
+        }
+      });
+    } finally {
+      // Loading can fail or a callback can load another winner first. A
+      // late removal is scoped to the unclaimed reservation's own token.
+      if (reservations) {
+        this.#initialRoutes = null;
+        for (const entry of reservations.values())
+          this.resourceProtocol({ action: "remove", ...entry });
       }
-    });
+    }
     this.initialPackagesLoaded = true;
     // Bootstrap before announcing the load when the real window requests the
     // new lifecycle. Unit callers can still load metadata/resources alone and
@@ -1056,7 +1072,12 @@ module.exports = class PackageManager {
 
     const pack = metadata.theme ? new ThemePackage(options) : new Package(options);
     this.publishPackageResource(pack);
-    pack.load(initialResources);
+    try {
+      pack.load(initialResources);
+    } catch (error) {
+      this.unpublishPackageResource(pack);
+      throw error;
+    }
     this.loadedPackages[pack.name] = pack;
     this.registerPackageLifecycle(pack);
     this.registerThemePacksFromPackage(pack);
@@ -1064,11 +1085,34 @@ module.exports = class PackageManager {
     return pack;
   }
 
+  // Only the startup inventory has a complete list of winners. A single
+  // synchronous IPC publishes those roots before the first load callback.
+  // Dynamic loads and virtual themes still acquire their own individual routes.
+  #reserveInitialResources(availablePackages, disabled) {
+    if (!this.resourceProtocol) return;
+    const reservations = new Map();
+    for (const pack of availablePackages) {
+      if (pack.error || disabled.has(pack.name) || this.getLoadedPackage(pack.name)) continue;
+      reservations.set(pack.name, { name: pack.name, root: pack.path, owner: randomUUID() });
+    }
+    if (reservations.size)
+      this.resourceProtocol({ action: "add-batch", entries: [...reservations.values()] });
+    return reservations;
+  }
+
   // Publish the selected loaded generation before package bootstrap can start
   // any resource requests. The synchronous lifecycle boundary is intentional:
   // loadPackage remains synchronous, while resource requests never use sync IPC.
   publishPackageResource(pack) {
     if (!this.resourceProtocol) return;
+    // A reentrant load can claim a winner early. Never reuse the same
+    // token for another generation or for a different root with that name.
+    const reserved = this.#initialRoutes?.get(pack.name);
+    if (reserved && reserved.root === pack.path) {
+      this.#initialRoutes.delete(pack.name);
+      pack.resourceProtocolOwner = reserved.owner;
+      return;
+    }
     pack.resourceProtocolOwner = randomUUID();
     this.resourceProtocol({
       action: "add",
@@ -1076,6 +1120,7 @@ module.exports = class PackageManager {
       root: pack.path,
       owner: pack.resourceProtocolOwner,
     });
+    if (reserved) this.#initialRoutes.delete(pack.name);
   }
 
   unpublishPackageResource(pack) {

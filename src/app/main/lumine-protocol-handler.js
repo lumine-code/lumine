@@ -61,14 +61,18 @@ module.exports = class LumineProtocolHandler {
     return this.generation;
   }
 
-  updatePackage({ generation, action, name, root, owner }) {
+  updatePackage({ generation, action, name, root, owner, entries }) {
     if (generation !== this.generation) return false;
-    if (typeof name !== "string" || !name)
-      throw new TypeError("A package resource needs a package name");
-    // Scoped manifest names are valid package identities, but cannot be URL
-    // hostnames. Preserve their lifecycle without inventing a hostname alias.
-    const host = /^[a-z0-9][a-z0-9._-]*$/i.test(name) ? name.toLowerCase() : null;
+    if (action === "add-batch") {
+      if (!Array.isArray(entries)) throw new TypeError("Expected package resource entries");
+      // Validate the entire publication before starting any I/O or replacing
+      // a live route. Entries cannot override the enclosing generation.
+      const prepared = Array.from(entries, (entry) => this.#prepareRegistration(entry));
+      for (const entry of prepared) this.#publish(entry);
+      return true;
+    }
     if (action === "remove") {
+      const host = this.#packageHost(name);
       // An old asynchronous unload must not erase a replacement generation.
       const pack = this.packages.get(name);
       if (pack?.owner === owner) {
@@ -77,19 +81,31 @@ module.exports = class LumineProtocolHandler {
       }
       return true;
     }
-    if (
-      action !== "add" ||
-      typeof root !== "string" ||
-      !path.isAbsolute(root) ||
-      typeof owner !== "string" ||
-      !owner
-    ) {
+    if (action !== "add") throw new TypeError("Unknown package resource action");
+    this.#publish(this.#prepareRegistration({ name, root, owner }));
+    return true;
+  }
+
+  #packageHost(name) {
+    if (typeof name !== "string" || !name)
+      throw new TypeError("A package resource needs a package name");
+    // Scoped package names are valid identities but cannot be URL hostnames.
+    return /^[a-z0-9][a-z0-9._-]*$/i.test(name) ? name.toLowerCase() : null;
+  }
+
+  #prepareRegistration({ name, root, owner }) {
+    const host = this.#packageHost(name);
+    if (typeof root !== "string" || !path.isAbsolute(root) || typeof owner !== "string" || !owner) {
       throw new TypeError("A package resource needs an absolute root");
     }
     root = path.resolve(root);
     if (this.safeMode && !isInside(path.join(this.resourcePath, "node_modules"), root)) {
       throw new Error("Safe mode only serves bundled package resources");
     }
+    return { name, root, owner, host };
+  }
+
+  #publish({ name, root, owner, host }) {
     // Use the same canonicalization API for root and file. On Windows the
     // synchronous realpath API may preserve 8.3 names while the async API
     // expands them, which would reject a file inside an otherwise valid root.
@@ -97,7 +113,6 @@ module.exports = class LumineProtocolHandler {
     const pack = { name, root, realRoot, owner };
     this.packages.set(name, pack);
     if (host) this.packageHosts.set(host, pack);
-    return true;
   }
 
   async handleRequest(request) {

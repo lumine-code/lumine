@@ -6,6 +6,59 @@ const { mockLocalStorage } = require("../../../spec/helpers/mock-local-storage")
 const ModuleCache = require("../../../src/platform/loader/module-cache");
 
 describe("PackageManager", () => {
+  describe("initial resource publication", () => {
+    function setup(t) {
+      const manager = lumine.packages;
+      const original = manager.resourceProtocol;
+      const calls = [];
+      manager.resourceProtocol = (request) => calls.push(request);
+      t.after(() => {
+        manager.resourceProtocol = original;
+      });
+      const winners = ["package-with-main", "package-with-index", "package-with-config-schema"].map(
+        (name) => manager.getAvailablePackage(name),
+      );
+      lumine.config.set("core.disabledPackages", [winners[2].name]);
+      return { manager, calls, options: { index: { winners }, initialResources: new Map() } };
+    }
+
+    it("publishes enabled winners before loading and keeps each token for unload", async (t) => {
+      const { manager, calls, options } = setup(t);
+      const load = Package.prototype.load;
+      t.mock.method(Package.prototype, "load", function (...args) {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].action, "add-batch");
+        const entry = calls[0].entries.find((entry) => entry.name === this.name);
+        assert.equal(entry.owner, this.resourceProtocolOwner);
+        assert.equal(entry.root, this.path);
+        return load.apply(this, args);
+      });
+      manager.loadPackages(options);
+      const [a, b] = calls[0].entries;
+      assert.equal(calls[0].entries.length, 2);
+      assert.notEqual(a.owner, b.owner);
+      await manager.unloadPackage(a.name);
+      assert.deepEqual(calls.at(-1), { action: "remove", ...a });
+    });
+
+    it("withdraws failed and unclaimed routes without reusing them on a retry", (t) => {
+      const { manager, calls, options } = setup(t);
+      const load = t.mock.method(Package.prototype, "load", () => {
+        throw new Error("failed load");
+      });
+      assert.throws(() => manager.loadPackages(options), /failed load/);
+      const [a, b] = calls[0].entries;
+      assert.deepEqual(
+        calls.slice(1),
+        [a, b].map((entry) => ({ action: "remove", ...entry })),
+      );
+      load.mock.restore();
+      const replacement = manager.loadPackage(a.name);
+      assert.equal(calls.at(-1).action, "add");
+      assert.notEqual(replacement.resourceProtocolOwner, a.owner);
+    });
+  });
+
   describe("::loadPackage(name)", () => {
     beforeEach(() => {
       lumine.config.set("core.disabledPackages", []);
