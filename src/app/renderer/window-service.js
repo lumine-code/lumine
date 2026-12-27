@@ -169,7 +169,41 @@ class WindowService {
    * @returns {Array<Object>} Startup markers with label and elapsed time in milliseconds.
    */
   getStartupMarkers() {
-    return StartupTime.exportData()?.markers || [];
+    return StartupTime.exportData()?.markers.map(({ label, time }) => ({ label, time })) ?? [];
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Read startup durations in milliseconds. Missing or pending durations are
+   * null. Package loading includes discovery. Activation includes its synchronous
+   * prefix and can overlap restoration of the themed shell and documents.
+   *
+   * @returns {Object} A snapshot with shellLoadTime, windowLoadTime, coreLoad,
+   *   packageDiscovery, packageLoad, packageActivationSync, packageActivation and restore.
+   */
+  getStartupTimings() {
+    const { packages, runtime } = this.lumineEnvironment;
+    const times = new Map(this.getStartupMarkers().map(({ label, time }) => [label, time]));
+    const duration = (start, end) => {
+      const elapsed = times.get(end) - times.get(start);
+      return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
+    };
+    const prefix = "window:environment:start-editor-window:";
+    return {
+      shellLoadTime: runtime.getShellLoadTime(),
+      windowLoadTime: this.getLoadTime(),
+      coreLoad: duration("window:setup-window:start", "window:initialize:start"),
+      packageDiscovery: packages.initialPackageDiscoveryTime,
+      packageLoad: duration(prefix + "load-packages", prefix + "load-packages:end"),
+      packageActivationSync: duration(
+        prefix + "activate-packages",
+        prefix + "activate-packages:end",
+      ),
+      packageActivation: packages.initialPackagesActivationTime,
+      restore: duration(prefix + "deserialize-state", prefix + "restore:end"),
+    };
   }
 
   /** @category Window State */

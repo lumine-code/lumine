@@ -23,6 +23,20 @@ class RuntimeService {
     return structuredClone(require("../../platform/loader/compile-cache").getCacheStats());
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Get renderer module syntax cache counts and V8 compile cache availability.
+   * Hits include both in-memory and on-disk analysis. V8 exposes its enabled
+   * state independently of the syntax analysis and compiler counters.
+   *
+   * @returns {Object} A snapshot with analysisHits, analysisMisses and v8Enabled.
+   */
+  getModuleCacheStats() {
+    return require("../../platform/loader/module-loader").getCacheStats();
+  }
+
   /** @category Event Subscription */
 
   /**

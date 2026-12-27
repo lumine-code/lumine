@@ -92,8 +92,9 @@ Options:
   --raw                  eval: print strings unquoted
   --throttle <n>         any command: throttle the renderer while it runs (8 = eight times slower)
 
-Benchmark times use the main-process startup marker as the origin. Window show is the
-display request.
+Show and editor readiness use the main-process startup marker as the origin.
+Window show is the display request. Wall time includes waiting for the initial
+activation batch and the CDP snapshot. Activation overlaps workspace restoration.
 `;
 
 const BOOLEAN = new Set(["--fresh", "--dev", "--no-dev", "--raw", "--json", "--help", "-h"]);
@@ -364,6 +365,11 @@ const STARTUP_STAGES = [
     end: "main-process:lumine-application:require:end",
   },
   {
+    name: "coreLoad",
+    start: "window:setup-window:start",
+    end: "window:initialize:start",
+  },
+  {
     name: "packageLoad",
     start: "window:environment:start-editor-window:load-packages",
     end: "window:environment:start-editor-window:load-packages:end",
@@ -374,7 +380,7 @@ const STARTUP_STAGES = [
     end: "window:environment:start-editor-window:open-editor",
   },
   {
-    name: "packageActivation",
+    name: "packageActivationSync",
     start: "window:environment:start-editor-window:activate-packages",
     end: "window:environment:start-editor-window:activate-packages:end",
   },
@@ -393,6 +399,17 @@ const STARTUP_STAGES = [
     start: "main-process:start",
     end: "window:environment:start-editor-window:end",
   },
+];
+
+const STARTUP_METRICS = [
+  "wall",
+  "windowLoadTime",
+  "shellLoadTime",
+  ...STARTUP_STAGES.map(({ name }) => name),
+  "packageDiscovery",
+  "packageBootstrap",
+  "packageActivation",
+  "restore",
 ];
 
 function startupDurations(markers) {
@@ -414,7 +431,7 @@ function median(values) {
 
 function summarizeStartup(samples) {
   return Object.fromEntries(
-    ["wall", "windowLoadTime", ...STARTUP_STAGES.map(({ name }) => name)].map((name) => {
+    STARTUP_METRICS.map((name) => {
       const values = samples.map((sample) => sample[name]).filter(Number.isFinite);
       if (values.length === 0) return [name, null];
       return [
@@ -443,23 +460,49 @@ function summarizePackages(samples, timeKey) {
     .sort((a, b) => b.median - a.median || b.max - a.max || a.name.localeCompare(b.name));
 }
 
+// Sent to the renderer over CDP. The window can be ready before package
+// resources settle, so take both the totals and individual timings afterwards.
+async function rendererStartupSnapshot() {
+  await lumine.window.whenLoaded();
+  await lumine.packages.getPendingInitialActivation?.();
+  const duration = (value) => (Number.isFinite(value) ? value : 0);
+  return {
+    timings: lumine.window.getStartupTimings?.() ?? {
+      windowLoadTime: lumine.window.getLoadTime(),
+      shellLoadTime: lumine.runtime?.getShellLoadTime?.() ?? null,
+      packageActivation: lumine.packages.initialPackagesActivationTime ?? null,
+      packageDiscovery: null,
+      restore: null,
+    },
+    markers: lumine.window.getStartupMarkers(),
+    moduleCache: lumine.runtime?.getModuleCacheStats?.() ?? null,
+    packages: lumine.packages.getLoadedPackages().map((pack) => ({
+      name: pack.name,
+      bootstrapTime:
+        pack.getType() === "theme"
+          ? null
+          : duration(pack.loadTime) +
+            duration(pack.mainModuleLoadTime) +
+            duration(pack.initializeTime),
+      loadTime: pack.loadTime,
+      mainModuleLoadTime: pack.mainModuleLoadTime,
+      initializeTime: pack.initializeTime,
+      activateTime: pack.activateTime,
+      settingsLoadTime: pack.settingsLoadTime,
+      grammarLoadTime: pack.grammarLoadTime,
+    })),
+  };
+}
+
 async function readStartupSnapshot(client, signal) {
   await waitForReady(client, 60000, READY, signal);
-  return client.evaluate(
-    `lumine.window.whenLoaded().then(() => ({
-      windowLoadTime: lumine.window.getLoadTime(),
-      markers: lumine.window.getStartupMarkers(),
-      packages: lumine.packages.getLoadedPackages().map(pack => ({
-        name: pack.name,
-        loadTime: pack.loadTime,
-        mainModuleLoadTime: pack.mainModuleLoadTime,
-        initializeTime: pack.initializeTime,
-        activateTime: pack.activateTime,
-        settingsLoadTime: pack.settingsLoadTime,
-        grammarLoadTime: pack.grammarLoadTime
-      }))
-    }))`,
+  const { markers, timings, moduleCache, packages } = await client.evaluate(
+    `(${rendererStartupSnapshot})()`,
   );
+  // Keep the legacy milestones for older executables. Where they overlap,
+  // use the same public measurements as Timecop.
+  const packageBootstrap = packages.reduce((sum, pack) => sum + (pack.bootstrapTime ?? 0), 0);
+  return { ...startupDurations(markers), ...timings, packageBootstrap, moduleCache, packages };
 }
 
 async function sampleStartup(executable, argv, env, logPath, port) {
@@ -497,12 +540,7 @@ async function sampleStartup(executable, argv, env, logPath, port) {
     });
     const snapshot = await Promise.race([readStartupSnapshot(client, signal), aborted]);
     signal.throwIfAborted();
-    const sample = {
-      wall: performance.now() - started,
-      windowLoadTime: snapshot.windowLoadTime,
-      ...startupDurations(snapshot.markers),
-      packages: snapshot.packages,
-    };
+    const sample = { wall: performance.now() - started, ...snapshot };
 
     clearTimeout(timeout);
     void client
@@ -610,6 +648,7 @@ async function benchmark({ positional, options }) {
     linked,
     samples,
     summary: summarizeStartup(summarySamples),
+    packageBootstrap: summarizePackages(summarySamples, "bootstrapTime"),
     packageLoad: summarizePackages(summarySamples, "loadTime"),
     packageMainModuleLoad: summarizePackages(summarySamples, "mainModuleLoadTime"),
     packageInitialization: summarizePackages(summarySamples, "initializeTime"),
@@ -618,9 +657,13 @@ async function benchmark({ positional, options }) {
     packageGrammars: summarizePackages(summarySamples, "grammarLoadTime"),
   };
   result.slowPackages = Object.fromEntries(
-    ["packageLoad", "packageMainModuleLoad", "packageInitialization", "packageActivation"].map(
-      (stage) => [stage, result[stage].filter((pack) => pack.median > packageThreshold)],
-    ),
+    [
+      "packageBootstrap",
+      "packageLoad",
+      "packageMainModuleLoad",
+      "packageInitialization",
+      "packageActivation",
+    ].map((stage) => [stage, result[stage].filter((pack) => pack.median > packageThreshold)]),
   );
   result.packageThreshold = packageThreshold;
   if (options.json) {
@@ -632,6 +675,8 @@ async function benchmark({ positional, options }) {
   console.log(`log   ${logPath}`);
   console.log(`mode  ${devMode ? "dev" : "normal"}`);
   console.log("show request and editor readiness measured from main-process:start");
+  console.log("activation includes synchronous work and overlaps restore");
+  console.log("packageBootstrap sums individual package timings, excluding themes and discovery");
   const formatTime = (value) => value?.toFixed(1) ?? "n/a";
   for (const sample of samples) {
     console.log(
@@ -639,9 +684,17 @@ async function benchmark({ positional, options }) {
         `wall ${formatTime(sample.wall)}  window ${formatTime(sample.windowLoadTime)}  ` +
         `show ${formatTime(sample.totalToWindowShow)}  ` +
         `ready ${formatTime(sample.totalToEditorReady)}  ` +
-        `require ${formatTime(sample.mainRequire)}  load ${formatTime(sample.packageLoad)}  ` +
-        `activate ${formatTime(sample.packageActivation)} ms`,
+        `require ${formatTime(sample.mainRequire)}  core ${formatTime(sample.coreLoad)}  ` +
+        `load ${formatTime(sample.packageLoad)}  sync ${formatTime(sample.packageActivationSync)}  ` +
+        `activate ${formatTime(sample.packageActivation)}  restore ${formatTime(sample.restore)} ms`,
     );
+    if (sample.moduleCache) {
+      const { analysisHits, analysisMisses, v8Enabled } = sample.moduleCache;
+      console.log(
+        `         module analysis: ${analysisHits} hits, ${analysisMisses} misses  ` +
+          `V8 cache ${v8Enabled ? "enabled" : "disabled"}`,
+      );
+    }
   }
   const summaryKind = summarySamples[0].kind;
   console.log(`${summaryKind} median/min/max (ms)`);
@@ -661,11 +714,11 @@ async function benchmark({ positional, options }) {
       );
     }
   }
-  console.log(`slowest ${summaryKind} package settings medians (ms)`);
+  console.log(`${summaryKind} package settings readiness, including concurrent work (ms)`);
   for (const pack of result.packageSettings.slice(0, 10)) {
     console.log(`  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`);
   }
-  console.log(`slowest ${summaryKind} package grammar medians (ms)`);
+  console.log(`${summaryKind} package grammar readiness, including concurrent work (ms)`);
   for (const pack of result.packageGrammars.slice(0, 10)) {
     console.log(`  ${pack.name.padEnd(28)} ${pack.median.toFixed(1)} (max ${pack.max.toFixed(1)})`);
   }
@@ -1038,4 +1091,4 @@ if (require.main === module) {
   COMMANDS[name](parsed).catch((error) => fail(error.message));
 }
 
-module.exports = { connect, prepareIsolatedHome };
+module.exports = { connect, prepareIsolatedHome, readStartupSnapshot, summarizeStartup };

@@ -88,6 +88,7 @@ module.exports = class PackageManager {
     this.emitter = new Emitter();
     this.inventory = new PackageInventory(packageJSON.lumineMetadata?.packages ?? {});
     this.initialPackagesLoaded = false;
+    this.initialPackageDiscoveryTime = null;
     this.initialPackagesInitializing = false;
     this.initialPackagesInitialized = false;
     this.initialPackagesActivated = false;
@@ -155,6 +156,7 @@ module.exports = class PackageManager {
     this.activePackages = {};
     this.packageLifecycles.clear();
     this.initialPackagesLoaded = false;
+    this.initialPackageDiscoveryTime = null;
     this.initialPackagesInitializing = false;
     this.initialPackagesInitialized = false;
     this.initialPackagesActivated = false;
@@ -822,7 +824,9 @@ module.exports = class PackageManager {
     require("../../exports/lumine");
 
     const disabledPackageNames = new Set(this.config.get("core.disabledPackages"));
+    const discoveryStart = performance.now();
     const availablePackages = this.getAvailablePackages();
+    this.initialPackageDiscoveryTime ??= Math.round(performance.now() - discoveryStart);
     this.config.transact(() => {
       for (const pack of availablePackages) {
         this.loadAvailablePackage(pack, disabledPackageNames);

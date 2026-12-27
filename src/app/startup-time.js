@@ -2,9 +2,9 @@ let startTime;
 let markers = [];
 
 module.exports = {
-  setStartTime() {
+  setStartTime(time = Date.now()) {
     if (!startTime) {
-      startTime = Date.now();
+      startTime = time;
     }
   },
   addMarker(label, dateTime) {

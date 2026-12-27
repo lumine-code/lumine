@@ -47,6 +47,8 @@
   const bootstrapPromise = electron.ipcRenderer.invoke("lumine:window-bootstrap").then((data) => {
     getWindowLoadSettings.set(data.loadSettings);
     if (data.startupMarkers) StartupTime.importData(data.startupMarkers);
+    // The main process hands its markers to the first window only.
+    else StartupTime.setStartTime(startWindowTime);
     StartupTime.addMarker("window:start", startWindowTime);
   });
 

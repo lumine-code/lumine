@@ -23,6 +23,15 @@ describe("CompileCache", () => {
     CompileCache.setCacheDirectory(originalCacheDir);
   });
 
+  it("exposes module analysis counters independently of transpilation", () => {
+    const stats = lumine.runtime.getModuleCacheStats();
+    assert.ok(Number.isInteger(stats.analysisHits));
+    assert.ok(Number.isInteger(stats.analysisMisses));
+    assert.equal(typeof stats.v8Enabled, "boolean");
+    stats.analysisHits = -1;
+    assert.ok(lumine.runtime.getModuleCacheStats().analysisHits >= 0);
+  });
+
   it("reports isolated snapshots of renderer compilation counters to packages", () => {
     const before = lumine.runtime.getCompileCacheStats();
     CompileCache.addPathToCache(path.join(fixtures, "typescript", "jsx.tsx"), lumineHome);

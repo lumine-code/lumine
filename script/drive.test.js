@@ -1,0 +1,119 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const vm = require("node:vm");
+const { readStartupSnapshot, summarizeStartup } = require("./drive");
+
+// Evaluate the actual CDP expression in a separate realm with by-value results.
+function renderer({ window, packages, runtime }) {
+  const lumine = {
+    window: { whenLoaded: async () => {}, getStartupMarkers: () => [], ...window },
+    packages: { getActivePackages: () => [{}], getLoadedPackages: () => [], ...packages },
+    runtime,
+  };
+  return {
+    async evaluate(expression) {
+      return structuredClone(await vm.runInNewContext(expression, { window: { lumine }, lumine }));
+    },
+  };
+}
+
+test("the snapshot waits for initial activation and uses the same totals as Timecop", async () => {
+  const timings = {
+    windowLoadTime: 121,
+    shellLoadTime: 30,
+    packageDiscovery: 4,
+    packageLoad: 26,
+    coreLoad: 42,
+    packageActivationSync: 7,
+    packageActivation: 39,
+    restore: 28,
+  };
+  const cache = { analysisHits: 77, analysisMisses: 0, v8Enabled: true };
+  const order = [];
+  const client = renderer({
+    window: {
+      whenLoaded: async () => order.push("loaded"),
+      getStartupTimings() {
+        order.push("snapshot");
+        return timings;
+      },
+      getStartupMarkers: () => [
+        { label: "window:setup-window:start", time: 12 },
+        { label: "window:initialize:start", time: 46 },
+      ],
+    },
+    packages: {
+      getPendingInitialActivation: async () => {
+        await Promise.resolve();
+        order.push("activated");
+      },
+      getLoadedPackages: () => [
+        {
+          name: "first",
+          getType: () => "lumine",
+          loadTime: 2,
+          mainModuleLoadTime: 3,
+          initializeTime: 1,
+        },
+        { name: "second", getType: () => "lumine", loadTime: 1 },
+        { name: "theme", getType: () => "theme", loadTime: 9 },
+      ],
+    },
+    runtime: { getModuleCacheStats: () => cache },
+  });
+  const sample = await readStartupSnapshot(client);
+  assert.deepEqual(order, ["loaded", "activated", "snapshot"]);
+  for (const [key, value] of Object.entries(timings)) assert.equal(sample[key], value, key);
+  assert.deepEqual(sample.moduleCache, cache);
+  assert.deepEqual(
+    sample.packages.map((pack) => pack.bootstrapTime),
+    [6, 1, null],
+  );
+  assert.equal(sample.packageBootstrap, 7);
+});
+
+test("older builds preserve their milestones and distinguish synchronous and batch activation", async () => {
+  const prefix = "window:environment:start-editor-window:";
+  const markers = [
+    { label: "main-process:start", time: 10 },
+    { label: "window:setup-window:start", time: 20 },
+    { label: "window:initialize:start", time: 44 },
+    { label: prefix + "start", time: 46 },
+    { label: prefix + "display-window", time: 50 },
+    { label: prefix + "load-packages", time: 51 },
+    { label: prefix + "load-packages:end", time: 63 },
+    { label: prefix + "activate-packages", time: 64 },
+    { label: prefix + "activate-packages:end", time: 70 },
+    { label: prefix + "end", time: 90 },
+  ];
+  const window = { getLoadTime: () => 73, getStartupMarkers: () => markers };
+  const sample = await readStartupSnapshot(
+    renderer({ window, packages: { initialPackagesActivationTime: 34 } }),
+  );
+  assert.equal(sample.windowLoadTime, 73);
+  assert.equal(sample.coreLoad, 24);
+  assert.equal(sample.totalToWindowShow, 40);
+  assert.equal(sample.totalToEditorReady, 80);
+  assert.equal(sample.editorStartup, 44);
+  assert.equal(sample.packageLoad, 12);
+  assert.equal(sample.packageActivationSync, 6);
+  assert.equal(sample.packageActivation, 34);
+  assert.equal(sample.moduleCache, null);
+  const missing = await readStartupSnapshot(renderer({ window }));
+  assert.equal(missing.packageActivation, null);
+  assert.equal(missing.packageActivationSync, 6);
+});
+
+test("startup summaries preserve zeros and omit unavailable durations from medians", () => {
+  const summary = summarizeStartup([
+    { packageDiscovery: null, packageActivationSync: 2, packageActivation: 10, coreLoad: 12 },
+    { packageDiscovery: 0, packageActivationSync: 3, packageActivation: 20, coreLoad: 10 },
+  ]);
+  assert.deepEqual(summary.packageDiscovery, { min: 0, median: 0, max: 0 });
+  assert.equal(summary.packageActivationSync.median, 2.5);
+  assert.equal(summary.packageActivation.median, 15);
+  assert.equal(summary.coreLoad.median, 11);
+  assert.equal(summary.restore, null);
+});

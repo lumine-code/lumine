@@ -31,6 +31,8 @@ const canonicalGenerations = new Map();
 const unmanagedESMSources = new Map();
 const packageTypes = new Map();
 const sourceAnalyses = new Map();
+let analysisHits = 0;
+let analysisMisses = 0;
 let analysisCacheDirectory = null;
 let nextGeneration = 1;
 let compiler = null;
@@ -86,7 +88,10 @@ function moduleSyntaxIn(ast) {
 function analyzeSource(source) {
   const digest = contentDigest(source);
   let analysis = sourceAnalyses.get(digest);
-  if (analysis) return analysis;
+  if (analysis) {
+    analysisHits++;
+    return analysis;
+  }
   const cachePath = analysisCacheDirectory && path.join(analysisCacheDirectory, digest + ".json");
   if (cachePath) {
     try {
@@ -98,12 +103,14 @@ function analyzeSource(source) {
         analysis.directiveOffset <= source.length
       ) {
         sourceAnalyses.set(digest, analysis);
+        analysisHits++;
         return analysis;
       }
     } catch {
       // A stale or incomplete analysis cache must not prevent loading.
     }
   }
+  analysisMisses++;
   const ast = parseSource(source);
   let directiveOffset = ast.program.directives.at(-1)?.end ?? 0;
   if (directiveOffset === 0 && ast.program.interpreter) directiveOffset = source.indexOf("\n") + 1;
@@ -608,6 +615,11 @@ exports.setResourcePath = function (directory) {
 
 exports.setCacheDirectory = function (directory) {
   analysisCacheDirectory = directory && path.join(directory, "module-analysis-v1");
+};
+
+exports.getCacheStats = function () {
+  // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Optional on older Node versions, available in the supported Electron runtime.
+  return { analysisHits, analysisMisses, v8Enabled: Module.getCompileCacheDir?.() != null };
 };
 
 exports.registerTestModule = function (filename) {

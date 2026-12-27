@@ -135,7 +135,14 @@ module.exports = class Package {
     }
   }
 
-  measureAsync(key, fn) {
+  measureResourceLoad(key, directory, cacheKey, fn) {
+    // Even an already resolved promise waits for all synchronous packages in
+    // the batch. Do not attribute that work to a known empty resource list.
+    const cached = this.bundledPackage && this.packageManager.packagesCache[this.name];
+    if (this.hasPackageRootEntry(directory) === false || cached?.[cacheKey]?.length === 0) {
+      this[key] = 0;
+      return Promise.resolve(fn());
+    }
     const startTime = window.performance.now();
     try {
       return Promise.resolve(fn()).then(
@@ -183,8 +190,11 @@ module.exports = class Package {
           cancelled: false,
         };
         this.settingsLoad = settingsLoad;
-        this.settingsPromise = this.measureAsync("settingsLoadTime", () =>
-          this.loadSettings(settingsLoad),
+        this.settingsPromise = this.measureResourceLoad(
+          "settingsLoadTime",
+          "settings",
+          "settingsPaths",
+          () => this.loadSettings(settingsLoad),
         ).finally(() => {
           if (this.settingsLoad === settingsLoad) this.settingsLoad = null;
         });
@@ -463,7 +473,12 @@ module.exports = class Package {
   activateMain({ signal, cause } = {}) {
     if (this.loadError) throw this.loadError;
     if (!this.grammarsPromise) {
-      this.grammarsPromise = this.measureAsync("grammarLoadTime", () => this.loadGrammars());
+      this.grammarsPromise = this.measureResourceLoad(
+        "grammarLoadTime",
+        "grammars",
+        "grammarPaths",
+        () => this.loadGrammars(),
+      );
     }
     // Grammar and settings discovery runs concurrently with activation, but it
     // is not package activation itself. Keep it outside this measurement so a

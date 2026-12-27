@@ -1399,6 +1399,7 @@ class Environment {
         this.deserialize(state, { documentStatesStaged: true }),
       ]);
       for (const result of readiness) if (result.status === "rejected") throw result.reason;
+      StartupTime.addMarker("window:environment:start-editor-window:restore:end");
       this.deserializeTimings.lumine = Date.now() - startTime;
       // Saved project paths can omit roots requested for this launch. Restore
       // that intent before revealing dock contents, rather than waiting for

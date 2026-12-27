@@ -126,6 +126,22 @@ describe("Package", function () {
   });
 
   describe("a package root index", function () {
+    it("does not charge later synchronous activation to absent resources", async (t) => {
+      const pack = buildPackage(
+        lumine.project.getDirectories()[0].resolve("packages/package-with-index"),
+      );
+      pack.packageRootEntries = new Set();
+      let now = 0;
+      t.mock.method(window.performance, "now", () => now);
+      const activation = activatePackageObject(pack);
+      now += 200;
+      await activation;
+      await Promise.all([pack.settingsPromise, pack.grammarsPromise]);
+      assert.equal(pack.settingsLoadTime, 0);
+      assert.equal(pack.grammarLoadTime, 0);
+      assert.equal(pack.grammarsLoaded, true);
+    });
+
     it("skips resolving the implicit entrypoint when the root lists no index", function (t) {
       const packagePath = lumine.project.getDirectories()[0].resolve("packages/package-with-index");
       const pack = buildPackage(packagePath);
