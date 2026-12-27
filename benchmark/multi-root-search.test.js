@@ -13,16 +13,19 @@ const frame = () => new Promise(requestAnimationFrame);
 
 function fixture(roots, files) {
   const parent = globalThis.createTempDirectory("multi-root-");
+  const expected = new Set();
   const paths = Array.from({ length: roots }, (_, i) => {
     const dir = path.join(parent, "folder-" + i);
     fs.mkdirSync(dir);
     for (let j = 0; j < files; j++) {
-      fs.writeFileSync(path.join(dir, j + ".txt"), "ćma needle\n");
+      const file = path.join(dir, j + ".txt");
+      expected.add(file);
+      fs.writeFileSync(file, "ćma needle\n");
     }
     return dir;
   });
   const directories = paths.map((dir) => ({ getPath: () => dir }));
-  return { getPaths: () => paths, getDirectories: () => directories };
+  return { expected, getPaths: () => paths, getDirectories: () => directories };
 }
 
 // Exercise real process startup and stdout delivery while a mounted editor
@@ -48,81 +51,143 @@ test(
     component.updateSync();
     await frame();
 
-    for (const kind of ["search", "discovery", "both"]) {
-      const matches = new Set();
-      const indexed = new Set();
-      const jobs = [];
-      let firstMatch, firstBatch;
-      const intervals = [];
-      let gaps = 0;
-      let previous = await frame();
-      const start = performance.now();
-      if (kind !== "search") {
-        // FileIndex issues separate, independently cancellable crawls so that
-        // nested roots can retain their own membership.
-        for (const dir of project.getPaths()) {
+    const kinds = ["search", "discovery", "both"];
+    const samples = [];
+    const sampleCount = 3;
+    // Rotate the starting point so each mode runs first once.
+    for (let round = 0; round < sampleCount; round++) {
+      for (let i = 0; i < kinds.length; i++) {
+        const kind = kinds[(i + round) % kinds.length];
+        const top = component.getScrollTop();
+        const matches = [];
+        const indexed = [];
+        const jobs = [];
+        let firstMatch, firstBatch;
+        const intervals = [];
+        let gaps = 0;
+        await frame();
+        // The frame timestamp can predate our callback and include setup
+        // stalls. Measure callback spacing on the same clock as the search.
+        const start = performance.now();
+        let previous = start;
+        if (kind !== "search") {
+          // FileIndex issues separate, independently cancellable crawls so that
+          // nested roots can retain their own membership.
+          for (const dir of project.getPaths()) {
+            jobs.push(
+              crawler.crawl([dir], {
+                didFindPaths(paths) {
+                  firstBatch ??= performance.now() - start;
+                  for (const p of paths) indexed.push(p);
+                },
+              }),
+            );
+          }
+        }
+        if (kind !== "discovery") {
           jobs.push(
-            crawler.crawl([dir], {
-              didFindPaths(paths) {
-                firstBatch ??= performance.now() - start;
-                for (const p of paths) indexed.add(p);
-              },
+            search.scan(/needle/, { prepareReplacement: true }, (result, error) => {
+              if (error) throw error;
+              firstMatch ??= performance.now() - start;
+              matches.push(result);
             }),
           );
         }
+        const launch = performance.now() - start;
+        let elapsed, failure;
+        const completion = Promise.all(jobs)
+          .catch((error) => {
+            failure = error;
+          })
+          .finally(() => {
+            elapsed = performance.now() - start;
+          });
+        try {
+          do {
+            element.dispatchEvent(
+              new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 94 }),
+            );
+            await frame();
+            const now = performance.now();
+            intervals.push(now - previous);
+            previous = now;
+            if (
+              component.mountedTileStartRow == null ||
+              component.mountedTileEndRow == null ||
+              component.getFirstVisibleRow() < component.mountedTileStartRow ||
+              component.getLastVisibleRow() >= component.mountedTileEndRow
+            )
+              gaps++;
+          } while (elapsed == null);
+          await completion;
+          if (failure) throw failure;
+        } finally {
+          for (const job of jobs) job.cancel();
+          await Promise.allSettled(jobs);
+        }
+        // Check the whole result after timing. A count alone can hide a duplicate
+        // path or a lost root, and matching UTF-8 bytes must yield editor columns.
+        assert.equal(matches.length, kind === "discovery" ? 0 : roots * files);
+        assert.equal(indexed.length, kind === "search" ? 0 : roots * files);
+        if (kind !== "discovery") {
+          assert.deepEqual(new Set(matches.map(({ filePath }) => filePath)), project.expected);
+          for (const result of matches) {
+            assert.equal(result.matches.length, 1);
+            assert.deepEqual(result.matches[0].range, [
+              [0, 4],
+              [0, 10],
+            ]);
+            assert.equal(result.previewReplacement(0, "<$&>"), "<needle>");
+          }
+        }
+        if (kind !== "search") assert.deepEqual(new Set(indexed), project.expected);
+        assert.equal(gaps, 0);
+        assert.ok(component.getScrollTop() > top);
+        const sample = {
+          kind,
+          roots,
+          files,
+          launch,
+          firstMatch,
+          firstBatch,
+          elapsed,
+          frames: intervals.length,
+          maxInterval: Math.max(...intervals),
+          gaps,
+        };
+        samples.push(sample);
+        console.log("MULTI_ROOT_SEARCH=" + JSON.stringify(sample));
       }
-      if (kind !== "discovery") {
-        jobs.push(
-          search.scan(/needle/, { prepareReplacement: true }, ({ filePath }) => {
-            firstMatch ??= performance.now() - start;
-            matches.add(filePath);
-          }),
-        );
-      }
-      const launch = performance.now() - start;
-      let elapsed;
-      const completion = Promise.all(jobs).finally(() => {
-        elapsed = performance.now() - start;
-      });
-      try {
-        do {
-          element.dispatchEvent(
-            new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 94 }),
-          );
-          const now = await frame();
-          intervals.push(now - previous);
-          previous = now;
-          if (
-            component.mountedTileStartRow == null ||
-            component.mountedTileEndRow == null ||
-            component.getFirstVisibleRow() < component.mountedTileStartRow ||
-            component.getLastVisibleRow() >= component.mountedTileEndRow
-          )
-            gaps++;
-        } while (elapsed == null);
-        await completion;
-      } finally {
-        for (const job of jobs) job.cancel();
-      }
-      assert.equal(matches.size, kind === "discovery" ? 0 : roots * files);
-      assert.equal(indexed.size, kind === "search" ? 0 : roots * files);
-      assert.equal(gaps, 0);
-      console.log(
-        "MULTI_ROOT_SEARCH=" +
-          JSON.stringify({
-            kind,
-            roots,
-            files,
-            launch,
-            firstMatch,
-            firstBatch,
-            elapsed,
-            frames: intervals.length,
-            maxInterval: Math.max(...intervals),
-            gaps,
-          }),
-      );
     }
-    assert.ok(component.getScrollTop() > 0);
+    const median = (kind, field) => {
+      const values = samples
+        .filter((sample) => sample.kind === kind)
+        .map((sample) => sample[field])
+        .sort((a, b) => a - b);
+      return values[Math.floor(values.length / 2)];
+    };
+    const metrics = {
+      searchLaunchMs: median("search", "launch"),
+      searchFirstMatchMs: median("search", "firstMatch"),
+      searchElapsedMs: median("search", "elapsed"),
+      discoveryLaunchMs: median("discovery", "launch"),
+      discoveryFirstBatchMs: median("discovery", "firstBatch"),
+      discoveryElapsedMs: median("discovery", "elapsed"),
+      combinedLaunchMs: median("both", "launch"),
+      combinedFirstMatchMs: median("both", "firstMatch"),
+      combinedFirstBatchMs: median("both", "firstBatch"),
+      combinedElapsedMs: median("both", "elapsed"),
+      worstFrameIntervalMs: Math.max(...samples.map((sample) => sample.maxInterval)),
+      uncoveredFrameCount: samples.reduce((sum, sample) => sum + sample.gaps, 0),
+    };
+    for (const value of Object.values(metrics)) assert.ok(Number.isFinite(value) && value >= 0);
+    console.log(
+      "LUMINE_PERF=" +
+        JSON.stringify({
+          scenario: "multi-root-search",
+          parameters: { rootCount: roots, filesPerRoot: files, sampleCount },
+          metrics,
+        }),
+    );
   },
 );

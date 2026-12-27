@@ -136,15 +136,67 @@ test("cancelling the first visible result stops publication and leaves no usable
   assert.ok(plans.get(results[0]).error);
 });
 
-test("a split UTF-8 BOM contributes to the digest but not to search offsets", async (t) => {
+test("small files need one bounded read and still verify the whole revision", async (t) => {
+  const { filePath, original } = await fixture(t);
+  const open = fs.open;
+  const bytes = Buffer.from(original);
+  let read;
+  t.mock.method(fs, "open", async (...args) => {
+    const handle = await open(...args);
+    read = t.mock.method(handle, "read");
+    t.mock.method(handle, "createReadStream", () => assert.fail("Unexpected stream"));
+    return handle;
+  });
+  const snapshot = await fingerprint(
+    filePath,
+    [{ offset: 5, bytes: Buffer.from("word") }],
+    bytes.length,
+  );
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(read.mock.calls[0].arguments[0].length, bytes.length);
+  assert.equal(snapshot.digest, createHash("sha256").update(bytes).digest("hex"));
+  await assert.rejects(
+    fingerprint(filePath, [{ offset: 5, bytes: Buffer.from("nope") }], bytes.length),
+    { code: "ERR_PROJECT_REPLACE_STALE" },
+  );
+});
+
+test("cancelling during a small read rejects the snapshot and releases the handle", async (t) => {
+  const { filePath, original } = await fixture(t);
+  const controller = new AbortController();
+  const open = fs.open;
+  let file;
+  t.mock.method(fs, "open", async (...args) => {
+    file = await open(...args);
+    const read = file.read.bind(file);
+    t.mock.method(file, "read", async (...args) => {
+      const result = await read(...args);
+      controller.abort();
+      return result;
+    });
+    return file;
+  });
+  await assert.rejects(fingerprint(filePath, [], Buffer.byteLength(original), controller.signal), {
+    name: "AbortError",
+  });
+  assert.equal(file.fd, -1);
+});
+
+test("a short first read restarts at zero and a split UTF-8 BOM counts only toward the digest", async (t) => {
   const { filePath } = await fixture(t);
   const bytes = Buffer.from("\ufeff🦉 first word\r\n");
   await fs.writeFile(filePath, bytes);
   const open = fs.open;
+  let streamed = false;
   t.mock.method(fs, "open", async (...args) => {
     const handle = await open(...args);
+    const read = handle.read.bind(handle);
+    t.mock.method(handle, "read", (bytes) => read(bytes, 0, 1, 0), { times: 1 });
     const stream = handle.createReadStream.bind(handle);
-    handle.createReadStream = (options) => stream({ ...options, highWaterMark: 1 });
+    handle.createReadStream = (options) => {
+      streamed = true;
+      return stream({ ...options, highWaterMark: 1 });
+    };
     return handle;
   });
   const snapshot = await fingerprint(
@@ -152,6 +204,17 @@ test("a split UTF-8 BOM contributes to the digest but not to search offsets", as
     [{ offset: 0, bytes: bytes.subarray(3) }],
     bytes.length - 3,
   );
+  assert.ok(streamed);
+  assert.equal(snapshot.digest, createHash("sha256").update(bytes).digest("hex"));
+});
+
+test("a match across the first stream boundary keeps its offsets in a larger file", async (t) => {
+  const { filePath } = await fixture(t);
+  const offset = 64 * 1024 - 2;
+  const match = Buffer.from("🦉 word");
+  const bytes = Buffer.concat([Buffer.alloc(offset, 97), match]);
+  await fs.writeFile(filePath, bytes);
+  const snapshot = await fingerprint(filePath, [{ offset, bytes: match }], bytes.length);
   assert.equal(snapshot.digest, createHash("sha256").update(bytes).digest("hex"));
 });
 

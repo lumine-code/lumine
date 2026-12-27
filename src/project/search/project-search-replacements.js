@@ -107,7 +107,17 @@ async function fingerprint(filePath, blocks, searchedSize, signal, didCaptureRev
     let index = 0;
     let bom;
     let prefix;
-    for await (const raw of file.createReadStream({ autoClose: false, signal })) {
+    // Read a small file once, without allocating a stream per result. A short
+    // read is legal, so restart at byte zero through the streaming path.
+    let chunks;
+    if (initial.size > 0n && initial.size <= 64n * 1024n) {
+      const bytes = Buffer.allocUnsafe(Number(initial.size));
+      const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+      signal?.throwIfAborted();
+      if (bytesRead === bytes.length) chunks = [bytes];
+    }
+    chunks ??= file.createReadStream({ autoClose: false, signal, start: 0 });
+    for await (const raw of chunks) {
       hash.update(raw);
       let bytes = raw;
       if (bom === undefined) {
