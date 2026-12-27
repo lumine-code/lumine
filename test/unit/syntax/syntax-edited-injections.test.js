@@ -92,7 +92,10 @@ test("sibling owners, ordinary updates and exhausted budgets retain their task b
   const siblings = queuedLayer();
   await Promise.all([siblings.schedule("first"), siblings.schedule("second")]);
   assert.equal(siblings.events[0], "turn");
-  assert.deepEqual(siblings.events.filter((name) => name !== "turn"), ["first", "second"]);
+  assert.deepEqual(
+    siblings.events.filter((name) => name !== "turn"),
+    ["first", "second"],
+  );
   for (const options of [{ edited: false }, { budget: 0 }]) {
     const { schedule, events } = queuedLayer(options);
     await schedule("row");
@@ -102,6 +105,20 @@ test("sibling owners, ordinary updates and exhausted budgets retain their task b
   const { schedule, events } = queuedLayer();
   await schedule("row");
   assert.deepEqual(events, ["turn", "row"]);
+});
+
+test("a nested child rechecks the budget consumed by its parent", async (t) => {
+  let available = true;
+  t.mock.method(scheduler, "hasBudget", () => available);
+  const { mode, schedule, events } = queuedLayer();
+  let child;
+  await mode.scheduleInitialInjectionUpdate(() => {
+    events.push("parent");
+    available = false;
+    child = schedule("child");
+  });
+  assert.equal(await child, "child");
+  assert.deepEqual(events, ["parent", "turn", "child"]);
 });
 
 test("closing the private mode before a queued child starts releases it", async (t) => {
