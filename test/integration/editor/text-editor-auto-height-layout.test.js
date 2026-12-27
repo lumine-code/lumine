@@ -116,6 +116,71 @@ describe("TextEditor auto-height layout outside the viewport", () => {
     assert.equal(component.preparingOffscreenLines, false);
   });
 
+  it("measures a viewport-wrapped example only when its intrinsic width is requested", (t) => {
+    editor.setReadOnly(true);
+    expandHost();
+    assert.equal(editor.getElement().prepareOffscreenLines(), true);
+    const line = component.longestLineToMeasure;
+    const content = component.lineComponentsByScreenLineId.get(line.id).element.firstChild;
+    const expected = content.getBoundingClientRect().width;
+    const read = t.mock.method(content, "getBoundingClientRect");
+    component.didShow();
+    assert.equal(component.getScrollWidth(), component.getScrollContainerClientWidth());
+    assert.equal(component.canScrollHorizontally(), false);
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(Math.abs(component.getLongestLineWidth() - expected) < 1);
+    assert.equal(component.getLongestLineWidth(), component.measurements.longestLineWidth);
+    assert.equal(read.mock.callCount(), 1);
+  });
+
+  it("measures deferred text as soon as the wrap column can overflow", () => {
+    editor.setReadOnly(true);
+    expandHost();
+    component.didShow();
+    assert.equal(component.canScrollHorizontally(), false);
+    editor.update({ softWrapMinColumn: 120, softWrapMaxColumn: 120 });
+    component.updateSync();
+    assert.equal(component.longestLineToMeasure, null);
+    assert.equal(component.canScrollHorizontally(), true);
+    assert.ok(component.getScrollWidth() > component.getScrollContainerClientWidth());
+  });
+
+  it("keeps cursor measurements out of unfocused examples and restores them on focus", (t) => {
+    editor.update({ readOnly: true, keyboardInputEnabled: false });
+    expandHost();
+    const measure = t.mock.method(component, "requestHorizontalMeasurement");
+    assert.equal(editor.getElement().prepareOffscreenLines(), true);
+    component.didShow();
+    assert.equal(measure.mock.callCount(), 0);
+    assert.ok(editor.getElement().querySelector(".line-number:not(.dummy)"));
+
+    component.didFocus();
+    component.updateSync();
+    assert.ok(measure.mock.callCount() > 0);
+    assert.ok(editor.getElement().querySelector(".cursor"));
+    editor.setSelectedBufferRange(
+      [
+        [0, 0],
+        [0, 6],
+      ],
+      { autoscroll: false },
+    );
+    component.updateSync();
+    assert.equal(editor.getSelectedText(), "a long");
+    assert.ok(component.decorationsToRender.highlights.length > 0);
+  });
+
+  it("still measures styled cursors on unfocused examples", () => {
+    editor.update({ readOnly: true, keyboardInputEnabled: false });
+    editor.decorateMarker(editor.getLastCursor().getMarker(), {
+      type: "cursor",
+      class: "example-cursor",
+    });
+    expandHost();
+    component.didShow();
+    assert.ok(editor.getElement().querySelector(".cursor.example-cursor"));
+  });
+
   function prepareExamples(t) {
     const other = new TextEditor({ autoHeight: true, readOnly: true });
     t.after(() => other.destroy());

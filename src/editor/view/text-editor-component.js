@@ -1239,6 +1239,20 @@ module.exports = class TextEditorComponent {
   }
 
   addCursorDecorationToMeasure(decoration, marker, screenRange, reversed) {
+    // An unfocused read-only example has no visible caret. Measuring its
+    // endpoints would flush layout after every syntax repaint. Focus and
+    // selection changes project their own decorations on the next update.
+    const { model } = this.props;
+    if (
+      !this.focused &&
+      model.isReadOnly() &&
+      !model.isKeyboardInputEnabled() &&
+      model.getAutoHeight() &&
+      !decoration.class &&
+      !decoration.style &&
+      marker === model.getLastCursor().getMarker()
+    )
+      return;
     return decorationProjection.addCursorDecorationToMeasure(
       this,
       decoration,
@@ -2135,6 +2149,7 @@ module.exports = class TextEditorComponent {
   }
 
   measureLongestLineWidth() {
+    this.deferredWidthLine = null;
     return dimensions.measureLongestLineWidth(this);
   }
 
@@ -2597,6 +2612,8 @@ module.exports = class TextEditorComponent {
   }
 
   getLongestLineWidth() {
+    if (this.deferredWidthLine && this.deferredWidthLine === this.longestLineToMeasure)
+      this.measureLongestLineWidth();
     return this.measurements.longestLineWidth;
   }
 

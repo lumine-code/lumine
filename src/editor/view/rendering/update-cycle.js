@@ -377,7 +377,22 @@ module.exports = {
       view.canScrollHorizontally() && view.getHorizontalScrollbarHeight() > 0;
 
     view.stabilizeHorizontalWindows();
-    view.measureLongestLineWidth();
+    // A wrapping example takes its scroll width from the viewport. Measuring
+    // freshly highlighted text here forces a second style/layout pass after
+    // applying shaping markers. Keep the line available for an explicit read
+    // or a later update that enables horizontal overflow.
+    const { model } = view.props;
+    if (
+      view.longestLineToMeasure &&
+      model.isReadOnly() &&
+      model.getAutoHeight() &&
+      !model.getAutoWidth() &&
+      view.softWrapFitsViewport()
+    ) {
+      view.deferredWidthLine = view.longestLineToMeasure;
+    } else {
+      view.measureLongestLineWidth();
+    }
     // Fixed/minimum wrapping can outlive the horizontal overflow that allowed
     // scrolling. A wider viewport need not reset its unchanged text geometry.
     if (view.props.model.isSoftWrapped() && view.getScrollLeft() > 0)
