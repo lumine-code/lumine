@@ -687,7 +687,8 @@ class Config {
    * @returns {*} The resolved value, including this window's local user
    *   overrides, in the type specified by the configuration schema.
    */
-  get(keyPath, options) {
+  get(...args) {
+    const [keyPath, options] = args;
     if (options?.scopeSelector != null)
       throw new TypeError("Config::get reads with 'scope', not 'scopeSelector'");
     return resolveValue(this, keyPath, options);

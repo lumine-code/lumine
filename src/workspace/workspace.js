@@ -737,7 +737,7 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<Boolean>} Whether the auxiliary window closed or the main-window close request was sent. False means the window was unavailable, busy, or refused closing.
    * @category Windows
    */
-  closeEditorWindow(editorWindow) {
+  async closeEditorWindow(editorWindow) {
     return this.#operations.close(editorWindow);
   }
 
@@ -803,7 +803,7 @@ module.exports = class Workspace extends Model {
    * @returns {Promise<EditorWindow>} The main presentation after reattachment.
    * @category Windows
    */
-  attachWindow(editorWindow) {
+  async attachWindow(editorWindow) {
     return this.#operations.attach(editorWindow);
   }
 
