@@ -3,15 +3,12 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test } = require("node:test");
+const { navigationTiming } = require("./helpers/navigation-timing");
 
 const frame = () => new Promise(requestAnimationFrame);
 const round = (ms) => Math.round(ms * 100) / 100;
 
-function summary(samples) {
-  const values = samples.toSorted((a, b) => a - b);
-  const percentile = (fraction) => round(values[Math.ceil(values.length * fraction) - 1]);
-  return { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1) };
-}
+const visibility = { contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true };
 
 // Only the first six tabs need editor models. The other pane items put real
 // pressure on title disambiguation, style invalidation and horizontal layout.
@@ -33,14 +30,35 @@ function checkFrame(pane, bar, document) {
   const { editor, element, token, top } = document;
   assert.ok(pane.getActiveItem() === editor, "The model changed during activation");
   assert.ok(bar.activeTab?.item === editor, "The tab bar is showing another item");
-  assert.ok(element.isConnected && element.style.display !== "none");
+  assert.ok(element.isConnected && element.checkVisibility(visibility));
   const active = pane.getElement().itemViews.querySelectorAll(":scope > [data-active-pane-item]");
   assert.ok(active.length === 1 && active[0] === element, "Expected exactly one current view");
   assert.ok(Math.abs(element.getScrollTop() - top) <= 1, "The document lost its scroll position");
-  const row = editor.getFirstVisibleScreenRow();
-  const line = element.querySelector('.line[data-screen-row="' + row + '"]');
-  assert.ok(line?.textContent?.startsWith(token), "The first visible line is blank or stale");
-  assert.ok(line.textContent.endsWith("end" + row), "The visible line belongs to another row");
+  const first = editor.getFirstVisibleScreenRow();
+  const last = editor.getLastVisibleScreenRow();
+  assert.ok(last > first, "Empty document viewport");
+  const visible = new Set();
+  for (const line of element.querySelectorAll(".line[data-screen-row]")) {
+    const row = Number(line.dataset.screenRow);
+    if (row < first || row > last) continue;
+    const text = line.textContent;
+    assert.ok(text.startsWith(token) && text.endsWith("end" + row), "Stale row " + row);
+    visible.add(row);
+  }
+  assert.equal(visible.size, last - first + 1, "Missing document rows");
+}
+
+function checkDock(dock) {
+  const item = dock.getActivePane().getActiveItem();
+  // Side masks keep an invisible strip for the toggle. The bottom mask
+  // instead clips its still-mounted content to zero height.
+  const mask = dock.getElement().querySelector(".lumine-dock-mask");
+  const { width, height } = mask.getBoundingClientRect();
+  assert.equal(
+    width > 0 && height > 0 && mask.checkVisibility(visibility),
+    dock.isContentVisible(),
+  );
+  if (dock.isContentVisible()) assert.ok(item.element.checkVisibility(visibility));
 }
 
 async function makeDocument(pane, index) {
@@ -105,6 +123,7 @@ test(
       assert.equal(bar.getTabs().length, count);
 
       const activation = [],
+        ready = [],
         intervals = [];
       let last = await frame();
       for (let i = 0; i < 60; i++) {
@@ -122,9 +141,17 @@ test(
         intervals.push(next - last);
         last = next;
         checkFrame(pane, bar, current);
+        checkDock(left);
+        checkDock(bottom);
+        // The animation timestamp can precede this action. Read the clock
+        // after checking the actual DOM in the first callback instead.
+        ready.push(performance.now() - begin);
         if (i % documents.length === documents.length - 1) {
-          await frame();
+          const settled = await frame();
+          intervals.push(settled - last);
           checkFrame(pane, bar, current);
+          checkDock(left);
+          checkDock(bottom);
           last = await frame();
         }
       }
@@ -136,14 +163,17 @@ test(
         added: count - previous,
         addMs: round(addMs),
         transitions: activation.length,
-        activationMs: summary(activation),
-        frameIntervalMs: summary(intervals),
-        over33ms: activation.filter((ms) => ms > 1000 / 30).length,
+        frames: intervals.length,
+        ...navigationTiming(activation, intervals, ready),
       };
       console.log("WORKSPACE_NAVIGATION=" + JSON.stringify(measurement));
       metrics["tabs" + count + "ActivationP95Ms"] = measurement.activationMs.p95;
+      metrics["tabs" + count + "ActivationOver33msCount"] = measurement.activationOver33ms;
       metrics["tabs" + count + "FrameP95Ms"] = measurement.frameIntervalMs.p95;
-      metrics["tabs" + count + "Over33msCount"] = measurement.over33ms;
+      metrics["tabs" + count + "FrameMaxMs"] = measurement.frameIntervalMs.max;
+      metrics["tabs" + count + "FrameOver33msCount"] = measurement.over33ms;
+      metrics["tabs" + count + "ReadyP95Ms"] = measurement.readyMs.p95;
+      metrics["tabs" + count + "ReadyMaxMs"] = measurement.readyMs.max;
     }
     console.log(
       "LUMINE_PERF=" +
@@ -153,6 +183,7 @@ test(
             editorCount: documents.length,
             rowsPerEditor: 60000,
             transitionsPerSize: 60,
+            framesPerSize: 70,
           },
           metrics,
         }),
