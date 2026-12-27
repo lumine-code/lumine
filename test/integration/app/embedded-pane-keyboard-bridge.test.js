@@ -8,13 +8,12 @@ const PaneContainer = require("../../../src/workspace/panes/pane-container");
 
 describe("embedded pane keyboard renderer bridge", () => {
   let bridge, keymaps, transport, frame, root, registration;
-  beforeEach((t) => {
+  function mountFrame() {
     const workspace = lumine.workspace;
     const element = workspace.getElement();
     element.style.width = "800px";
     element.style.height = "500px";
     attachToDOM(element);
-    t.mock.method(document, "hasFocus", () => true);
     root = document.createElement("div");
     root.tabIndex = -1;
     frame = document.createElement("iframe");
@@ -28,6 +27,10 @@ describe("embedded pane keyboard renderer bridge", () => {
         canCopy: () => false,
         getTitle: () => "Frame Host",
       });
+  }
+  beforeEach((t) => {
+    t.mock.method(document, "hasFocus", () => true);
+    mountFrame();
     keymaps = new KeymapManager();
     keymaps.add("frame-test", {
       "lumine-pane": { "alt-up": "window:focus-pane-up" },
@@ -43,7 +46,7 @@ describe("embedded pane keyboard renderer bridge", () => {
     );
     bridge = new Bridge({
       keymaps,
-      workspace,
+      workspace: lumine.workspace,
       views: lumine.views,
       window,
       document,
@@ -84,6 +87,39 @@ describe("embedded pane keyboard renderer bridge", () => {
     assert.equal(snapshot.bindings[0].depth, 0);
     assert.equal(snapshot.bindings[1].command, "window:focus-pane-up");
     assert.ok(snapshot.bindings[1].depth > 0);
+  });
+
+  it("follows the rebuilt workspace and rejects commands from the previous frame", async (t) => {
+    const previous = descriptor();
+    await lumine.reset();
+    mountFrame();
+    frame.focus();
+    bridge.refresh();
+    assert.ok(bridge.current?.frame === frame);
+    t.mock.method(keymaps, "dispatchCommandEvent", () => true);
+    bridge.dispatch(previous);
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 0);
+    bridge.dispatch(descriptor());
+    assert.equal(keymaps.dispatchCommandEvent.mock.callCount(), 1);
+    assert.ok(keymaps.dispatchCommandEvent.mock.calls[0].arguments[1] === frame);
+  });
+
+  it("keeps explicitly rooted presentations scoped to their own frames", (t) => {
+    const scoped = new Bridge({
+      keymaps,
+      workspace: lumine.workspace,
+      views: lumine.views,
+      window,
+      document,
+      transport,
+      root: document.createElement("div"),
+    });
+    t.after(() => scoped.dispose());
+    assert.ok(scoped.activeFrame() === null);
+    const host = scoped.registerHost(root);
+    assert.ok(scoped.activeFrame() === frame);
+    host.dispose();
+    assert.ok(scoped.activeFrame() === null);
   });
 
   it("retains a trusted pending candidate until the first native child input binds it", (t) => {

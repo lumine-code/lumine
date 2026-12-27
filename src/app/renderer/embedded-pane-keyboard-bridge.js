@@ -16,7 +16,7 @@ module.exports = class EmbeddedPaneKeyboardBridge {
     document,
     transport = ipcRenderer,
     enabled = true,
-    root = workspace.getElement(),
+    root,
   }) {
     Object.assign(this, { keymaps, workspace, views, window, document, transport });
     this.enabled = enabled;
@@ -44,7 +44,11 @@ module.exports = class EmbeddedPaneKeyboardBridge {
     this.window.addEventListener("blur", this.deferRefresh);
     this.observer = new this.window.MutationObserver(this.refreshBound);
     this.observer.observe(this.document.body, { childList: true, subtree: true, attributes: true });
-    this.workspaceHost = this.registerHost(root);
+    // Reset replaces the main workspace element without replacing this bridge.
+    // Auxiliary windows always have their own explicit presentation root.
+    this.followsWorkspace = root === undefined;
+    if (this.followsWorkspace) this.refresh();
+    else this.registerHost(root);
   }
 
   registerHost(root) {
@@ -68,14 +72,23 @@ module.exports = class EmbeddedPaneKeyboardBridge {
     return [...(root.matches("iframe") ? [root] : []), ...root.querySelectorAll("iframe")];
   }
 
+  containsFrame(frame) {
+    if (this.followsWorkspace && this.workspace.element?.contains(frame)) return true;
+    for (const host of this.hosts) {
+      if (!host.disposed && host.root.contains(frame)) return true;
+    }
+    return false;
+  }
+
   activeFrame() {
+    if (this.disposed) return null;
     const frame = this.document.activeElement;
     if (
       (typeof this.document.hasFocus === "function" && !this.document.hasFocus()) ||
       !frame?.matches?.("iframe") ||
       !frame.isConnected ||
       this.retiredFrames.has(frame) ||
-      ![...this.hosts].some((host) => !host.disposed && host.root.contains(frame))
+      !this.containsFrame(frame)
     )
       return null;
     const visible = this.workspace.getVisiblePanes();
