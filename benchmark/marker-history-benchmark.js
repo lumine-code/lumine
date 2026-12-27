@@ -154,6 +154,62 @@ if (process.argv.includes("--models")) {
   }
 }
 
+// Measure the synchronous part of a session save with edits outside the folds.
+// The same buffer is captured each time. Fixture setup, verification and the
+// portable JSON size calculation stay outside the measured interval.
+const sessionEdits = Number(option("session-edits", 0));
+assert(Number.isInteger(sessionEdits) && sessionEdits >= 0);
+if (sessionEdits) {
+  const TextEditor = require(coreSource(source, "editor/text-editor"));
+  const { cloneSessionSnapshot, portableSessionSnapshot } = require(
+    coreSource(source, "buffer/serialized-text"),
+  );
+  TextEditor.setClipboard({ readWithMetadata: () => ({ text: "" }) });
+  const lastRow = Math.max(...counts) * 3 + 4;
+  for (const count of counts) {
+    const id = `session/${count}/${sessionEdits}`;
+    if (!filter.test(id)) continue;
+    const buffer = new TextBuffer("abcdef\n".repeat(lastRow + 1));
+    const editor = new TextEditor({ buffer, autoIndent: false, softWrapped: false });
+    try {
+      for (let i = 0; i < count; i++)
+        editor.foldBufferRange([
+          [3 * i, 6],
+          [3 * i + 1, 6],
+        ]);
+      editor.setCursorBufferPosition([lastRow, 0], { autoscroll: false });
+      buffer.clearUndoStack();
+      for (let i = 0; i < sessionEdits; i++) editor.insertText("x", { groupUndo: false });
+      const samplesMs = [];
+      let state;
+      for (let sample = -warmups; sample < samples; sample++) {
+        global.gc();
+        const start = performance.now();
+        state = cloneSessionSnapshot(buffer.serialize({ textSnapshots: true }));
+        const elapsed = performance.now() - start;
+        if (sample >= 0) samplesMs.push(elapsed);
+        assert.equal(state.history.undoStack.length, sessionEdits);
+      }
+      const sorted = samplesMs.slice().sort((a, b) => a - b);
+      results.push({
+        id,
+        medianMs: sorted[Math.floor(sorted.length / 2)],
+        p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1],
+        portableHistoryBytes: Buffer.byteLength(
+          JSON.stringify(portableSessionSnapshot(state.history)),
+        ),
+        samplesMs,
+      });
+      assert.equal(buffer.undo(), true);
+      assert.equal(buffer.redo(), true);
+      assert.equal(editor.displayLayer.foldsMarkerLayer.getMarkerCount(), count);
+    } finally {
+      editor.destroy();
+      if (!buffer.isDestroyed()) buffer.destroy();
+    }
+  }
+}
+
 const retainedHistory = [];
 const memoryEdits = Number(option("memory-edits", 0));
 assert(Number.isInteger(memoryEdits) && memoryEdits >= 0);
