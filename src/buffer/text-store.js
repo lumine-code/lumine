@@ -350,6 +350,63 @@ function alignedLinePatch(before, after, offset, oldValue, newValue) {
   return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
 }
 
+// A document-wide substitution can have a large edit distance even when
+// the changed fields stay on their original rows. If removed and inserted
+// characters are disjoint, matching all unchanged positions attains the
+// character-count upper bound on the common subsequence. Every occurrence
+// of a neutral character must then match its counterpart. Require such
+// anchors around each run so repeated text cannot move a marker boundary.
+function alignedSubstitutions(before, offset, left, right) {
+  if (left.length !== right.length || left.length < 1024) return null;
+  const removed = new Set();
+  const inserted = new Set();
+  const spans = [];
+  let changedRow = false;
+  for (let i = 0; i < left.length;) {
+    if (left[i] === right[i]) {
+      if (left[i] === "\n") changedRow = false;
+      i++;
+      continue;
+    }
+    if (changedRow || spans.length >= 4096) return null;
+    changedRow = true;
+    const start = i;
+    do {
+      const a = left[i],
+        b = right[i];
+      // Preserve code point boundaries and leave line ending edits to diff.
+      if (
+        /[\r\n\uD800-\uDFFF]/.test(a) ||
+        /[\r\n\uD800-\uDFFF]/.test(b) ||
+        inserted.has(a) ||
+        removed.has(b)
+      )
+        return null;
+      removed.add(a);
+      inserted.add(b);
+      i++;
+    } while (i < left.length && left[i] !== right[i]);
+    spans.push({ start, end: i });
+  }
+  if (spans.length < 64) return null;
+  const neutral = (c) => !removed.has(c) && !inserted.has(c);
+  for (const { start, end } of spans)
+    if (!neutral(left[start - 1]) || !neutral(left[end])) return null;
+  const changes = spans.map(({ start, end }) => {
+    const oldStart = before.positionAt(offset + start);
+    const oldEnd = before.positionAt(offset + end);
+    return {
+      oldStart,
+      oldEnd,
+      newStart: oldStart,
+      newEnd: oldEnd,
+      oldText: left.slice(start, end),
+      newText: right.slice(start, end),
+    };
+  });
+  return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
+}
+
 function diff(before, after) {
   const patch = livePatch();
   if (before === after) return patch;
@@ -366,6 +423,8 @@ function diff(before, after) {
     const oldValue = oldMiddle.toString(),
       newValue = newMiddle.toString();
     if (oldMiddle.length + newMiddle.length < 262144) {
+      const substitutions = alignedSubstitutions(before, start, oldValue, newValue);
+      if (substitutions) return substitutions;
       parts = diffChars(oldValue, newValue, { timeout: 100 });
     } else if (
       oldMiddle.lineCount >= 512 &&
