@@ -269,6 +269,19 @@ describe("PackageManager", () => {
       assert.equal(lumine.packages.hasLoadedInitialPackages(), true);
     });
 
+    it("shares the completed asynchronous inventory with synchronous startup lookups", async (t) => {
+      const manager = lumine.packages;
+      const scan = t.mock.method(manager.inventory, "scanAvailablePackages");
+      manager.loadAvailablePackage.mock.mockImplementation(() => {
+        assert.ok(manager.getAvailablePackage("status-bar"));
+        assert.equal(manager.getAvailablePackage("no-such-theme"), undefined);
+      });
+      await manager.loadInitialPackages();
+      assert.ok(manager.loadAvailablePackage.mock.callCount() > 0);
+      assert.equal(scan.mock.callCount(), 0);
+      assert.equal(manager.inventory.availablePackageIndex, null);
+    });
+
     it("reuses its package index for lookups made while packages load", async (t) => {
       const scan = t.mock.method(lumine.packages.inventory, "scanAvailablePackages");
       lumine.packages.loadAvailablePackage.mock.mockImplementation(() => {

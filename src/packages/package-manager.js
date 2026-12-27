@@ -23,6 +23,7 @@ const {
   throwLifecycleErrors,
 } = require("../base/lifecycle-errors");
 const ThemePackage = require("./theme-package");
+const ModuleLoader = require("../platform/loader/module-loader");
 const { cloneSessionSnapshot } = require("../buffer/serialized-text");
 const packageJSON = require("../../package.json");
 
@@ -839,6 +840,7 @@ module.exports = class PackageManager {
       });
       discovery.signal.throwIfAborted();
       this.initialPackageDiscoveryTime = Math.round(performance.now() - start);
+      this.inventory.sharePackageIndex(index);
       this.loadPackages({ initialize: true, index, initialResources });
     } finally {
       if (this.#initialDiscovery === discovery) this.#initialDiscovery = null;
@@ -1450,6 +1452,7 @@ module.exports = class PackageManager {
         );
         this.initialPackagesActivated = true;
         this.emitter.emit("did-activate-initial-packages");
+        ModuleLoader.saveStartupChecks();
       })
       .finally(() => {
         if (this.activatePromise === activation) this.activatePromise = null;

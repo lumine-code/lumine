@@ -4,6 +4,7 @@ const path = require("node:path");
 const resourceRoot = require("../resource-root");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { types } = require("node:util");
+const CommonJSChecks = require("./commonjs-checks");
 
 // Node's require(esm) drops URL queries from the entry module's identity.
 // Use virtual sibling filenames instead. No virtual files are written; the
@@ -34,6 +35,7 @@ const sourceAnalyses = new Map();
 let analysisHits = 0;
 let analysisMisses = 0;
 let analysisCacheDirectory = null;
+let wrapperChecks;
 let nextGeneration = 1;
 let compiler = null;
 let hooks = null;
@@ -69,24 +71,16 @@ function hasModuleSyntax(source) {
 // Electron wraps ambiguous JavaScript as CommonJS without Node's fallback
 // to ESM. Let V8 check that exact parameter scope without executing the body.
 // On failure keep the full parser for ESM, shebangs and real syntax errors.
-const wrapperParameters = ["exports", "require", "module", "__filename", "__dirname"];
 function acceptsCommonJSWrapper(source) {
-  // A top-level using declaration is valid inside a function but the
-  // unwrapped parser selects ESM. Use the same analysis as later generations.
-  if (source.includes("using")) return false;
-  try {
-    require("node:vm").compileFunction(source, wrapperParameters);
-    return true;
-  } catch {
-    return false;
-  }
+  wrapperChecks ??= new CommonJSChecks(analysisCacheDirectory);
+  return wrapperChecks.accepts(source);
 }
 
 function moduleSyntaxIn(ast) {
   if (ast.program.sourceType === "module") return true;
   // Node also detects ESM when a lexical declaration shadows one of the
   // CommonJS wrapper parameters, which cannot be redeclared in that wrapper.
-  const wrapperNames = new Set(wrapperParameters);
+  const wrapperNames = new Set(CommonJSChecks.parameters);
   return ast.program.body.some((node) => {
     if (
       node.type !== "ClassDeclaration" &&
@@ -633,6 +627,11 @@ exports.setResourcePath = function (directory) {
 
 exports.setCacheDirectory = function (directory) {
   analysisCacheDirectory = directory && path.join(directory, "module-analysis-v1");
+  wrapperChecks = null;
+};
+
+exports.saveStartupChecks = function () {
+  wrapperChecks?.save();
 };
 
 exports.getCacheStats = function () {

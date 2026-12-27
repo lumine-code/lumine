@@ -57,13 +57,14 @@ function sameDirectories(previous, current) {
   );
 }
 
-// Keep file descriptors bounded even with a large development fleet. Never
-// publish reads from a batch invalidated by an install or a link change.
+// Keep file descriptors bounded. Refill each slot as soon as its current
+// package finishes, even if a large package is still reading its assets.
 async function readInBatches(items, read, current) {
-  const width = 32;
-  for (let i = 0; i < items.length && current(); i += width) {
-    await Promise.all(items.slice(i, i + width).map(read));
-  }
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && current()) await read(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(items.length, 32) }, worker));
 }
 
 // Most manifests are strict JSON. Reading through the selected directory
@@ -180,6 +181,12 @@ module.exports = class PackageInventory {
     if (current && sameDirectories(current.directories, this.packageDirPaths)) return current.index;
 
     const index = this.#buildAvailablePackageIndex(this.scanAvailablePackages());
+    return this.sharePackageIndex(index);
+  }
+
+  // Synchronous lookups during bootstrap (including virtual theme names)
+  // must see the same winners without enumerating every link a second time.
+  sharePackageIndex(index) {
     const batch = { index, directories: this.packageDirPaths.slice() };
     this.availablePackageIndex = batch;
     // Avoid a watcher or a stale cache for external links. The settings UI can
