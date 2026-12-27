@@ -1,6 +1,7 @@
 const { rowBounds, repeatText } = require("../../text/indentation");
 const { PieceTree } = require("../../text/model/text-model");
 const { leadingIndentation } = require("../../text/text-source");
+const { MIN_INDEPENDENT_EDITS } = require("../../buffer/edits/independent-edits");
 
 const BULK_ROWS = 4096;
 const pause = () => new Promise((resolve) => setImmediate(resolve));
@@ -40,6 +41,54 @@ function* rowSegments(selections) {
   }
 }
 
+// Outdent removes one tab or up to a tab stop of spaces for each selection
+// covering the row. A null insertion requests removal.
+function rowIndentEdit(source, row, tabLength, inserted, count) {
+  const { start, end } = rowBounds(source, row);
+  if (start === end) return null;
+  let offset = start;
+  if (inserted == null) {
+    for (let repeat = 0; repeat < count && offset < end; repeat++) {
+      if (source.charCodeAt(offset) === 9) {
+        offset++;
+        continue;
+      }
+      let spaces = 0;
+      while (spaces < tabLength && offset < end && source.charCodeAt(offset) === 32) {
+        spaces++;
+        offset++;
+      }
+      if (!spaces) break;
+    }
+    if (offset === start) return null;
+  }
+  return {
+    range: [
+      [row, 0],
+      [row, offset - start],
+    ],
+    text: inserted ?? "",
+  };
+}
+
+// Keep small and direct Selection calls on their original path. Inside an
+// editor transaction, independent prefixes can share one display update.
+function tryIndentBlock(editor, start, end, outdent) {
+  const buffer = editor.getBuffer();
+  if (end - start + 1 < MIN_INDEPENDENT_EDITS || !buffer.transactCallDepth) return false;
+  const source = buffer.getTextSnapshot();
+  const tabLength = editor.getTabLength();
+  const inserted = outdent ? null : editor.getTabText();
+  const edits = [];
+  for (let row = start; row <= end; row++) {
+    const edit = rowIndentEdit(source, row, tabLength, inserted, 1);
+    if (edit) edits.push(edit);
+  }
+  if (!edits.length) return true;
+  buffer.assertCanEdit();
+  return buffer.tryApplyIndependentEdits(edits, true);
+}
+
 function indentRows(editor, selections, options = {}, outdent = false) {
   const buffer = editor.getBuffer();
   const source = buffer.getTextSnapshot();
@@ -52,34 +101,11 @@ function indentRows(editor, selections, options = {}, outdent = false) {
     let deadline = performance.now() + 4;
     let batch = [];
     for (const segment of segments) {
-      const inserted = outdent ? "" : repeatText(tabText, segment.count);
+      const inserted = outdent ? null : repeatText(tabText, segment.count);
       for (let row = segment.start; row <= segment.end; row++) {
-        const { start, end } = rowBounds(source, row);
-        let removed = 0;
-        if (outdent) {
-          let offset = start;
-          for (let repeat = 0; repeat < segment.count && offset < end; repeat++) {
-            if (source.charCodeAt(offset) === 9) {
-              offset++;
-              continue;
-            }
-            let spaces = 0;
-            while (spaces < tabLength && offset < end && source.charCodeAt(offset) === 32) {
-              spaces++;
-              offset++;
-            }
-            if (!spaces) break;
-          }
-          removed = offset - start;
-        }
-        if (outdent ? removed > 0 : end > start) {
-          batch.push({
-            range: [
-              [row, 0],
-              [row, removed],
-            ],
-            text: inserted,
-          });
+        const edit = rowIndentEdit(source, row, tabLength, inserted, segment.count);
+        if (edit) {
+          batch.push(edit);
           if (batch.length === 64) {
             yield batch;
             batch = [];
@@ -244,6 +270,7 @@ module.exports = {
   BULK_ROWS,
   selectedRowCount,
   leadingWhitespaceLength,
+  tryIndentBlock,
   indentRows,
   indentSelections,
 };

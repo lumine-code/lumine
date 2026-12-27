@@ -1155,8 +1155,10 @@ module.exports = class Selection {
   outdentSelectedRows(options = {}) {
     if (!this.ensureWritable("outdentSelectedRows", options)) return;
     const [start, end] = this.getBufferRowRange();
-    if (end - start + 1 >= require("../operations/rows").BULK_ROWS)
-      return require("../operations/rows").indentRows(this.editor, [this], options, true);
+    const rows = require("../operations/rows");
+    if (end - start + 1 >= rows.BULK_ROWS)
+      return rows.indentRows(this.editor, [this], options, true);
+    if (rows.tryIndentBlock(this.editor, start, end, true)) return;
     const { buffer } = this.editor;
     const leadingTabRegex = new RegExp(`^( {1,${this.editor.getTabLength()}}|\t)`);
     for (let row = start; row <= end; row++) {
@@ -1446,8 +1448,9 @@ module.exports = class Selection {
   indentSelectedRows(options = {}) {
     if (!this.ensureWritable("indentSelectedRows", options)) return;
     const [start, end] = this.getBufferRowRange();
-    if (end - start + 1 >= require("../operations/rows").BULK_ROWS)
-      return require("../operations/rows").indentRows(this.editor, [this], options);
+    const rows = require("../operations/rows");
+    if (end - start + 1 >= rows.BULK_ROWS) return rows.indentRows(this.editor, [this], options);
+    if (rows.tryIndentBlock(this.editor, start, end, false)) return;
     for (let row = start; row <= end; row++) {
       if (this.editor.buffer.lineLengthForRow(row) !== 0) {
         this.editor.buffer.insert([row, 0], this.editor.getTabText());
