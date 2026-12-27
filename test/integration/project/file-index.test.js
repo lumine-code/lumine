@@ -1387,8 +1387,9 @@ describe("FileIndex with a real crawl and watcher", () => {
     },
   );
 
-  it("retains the last good listing if ripgrep cannot start and allows another refresh", async (t) => {
+  it("retains the last good listing if the walker cannot start and allows another refresh", async (t) => {
     clock.useRealClock();
+    lumine.config.set("core.followSymlinks", true);
     await indexOnce();
     await lumine.project.getWatcherPromise(dir);
     await lumine.project.refreshFilePaths();
@@ -1396,16 +1397,16 @@ describe("FileIndex with a real crawl and watcher", () => {
     assert.ok(original.length);
     const warning = t.mock.method(lumine.notifications, "addWarning", () => {});
     const crawler = lumine.project.fileCrawler;
-    const executable = crawler.rgPath;
+    const executable = crawler.walkerPath;
     try {
-      crawler.rgPath = path.join(dir, "missing-rg");
+      crawler.walkerPath = path.join(dir, "missing-walker");
       await lumine.project.refreshFilePaths();
       assert.equal(lumine.project.isIndexing(), false);
       assert.deepEqual(lumine.project.getFilePaths(), original);
       assert.equal(warning.mock.callCount(), 1);
-      assert.match(warning.mock.calls[0].arguments[1].detail, /missing-rg/);
+      assert.match(warning.mock.calls[0].arguments[1].detail, /missing-walker/);
     } finally {
-      crawler.rgPath = executable;
+      crawler.walkerPath = executable;
     }
     await lumine.project.refreshFilePaths();
     assert.deepEqual(new Set(lumine.project.getFilePaths()), new Set(original));

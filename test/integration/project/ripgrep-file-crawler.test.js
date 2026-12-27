@@ -184,4 +184,42 @@ describe("RipgrepFileCrawler", () => {
   it("rejects an invalid glob even with link following enabled", async () => {
     await assert.rejects(crawl([dir], { inclusion: "[z-a]", followSymlinks: true }), /glob/);
   });
+
+  it("returns the same files as ripgrep with and without VCS exclusions", async () => {
+    fs.writeFileSync(path.join(dir, ".ignore"), "local.txt\n");
+    fs.writeFileSync(path.join(dir, ".rgignore"), "custom.txt\n");
+    fs.writeFileSync(path.join(dir, "sub", ".gitignore"), "nested.txt\n");
+    const names = ["local.txt", "custom.txt", ".dotfile", "..letters", "日本語😀.md"];
+    if (process.platform !== "win32") names.push("two\nlines.txt", "back\\slash");
+    for (const name of names) fs.writeFileSync(path.join(dir, "sub", name), "");
+    for (const excludeVcsIgnoredPaths of [true, false]) {
+      const options = {
+        followSymlinks: true,
+        excludeVcsIgnoredPaths,
+        ignoredNames: ["NODE_modules", "/sub/*.md"],
+      };
+      const original = await crawl([dir], options);
+      const links = new Map();
+      const indexed = await crawl([dir], { ...options, linkScan: { links } });
+      assert.deepEqual(indexed.sort(), original.sort());
+      assert.equal(links.size, 0);
+    }
+  });
+
+  it("limits a batched link refresh to literal subtrees without widening ignored ancestors", async () => {
+    const literal = path.join(dir, "[demo]");
+    fs.mkdirSync(literal);
+    fs.writeFileSync(path.join(literal, "first.txt"), "");
+    fs.writeFileSync(path.join(literal, "second.txt"), "");
+    fs.writeFileSync(path.join(dir, ".ignore"), "sub/\n");
+    const links = new Map();
+    const files = await crawl([dir], {
+      followSymlinks: true,
+      linkScan: { scopes: ["[demo]", "visible.txt", "sub/nested.txt"], links },
+    });
+    assert.deepEqual(
+      relativize(dir, files),
+      new Set(["[demo]/first.txt", "[demo]/second.txt", "visible.txt"]),
+    );
+  });
 });

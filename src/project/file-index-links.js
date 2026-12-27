@@ -1,73 +1,73 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-// A recursive project watch stops at nested links. Subscribe through the
-// logical name so the shared watcher guards every hop, including missing
-// targets and targets outside the project. Only ripgrep decides membership.
+// Logical watches share physical sources in the file-watch worker. Bound the
+// number of native subscriptions being armed, even during overlapping scans.
+const Concurrency = 16;
+
 module.exports = class FileIndexLinks {
-  constructor(client, changed) {
+  constructor(client, changed, failed) {
     this.client = client;
     this.changed = changed;
+    this.failed = failed;
     this.watches = new Map();
+    this.pending = new Map();
+    this.active = 0;
+    this.idle = null;
   }
 
   dispose() {
+    this.pending.clear();
     for (const { handle } of this.watches.values()) handle.dispose();
     this.watches.clear();
   }
 
-  async reconcile(entry, skipped, generation) {
-    const current = () => entry.generation === generation && entry.links === this;
-    const wanted = new Map();
-    for (const link of skipped) wanted.set(link, "missing");
-
-    // Read directory entries only in populated directories. Dirent gives us
-    // link types without issuing one metadata request per indexed file. A
-    // directory containing only dangling links is covered by skipped above.
-    const directories = entry.pathTree.directories;
-    const iterator = directories.keys();
-    const discover = async () => {
-      while (current()) {
-        const { value: parent, done } = iterator.next();
-        if (done) return;
-        const children = await fs.readdir(parent, { withFileTypes: true }).catch(() => []);
-        if (!current()) return;
-        for (const child of children) {
-          if (!child.isSymbolicLink()) continue;
-          const link = path.join(parent, child.name);
-          if (entry.paths.has(link)) wanted.set(link, "file");
-          else if (directories.has(link)) wanted.set(link, "directory");
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, directories.size) }, discover));
-    if (!current()) return;
+  reconcile(wanted, scopes) {
+    const owns = scopes
+      ? (link) => scopes.some((scope) => link === scope || link.startsWith(scope + path.sep))
+      : () => true;
+    for (const link of this.pending.keys()) {
+      if (owns(link)) this.pending.delete(link);
+    }
     for (const [link, watch] of this.watches) {
-      // An empty linked directory has no paths in the listing. Keep its
-      // subscription until the link itself goes away, including the interval
-      // between removing and recreating an external directory.
-      if (watch.directory && !wanted.has(link)) {
-        const info = await fs.lstat(link).catch(() => null);
-        if (!current()) return;
-        if (info?.isSymbolicLink()) continue;
-      }
-      if (wanted.get(link) === "missing") continue;
-      if (wanted.has(link) && watch.directory === (wanted.get(link) === "directory")) continue;
+      if (!owns(link)) continue;
+      const kind = wanted.get(link);
+      // The target may temporarily disappear. Keep guarding its original
+      // logical path, including any intermediate links in the target chain.
+      if (kind === "missing" || (kind && watch.directory === (kind === "directory"))) continue;
       watch.handle.dispose();
       this.watches.delete(link);
     }
-
-    let firstFailure;
     for (const [link, kind] of wanted) {
-      if (!current()) return;
-      if (this.watches.has(link)) continue;
-      try {
-        await this.observe(link, kind);
-      } catch (error) {
-        if (error.code !== "ABORT_ERR") firstFailure ??= error;
+      if (!this.watches.has(link)) this.pending.set(link, kind);
+    }
+    if (this.pending.size) {
+      this.idle ??= Promise.withResolvers();
+      while (this.active < Concurrency && this.pending.size) void this.armNext();
+    }
+    return this.idle?.promise;
+  }
+
+  async armNext() {
+    this.active++;
+    try {
+      for (const [link, kind] of this.pending) {
+        this.pending.delete(link);
+        try {
+          await this.observe(link, kind);
+        } catch (error) {
+          if (error.code !== "ABORT_ERR" && !this.failure) this.failure = error;
+        }
+      }
+    } finally {
+      if (--this.active === 0) {
+        const failure = this.failure;
+        this.failure = null;
+        this.idle.resolve();
+        this.idle = null;
+        if (failure) this.failed(failure);
       }
     }
-    if (firstFailure && current()) throw firstFailure;
   }
 
   async observe(link, kind) {
@@ -76,25 +76,47 @@ module.exports = class FileIndexLinks {
       ? this.client.watchDirectory(link, { recursive: true })
       : this.client.watchFile(link);
     this.watches.set(link, { handle, directory });
+    const current = () => this.watches.get(link)?.handle === handle;
+    const changed = () => {
+      if (current()) this.changed(link);
+    };
     handle.onDidChange((events) => {
-      if (events.some(({ action }) => action !== "updated")) this.changed();
+      if (!current()) return;
+      if (!directory) {
+        if (events.some(({ action }) => action !== "updated")) changed();
+        return;
+      }
+      // Directory watches already deliver paths in the alias's spelling.
+      // Ordinary edits don't change membership. Ignore files affect siblings.
+      for (const { path: file, action } of events) {
+        if (
+          [".ignore", ".rgignore", ".gitignore", ".git"].includes(path.basename(file)) ||
+          file.endsWith(path.join(".git", "info", "exclude"))
+        ) {
+          changed();
+          return;
+        }
+        if (action !== "updated") this.changed(file);
+      }
     });
-    handle.onDidInvalidate(this.changed);
+    handle.onDidInvalidate(changed);
     handle.onDidError((error) => {
-      // A dangling link does not tell us whether the returning target
-      // will be a directory. Rebind with the kind found by the next walk.
-      if (error.code === "EISDIR" || error.code === "ENOTDIR") this.changed();
+      if (error.code === "EISDIR" || error.code === "ENOTDIR") changed();
     });
     try {
       await handle.ready;
-      // Close the gap between the listing and the watcher's initial read.
+      if (!current()) return;
+      // A child could have appeared between enumeration and arming. Recheck
+      // just this new directory, including initially empty linked directories.
+      if (directory) return changed();
       const target = await fs.stat(link, { throwIfNoEntry: false });
-      if (this.watches.get(link)?.handle !== handle) return;
+      if (!current()) return;
       const actual = !target ? "missing" : target.isDirectory() ? "directory" : "file";
-      if (actual !== kind) this.changed();
+      if (actual !== kind) changed();
     } catch (error) {
+      if (!current()) return;
       handle.dispose();
-      if (this.watches.get(link)?.handle === handle) this.watches.delete(link);
+      this.watches.delete(link);
       if (error.code !== "EISDIR" && error.code !== "ENOTDIR") throw error;
     }
   }

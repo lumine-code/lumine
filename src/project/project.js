@@ -1035,6 +1035,7 @@ module.exports = class Project extends Model {
     return this.fileCrawler.crawl(directoryPaths, {
       didFindPaths: options.didFindPaths,
       didSkipLink: options.didSkipLink,
+      linkScan: options.linkScan,
       inclusion: options.inclusion,
       ignoredNames: ignoredNames.patterns,
       followSymlinks: options.followSymlinks ?? config?.get("core.followSymlinks"),

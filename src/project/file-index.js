@@ -266,7 +266,9 @@ module.exports = class FileIndex {
       admissionWork: new Set(),
       finishWork: null,
       links: null,
-      linkWork: null,
+      linkChanges: new Set(),
+      linkRefresh: null,
+      linkCrawl: null,
       dirty: false,
       reconcileTimer: null,
     };
@@ -308,6 +310,8 @@ module.exports = class FileIndex {
     entry.generation += 1;
     entry.links?.dispose();
     entry.links = null;
+    entry.linkCrawl?.cancel();
+    entry.linkChanges.clear();
     if (entry.crawl) entry.crawl.cancel();
     entry.crawl = null;
     entry.staging = null;
@@ -331,6 +335,8 @@ module.exports = class FileIndex {
 
     const generation = ++entry.generation;
     if (entry.crawl) entry.crawl.cancel();
+    entry.linkCrawl?.cancel();
+    entry.linkChanges.clear();
 
     this.resolveEntryPaths(entry);
     // The first enumeration streams directly into the live set. If another
@@ -346,22 +352,23 @@ module.exports = class FileIndex {
     entry.dirty = false;
     entry.truncated = false;
 
-    const skipped = new Set();
     if (!this.getConfig()?.get("core.followSymlinks")) {
       entry.links?.dispose();
       entry.links = null;
     } else if (!entry.links && this.project.fileWatchClient) {
-      entry.links = new FileIndexLinks(this.project.fileWatchClient, () => this.markDirty(entry));
+      entry.links = new FileIndexLinks(
+        this.project.fileWatchClient,
+        (link) => this.queueLinkChange(entry, link),
+        (error) => this.warnLinkFailure(entry, error),
+      );
     }
+    const linkScan = entry.links ? { links: new Map() } : undefined;
 
     // The crawler schedules child processes across calls. Keep one request
     // per root for independent cancellation and membership under nested roots.
     const crawl = this.project.crawl({
       directoryPaths: [entry.rootPath],
-      didSkipLink: (link) => {
-        if (entry.links && !this.isIgnoredRelativePath(path.relative(entry.rootPath, link)))
-          skipped.add(link);
-      },
+      linkScan,
       didFindPaths: (paths) => {
         // A callback queued by a previous provider must not mutate this crawl.
         if (entry.generation !== generation || !entry.staging || entry.truncated) return;
@@ -389,7 +396,7 @@ module.exports = class FileIndex {
     return crawl.then(
       () => {
         if (entry.generation !== generation) return;
-        entry.finishWork = this.runWork(this.finishCrawl(entry, generation, skipped));
+        entry.finishWork = this.runWork(this.finishCrawl(entry, generation, linkScan));
         return entry.finishWork;
       },
       (error) => {
@@ -400,6 +407,7 @@ module.exports = class FileIndex {
         entry.staging = null;
         entry.stagingTree = null;
         this.clearSuppressionIfIdle(entry);
+        this.flushLinkChanges(entry);
         this.flushEmit();
         this.project?.notificationManager?.addWarning("Unable to finish indexing project folder", {
           detail: `${entry.rootPath}\n${error?.message ?? error}`,
@@ -409,7 +417,7 @@ module.exports = class FileIndex {
     );
   }
 
-  *finishCrawl(entry, generation, skipped) {
+  *finishCrawl(entry, generation, linkScan) {
     const staging = entry.staging ?? new Set();
 
     if (staging !== entry.paths) {
@@ -434,15 +442,8 @@ module.exports = class FileIndex {
     entry.stagingTree = null;
     entry.seeded = true;
     this.clearSuppressionIfIdle(entry);
-    // Discovery runs in the background so the finder can use the completed
-    // listing immediately, without waiting for native subscriptions.
-    entry.linkWork = entry.links?.reconcile(entry, skipped, generation).catch((error) => {
-      if (entry.generation !== generation) return;
-      this.project?.notificationManager?.addWarning("Unable to observe project link", {
-        detail: `${entry.rootPath}\n${error.message}`,
-        dismissable: true,
-      });
-    });
+    if (linkScan) this.bindLinks(entry, linkScan.links);
+    this.flushLinkChanges(entry);
 
     // Flush rather than schedule, so `indexing` going false always arrives with
     // an emission and a consumer's spinner clears in exactly one place.
@@ -493,6 +494,108 @@ module.exports = class FileIndex {
       if (!entry.dirty) return;
       this.startCrawl(entry);
     }, ReconcileDebounceMs);
+  }
+
+  warnLinkFailure(entry, error) {
+    if (this.entries.get(entry.rootPath) !== entry || !entry.links) return;
+    this.project?.notificationManager?.addWarning("Unable to observe project link", {
+      detail: `${entry.rootPath}\n${error.message}`,
+      dismissable: true,
+    });
+  }
+
+  bindLinks(entry, links, scopes) {
+    for (const [link, kind] of links) {
+      // The walker encounters a failed follow before applying its overrides.
+      if (kind === "missing" && this.isIgnoredRelativePath(path.relative(entry.rootPath, link)))
+        links.delete(link);
+    }
+    entry.links.reconcile(links, scopes);
+  }
+
+  queueLinkChange(entry, link) {
+    if (!entry.links) return;
+    entry.linkChanges.add(link);
+    this.flushLinkChanges(entry);
+  }
+
+  // The change and invalidation events of a single rebind often arrive
+  // together. Coalesce them, and serialize overlapping alias subtrees. An
+  // in-flight full listing publishes first so it cannot overwrite the delta.
+  flushLinkChanges(entry) {
+    if (entry.crawl || entry.linkRefresh || !entry.linkChanges.size) return;
+    entry.linkRefresh = new Promise((resolve) => setImmediate(resolve))
+      .then(async () => {
+        while (entry.linkChanges.size && !entry.crawl && entry.links) {
+          // Share one walker across a burst, leaving command-line space for
+          // the project exclusions on Windows.
+          const batch = [];
+          let length = 0;
+          for (const link of entry.linkChanges) {
+            if (batch.length && length + link.length > 8192) break;
+            entry.linkChanges.delete(link);
+            batch.push(link);
+            length += link.length + 12;
+          }
+          const generation = entry.generation;
+          try {
+            await this.refreshLinks(entry, batch, generation);
+          } catch (error) {
+            if (entry.generation === generation) this.warnLinkFailure(entry, error);
+          } finally {
+            entry.linkCrawl = null;
+          }
+        }
+      })
+      .finally(() => {
+        entry.linkRefresh = null;
+        this.flushLinkChanges(entry);
+      });
+  }
+
+  async refreshLinks(entry, batch, generation) {
+    const found = new Set();
+    const links = new Map();
+    const scopes = batch.map((link) => path.relative(entry.rootPath, link));
+    entry.linkCrawl = this.project.crawl({
+      directoryPaths: [entry.rootPath],
+      linkScan: { scopes, links },
+      didFindPaths: (paths) => {
+        for (const file of paths) {
+          if (found.size >= PathLimitPerRoot) {
+            this.truncate(entry);
+            entry.linkCrawl.cancel();
+            break;
+          }
+          found.add(file);
+        }
+      },
+    });
+    await entry.linkCrawl;
+    if (entry.generation !== generation) return;
+    await this.runWork(this.applyLinkPaths(entry, generation, batch, found));
+    if (entry.generation !== generation) return;
+    this.bindLinks(entry, links, batch);
+    this.scheduleEmit();
+  }
+
+  *applyLinkPaths(entry, generation, batch, found) {
+    for (const link of batch) {
+      for (const file of entry.pathTree.pathsUnder(link)) {
+        if (entry.generation !== generation) return;
+        if (!found.has(file)) this.removeFromRoot(entry, file);
+        yield;
+      }
+    }
+    for (const file of found) {
+      if (entry.generation !== generation) return;
+      if (entry.paths.size >= PathLimitPerRoot && !entry.paths.has(file)) {
+        this.truncate(entry);
+        return;
+      }
+      this.addToRoot(entry, file);
+      yield;
+    }
   }
 
   /**
@@ -716,10 +819,8 @@ module.exports = class FileIndex {
         ) {
           return null;
         }
-        if (stats.isSymbolicLink() && this.getConfig()?.get("core.followSymlinks")) {
-          // Ask the crawler to apply ignore rules and follow directory links
-          // exactly as it did during initial discovery.
-          needsRecrawl = true;
+        if (stats.isSymbolicLink() && entry.links) {
+          this.queueLinkChange(entry, indexPath);
           return null;
         }
         if (!stats.isFile()) return null;
@@ -1013,14 +1114,17 @@ module.exports = class FileIndex {
         ...this.rootRemovalWork,
         ...Array.from(this.entries.values()).flatMap((entry) => [
           entry.finishWork,
-          entry.linkWork,
+          entry.links?.idle?.promise,
+          entry.linkRefresh,
           ...entry.admissionWork,
         ]),
       ].filter(Boolean);
       await Promise.all(work);
       if (
         !this.fileEventsRunning &&
-        Array.from(this.entries.values()).every((entry) => entry.admissionWork.size === 0)
+        Array.from(this.entries.values()).every(
+          (entry) => entry.admissionWork.size === 0 && !entry.links?.idle && !entry.linkRefresh,
+        )
       ) {
         return;
       }

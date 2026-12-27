@@ -10,6 +10,13 @@ const RipgrepProcessQueue = require("./ripgrep-process-queue");
 const PathsChunkSize = 100;
 const DiagnosticLimit = 1024 * 1024;
 
+function fileWalkerPath() {
+  const name = process.platform === "win32" ? "lumine-file-walker.exe" : "lumine-file-walker";
+  return /[\\/]app\.asar[\\/]/.test(__dirname)
+    ? path.join(process.resourcesPath, name)
+    : path.resolve(__dirname, "../../../out/file-walker/release", name);
+}
+
 // Unlike --json, --files has no final summary. Exit 2 also covers invalid
 // arguments and inaccessible directories, so accept only link diagnostics
 // that we can verify on disk. Never use a diagnostic as an absolute path.
@@ -40,10 +47,9 @@ async function skippedLinks(root, diagnostics, cancelled) {
  * Lists the files under a set of directories.
  *
  * This is the file-listing counterpart to `RipgrepDirectorySearcher`, which
- * searches file *contents*. Both drive the bundled ripgrep binary, so the crawl
- * itself happens in a separate process: ripgrep honors `.gitignore` natively,
- * walks in parallel, and never blocks the renderer. What is left on this side is
- * splitting apart the NUL-terminated paths it streams back.
+ * searches file *contents*. Ordinary listings use ripgrep. When the live index
+ * follows links, the file walker uses ripgrep's ignore library and reports the
+ * link kind in the same NUL-delimited stream as the file paths.
  *
  * It exists so that the ripgrep invocation lives in exactly one place. Every
  * consumer that rolled its own got some of these details right and some wrong:
@@ -89,16 +95,18 @@ module.exports = class RipgrepFileCrawler {
   }
 
   crawlDirectory(directoryPath, options, emittedPaths) {
-    // Delay the require of @vscode/ripgrep to not mess with the snapshot creation.
-    if (!this.rgPath) {
-      this.rgPath = require("./ripgrep").rgPath;
-    }
+    // Both executables are resolved lazily, outside snapshot creation.
+    const scan = options.linkScan;
+    const executable = scan
+      ? (this.walkerPath ??= fileWalkerPath())
+      : (this.rgPath ??= require("./ripgrep").rgPath);
 
     const didFindPaths = options.didFindPaths || (() => {});
     // `--null` terminates each path with NUL instead of a newline. A newline is
     // a legal character in a POSIX filename, so splitting on one would break
     // such a path into two that do not exist.
-    const args = ["--files", "--hidden", "--null"];
+    const args = scan ? [] : ["--files", "--hidden", "--null"];
+    for (const scope of scan?.scopes ?? []) args.push("--scope", scope);
 
     if (options.sort) {
       args.push("--sort", "path");
@@ -110,7 +118,7 @@ module.exports = class RipgrepFileCrawler {
       args.push("--glob", options.inclusion);
     }
 
-    if (options.followSymlinks) {
+    if (!scan && options.followSymlinks) {
       args.push("--follow");
     }
 
@@ -131,7 +139,7 @@ module.exports = class RipgrepFileCrawler {
     // thousands of short names below a long root.
     const prefix = path.join(directoryPath, path.sep);
     let cancelled = false;
-    const child = spawn(this.rgPath, args, { cwd: directoryPath });
+    const child = spawn(executable, args, { cwd: directoryPath, windowsHide: true });
     let processError;
     let diagnostics = "";
     const exited = new Promise((resolve) => child.once("close", resolve));
@@ -150,13 +158,26 @@ module.exports = class RipgrepFileCrawler {
       let remainder = "";
       let batch = [];
       let count = 0;
-      const found = (relativePath) => {
-        if (!relativePath) return;
-        const name = path.normalize(relativePath);
-        const absolutePath =
-          name === "." || name.startsWith("..") || path.isAbsolute(name)
-            ? path.join(directoryPath, relativePath)
-            : prefix + name;
+      const found = (record) => {
+        if (!record) return;
+        let absolutePath;
+        if (scan) {
+          // The walker emits native relative components without a ./ prefix.
+          // Keep the regular file fast path free of normalization and stats.
+          absolutePath = prefix + record.slice(1);
+          if (record[0] !== "f") {
+            const kind = { l: "file", d: "directory", m: "missing" }[record[0]];
+            if (!kind) throw new Error("Unrecognized file discovery record.");
+            scan.links.set(absolutePath, kind);
+            if (kind !== "file") return;
+          }
+        } else {
+          const name = path.normalize(record);
+          absolutePath =
+            name === "." || name.startsWith("..") || path.isAbsolute(name)
+              ? path.join(directoryPath, record)
+              : prefix + name;
+        }
         if (emittedPaths?.has(absolutePath)) return;
         emittedPaths?.add(absolutePath);
         batch.push(absolutePath);
@@ -196,10 +217,10 @@ module.exports = class RipgrepFileCrawler {
           throw processError;
         }
         if (remainder) throw new Error("File discovery ended with a truncated path.");
-        if (code !== 0 && code !== 1) {
+        if (code !== 0 && (scan || code !== 1)) {
           const detail = diagnostics.trimEnd();
           const links =
-            code === 2 && options.followSymlinks && detail
+            !scan && code === 2 && options.followSymlinks && detail
               ? await skippedLinks(directoryPath, detail, () => cancelled)
               : null;
           if (cancelled) return;
