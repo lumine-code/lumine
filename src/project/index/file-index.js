@@ -450,6 +450,7 @@ module.exports = class FileIndex {
     entry.stagingTree = null;
     entry.seeded = true;
     this.clearSuppressionIfIdle(entry);
+    entry.needsPolicyCheck = Boolean(linkScan?.needsPolicyCheck);
     if (linkScan) this.bindLinks(entry, linkScan.links);
     this.flushLinkChanges(entry);
 
@@ -544,6 +545,7 @@ module.exports = class FileIndex {
             if (entry.generation === generation) this.warnLinkFailure(entry, error);
           } finally {
             entry.linkCrawl = null;
+            this.clearSuppressionIfIdle(entry);
           }
         }
       })
@@ -554,6 +556,7 @@ module.exports = class FileIndex {
   }
 
   async refreshLinks(entry, batch, generation) {
+    const sequence = entry.changeSequence;
     const found = new Set();
     const links = new Map();
     const scopes = batch.map((link) => path.relative(entry.rootPath, link));
@@ -573,13 +576,18 @@ module.exports = class FileIndex {
     });
     await entry.linkCrawl;
     if (entry.generation !== generation) return;
-    await this.runWork(this.applyLinkPaths(entry, generation, batch, found));
+    await this.runWork(this.applyLinkPaths(entry, generation, batch, found, sequence));
     if (entry.generation !== generation) return;
+    if (entry.suppressed) {
+      for (const link of links.keys()) {
+        if (this.deletionSequence(entry, link) > sequence) links.delete(link);
+      }
+    }
     this.bindLinks(entry, links, batch);
     this.scheduleEmit();
   }
 
-  *applyLinkPaths(entry, generation, batch, found) {
+  *applyLinkPaths(entry, generation, batch, found, sequence) {
     for (const link of batch) {
       for (const file of entry.pathTree.pathsUnder(link)) {
         if (entry.generation !== generation) return;
@@ -589,6 +597,7 @@ module.exports = class FileIndex {
     }
     for (const file of found) {
       if (entry.generation !== generation) return;
+      if (entry.suppressed && this.deletionSequence(entry, file) > sequence) continue;
       if (entry.paths.size >= PathLimitPerRoot && !entry.paths.has(file)) {
         this.truncate(entry);
         return;
@@ -819,7 +828,7 @@ module.exports = class FileIndex {
         ) {
           return null;
         }
-        if (stats.isSymbolicLink() && entry.links) {
+        if (entry.links && (stats.isSymbolicLink() || (stats.isFile() && entry.needsPolicyCheck))) {
           this.queueLinkChange(entry, indexPath);
           return null;
         }
@@ -1018,7 +1027,7 @@ module.exports = class FileIndex {
       }
       const entry = match.entry;
       const generation = entry.generation;
-      if (entry.crawl || entry.pendingAdmissions.size > 0) {
+      if (entry.crawl || entry.linkCrawl || entry.pendingAdmissions.size > 0) {
         entry.suppressed ??= new Map();
         entry.suppressed.set(indexPath, ++entry.changeSequence);
       }
@@ -1076,7 +1085,7 @@ module.exports = class FileIndex {
   }
 
   clearSuppressionIfIdle(entry) {
-    if (entry.crawl || entry.pendingAdmissions.size > 0) return;
+    if (entry.crawl || entry.linkCrawl || entry.pendingAdmissions.size > 0) return;
     entry.suppressed = null;
     entry.revived = null;
   }

@@ -53,6 +53,35 @@ async function repositoryExcludeFile(marker, type) {
   return path.join(base, "info", "exclude");
 }
 
+// Ripgrep accepts brace alternatives in ignore files. Keep them in their
+// original position among ordinary Git rules, without expanding combinations.
+function matchers(text) {
+  const groups = [];
+  let ordinary = [];
+  const flush = () => {
+    if (ordinary.length) groups.push({ matcher: ignore({ ignorecase: false }).add(ordinary) });
+    ordinary = [];
+  };
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line.startsWith("#")) continue;
+    if (!/(?<!\\)\{[^,{}]*,[^{}]*\}/.test(line)) {
+      ordinary.push(line);
+      continue;
+    }
+    flush();
+    const pattern = line.replace(/^!/, "").trimEnd().replace(/\/$/, "");
+    const match = require("picomatch")(pattern.replace(/^\//, ""), {
+      dot: true,
+      noext: true,
+      nonegate: true,
+      basename: !pattern.includes("/"),
+    });
+    groups.push({ match, directoryOnly: line.endsWith("/"), negative: line.startsWith("!") });
+  }
+  flush();
+  return groups.reverse();
+}
+
 // Higher-priority ignore sources win even over lower-priority rules in a
 // deeper directory. Within each family test the nearest directory first.
 async function extendRules(parent, directory, entries, vcs, project) {
@@ -68,7 +97,7 @@ async function extendRules(parent, directory, entries, vcs, project) {
   const marker = path.join(directory, ".git");
   const git = vcs && (present ? present.get(".git") : await entryInfo(marker));
   const inRepo = Boolean(git || parent.inRepo);
-  const rules = git ? parent.rules.filter((rule) => rule.priority < 2) : parent.rules.slice();
+  const rules = [];
   if (git) {
     files.push(await repositoryExcludeFile(marker, git), await globalExcludeFile());
   }
@@ -89,17 +118,43 @@ async function extendRules(parent, directory, entries, vcs, project) {
         })
         .join("\n");
     }
-    if (text && text.split(/\r?\n/).some((line) => line && !line.startsWith("#")))
-      rules.unshift({ priority, directory, matcher: ignore({ ignorecase: false }).add(text) });
+    if (text) {
+      for (const group of matchers(text)) rules.push({ priority, directory, ...group });
+    }
+  }
+  for (const rule of parent.rules) {
+    if (!git || rule.priority < 2) rules.push(rule);
   }
   rules.sort((a, b) => a.priority - b.priority);
   return { inRepo, rules };
 }
 
+function directoryRules(policy, directory) {
+  return policy.rules.map(({ directory: base, matcher, ...rule }) => {
+    const prefix = base === directory ? "" : posix(path.relative(base, directory)) + "/";
+    if (matcher && prefix && matcher.ignores(prefix)) {
+      // We reached this directory through a higher-priority exception or an
+      // explicit project root. Do not let a lower rule prune its parents again.
+      // This copy is local to this directory. Rules for children still apply.
+      matcher = ignore({ ignorecase: false }).add(matcher);
+      let pattern = "!/";
+      for (const _part of prefix.slice(0, -1).split("/")) {
+        pattern += "*/";
+        matcher.add(pattern);
+      }
+    }
+    return { ...rule, prefix, matcher };
+  });
+}
+
 function excluded(rules, name, isDirectory) {
-  for (const { prefix, matcher } of rules) {
-    const relative = prefix + name + (isDirectory ? "/" : "");
-    const result = matcher.test(relative);
+  for (const { prefix, matcher, match, directoryOnly, negative } of rules) {
+    const relative = prefix + name;
+    if (match) {
+      if ((!directoryOnly || isDirectory) && match(relative)) return !negative;
+      continue;
+    }
+    const result = matcher.test(isDirectory ? relative + "/" : relative);
     if (result.ignored || result.unignored) return result.ignored;
   }
   return false;
@@ -158,6 +213,7 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
     },
   ];
   let buffer = "";
+  let needsPolicyCheck = false;
   const emit = (kind, relative) => {
     buffer += kind + relative + "\0";
     if (buffer.length < 32768) return false;
@@ -171,10 +227,13 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
       ? await scopedEntries(directory, scope)
       : await fs.readdir(directory, { withFileTypes: true });
     const policy = await extendRules(item.inherited, directory, scope?.size ? null : entries, vcs);
-    const rules = policy.rules.map(({ directory: base, matcher }) => ({
-      prefix: base === directory ? "" : posix(path.relative(base, directory)) + "/",
-      matcher,
-    }));
+    // Git's check-ignore cannot answer non-VCS rules or brace alternatives.
+    // Ask the index to use literal scoped checks for subsequent additions.
+    if (!needsPolicyCheck && policy.rules.some((rule) => rule.priority < 2 || rule.match)) {
+      needsPolicyCheck = true;
+      if (emit("i", "")) await once(process.stdout, "drain");
+    }
+    const rules = directoryRules(policy, directory);
     for (const entry of entries) {
       const { name } = entry;
       const relative = prefix + name;
@@ -190,7 +249,19 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
           info = await fs.stat(file);
         } catch (error) {
           if (error.code === "ELOOP") continue;
-          if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+          if (
+            ![
+              "ENOENT",
+              "ENOTDIR",
+              "ENODEV",
+              "ENXIO",
+              "ENETUNREACH",
+              "EHOSTUNREACH",
+              "EACCES",
+              "EPERM",
+            ].includes(error.code)
+          )
+            throw error;
           if (publish && emit("m", relative)) await once(process.stdout, "drain");
           continue;
         }

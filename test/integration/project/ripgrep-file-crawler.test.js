@@ -234,6 +234,25 @@ describe("RipgrepFileCrawler", () => {
     );
   });
 
+  it("honors higher-priority directory exceptions without losing child exclusions", async () => {
+    fs.writeFileSync(path.join(dir, ".gitignore"), "sub/\nsub/hidden.txt\n");
+    fs.writeFileSync(path.join(dir, ".ignore"), "!sub/\n*.{js,py}\n!keep.js\n");
+    const names = ["hidden.txt", "keep.js", "other.js", "other.py"];
+    for (const name of names) fs.writeFileSync(path.join(dir, "sub", name), "");
+    const expected = await crawl([dir], { followSymlinks: true });
+    assert.ok(expected.includes(path.join(dir, "sub", "keep.js")));
+    for (const scopes of [undefined, ["sub"]]) {
+      const actual = await crawl([dir], {
+        followSymlinks: true,
+        linkScan: { scopes, links: new Map() },
+      });
+      assert.deepEqual(
+        actual.sort(),
+        expected.filter((file) => !scopes || path.dirname(file) === path.join(dir, "sub")).sort(),
+      );
+    }
+  });
+
   it("limits a batched link refresh to literal subtrees without widening ignored ancestors", async () => {
     const literal = path.join(dir, "[demo]");
     fs.mkdirSync(literal);

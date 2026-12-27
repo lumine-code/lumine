@@ -169,6 +169,10 @@ module.exports = class RipgrepFileCrawler {
         if (!record) return;
         let absolutePath;
         if (scan) {
+          if (record === "i") {
+            scan.needsPolicyCheck = true;
+            return;
+          }
           // The worker emits native relative components without a ./ prefix.
           // Keep the regular file fast path free of normalization and stats.
           absolutePath = prefix + record.slice(1);

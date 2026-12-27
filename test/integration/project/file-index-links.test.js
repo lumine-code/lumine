@@ -167,4 +167,46 @@ describe("Project file index link updates", { timeout: 60000 }, () => {
     assert.ok(!indexed(ghost));
     assert.ok(indexed(projectPath("ordinary.txt")));
   });
+
+  it("uses the same brace rules for the initial scan and newly created files", async (t) => {
+    fs.mkdirSync(projectPath(".git"));
+    fs.writeFileSync(projectPath(".gitignore"), "*.{js,py}\n!ok.js\n");
+    fs.writeFileSync(projectPath("existing.py"), "");
+    const crawl = await start(t);
+    assert.ok(!indexed(projectPath("existing.py")));
+    const seen = new Set();
+    const sub = lumine.project.observeFilePaths(({ added }) => {
+      for (const file of added) seen.add(file);
+    });
+    t.after(() => sub.dispose());
+    fs.writeFileSync(projectPath("hidden.js"), "");
+    fs.writeFileSync(projectPath("ok.js"), "");
+    await conditionPromise(() => seen.has(projectPath("ok.js")), "the included filename");
+    await lumine.project.fileIndex.whenIdle();
+    assert.ok(!seen.has(projectPath("hidden.js")));
+    assert.ok(!indexed(projectPath("hidden.js")));
+    assert.equal(crawl.mock.callCount(), 0);
+  });
+
+  it("does not resurrect a path deleted while a scoped check was running", async (t) => {
+    await start(t);
+    const index = lumine.project.fileIndex;
+    const entry = index.entries.get(root);
+    const stale = projectPath("obsolete.txt");
+    const pending = Promise.withResolvers();
+    pending.promise.cancel = pending.resolve;
+    const began = Promise.withResolvers();
+    t.mock.method(lumine.project, "crawl", (options) => {
+      began.resolve(options);
+      return pending.promise;
+    });
+    index.queueLinkChange(entry, stale);
+    const scan = await began.promise;
+    index.handleFileEvents([{ action: "deleted", path: stale }]);
+    scan.didFindPaths([stale]);
+    pending.resolve();
+    await index.whenIdle();
+    assert.ok(!indexed(stale));
+    assert.equal(entry.suppressed, null);
+  });
 });
