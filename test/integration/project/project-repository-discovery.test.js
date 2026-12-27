@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const Project = require("../../../src/project/project");
+const ServiceHub = require("../../../src/packages/service-hub");
 const GitRepository = require("../../../src/git/git-repository");
 const RepositoryRegistry = require("../../../src/git/repository-registry");
 
@@ -48,7 +49,7 @@ describe("Project repository discovery", () => {
       config: lumine.config,
       grammarRegistry: lumine.grammars,
       notificationManager: lumine.notifications,
-      packageManager: { serviceHub: { consume: () => ({ dispose() {} }) } },
+      packageManager: { serviceHub: new ServiceHub() },
       fileWatchClient: { watchDirectory: () => fileWatchHandle },
     });
   });

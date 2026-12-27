@@ -42,6 +42,31 @@ test("destroy unlinks both project providers before any later delivery", (t) => 
   assert.equal(rescan.mock.callCount(), 1);
 });
 
+for (const action of ["destroy", "reset"]) {
+  test(`${action} during repository replay stops the old consumer before its next delivery`, (t) => {
+    const { registry, project, packages } = setup(t);
+    const replay = new ServiceHub();
+    t.after(() => replay.clear());
+    const scans = [];
+    for (const name of ["first", "second"])
+      replay.provide("project.repository-provider", "1.0.0", provider(name));
+    const listener = registry.onDidStartRescan(() => {
+      scans.push(project.isAlive());
+      if (scans.length === 1) project[action](packages);
+    });
+    t.after(() => listener.dispose());
+    project.reset({ serviceHub: replay });
+    assert.deepEqual(scans, [true]);
+    assert.equal(replay.consumers.size, 0);
+    assert.equal(project.isAlive(), action === "reset");
+    assert.equal(packages.serviceHub.consumers.size, action === "reset" ? 2 : 0);
+    if (action === "reset") {
+      packages.serviceHub.provide("project.repository-provider", "1.0.0", provider("new"));
+      assert.deepEqual(scans, [true, true]);
+    }
+  });
+}
+
 test("a direct reset replaces project service consumers even without clearing the hub", (t) => {
   const { hub, registry, project, packages } = setup(t);
   const rescan = t.mock.method(registry, "rescan", async () => {});

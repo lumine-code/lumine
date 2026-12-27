@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { Disposable } = require("@lumine-code/event-kit");
 const Project = require("../../../src/project/project");
+const ServiceHub = require("../../../src/packages/service-hub");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const WorkspaceSearch = require("../../../src/project/search/workspace-search");
 const Task = require("../../../src/platform/process/task");
@@ -10,7 +11,7 @@ const { EventEmitter } = require("node:events");
 function createProject(t) {
   const project = new Project({
     packageManager: {
-      serviceHub: { consume: () => new Disposable() },
+      serviceHub: new ServiceHub(),
       getPendingInitialActivation() {},
     },
     grammarRegistry: {

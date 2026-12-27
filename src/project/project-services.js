@@ -27,18 +27,18 @@ module.exports = class ProjectServices {
   }
 
   connect({ serviceHub }) {
-    this.dispose();
+    const previous = this.#subscriptions;
     const project = this.#project;
     const subscriptions = new CompositeDisposable();
     this.#subscriptions = subscriptions;
+    const owner = { registrations: subscriptions, accepting: true };
     const consume = (name, callback) => {
-      if (subscriptions.disposed) return;
-      const registration = serviceHub.consume(name, "^1.0.0", callback);
-      // A provider can synchronously close the project during replay.
-      if (subscriptions.disposed) registration.dispose();
-      else subscriptions.add(registration);
+      // The first synchronous rescan can reset or destroy the project. Own
+      // the consumer before replay so the hub stops delivering immediately.
+      serviceHub.consumeForActivation(name, { "^1.0.0": callback }, owner);
     };
     try {
+      previous?.dispose();
       consume(
         "project.directory-provider",
         (provider, delivery) => new Disposable(this.#directories.add(provider, delivery)),
