@@ -4,6 +4,7 @@
 const BUFFER_UNITS = 32768;
 const MERGE_UNITS = 1024;
 const LINE_SPAN_BLOCK_SIZE = 32;
+const EMPTY_INDEX = new Uint16Array(0);
 const { MAX_STRING_LENGTH } = require("node:buffer").constants;
 const snapshotIdentities = new WeakMap();
 const mapperOwners = new WeakMap();
@@ -29,25 +30,32 @@ function upperBound(values, value) {
 
 function bufferFor(text) {
   const starts = [];
-  const crlfs = [];
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
+  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1))
     starts.push(index + 1);
-    if (text.charCodeAt(index - 1) === 13) crlfs.push(index + 1);
+
+  // Skip whole LF-only spans in one search. A CR at the end of a buffer
+  // stays unpaired here; branch() accounts for a following LF across pieces.
+  const crlfs = [];
+  const bareCRs = [];
+  for (let index = text.indexOf("\r"); index !== -1; index = text.indexOf("\r", index + 1)) {
+    if (text.charCodeAt(index + 1) === 10) crlfs.push(index + 2);
+    else bareCRs.push(index + 1);
   }
   const astrals = [];
-  const bareCRs = [];
-  for (const match of text.matchAll(/\r(?!\n)/g)) bareCRs.push(match.index + 1);
   const expression = /[\ud800-\udbff][\udc00-\udfff]/g;
   for (let match; (match = expression.exec(text));) astrals.push(match.index + 2);
   // These indexes address one backing buffer, not the whole document.
   // Keep the wider representation available if buffer sizing changes.
   const IndexArray = text.length <= 0xffff ? Uint16Array : Uint32Array;
+  const pack = (values) => (values.length ? IndexArray.from(values) : EMPTY_INDEX);
+  const lineStarts = pack(starts);
   return {
     text,
-    starts: IndexArray.from(starts),
-    crlfs: IndexArray.from(crlfs),
-    astrals: IndexArray.from(astrals),
-    bareCRs: IndexArray.from(bareCRs),
+    starts: lineStarts,
+    // CRLF ends are a subset of line starts. Equal counts imply identical offsets.
+    crlfs: crlfs.length === starts.length ? lineStarts : pack(crlfs),
+    astrals: pack(astrals),
+    bareCRs: pack(bareCRs),
   };
 }
 

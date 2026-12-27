@@ -83,6 +83,7 @@ test("line-ending metadata survives edits across piece boundaries and old snapsh
   const retained = [];
   for (let i = 0; i < 800; i++) {
     assert.deepEqual(tree.getLineEndings(), endings(text));
+    assert.equal(tree.hasLoneCarriageReturn, /\r(?!\n)/.test(text));
     if (i % 100 === 0) retained.push([tree, text]);
     const start = next(text.length + 1);
     const end = Math.min(text.length, start + next(1000));
@@ -92,6 +93,7 @@ test("line-ending metadata survives edits across piece boundaries and old snapsh
   }
   for (const [snapshot, source] of [...retained, [tree, text]]) {
     assert.deepEqual(snapshot.getLineEndings(), endings(source));
+    assert.equal(snapshot.hasLoneCarriageReturn, /\r(?!\n)/.test(source));
     snapshot.getLineEndings().clear();
     assert.deepEqual(snapshot.getLineEndings(), endings(source));
   }
@@ -105,6 +107,23 @@ test("line-ending metadata survives edits across piece boundaries and old snapsh
             endings(source.slice(0, start) + inserted + source.slice(end)),
           );
   }
+});
+
+test("slicing a CRLF-only index separates bare CR and LF even at a buffer boundary", () => {
+  const source = "a".repeat(32765) + "\r\n\r\nb\r\n";
+  const tree = new PieceTree(source);
+  for (const offset of [32765, 32767, 32770]) {
+    const left = tree.subtext(0, offset + 1);
+    const right = tree.subtext(offset + 1, source.length);
+    assert.equal(left.hasLoneCarriageReturn, true);
+    assert.equal(right.hasLoneCarriageReturn, false);
+    assert.ok(right.getLineEndings().has("\n"));
+    const joined = left.replace(left.length, left.length, right);
+    assert.deepEqual(joined.getLineEndings(), new Set(["\r\n"]));
+    assert.equal(joined.hasLoneCarriageReturn, false);
+  }
+  assert.deepEqual(tree.getLineEndings(), new Set(["\r\n"]));
+  assert.equal(tree.hasLoneCarriageReturn, false);
 });
 
 test("maximum line spans include exact fragments and CRLF across repeatedly sliced leaves", () => {
