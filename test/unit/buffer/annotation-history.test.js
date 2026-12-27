@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const TextChangeMap = require("../../../src/text/model/change-map");
-const publishPreparedInput = require("../../../src/buffer/prepared-input-publication");
+const publishPreparedInput = require("../../../src/buffer/edits/prepared-input-publication");
 
 const source = "one gap\nunchanged middle\none tail\n";
 const replacement = "OTHER\n";

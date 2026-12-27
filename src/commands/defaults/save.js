@@ -1,6 +1,6 @@
 "use strict";
 
-const { isSaveCancellationError } = require("../../buffer/save-errors");
+const { isSaveCancellationError } = require("../../buffer/file/save-errors");
 
 function settleSaveCommand(result) {
   return Promise.resolve(result).catch((error) => {

@@ -11,7 +11,7 @@ The running editor owns its text entirely in JavaScript. `TextBuffer` uses `Text
 | `text-store.js`                                    | Prepared edits, saved-base identity, decoding/encoding, file snapshots and regex search. |
 | `text-patch.js`, `change-tree.js`                  | Composed text deltas and display geometry in persistent balanced trees.                  |
 | `marker-index.js`                                  | Interval queries, invalidation and lazy translation of marker suffixes.                  |
-| `text-buffer.js`, `default-history-provider.js`    | Public editor policy, notifications, undo grouping and marker/selection history.         |
+| `text-buffer.js`, `history/history-provider.js`    | Public editor policy, notifications, undo grouping and marker/selection history.         |
 | `tree-sitter-document.js`, `tree-sitter-parser.js` | Revision journals, immutable parser sources and WASM input callbacks.                    |
 
 `TextStore` disables `DocumentCore`'s standalone history: the editor history provider is the single owner of user-visible undo and redo. This avoids retaining a second undo stack. The public TextBuffer transaction and notification contract remains intact for package compatibility. Kernel drafts publish atomically; an outer editor transaction can still publish sequential internal edits before its consolidated change event. See [Document edit contract](document-edit-contract.md).

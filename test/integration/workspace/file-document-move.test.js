@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const { conditionPromise } = require("../../../spec/helpers/async-spec-helpers");
-const { SaveCancelledError } = require("../../../src/buffer/save-errors");
+const { SaveCancelledError } = require("../../../src/buffer/file/save-errors");
 
 describe("file document moves", () => {
   let root;

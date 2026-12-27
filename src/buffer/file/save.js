@@ -55,7 +55,7 @@ function saveTo(owner, options, destination) {
     destination: file,
     confirmation,
     autoSave,
-    fileOperationGeneration: owner.fileOperationGeneration,
+    fileOperationGeneration: owner.fileOperations.generation,
     started: false,
     cancelled: false,
     cancel: () => {
@@ -88,7 +88,7 @@ function assertConfirmedSaveCurrent(owner, operation) {
     owner.destroyed ||
     operation.cancelled ||
     owner.saveConfirmation !== operation.confirmation ||
-    (!operation.started && operation.fileOperationGeneration !== owner.fileOperationGeneration) ||
+    (!operation.started && operation.fileOperationGeneration !== owner.fileOperations.generation) ||
     !sameSavePath(operation.path, owner.getPath())
   ) {
     throw new SaveCancelledError("Save cancelled because the buffer or its backing file changed");
@@ -112,11 +112,9 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
   owner.assertDecodingAllowsSave(file, filePath);
 
   if (operation) operation.started = true;
-  const saveRequest = ++owner.saveRequestSequence;
-  owner.fileOperationGeneration++;
-  owner.outstandingSaveCount++;
-
-  let resolveWrite;
+  const operations = owner.fileOperations;
+  const saveRequest = operations.beginSave();
+  let finishWrite;
   let writeSucceeded = false;
   let recoveryCleanup;
   let retainRecoveryOnFailure;
@@ -126,13 +124,7 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
 
     // Hooks can await a separate save. Serialize the backup, write and state
     // update after hooks finish, and discard any request overtaken there.
-    while (owner.saveWriteDone) await owner.saveWriteDone;
-    if (saveRequest < owner.lastWrittenSaveRequest) {
-      throw new SaveCancelledError("Save cancelled because a newer save completed");
-    }
-    if (owner.fileWatchOperationDepth > 0) {
-      throw new SaveCancelledError("Save cancelled because a file operation is in progress");
-    }
+    while (operations.writeDone) await operations.writeDone;
     assertSaveTargetCurrent(owner, file, useCurrentFile, operation);
     if (owner.file === file && owner.getPathRevision() !== sourceRevision)
       throw new SaveCancelledError("Save cancelled because the backing file moved");
@@ -149,12 +141,7 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
         throw new SaveCancelledError("Save cancelled because the backing file changed");
     };
     assertWriteTarget();
-    const { promise, resolve } = Promise.withResolvers();
-    owner.saveWriteDone = promise;
-    resolveWrite = resolve;
-    // A load begun while save hooks were pending must not commit a read
-    // that overlaps the write those hooks allowed.
-    owner.fileOperationGeneration++;
+    finishWrite = operations.beginWrite(saveRequest);
 
     if (localFile) await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
     let releaseRecovery;
@@ -223,7 +210,7 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
       owner.failedSaveRecovery.delete(filePath);
       recoveryCleanup = Promise.all([recoveryCleanup, failedRecovery()]);
     }
-    owner.lastWrittenSaveRequest = saveRequest;
+    operations.recordWrite(saveRequest);
     assertWriteTarget();
     commit();
     publish(encoding);
@@ -239,19 +226,8 @@ async function writeFile(owner, file, { autoSave, operation, useCurrentFile }, p
     }
     throw error;
   } finally {
-    if (resolveWrite) {
-      const finishWrite = () => {
-        owner.saveWriteDone = null;
-        resolveWrite(writeSucceeded);
-      };
-      // Let this save finish while cleanup runs. The next writer needs a
-      // fresh backup of the committed bytes.
-      if (recoveryCleanup) recoveryCleanup.then(finishWrite, finishWrite);
-      else finishWrite();
-    }
-    owner.outstandingSaveCount--;
-    if (owner.destroyed && owner.outstandingSaveCount === 0) owner.resetDestroyedText();
-    if (owner.pendingFileReconcile) queueMicrotask(() => void owner.reconcileWatchedFile?.());
+    finishWrite?.(writeSucceeded, recoveryCleanup);
+    operations.endSave();
   }
 
   const event = { path: filePath };

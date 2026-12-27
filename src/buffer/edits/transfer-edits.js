@@ -1,6 +1,6 @@
-const Point = require("../text/point");
-const Range = require("../text/range");
-const { PieceTree } = require("../text/model/text-model");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
+const { PieceTree } = require("../../text/model/text-model");
 const {
   MAX_EDIT_COMPARISON_STRING_UNITS,
   tryApplyIndependentEdits,

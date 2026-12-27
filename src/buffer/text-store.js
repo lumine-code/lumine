@@ -6,7 +6,7 @@ const { finished } = require("node:stream/promises");
 const { TextDecoder } = require("node:util");
 const iconv = require("iconv-lite");
 const { diffChars, diffLines } = require("diff");
-const PendingDigest = require("./pending-digest");
+const PendingDigest = require("./file/pending-digest");
 const { PieceTree, DocumentCore, TextPatch: Patch } = require("../text/model/text-model");
 const zero = { row: 0, column: 0 };
 const traverse = (a, b) => ({ row: a.row + b.row, column: b.row ? b.column : a.column + b.column });

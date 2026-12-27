@@ -1,9 +1,9 @@
 const File = require("./buffer-file");
-const Point = require("../text/point");
-const Range = require("../text/range");
-const { patchFromChanges } = require("./text-changes");
-const { traverse, traversal } = require("../text/point-arithmetic");
-const { ChangeEvent, indexForPatchPoint } = require("./change-event");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
+const { patchFromChanges } = require("../text-changes");
+const { traverse, traversal } = require("../../text/point-arithmetic");
+const { ChangeEvent, indexForPatchPoint } = require("../change-event");
 
 function textChangesOnlyPatch(patch) {
   if (!patch || patch.getChangeCount() === 0) return patch;
@@ -25,10 +25,9 @@ function createLoad(owner, options) {
   const filePath = file.getPath();
   const pathRevision = owner.getPathRevision();
   const encoding = options.encoding ?? owner.getEncoding();
-  const generation = ++owner.fileOperationGeneration;
-  const loadCount = ++owner.loadCount;
+  const generation = owner.fileOperations.invalidate();
   const isCurrent = () =>
-    owner.fileOperationGeneration === generation &&
+    owner.fileOperations.generation === generation &&
     owner.file === file &&
     owner.getPath() === filePath &&
     owner.getPathRevision() === pathRevision &&
@@ -128,8 +127,7 @@ function createLoad(owner, options) {
     // unchanged base against the backing file to detect a genuine conflict.
     if (owner.loaded) {
       await owner.reconcileFileChangeAfterCancelledLoad(
-        loadCount,
-        generation,
+        isCurrent,
         file,
         file instanceof File ? (owner.baseEncoding ?? encoding) : encoding,
       );
@@ -154,7 +152,7 @@ function loadSync(owner, options = {}) {
 async function load(owner, options = {}) {
   if (!options.observed) owner.updateDidHaveFileOnDisk();
   const read = createLoad(owner, options);
-  owner.pendingFileLoads++;
+  owner.fileOperations.beginRead();
   try {
     try {
       await owner.buffer.load(
@@ -175,11 +173,7 @@ async function load(owner, options = {}) {
     }
     return await read.complete();
   } finally {
-    owner.pendingFileLoads--;
-    if (owner.pendingFileLoads === 0) {
-      for (const resolve of owner.fileLoadWaiters.splice(0)) resolve();
-    }
-    if (owner.pendingFileReconcile) queueMicrotask(() => void owner.reconcileWatchedFile?.());
+    owner.fileOperations.endRead();
   }
 }
 
@@ -280,7 +274,7 @@ function finishLoading(owner, checkpoint, patch, options) {
         );
       }
 
-      attempt(() => require("./markers/marker-finalizers").run(owner));
+      attempt(() => require("../markers/marker-finalizers").run(owner));
       const markersSnapshot = owner.createMarkerSnapshot();
       if (checkpoint != null)
         owner.historyProvider.groupChangesSinceCheckpoint(checkpoint, {

@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const TextStore = require("../../../src/buffer/text-store");
 const TextChangeMap = require("../../../src/text/model/change-map");
-const DefaultHistoryProvider = require("../../../src/buffer/history-provider");
-const publish = require("../../../src/buffer/prepared-input-publication");
+const DefaultHistoryProvider = require("../../../src/buffer/history/history-provider");
+const publish = require("../../../src/buffer/edits/prepared-input-publication");
 const { Writable } = require("node:stream");
 
 async function candidate(buffer, mutate) {

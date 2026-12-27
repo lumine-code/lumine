@@ -1,7 +1,7 @@
 "use strict";
 const Point = require("../../text/point");
 const Range = require("../../text/range");
-const { MIN_BATCHED_MOVES, tryApplyMoves } = require("../../buffer/transfer-edits");
+const { MIN_BATCHED_MOVES, tryApplyMoves } = require("../../buffer/edits/transfer-edits");
 
 // Moving a screen line can move several buffer rows if it touches a fold.
 // Process groups from the edge they move towards so pending coordinates stay valid.

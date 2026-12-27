@@ -29,7 +29,7 @@ const {
 const { MAX_UNITS: PAINT_WINDOW_UNITS } = require("../../syntax/syntax-paint-window");
 const { isWrapBoundary: defaultIsWrapBoundary } = require("../../text/unicode");
 const completeCleanup = require("../../base/complete-cleanup");
-const bufferPositionAfterChange = require("../buffer-position-after-change");
+const bufferPositionAfterChange = require("../edits/buffer-position-after-change");
 const {
   planWrappedRowReflow,
   applyGeometrySplices,

@@ -1,7 +1,7 @@
-const TextStore = require("./text-store");
-const { PieceTree } = require("../text/model/text-model");
-const Range = require("../text/range");
-const { patchFromChanges } = require("./text-changes");
+const TextStore = require("../text-store");
+const { PieceTree } = require("../../text/model/text-model");
+const Range = require("../../text/range");
+const { patchFromChanges } = require("../text-changes");
 
 function splitsCRLF(source, offset) {
   return (

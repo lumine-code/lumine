@@ -1,58 +1,14 @@
-const { TextPatch: Patch } = require("../text/model/text-model");
-const markerHistory = require("./markers/marker-history-serialization");
-const { patchFromChanges } = require("./text-changes");
-const { INLINE_TEXT_LIMIT } = require("./serialized-text");
-
-function serializePatch(patch, options) {
-  return options.textSnapshots || patch.coordinateMap || patch.getTextSize() > INLINE_TEXT_LIMIT
-    ? patch.serializeSnapshot(options.textSnapshots === true)
-    : patch.serialize().toString("base64");
-}
-
-function deserializePatch(value) {
-  return Patch.deserialize(value?.version === 3 ? value : Buffer.from(value, "base64"));
-}
+const { TextPatch: Patch } = require("../../text/model/text-model");
+const markerHistory = require("../markers/marker-history-serialization");
+const { Checkpoint, Transaction } = require("./entries");
+const { serializeStack, deserializeStack } = require("./serialization");
+const {
+  snapshotFromCheckpoint,
+  snapshotFromTransaction,
+  entryFromSnapshot,
+} = require("./snapshot");
 
 const SerializationVersion = 8;
-
-class Checkpoint {
-  constructor(id, snapshot, isBarrier) {
-    this.id = id;
-    this.snapshot = snapshot;
-    this.isBarrier = isBarrier;
-    if (this.snapshot == null) {
-      global.lumine?.assert(false, "Checkpoint created without snapshot");
-      this.snapshot = {};
-    }
-  }
-}
-
-class Transaction {
-  constructor(markerSnapshotBefore, patch, markerSnapshotAfter, groupingInterval = 0) {
-    this.markerSnapshotBefore = markerSnapshotBefore;
-    this.patch = patch;
-    this.markerSnapshotAfter = markerSnapshotAfter;
-    this.groupingInterval = groupingInterval;
-    this.timestamp = Date.now();
-  }
-
-  shouldGroupWith(previousTransaction) {
-    const timeBetweenTransactions = this.timestamp - previousTransaction.timestamp;
-    return (
-      timeBetweenTransactions <
-      Math.min(this.groupingInterval, previousTransaction.groupingInterval)
-    );
-  }
-
-  groupWith(previousTransaction) {
-    return new Transaction(
-      previousTransaction.markerSnapshotBefore,
-      Patch.compose([previousTransaction.patch, this.patch]),
-      this.markerSnapshotAfter,
-      this.groupingInterval,
-    );
-  }
-}
 
 // Manages undo/redo for {@link TextBuffer}
 class DefaultHistoryProvider {
@@ -418,8 +374,8 @@ class DefaultHistoryProvider {
     return {
       version: SerializationVersion,
       nextCheckpointId: this.nextCheckpointId,
-      undoStack: this.serializeStack(this.undoStack, options, markers),
-      redoStack: this.serializeStack(this.redoStack, options, markers),
+      undoStack: serializeStack(this.undoStack, options, markers),
+      redoStack: serializeStack(this.redoStack, options, markers),
       markerTables: markers?.tables,
       maxUndoEntries: this.maxUndoEntries,
     };
@@ -431,10 +387,12 @@ class DefaultHistoryProvider {
       state.version === 7
         ? markerHistory.createLegacyReader()
         : markerHistory.createReader(state.markerTables);
+    const undoStack = deserializeStack(state.undoStack, readMarkers);
+    const redoStack = deserializeStack(state.redoStack, readMarkers);
     this.nextCheckpointId = state.nextCheckpointId;
     this.maxUndoEntries = state.maxUndoEntries;
-    this.undoStack = this.deserializeStack(state.undoStack, readMarkers);
-    this.redoStack = this.deserializeStack(state.redoStack, readMarkers);
+    this.undoStack = undoStack;
+    this.redoStack = redoStack;
   }
 
   getSnapshot(maxEntries) {
@@ -484,24 +442,12 @@ class DefaultHistoryProvider {
   }
 
   restoreFromSnapshot({ nextCheckpointId, undoStack, redoStack }) {
+    const restoredUndo = undoStack.map(entryFromSnapshot);
+    const restoredRedo = redoStack.map(entryFromSnapshot);
     this.nextCheckpointId = nextCheckpointId;
-    this.undoStack = undoStack.map(function (entry) {
-      switch (entry.type) {
-        case "transaction":
-          return transactionFromSnapshot(entry);
-        case "checkpoint":
-          return checkpointFromSnapshot(entry);
-      }
-    });
-
-    return (this.redoStack = redoStack.map(function (entry) {
-      switch (entry.type) {
-        case "transaction":
-          return transactionFromSnapshot(entry);
-        case "checkpoint":
-          return checkpointFromSnapshot(entry);
-      }
-    }));
+    this.undoStack = restoredUndo;
+    this.redoStack = restoredRedo;
+    return restoredRedo;
   }
 
   /**
@@ -517,119 +463,6 @@ class DefaultHistoryProvider {
     }
     return null;
   }
-
-  serializeStack(stack, options, markers) {
-    const result = [];
-    for (let entry of stack) {
-      switch (entry.constructor) {
-        case Checkpoint:
-          result.push({
-            type: "checkpoint",
-            id: entry.id,
-            snapshot: markers?.write(entry.snapshot),
-            isBarrier: entry.isBarrier,
-          });
-          break;
-        case Transaction:
-          result.push({
-            type: "transaction",
-            markerSnapshotBefore: markers?.write(entry.markerSnapshotBefore),
-            markerSnapshotAfter: markers?.write(entry.markerSnapshotAfter),
-            patch: serializePatch(entry.patch, options),
-          });
-          break;
-        case Patch:
-          result.push({
-            type: "patch",
-            data: serializePatch(entry, options),
-          });
-          break;
-        default:
-          throw new Error(
-            `Unexpected undoStack entry type during serialization: ${entry.constructor.name}`,
-          );
-      }
-    }
-    return result;
-  }
-
-  deserializeStack(stack, readMarkers) {
-    let result = [];
-    for (let entry of stack) {
-      switch (entry.type) {
-        case "checkpoint":
-          result.push(new Checkpoint(entry.id, readMarkers(entry.snapshot), entry.isBarrier));
-          break;
-        case "transaction":
-          result.push(
-            new Transaction(
-              readMarkers(entry.markerSnapshotBefore),
-              deserializePatch(entry.patch),
-              readMarkers(entry.markerSnapshotAfter),
-            ),
-          );
-          break;
-        case "patch":
-          result.push(deserializePatch(entry.data));
-          break;
-        default:
-          throw new Error(`Unexpected undoStack entry type during deserialization: ${entry.type}`);
-      }
-    }
-    return result;
-  }
-}
-
-function snapshotFromCheckpoint(checkpoint) {
-  return {
-    type: "checkpoint",
-    id: checkpoint.id,
-    markers: checkpoint.snapshot,
-  };
-}
-
-function checkpointFromSnapshot({ id, markers }) {
-  return new Checkpoint(id, markers, false);
-}
-
-function snapshotFromTransaction(transaction) {
-  const changes = [];
-  const iterable = transaction.patch.getChanges();
-  for (let i = 0; i < iterable.length; i++) {
-    const change = iterable[i];
-    const item = {
-      oldStart: change.oldStart,
-      oldEnd: change.oldEnd,
-      newStart: change.newStart,
-      newEnd: change.newEnd,
-      get oldText() {
-        return change.oldText;
-      },
-      get newText() {
-        return change.newText;
-      },
-    };
-    Object.defineProperties(item, {
-      oldTextSource: { value: change.oldTextSource },
-      newTextSource: { value: change.newTextSource },
-    });
-    changes.push(item);
-  }
-
-  return {
-    type: "transaction",
-    changes,
-    ...(transaction.patch.coordinateMap ? { coordinateMap: transaction.patch.coordinateMap } : {}),
-    markersBefore: transaction.markerSnapshotBefore,
-    markersAfter: transaction.markerSnapshotAfter,
-  };
-}
-
-function transactionFromSnapshot({ changes, coordinateMap, markersBefore, markersAfter }) {
-  // TODO: Return raw patch if there's no markersBefore && markersAfter
-  const patch = patchFromChanges(changes);
-  patch.coordinateMap = coordinateMap;
-  return new Transaction(markersBefore, patch, markersAfter);
 }
 
 module.exports = DefaultHistoryProvider;

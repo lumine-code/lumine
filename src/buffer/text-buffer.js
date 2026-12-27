@@ -3,7 +3,7 @@ const {
   MIN_INDEPENDENT_EDITS,
   textExtent,
   tryApplyIndependentEdits,
-} = require("./independent-edits");
+} = require("./edits/independent-edits");
 const {
   ChangeEvent,
   lazyEventValue,
@@ -11,13 +11,13 @@ const {
   immutableTransaction,
 } = require("./change-event");
 const { Emitter } = require("@lumine-code/event-kit");
-const File = require("./buffer-file");
+const File = require("./file/buffer-file");
 const diff = require("diff");
 const fs = require("fs");
 const crypto = require("crypto");
 const timers = require("node:timers");
 const TextStore = require("./text-store");
-const PendingDigest = require("./pending-digest");
+const PendingDigest = require("./file/pending-digest");
 const { INLINE_TEXT_LIMIT, serializeText, deserializeText } = require("./serialized-text");
 const { PieceTree, TextChangeMap } = require("../text/model/text-model");
 const {
@@ -28,7 +28,7 @@ const { idleDisposals } = require("../base/idle-disposal-queue");
 const Point = require("../text/point");
 const Range = require("../text/range");
 const { newlineRegex } = require("../text/line-endings");
-const DefaultHistoryProvider = require("./history-provider");
+const DefaultHistoryProvider = require("./history/history-provider");
 const NullLanguageMode = require("../syntax/null-language-mode");
 const Marker = require("./markers/marker");
 const MarkerLayer = require("./markers/marker-layer");
@@ -41,8 +41,8 @@ const {
 } = require("./text-changes");
 const Grim = require("@lumine-code/grim");
 const { scanInRange, collectReplacements } = require("./search/text-buffer-search");
-const { SaveCancelledError } = require("./save-errors");
-const { sameSavePath } = require("./save-confirmation");
+const FileOperations = require("./file/file-operations");
+const { sameSavePath } = require("./file/save-confirmation");
 
 const validatedRanges = Symbol("validated independent ranges");
 const preparedDiff = Symbol("prepared diff");
@@ -163,7 +163,6 @@ class TextBuffer {
     this.indexedPath = undefined;
     this.fileSubscriptions = null;
     this.nativeFileWatcher = null;
-    this.fileWatchClosedForMove = null;
     this.oldFileSubscriptions = null;
     this.emitter = new Emitter();
     this.changesSinceLastStoppedChangingEvent = [];
@@ -189,17 +188,13 @@ class TextBuffer {
     this.markerLayersWithPendingUpdateEvents = new Set();
     this.selectionsMarkerLayerIds = new Set();
     this.nextMarkerId = 1;
-    this.outstandingSaveCount = 0;
-    this.saveRequestSequence = 0;
-    this.lastWrittenSaveRequest = 0;
-    this.saveWriteDone = null;
+    this.fileOperations = new FileOperations(this);
     this.failedSaveRecovery = null;
     this.prepareSaveRecovery = null;
     this.projectWrites = null;
     this.saveConfirmation = null;
     this.saveConfirmationDecision = "ask";
     this.pendingConfirmedSave = null;
-    this.loadCount = 0;
     this.cachedHasAstral = null;
     this._emittedWillChangeEvent = false;
 
@@ -207,7 +202,6 @@ class TextBuffer {
     // Conflict and removal remain visible until a disk operation reconciles
     // them, even if undo happens to return the text to its saved base.
     this.fileState = this.buffer.getLength() > 0 ? "modified" : "unmodified";
-    this.fileOperationGeneration = 0;
     this.lossyRead = null;
     this.lossyBackingFile = null;
     this.baseEncoding = null;
@@ -215,12 +209,6 @@ class TextBuffer {
     // Whether a buffer has ever had a backing file, whether or not it exists
     // now.
     this.didHaveFileOnDisk = false;
-
-    this.fileWatchOperationDepth = 0;
-    this.explicitReloadDepth = 0;
-    this.pendingFileLoads = 0;
-    this.fileLoadWaiters = [];
-    this.pendingFileReconcile = false;
 
     this.setEncoding(params.encoding);
     this.setPreferredLineEnding(params.preferredLineEnding);
@@ -304,7 +292,7 @@ class TextBuffer {
         }),
       ]);
       const armed = await require("../base/wait-with-signal")(readiness, signal);
-      if (armed) this.pendingFileReconcile = false;
+      if (armed) this.fileOperations.pendingReconcile = false;
     } finally {
       timers.clearTimeout(timer);
     }
@@ -952,8 +940,7 @@ class TextBuffer {
       throw new Error("This data source does not support filesystem relocation");
     }
     const previousPath = file.getPath();
-    this.fileOperationGeneration++;
-    this.loadCount++;
+    this.fileOperations.invalidate();
     this.relocatingFile = file;
     try {
       this.emitter.emit("did-update-path", previousPath);
@@ -1010,8 +997,7 @@ class TextBuffer {
     }
 
     const hadFile = Boolean(this.file);
-    this.fileOperationGeneration++;
-    this.loadCount++;
+    this.fileOperations.invalidate();
     this.file = file;
     this.updatePathIndex();
     // A new File object represents a new backing path. Do not carry the old
@@ -1064,7 +1050,7 @@ class TextBuffer {
 
     this.encoding = encoding;
     if (this.file) {
-      this.fileOperationGeneration++;
+      this.fileOperations.invalidate();
       if (typeof this.file.setEncoding === "function") {
         this.file.setEncoding(encoding);
       }
@@ -1126,7 +1112,7 @@ class TextBuffer {
   async reopenWithEncoding(encoding, { signal } = {}) {
     if (typeof encoding !== "string" || !encoding) throw new TypeError("An encoding is required");
     if (!this.file || this.destroyed || this.outstandingSaveCount > 0 || signal?.aborted) return;
-    return this.reloadFromSource({
+    return this.fileOperations.reload({
       encoding,
       signal,
       textRevision: this.getTextRevision(),
@@ -1552,7 +1538,7 @@ class TextBuffer {
   getChangesToText(text) {
     const target = text instanceof PieceTree ? text : new PieceTree(text);
     const changes = this.buffer.diff(target).getChanges();
-    return require("./file-changes")
+    return require("./file/changes")
       .diffWithWholeLineEndings(this.getTextSnapshot(), target, changes)
       .map((change) =>
         Object.defineProperties(
@@ -1913,7 +1899,7 @@ class TextBuffer {
     const source = this.getTextSnapshot();
     const ReplacementMarkerPlan = require("./markers/replacement-marker-plan");
     const plan = new ReplacementMarkerPlan(this, source, { allowCustomTrackers: true });
-    const { prepareTextEdits, commitPreparedEdits } = require("./streaming-edits");
+    const { prepareTextEdits, commitPreparedEdits } = require("./edits/streaming-edits");
     const result = await prepareTextEdits(
       this,
       source,
@@ -1944,7 +1930,7 @@ class TextBuffer {
     const map = changes.coordinateMap;
     const editsForMap = require("../text/text-change-map-edits");
     if (editsForMap.canReplay(map)) {
-      if (map.transfers && require("./transfer-edits").tryReplayMoves(this, changes, origin))
+      if (map.transfers && require("./edits/transfer-edits").tryReplayMoves(this, changes, origin))
         return;
       const edits = editsForMap(map);
       let current = edits.next();
@@ -2741,7 +2727,7 @@ class TextBuffer {
 
   updateTransactionPositions(change, projectionEdits) {
     if (!this.transactionPositions?.size) return;
-    const bufferPositionAfterChange = require("./buffer-position-after-change");
+    const bufferPositionAfterChange = require("./edits/buffer-position-after-change");
     for (const tracker of this.transactionPositions) {
       tracker.position = (tracker.project ?? bufferPositionAfterChange)(
         tracker.position,
@@ -3166,7 +3152,7 @@ class TextBuffer {
    * @returns {Promise<Object>} Revision-bound replacement plan.
    */
   async prepareReplaceAllMatches(regex, replacement, options = {}) {
-    return require("./prepared-replacements").preparePlan(this, regex, replacement, options);
+    return require("./edits/prepared-replacements").preparePlan(this, regex, replacement, options);
   }
 
   /**
@@ -3179,7 +3165,7 @@ class TextBuffer {
    * @returns {Number} Replaced occurrences; observer failures are marked committed.
    */
   static commitPreparedReplacements(plans, options = {}) {
-    return require("./prepared-replacements").commitPlans(plans, options);
+    return require("./edits/prepared-replacements").commitPlans(plans, options);
   }
 
   /**
@@ -3776,19 +3762,19 @@ class TextBuffer {
 
   /** @private */
   saveTo(options, destination) {
-    return require("./file-save").saveTo(this, options, destination);
+    return require("./file/save").saveTo(this, options, destination);
   }
 
   /** @private */
   performSave(file, options) {
     const writes = this.projectWrites;
-    const saving = require("./file-save").writeFile(this, file, options, (encoding) => {
+    const saving = require("./file/save").writeFile(this, file, options, (encoding) => {
       this.#recoveredBaseDigest = undefined;
       this.lossyBackingFile = null;
       this.didHaveFileOnDisk = true;
       this.setFile(file);
       this.baseEncoding = encoding;
-      this.fileOperationGeneration++;
+      this.fileOperations.invalidate();
       this.digestWhenLastPersisted = this.buffer.baseTextDigest();
       this.loaded = true;
       this.updateFileStateFromBuffer({ resolveStickyState: true });
@@ -3805,12 +3791,12 @@ class TextBuffer {
    * @returns {Promise<TextBuffer|undefined>} Resolves to this buffer after loading, or undefined when a newer operation supersedes the load.
    */
   async reload() {
-    if (!this.saveWriteDone) return this.reloadFromSource({ discardChanges: true });
+    if (!this.fileOperations.writeDone) return this.fileOperations.reload({ discardChanges: true });
     const file = this.file;
     const filePath = this.getPath();
     const textRevision = this.getTextRevision();
     do {
-      const saved = await this.saveWriteDone;
+      const saved = await this.fileOperations.writeDone;
       // A failed writer may have left an incomplete file. A deferred reload
       // also loses ownership when the document is edited or retargeted.
       if (
@@ -3821,20 +3807,8 @@ class TextBuffer {
         this.getTextRevision() !== textRevision
       )
         return;
-    } while (this.saveWriteDone);
-    return this.reloadFromSource({ discardChanges: true, textRevision });
-  }
-
-  async reloadFromSource(options) {
-    this.explicitReloadDepth++;
-    try {
-      return await this.load({ ...options, internal: true });
-    } finally {
-      this.explicitReloadDepth--;
-      if (this.explicitReloadDepth === 0 && this.pendingFileReconcile) {
-        await this.reconcileWatchedFile?.();
-      }
-    }
+    } while (this.fileOperations.writeDone);
+    return this.fileOperations.reload({ discardChanges: true, textRevision });
   }
 
   /**
@@ -3977,7 +3951,7 @@ class TextBuffer {
   }
 
   loadSync(options) {
-    return require("./file-load").loadSync(this, options);
+    return require("./file/load").loadSync(this, options);
   }
 
   recordLoadedDecoding(filePath, encoding, decodingErrors) {
@@ -3987,22 +3961,17 @@ class TextBuffer {
   }
 
   load(options) {
-    return require("./file-load").load(this, options);
+    return require("./file/load").load(this, options);
   }
 
-  async reconcileFileChangeAfterCancelledLoad(loadCount, operationGeneration, file, encoding) {
+  async reconcileFileChangeAfterCancelledLoad(isCurrent, file, encoding) {
     const source = file instanceof File ? file.getPath() : () => file.createReadStream();
     let comparison;
     try {
       comparison = await this.compareFileWithBaseText(source, encoding);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      if (
-        this.loadCount === loadCount &&
-        this.fileOperationGeneration === operationGeneration &&
-        this.file === file &&
-        !this.isDestroyed()
-      ) {
+      if (isCurrent()) {
         this.pendingConfirmedSave?.cancel();
         this.setFileState("removed");
       }
@@ -4011,14 +3980,7 @@ class TextBuffer {
 
     // A newer load or a new backing file owns the state now. Do not let this
     // older comparison clear or reintroduce its conflict.
-    if (
-      this.loadCount !== loadCount ||
-      this.fileOperationGeneration !== operationGeneration ||
-      this.file !== file ||
-      this.isDestroyed()
-    ) {
-      return;
-    }
+    if (!isCurrent()) return;
 
     this.recordComparedDecoding(file, comparison.lossyRead);
     if (comparison.matches) {
@@ -4121,14 +4083,14 @@ class TextBuffer {
       this.setFileState("conflicted");
       return;
     }
-    return require("./file-changes").applyFileChanges(this, oldText, newText, changes);
+    return require("./file/changes").applyFileChanges(this, oldText, newText, changes);
   }
 
   async compareFileWithBaseText(source, encoding = this.baseEncoding ?? this.getEncoding()) {
     const file = this.file;
     const path = file.getPath();
     const revision = this.getTextRevision();
-    this.pendingFileLoads++;
+    this.fileOperations.beginRead();
     try {
       let hasDecodingErrors = false;
       const matches = await this.buffer.baseTextMatchesFile(source, encoding, () => {
@@ -4136,10 +4098,7 @@ class TextBuffer {
       });
       return { matches, lossyRead: hasDecodingErrors ? { path, revision, file } : null };
     } finally {
-      this.pendingFileLoads--;
-      if (this.pendingFileLoads === 0) {
-        for (const resolve of this.fileLoadWaiters.splice(0)) resolve();
-      }
+      this.fileOperations.endRead();
     }
   }
 
@@ -4149,47 +4108,32 @@ class TextBuffer {
     if (lossyRead || this.lossyBackingFile?.file === file) this.lossyBackingFile = lossyRead;
   }
 
-  async beginFileOperation({ releaseWatch = false } = {}) {
-    this.fileWatchOperationDepth++;
-    this.fileOperationGeneration++;
-    // Let an active write finish before a worker can move or rewrite its file.
-    // A failed writer may have left partial bytes protected by recovery.
-    if (this.saveWriteDone && !(await this.saveWriteDone)) {
-      throw new SaveCancelledError("File operation cancelled because an active save failed");
-    }
-    while (this.pendingFileLoads > 0) {
-      await new Promise((resolve) => this.fileLoadWaiters.push(resolve));
-    }
-    // The worker may still be resolving this path while observation is arming.
-    // Finish that preparation before the caller starts moving the file.
-    await this.fileWatchStartPromise;
-    if (releaseWatch && !this.fileWatchClosedForMove) {
-      // On Windows a native watch on a descendant can block a parent move.
-      // Wait until the worker has closed the watch before allowing disk work.
-      this.nativeFileWatcher?.dispose();
-      this.fileWatchClosedForMove = this.nativeFileWatcher?.closed ?? Promise.resolve();
-    }
-    if (this.fileWatchClosedForMove) await this.fileWatchClosedForMove;
+  get pendingFileLoads() {
+    return this.fileOperations.pendingReads;
   }
 
-  async endFileOperation() {
-    this.fileWatchOperationDepth = Math.max(0, this.fileWatchOperationDepth - 1);
-    if (this.fileWatchOperationDepth === 0) {
-      const needsWatch = this.fileWatchClosedForMove && this.usesNativeFileWatch;
-      this.fileWatchClosedForMove = null;
-      if (needsWatch && this.file && !this.destroyed) {
-        this.subscribeToFile();
-        // Arming the new watch also reconciles changes made while it was closed.
-        await this.fileWatchStartPromise;
-        return;
-      }
-      await this.fileWatchStartPromise;
-      await this.reconcileWatchedFile?.();
-    }
+  get outstandingSaveCount() {
+    return this.fileOperations.pendingSaves;
+  }
+
+  get fileWatchOperationDepth() {
+    return this.fileOperations.moveDepth;
+  }
+
+  get pendingFileReconcile() {
+    return this.fileOperations.pendingReconcile;
+  }
+
+  beginFileOperation(options) {
+    return this.fileOperations.beginMove(options);
+  }
+
+  endFileOperation() {
+    return this.fileOperations.endMove();
   }
 
   subscribeToFile() {
-    return require("./file-watch").subscribeToFile(this, (file, comparison) => {
+    return require("./file/watch").subscribeToFile(this, (file, comparison) => {
       if (file instanceof File) this.didHaveFileOnDisk = true;
       this.recordComparedDecoding(file, comparison.lossyRead);
       if (!comparison.matches) {

@@ -1,4 +1,4 @@
-const { compare, traverse, traversal } = require("../text/point-arithmetic");
+const { compare, traverse, traversal } = require("../../text/point-arithmetic");
 
 module.exports = function bufferPositionAfterChange(
   position,

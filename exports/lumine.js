@@ -11,7 +11,7 @@ const { filterPatch } = require("../src/git/diff/patch-filter");
 const Notification = require("../src/ui/notification");
 const { watchDirectory, watchFile } = require("../src/platform/file-watch/file-watch");
 const { Icon } = require("../src/ui/icons/icon-descriptor");
-const { isSaveCancellationError } = require("../src/buffer/save-errors");
+const { isSaveCancellationError } = require("../src/buffer/file/save-errors");
 const { updateRecentItemIds } = require("../src/ui/lists/select-list-recents");
 const {
   terminateOwnedProcess,

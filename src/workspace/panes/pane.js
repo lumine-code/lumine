@@ -16,7 +16,7 @@ const {
   SaveCancelledError,
   SaveConflictedError,
   isSaveCancellationError,
-} = require("../../buffer/save-errors");
+} = require("../../buffer/file/save-errors");
 const {
   PaneItemOperationError,
   assertCenterItemContract,

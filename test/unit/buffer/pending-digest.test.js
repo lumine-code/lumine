@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Writable } = require("node:stream");
 const temporaryDirectory = require("../../helpers/temp-directory");
-const PendingDigest = require("../../../src/buffer/pending-digest");
+const PendingDigest = require("../../../src/buffer/file/pending-digest");
 const TextStore = require("../../../src/buffer/text-store");
 const { PieceTree } = require("../../../src/text/model/text-model");
 

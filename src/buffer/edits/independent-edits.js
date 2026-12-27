@@ -1,8 +1,8 @@
-const { TextPatch, PieceTree } = require("../text/model/text-model");
-const Point = require("../text/point");
-const Range = require("../text/range");
-const NullLanguageMode = require("../syntax/null-language-mode");
-const { patchFromChanges } = require("./text-changes");
+const { TextPatch, PieceTree } = require("../../text/model/text-model");
+const Point = require("../../text/point");
+const Range = require("../../text/range");
+const NullLanguageMode = require("../../syntax/null-language-mode");
+const { patchFromChanges } = require("../text-changes");
 
 const LARGE_SPARSE_DISPLAY_ROW_SPAN = 32768;
 const MIN_UNCHANGED_DISPLAY_ROWS_PER_CHANGED_ROW = 16;

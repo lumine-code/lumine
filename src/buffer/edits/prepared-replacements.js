@@ -1,11 +1,11 @@
-const DefaultHistoryProvider = require("./history-provider");
-const markerEvents = require("./markers/marker-events");
-const Range = require("../text/range");
+const DefaultHistoryProvider = require("../history/history-provider");
+const markerEvents = require("../markers/marker-events");
+const Range = require("../../text/range");
 const plans = new WeakMap();
 
 async function preparePlan(buffer, regex, replacement, options) {
   buffer.assertCanEdit();
-  const { buildReplacement } = require("./search/document-search");
+  const { buildReplacement } = require("../search/document-search");
   const revision = buffer.getTextRevision();
   const snapshot = buffer.getTextSnapshot();
   const ranges = (options.ranges ?? [buffer.getRange()])
@@ -20,7 +20,7 @@ async function preparePlan(buffer, regex, replacement, options) {
   const sessions = merged.map((range) =>
     buffer.createSearch(regex, { range, signal: options.signal }),
   );
-  const ReplacementMarkerPlan = require("./markers/replacement-marker-plan");
+  const ReplacementMarkerPlan = require("../markers/replacement-marker-plan");
   const markerPlan = options.onlyMatch
     ? null
     : new ReplacementMarkerPlan(buffer, snapshot, { allowCustomTrackers: true });
@@ -69,7 +69,7 @@ async function preparePlan(buffer, regex, replacement, options) {
     // Custom trackers must read the actual intermediate live text. Prepare
     // every storage state before a synchronous, possibly multi-buffer commit.
     intermediate = await buffer.buffer.preparePublication(
-      require("../text/text-change-map-edits")(result.coordinateMap),
+      require("../../text/text-change-map-edits")(result.coordinateMap),
       { check },
     );
     try {
@@ -332,7 +332,7 @@ function commitPlans(prepared, options = {}) {
           }
         }
         for (const buffer of buffers)
-          errors.push(...require("./markers/marker-finalizers").run(buffer, true));
+          errors.push(...require("../markers/marker-finalizers").run(buffer, true));
         context.selectionFinalizersHandled = true;
       } catch (error) {
         failure = error;

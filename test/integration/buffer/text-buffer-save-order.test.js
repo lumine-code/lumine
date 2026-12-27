@@ -6,7 +6,7 @@ const { Readable, Writable } = require("node:stream");
 const { Disposable } = require("@lumine-code/event-kit");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const FileRecoveryService = require("../../../src/app/main/file-recovery-service");
-const { SaveCancelledError } = require("../../../src/buffer/save-errors");
+const { SaveCancelledError } = require("../../../src/buffer/file/save-errors");
 const temp = require("../../../spec/text-buffer-helpers/temp");
 
 describe("TextBuffer save order", () => {

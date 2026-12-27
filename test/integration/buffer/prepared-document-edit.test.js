@@ -1,7 +1,7 @@
 const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../src/buffer/text-buffer");
-const DefaultHistoryProvider = require("../../../src/buffer/history-provider");
+const DefaultHistoryProvider = require("../../../src/buffer/history/history-provider");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");

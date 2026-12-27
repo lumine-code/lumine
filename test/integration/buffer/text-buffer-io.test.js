@@ -8,8 +8,8 @@ const { Disposable } = require("@lumine-code/event-kit");
 const Point = require("../../../src/text/point");
 const Range = require("../../../src/text/range");
 const TextBuffer = require("../../../src/buffer/text-buffer");
-const { SaveCancelledError } = require("../../../src/buffer/save-errors");
-const TextBufferFile = require("../../../src/buffer/buffer-file");
+const { SaveCancelledError } = require("../../../src/buffer/file/save-errors");
+const TextBufferFile = require("../../../src/buffer/file/buffer-file");
 const TextStore = require("../../../src/buffer/text-store");
 const fsAdmin = require("@lumine-code/fs-admin");
 const {

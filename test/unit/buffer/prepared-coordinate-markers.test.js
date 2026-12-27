@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const CoordinateMarkerPlan = require("../../../src/buffer/markers/coordinate-marker-plan");
-const { createPlan } = require("../../../src/buffer/prepared-replacements");
+const { createPlan } = require("../../../src/buffer/edits/prepared-replacements");
 
 for (const ending of ["\n", "\r\n"])
   test(`prepared coordinates preserve scalar marker geometry and invalidation (${JSON.stringify(ending)})`, async () => {

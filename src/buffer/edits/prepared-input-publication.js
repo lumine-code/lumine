@@ -1,8 +1,8 @@
-const Range = require("../text/range");
-const { TextPatch } = require("../text/model/text-model");
-const markerEvents = require("./markers/marker-events");
-const DefaultHistoryProvider = require("./history-provider");
-const editsForMap = require("../text/text-change-map-edits");
+const Range = require("../../text/range");
+const { TextPatch } = require("../../text/model/text-model");
+const markerEvents = require("../markers/marker-events");
+const DefaultHistoryProvider = require("../history/history-provider");
+const editsForMap = require("../../text/text-change-map-edits");
 
 function* localEdits(changes) {
   for (const change of changes) {
@@ -137,7 +137,7 @@ module.exports = async function publishPreparedInput({
           }
           if (event && !localEvents) attempt(() => buffer.emitDidChangeEvent(event));
           attempt(finalize);
-          attempt(() => require("./markers/marker-finalizers").run(buffer));
+          attempt(() => require("../markers/marker-finalizers").run(buffer));
           context.selectionFinalizersHandled = true;
           events.flush(errors);
         });

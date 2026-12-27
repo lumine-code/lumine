@@ -1,10 +1,11 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const File = require("./buffer-file");
-const { watchFile } = require("../platform/file-watch/file-watch");
-const { debounce } = require("./text-changes");
+const { watchFile } = require("../../platform/file-watch/file-watch");
+const { debounce } = require("../text-changes");
 
 function subscribeToFile(owner, applyComparison) {
   const file = owner.file;
+  const operations = owner.fileOperations;
   const hasCustomWatch = file.onDidChange || file.onDidDelete || file.onDidRename;
   owner.nativeFileWatcher = null;
   owner.usesNativeFileWatch = !hasCustomWatch && typeof file.getPath === "function";
@@ -25,23 +26,14 @@ function subscribeToFile(owner, applyComparison) {
 
   const reconcileChange = async (checkForRemoval = false) => {
     if (disposed || owner.destroyed || owner.file !== file) return;
-    if (
-      owner.fileWatchOperationDepth ||
-      owner.explicitReloadDepth > 0 ||
-      owner.outstandingSaveCount > 0 ||
-      !owner.loaded
-    ) {
-      owner.pendingFileReconcile = true;
-      return;
-    }
-    owner.pendingFileReconcile = false;
+    if (operations.deferWatchEvent()) return;
     // Native reads report ENOENT themselves. Checking first blocks the
     // renderer and cannot guarantee the path still exists at open time.
     if (!(file instanceof File) && !file.existsSync()) {
       if (checkForRemoval && owner.didHaveFileOnDisk) onDidDelete();
       return;
     }
-    const operationGeneration = ++owner.fileOperationGeneration;
+    const operationGeneration = operations.invalidate();
 
     if (owner.fileState !== "unmodified") {
       // Read the file the same way `load` does. A custom data source (see
@@ -54,14 +46,14 @@ function subscribeToFile(owner, applyComparison) {
         comparison = await owner.compareFileWithBaseText(source);
       } catch (error) {
         if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-          if (operationGeneration === owner.fileOperationGeneration && owner.didHaveFileOnDisk)
+          if (operationGeneration === operations.generation && owner.didHaveFileOnDisk)
             onDidDelete();
           return;
         }
         throw error;
       }
       if (
-        owner.fileOperationGeneration !== operationGeneration ||
+        operations.generation !== operationGeneration ||
         owner.file !== file ||
         owner.isDestroyed()
       ) {
@@ -103,16 +95,8 @@ function subscribeToFile(owner, applyComparison) {
   const onDidDelete = () => {
     if (disposed || owner.destroyed || owner.file !== file) return;
     owner.didHaveFileOnDisk = true;
-    if (
-      owner.fileWatchOperationDepth ||
-      owner.explicitReloadDepth > 0 ||
-      (owner.pendingFileLoads > 0 && !owner.loaded) ||
-      owner.outstandingSaveCount > 0
-    ) {
-      owner.pendingFileReconcile = true;
-      return;
-    }
-    owner.fileOperationGeneration++;
+    if (operations.deferWatchEvent(true)) return;
+    operations.invalidate();
     // Keep `this.file` so a regular Save recreates the same path. The
     // workspace owns the optional clean-tab auto-close policy.
     return owner.setFileState("removed");
@@ -150,7 +134,7 @@ function subscribeToFile(owner, applyComparison) {
         }),
       );
     }
-  } else if (owner.usesNativeFileWatch && !owner.fileWatchClosedForMove) {
+  } else if (owner.usesNativeFileWatch && !operations.watchClosedForMove) {
     const watcher = owner.fileWatchClient
       ? owner.fileWatchClient.watchFile(file.getPath())
       : watchFile(file.getPath());

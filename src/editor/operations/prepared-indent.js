@@ -244,7 +244,7 @@ async function prepare(editor, data, options, queue) {
     let failure, committedRevision;
     try {
       check();
-      await require("../../buffer/prepared-input-publication")({
+      await require("../../buffer/edits/prepared-input-publication")({
         buffer,
         changes,
         appliedChanges: plan.appliedChanges,

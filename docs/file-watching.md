@@ -58,7 +58,9 @@ buffer.onDidStopChanging(({ transactions }) => {
 });
 ```
 
-Use `onWillReload` to retire transient editing state before the loaded patch moves markers: cancel completion or signature requests and end active snippet expansions. This boundary also fires for an explicit reload whose contents are unchanged; a watcher read that finds identical contents emits no reload boundary.
+Use `onWillReload` to cancel completion or signature requests and end active snippet expansions before the loaded patch moves markers. This event also fires for an explicit reload whose contents are unchanged. A watcher read that finds identical contents emits no reload event.
+
+During a file reread, `onWillReload` and `onWillChange` see the previous text and revision. An exception there rejects the read before the store changes. If a reload observer edits the document or changes its backing file, the pending patch is discarded. Once the store changes, the buffer finishes updating history, markers and file state even if a change listener throws.
 
 ## Ownership and platforms
 

@@ -127,7 +127,7 @@ describe("TextBuffer deferred file observation", () => {
       .createHash("sha256")
       .update(source, "utf16le")
       .digest("hex");
-    const PendingDigest = require("../../../src/buffer/pending-digest");
+    const PendingDigest = require("../../../src/buffer/file/pending-digest");
     const advance = t.mock.method(PendingDigest.prototype, "advance");
     buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });
     assert.equal(advance.mock.callCount(), 0);
@@ -149,7 +149,7 @@ describe("TextBuffer deferred file observation", () => {
   it("stops a pending digest when a large buffer closes before its first slice", async (t) => {
     const file = path.join(directory, "closing.lst");
     fs.writeFileSync(file, "x".repeat(65537));
-    const PendingDigest = require("../../../src/buffer/pending-digest");
+    const PendingDigest = require("../../../src/buffer/file/pending-digest");
     const stop = t.mock.method(PendingDigest.prototype, "stop");
     const advance = t.mock.method(PendingDigest.prototype, "advance");
     buffer = await TextBuffer.load(file, { initialFileSize: 16 * 1024 * 1024 });

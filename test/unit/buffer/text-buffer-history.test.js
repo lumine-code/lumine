@@ -1,10 +1,35 @@
 const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const DefaultHistoryProvider = require("../../../src/buffer/history-provider");
+const DefaultHistoryProvider = require("../../../src/buffer/history/history-provider");
 const { createBuffer, assertChangesEqual } = require("../../helpers/text-buffer");
 
 describe("TextBuffer", () => {
   let buffer;
+  for (const format of ["snapshot", "session"]) {
+    it(`keeps both history stacks intact when a ${format} contains an invalid redo entry`, (t) => {
+      const document = createBuffer(t, "a");
+      document.append("b");
+      document.append("c");
+      document.undo();
+      const history = document.historyProvider;
+      const snapshot = format === "snapshot";
+      const state = snapshot ? history.getSnapshot(10) : history.serialize({});
+      state.nextCheckpointId = 1000;
+      state.undoStack = [];
+      state.redoStack.push({ type: "unknown" });
+      assert.throws(
+        () => (snapshot ? history.restoreFromSnapshot(state) : history.deserialize(state)),
+        /unknown/i,
+      );
+      assert.notEqual(history.nextCheckpointId, 1000);
+      document.undo();
+      assert.equal(document.getText(), "a");
+      document.redo();
+      document.redo();
+      assert.equal(document.getText(), "abc");
+    });
+  }
+
   describe("::undo() and ::redo()", function () {
     beforeEach((t) => {
       buffer = createBuffer(t, { text: "hello\nworld\r\nhow are you doing?" });

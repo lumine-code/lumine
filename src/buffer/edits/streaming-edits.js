@@ -1,8 +1,8 @@
-const { PieceTree } = require("../text/model/text-model");
-const TextStore = require("./text-store");
-const Range = require("../text/range");
-const { buildReplacement } = require("./search/document-search");
-const { normalizeLineEndings } = require("../text/text-source");
+const { PieceTree } = require("../../text/model/text-model");
+const TextStore = require("../text-store");
+const Range = require("../../text/range");
+const { buildReplacement } = require("../search/document-search");
+const { normalizeLineEndings } = require("../../text/text-source");
 
 function* synchronousBatches(edits) {
   let batch = [];
@@ -156,7 +156,7 @@ function commitPreparedEdits(owner, { source, options, result, plan, check }) {
       // Trackers read each live splice, but marker observers see the completed
       // text, selection finalizer and enclosing presentation wrapper.
       if (plan.requiresIntermediateEdits) {
-        markerPublications = require("./markers/marker-events").begin(owner);
+        markerPublications = require("../markers/marker-events").begin(owner);
         const displayMarkers = plan.layers.flatMap(({ layer }) =>
           Array.from(layer.displayMarkerLayers, (displayLayer) => ({
             layer: displayLayer,
@@ -204,7 +204,7 @@ function commitPreparedEdits(owner, { source, options, result, plan, check }) {
           // Replay the prepared map rather than the producer: calculations
           // and other stateful transformations must run only once. Expanding
           // it lazily also retains every splice beyond the parser journal.
-          for (const change of require("../text/text-change-map-edits")(result.coordinateMap))
+          for (const change of require("../../text/text-change-map-edits")(result.coordinateMap))
             owner.applyChange(owner.buffer.prepareEditFromChange(change), {
               recordHistory: true,
             });
@@ -220,7 +220,7 @@ function commitPreparedEdits(owner, { source, options, result, plan, check }) {
           });
         }
         options.didCommit?.();
-        require("./markers/marker-finalizers").run(owner);
+        require("../markers/marker-finalizers").run(owner);
         committed = true;
       });
     };
