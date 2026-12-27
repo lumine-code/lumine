@@ -1,0 +1,12 @@
+[package]
+name = "lumine-file-walker"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+ignore = "=0.4.24"
+
+[profile.release]
+strip = true
