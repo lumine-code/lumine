@@ -23,6 +23,17 @@ describe("::activateItem(item)", () => {
     assert.equal(pane.getActiveItem(), item);
   });
 
+  it("skips insertion lookups for existing tabs and still validates their lifetime", (t) => {
+    const [first, second] = pane.getItems();
+    const lookup = t.mock.method(pane, "getActiveItemIndex");
+    pane.activateItem(second);
+    pane.activateItem(first);
+    assert.equal(lookup.mock.callCount(), 0);
+    t.mock.method(second, "isDestroyed", () => true);
+    assert.throws(() => pane.activateItem(second), /already been destroyed/);
+    assert.ok(pane.getActiveItem() === first);
+  });
+
   it("invokes ::onDidChangeActiveItem() observers", () => {
     const observed = [];
     pane.onDidChangeActiveItem((item) => observed.push(item));

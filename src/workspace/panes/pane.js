@@ -644,17 +644,19 @@ module.exports = class Pane {
     return result;
   }
 
-  // Build the itemStack after deserializing
-  addItemsToStack(itemStackIndices) {
-    if (this.items.length > 0) {
-      if (itemStackIndices.length !== this.items.length || itemStackIndices.includes(-1)) {
-        itemStackIndices = this.items.map((item, i) => i);
-      }
-
-      for (let itemIndex of itemStackIndices) {
-        this.addItemToStack(this.items[itemIndex]);
+  // Restore in one pass. Stale or repeated indices must not make a tab
+  // unreachable when cycling through the recent items.
+  addItemsToStack(indices) {
+    if (indices.length === this.items.length) {
+      const ordered = indices.map((index) =>
+        Number.isInteger(index) ? this.items[index] : undefined,
+      );
+      if (!ordered.includes(undefined) && new Set(ordered).size === ordered.length) {
+        this.itemStack = ordered;
+        return;
       }
     }
+    this.itemStack = this.items.slice();
   }
 
   // Add item (or move item) to the end of the itemStack
@@ -830,11 +832,7 @@ module.exports = class Pane {
   activateItem(item, options = {}) {
     return this.transactActiveState(() => {
       if (item) {
-        const index =
-          this.getPendingItem() === this.activeItem
-            ? this.getActiveItemIndex()
-            : this.getActiveItemIndex() + 1;
-        this.addItem(item, Object.assign({}, options, { index }));
+        this.#addItem(item, options, true);
         this.setActiveItem(item);
         if (options.activatePane === true) this.activate();
       }
@@ -859,10 +857,11 @@ module.exports = class Pane {
    * @returns {*} added item.
    */
   addItem(item, options = {}) {
+    return this.#addItem(item, options, false);
+  }
+
+  #addItem(item, options, activating) {
     this.container?.assertMutable?.();
-    const index = options.index != null ? options.index : this.getActiveItemIndex() + 1;
-    const moved = options.moved != null ? options.moved : false;
-    const pending = options.pending != null ? options.pending : false;
 
     if (!item || typeof item !== "object") {
       throw new Error(`Pane items must be objects. Attempted to add item ${item}.`);
@@ -877,6 +876,13 @@ module.exports = class Pane {
     }
 
     if (this.hasItem(item) || this.subscriptionsPerItem.has(item)) return;
+
+    // Switching to an existing tab needs no insertion index or options copy.
+    const index = activating
+      ? this.getActiveItemIndex() + (this.getPendingItem() === this.activeItem ? 0 : 1)
+      : (options.index ?? this.getActiveItemIndex() + 1);
+    const moved = options.moved ?? false;
+    const pending = options.pending ?? false;
     if (this.container) {
       assertItemLocation(item, this.container.getLocation());
       this.container.assertItemAvailable(item, this);
@@ -1061,7 +1067,7 @@ module.exports = class Pane {
    * @returns {Array<*>} of added items.
    */
   addItems(items, index = this.getActiveItemIndex() + 1) {
-    items = items.filter((item) => !this.items.includes(item));
+    items = items.filter((item) => !this.hasItem(item));
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       this.addItem(item, { index: index + i });

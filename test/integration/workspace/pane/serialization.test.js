@@ -127,6 +127,22 @@ describe("serialization", () => {
     assert.deepEqual(newPane.getItems(), newPane.itemStack);
   });
 
+  it("keeps every tab reachable when the saved history repeats an index", () => {
+    const state = pane.serialize();
+    state.itemStackIndices = [2, 2, 1];
+    const restored = restorePane(state);
+    const visited = new Set();
+    for (let i = 0; i < state.items.length; i++) {
+      restored.activateNextRecentlyUsedItem();
+      visited.add(restored.getActiveItem());
+    }
+    assert.deepEqual(
+      [...visited].map((item) => item.name),
+      ["B", "A", "C"],
+    );
+    assert.deepEqual(restored.itemStack, restored.getItems());
+  });
+
   it("does not serialize the reference to the items in the itemStack for pane items that will not be serialized", () => {
     const [item1, item2, item3] = pane.getItems();
     pane.itemStack = [item2, item1, item3];
