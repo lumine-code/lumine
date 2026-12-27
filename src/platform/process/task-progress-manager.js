@@ -77,9 +77,11 @@ module.exports = class TaskProgressManager {
     if (owner.isSpec || owner.offscreen || owner.headless) return;
     if (!generation || this.generations.get(owner)?.token !== generation)
       throw new Error("The task progress renderer generation has ended");
+    // Completing a task during close has the same effect as disposing its
+    // reporter. Only the current generation can clear its existing work.
+    if (status.count === 0) return this.remove(owner, id, generation);
     if (owner.unloading || owner.isClosing?.())
       throw new Error("The task progress renderer is unloading");
-    if (status.count === 0) return this.remove(owner, id, generation);
 
     let record = this.owners.get(owner);
     if (!record) {

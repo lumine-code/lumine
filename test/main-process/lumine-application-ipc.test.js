@@ -392,6 +392,25 @@ describe("LumineApplication", function () {
         LumineApplication.handleAppAction(event, "setTaskProgress", "late", { count: 1 }, incoming),
         /unloading/,
       );
+      await assert.rejects(
+        LumineApplication.handleAppAction(
+          event,
+          "setTaskProgress",
+          "build",
+          { count: 0 },
+          outgoing,
+        ),
+        /generation has ended/,
+      );
+      assert.strictEqual(app.taskProgress.setBadgeCount.mock.calls.at(-1).arguments[0], 2);
+      await LumineApplication.handleAppAction(
+        event,
+        "setTaskProgress",
+        "build",
+        { count: 0 },
+        incoming,
+      );
+      assert.strictEqual(app.taskProgress.setBadgeCount.mock.calls.at(-1).arguments[0], 0);
       await LumineApplication.handleAppAction(event, "removeTaskProgress", "build", incoming);
       assert.strictEqual(app.taskProgress.setBadgeCount.mock.calls.at(-1).arguments[0], 0);
       w1.unloading = false;

@@ -216,6 +216,26 @@ test("late outgoing reports cannot survive navigation or clear a replacement gen
   assert.deepEqual(owner.browserWindow.webContents.eventNames(), []);
 });
 
+for (const state of ["closing", "unloading"]) {
+  test(`an active reporter can clear progress while ${state} without admitting late work`, () => {
+    const { manager, owner, badges } = setup();
+    const old = manager.generations.get(owner).token;
+    manager.beginGeneration(owner);
+    update(manager, owner, "build", { count: 2 });
+    owner.unloading = state === "unloading";
+    owner.isClosing = () => state === "closing";
+    assert.throws(() => manager.update(owner, "build", { count: 0 }, old), /generation has ended/);
+    assert.throws(() => update(manager, owner, "build", { count: 0, progress: -1 }), TypeError);
+    assert.throws(() => update(manager, owner, "build", { count: 1 }), /unloading/);
+    assert.equal(badges.at(-1), 2);
+    update(manager, owner, "build", { count: 0 });
+    assert.equal(badges.at(-1), 0);
+    assert.equal(manager.owners.size, 0);
+    assert.equal(owner.browserWindow.calls.at(-1), -1);
+    manager.dispose();
+  });
+}
+
 test("navigation invalidates an idle renderer's bootstrap token too", () => {
   const { manager, owner } = setup();
   const outgoing = manager.generations.get(owner).token;
