@@ -349,6 +349,39 @@ describe("PaneElement", function () {
   });
 
   describe("when the active item changes", function () {
+    it("keeps a partially visible pane in place when focus follows the selected editor", async (t) => {
+      const viewport = document.createElement("div");
+      viewport.style.cssText =
+        "position:fixed;left:0;top:0;width:720px;height:340px;overflow:auto;overflow-anchor:none";
+      const spacer = document.createElement("div");
+      spacer.style.height = "370px";
+      containerElement.style.cssText = "position:relative;width:660px;height:280px";
+      viewport.append(spacer, containerElement, spacer.cloneNode());
+      globalThis.attachToDOM(viewport);
+      const first = lumine.workspace.buildTextEditor({ autoHeight: false });
+      const second = lumine.workspace.buildTextEditor({ autoHeight: false });
+      t.after(() => {
+        first.destroy();
+        second.destroy();
+      });
+      first.setText("text\n".repeat(150));
+      pane.activateItem(first);
+      await waitForFrames(() => first.getElement().getMaxScrollTop() > 370);
+      first.getElement().setScrollTop(370);
+      pane.activateItem(second);
+      second.getElement().focus();
+      viewport.scrollTop = 128;
+      await new Promise(requestAnimationFrame);
+      assert.ok(second.getElement().contains(document.activeElement));
+      const top = viewport.scrollTop;
+      assert.ok(top > 0);
+      pane.activateItem(first);
+      await new Promise(requestAnimationFrame);
+      assert.ok(first.getElement().contains(document.activeElement));
+      assert.equal(first.getElement().getScrollTop(), 370);
+      assert.equal(viewport.scrollTop, top);
+    });
+
     for (const previous of ["", "old text"]) {
       it(`paints a hidden edit before revealing a ${previous ? "stale" : "blank"} tab without taking focus`, async (t) => {
         containerElement.style.cssText = "width: 640px; height: 360px";

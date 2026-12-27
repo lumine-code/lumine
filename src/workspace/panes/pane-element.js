@@ -254,7 +254,10 @@ class PaneElement extends HTMLElement {
       !retainsMovingFocus &&
       !itemView.contains(this.ownerDocument.activeElement)
     ) {
-      itemView.focus();
+      // The pane already owned focus. Preserve the surrounding viewport
+      // while the editor restores its own scroll position and hidden input.
+      if (itemView.localName === "lumine-text-editor") itemView.focus({ preventScroll: true });
+      else itemView.focus();
     }
   }
 
