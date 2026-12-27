@@ -181,6 +181,60 @@ describe("TextEditor auto-height layout outside the viewport", () => {
     assert.ok(editor.getElement().querySelector(".cursor.example-cursor"));
   });
 
+  function prepareColoredExample() {
+    editor.setText("=> example");
+    editor.update({ readOnly: true, keyboardInputEnabled: false });
+    const element = editor.getElement();
+    editor.decorateMarker(
+      editor.markBufferRange([
+        [0, 1],
+        [0, 2],
+      ]),
+      {
+        type: "text",
+        class: "example-operator",
+        style: { color: "rgb(255, 0, 0)" },
+      },
+    );
+    expandHost();
+    element.setUpdatedSynchronously(false);
+    assert.equal(element.prepareOffscreenLines(), true);
+    const token = element.querySelector(".line:not(.dummy) .example-operator");
+    assert.equal(token.textContent, ">");
+    assert.ok(element.querySelector(".line-number:not(.dummy)"));
+    assert.equal(component.visible, false);
+    return () => token.querySelector('span[aria-hidden="true"]');
+  }
+
+  it("prepares offscreen colors and numbers, then splits ligatures on reveal", (t) => {
+    const shape = t.mock.method(component, "updateShapingBoundaries");
+    const boundary = prepareColoredExample();
+    const height = host.scrollHeight;
+    assert.equal(boundary(), null);
+    assert.equal(shape.mock.callCount(), 0);
+    component.didShow();
+    assert.ok(boundary());
+    assert.equal(component.shapingUpdates.size, 0);
+    assert.equal(host.scrollHeight, height);
+  });
+
+  for (const [name, read] of [
+    ["line width", (view) => view.getLongestLineWidth()],
+    ["cursor position", (view) => view.pixelPositionForScreenPosition({ row: 0, column: 1 }).left],
+    ["hit testing", (view) => view.screenPositionForPixelPosition({ top: 0, left: 3 }).column],
+  ]) {
+    it(`finishes shaping for offscreen ${name} before reveal`, () => {
+      const boundary = prepareColoredExample();
+      assert.equal(boundary(), null);
+      const measured = read(component);
+      assert.ok(Number.isFinite(measured));
+      assert.ok(boundary());
+      assert.equal(component.visible, false);
+      component.didShow();
+      assert.equal(read(component), measured);
+    });
+  }
+
   function prepareExamples(t) {
     const other = new TextEditor({ autoHeight: true, readOnly: true });
     t.after(() => other.destroy());

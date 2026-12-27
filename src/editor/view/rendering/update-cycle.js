@@ -54,6 +54,17 @@ function scheduleOffscreenSyntax(view) {
   return true;
 }
 
+function canDeferLineWidth(view) {
+  const { model } = view.props;
+  return (
+    view.longestLineToMeasure != null &&
+    model.isReadOnly() &&
+    model.getAutoHeight() &&
+    !model.getAutoWidth() &&
+    view.softWrapFitsViewport()
+  );
+}
+
 function cancelOffscreenSyntax(view) {
   const queue = view.syntaxQueue;
   if (!queue) return;
@@ -360,7 +371,17 @@ module.exports = {
   },
 
   measureContentDuringUpdateSync(view, autoscroll) {
-    view.updateShapingBoundaries();
+    // Offscreen examples already have their text, colors and gutter. Reading
+    // computed colors to split ligatures forces a style pass for each one.
+    // Keep these rows queued until didShow or a request for exact geometry.
+    const deferShaping =
+      view.preparingOffscreenLines &&
+      !view.updatedSynchronously &&
+      !view.focused &&
+      !view.horizontalPositionsToMeasure.size &&
+      !view.props.model.isKeyboardInputEnabled() &&
+      canDeferLineWidth(view);
+    if (!deferShaping) view.updateShapingBoundaries();
     for (const {
       props: { screenLine },
     } of view.lineGeometryUpdates) {
@@ -381,14 +402,7 @@ module.exports = {
     // freshly highlighted text here forces a second style/layout pass after
     // applying shaping markers. Keep the line available for an explicit read
     // or a later update that enables horizontal overflow.
-    const { model } = view.props;
-    if (
-      view.longestLineToMeasure &&
-      model.isReadOnly() &&
-      model.getAutoHeight() &&
-      !model.getAutoWidth() &&
-      view.softWrapFitsViewport()
-    ) {
+    if (canDeferLineWidth(view)) {
       view.deferredWidthLine = view.longestLineToMeasure;
     } else {
       view.measureLongestLineWidth();

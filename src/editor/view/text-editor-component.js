@@ -368,6 +368,7 @@ module.exports = class TextEditorComponent {
   }
 
   pixelPositionForScreenPosition({ row, column }) {
+    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
     this.flushBlockProjection();
     const top = this.pixelPositionAfterBlocksForRow(row);
     let left = this.pixelLeftForRowAndColumn(row, column);
@@ -2149,6 +2150,7 @@ module.exports = class TextEditorComponent {
   }
 
   measureLongestLineWidth() {
+    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
     this.deferredWidthLine = null;
     return dimensions.measureLongestLineWidth(this);
   }
@@ -2284,6 +2286,7 @@ module.exports = class TextEditorComponent {
   }
 
   screenPositionForPixelPosition(position, options) {
+    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
     return screenPositionForPixelPosition(this, position, options);
   }
 
