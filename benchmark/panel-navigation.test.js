@@ -7,6 +7,7 @@ const { execFile } = require("node:child_process");
 const { test } = require("node:test");
 const { promisify } = require("node:util");
 const { navigationTiming } = require("./helpers/navigation-timing");
+const GitHost = require("../src/git/host/git-host");
 
 const run = promisify(execFile);
 const frame = () => new Promise(requestAnimationFrame);
@@ -143,6 +144,14 @@ test(
   { timeout: 240000 },
   async (t) => {
     const { workspace, packages } = lumine;
+    // Specs normally run Git in the renderer. Use the same transport as a
+    // regular window so spawning Git processes cannot block animation frames.
+    GitHost.reset();
+    GitHost.setForkModeForTesting(true);
+    t.after(() => {
+      GitHost.reset();
+      GitHost.setForkModeForTesting(null);
+    });
     const host = workspace.getElement();
     host.style.cssText = "position:fixed;left:0;top:0;width:1320px;height:840px";
     globalThis.attachToDOM(host);
@@ -222,6 +231,7 @@ test(
     await frame();
     await frame();
     assert.equal(pane.getItems().length, parameters.documents + 1);
+    assert.ok(GitHost.instance().child, "Expected the production Git worker");
     // Pair each action with its first two animation callbacks. The readiness
     // clock includes the checks against layout and text in the first callback.
     const activations = [],
@@ -331,13 +341,16 @@ test(
       "LUMINE_PERF=" +
         JSON.stringify({
           scenario: "panels",
-          parameters: { ...parameters, notebookReturns: returns.length },
+          parameters: { ...parameters, notebookReturns: returns.length, gitHost: "worker" },
           metrics: {
             activationP95Ms: timing.activationMs.p95,
             frameP95Ms: timing.frameIntervalMs.p95,
             maxFrameGapMs: timing.frameIntervalMs.max,
             frameOver33msCount: timing.over33ms,
             readyP95Ms: timing.readyMs.p95,
+            firstReadyMs: Math.round(ready[0] * 10) / 10,
+            secondReadyMs: Math.round(ready[1] * 10) / 10,
+            readyMaxMs: timing.readyMs.max,
             openHeadingsMs: Math.round(openHeadingsMs * 10) / 10,
             headingsMs: Math.round(headingsMs * 10) / 10,
             maxScrollDriftPx,
