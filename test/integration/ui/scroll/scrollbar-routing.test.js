@@ -299,6 +299,51 @@ describe("Scrollbar event routing", () => {
     );
   });
 
+  it("skips empty inline rails and reindexes them when their content grows", async (t) => {
+    const current = await fixture();
+    const outer = current.port();
+    const inner = current.port({ parent: outer.content });
+    const controller = current.manager.attach(inner.element, { kind: "inline", layout: "gutter" });
+    inner.content.style.cssText = "width:20px;height:20px";
+    await current.flush();
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.scroll(outer.element);
+    assert.equal(invalidate.mock.callCount(), 0);
+    inner.content.style.height = "500px";
+    await current.flush();
+    assert.ok(controller.geometry.canScrollVertically);
+    invalidate.mock.resetCalls();
+    current.scroll(outer.element);
+    assert.deepEqual(globalThis.callArgs(invalidate), [[controller]]);
+  });
+
+  it("suspends distant nested rails, restores them on a jump and releases their routes", async (t) => {
+    const current = await fixture();
+    const outer = current.port();
+    outer.content.style.height = "6000px";
+    const near = current.port({ parent: outer.content });
+    current.node(outer.content, "height:4000px");
+    const far = current.port({ parent: outer.content });
+    await current.flush();
+    const routes = () => current.manager.scrollDependents.get(outer.element);
+    await conditionPromise(() => far.controller.offscreen && !near.controller.offscreen);
+    assert.ok(!routes().has(far.controller));
+    assert.equal(far.controller.layer.style.display, "none");
+    const invalidate = t.mock.method(current.manager, "invalidate");
+    current.scroll(outer.element);
+    assert.deepEqual(globalThis.callArgs(invalidate), [[near.controller]]);
+
+    outer.element.scrollTop = 4060;
+    await conditionPromise(() => near.controller.offscreen && !far.controller.offscreen);
+    await current.flush();
+    assert.equal(far.controller.layer.style.display, "");
+    assert.ok(routes().has(far.controller));
+    assert.ok(!routes().has(near.controller));
+    far.controller.destroy();
+    assert.equal(routes(), undefined);
+    assert.equal(current.manager.controllers.has(far.element), false);
+  });
+
   it("routes unmanaged ancestor and document scrolls to their actual dependents", async (t) => {
     const current = await fixture();
     const ancestor = current.node(current.document.body, "position:relative");

@@ -73,7 +73,10 @@ module.exports = function createController({
                 behavior: "instant",
               });
           },
-          onDragChange: () => this.syncVisibility(),
+          onDragChange: () => {
+            this.syncVisibility();
+            if (this.offscreen) this.manager.suspendScrollRouting(this);
+          },
         });
       this.vertical = create("vertical");
       this.horizontal = create("horizontal");
@@ -394,7 +397,16 @@ module.exports = function createController({
               nodeStyle.overscrollBehaviorY === "none",
           });
       }
-      this.manager.updateScrollRouting(this, scrollAncestors);
+      const nested = wheelChain.some(
+        ({ element: ancestor }) =>
+          ancestor !== element && ancestor !== element.ownerDocument.scrollingElement,
+      );
+      this.manager.updateScrollRouting(
+        this,
+        scrollAncestors,
+        documentTrack || canScrollHorizontally || canScrollVertically,
+        nested,
+      );
       return {
         owner: presentation.focusOwner,
         scrollAncestors,
@@ -475,7 +487,10 @@ module.exports = function createController({
         width: `${snapshot.layerWidth}px`,
         height: `${snapshot.layerHeight}px`,
         clipPath: snapshot.clip,
-        display: snapshot.visible ? "" : "none",
+        display:
+          snapshot.visible && (!this.offscreen || this.vertical.drag || this.horizontal.drag)
+            ? ""
+            : "none",
         zIndex: snapshot.stacking,
       };
       if (snapshot.anchorBorders) {

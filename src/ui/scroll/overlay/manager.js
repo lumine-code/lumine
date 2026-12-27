@@ -24,6 +24,24 @@ module.exports = function createManager(DOMScrollbarController) {
       this.controllers = new Map();
       this.visibilityTargets = new Map();
       this.scrollDependents = new Map();
+      // Only nested rails need to follow an ancestor as it scrolls. Leave
+      // resize and content observation active even far outside the viewport.
+      // A small lead lets the shared read/write batch prepare incoming rails.
+      if (this.window.IntersectionObserver) {
+        this.intersections = new this.window.IntersectionObserver(
+          (entries) => {
+            for (const { target, isIntersecting } of entries) {
+              const controller = this.controllers.get(target);
+              if (!controller?.watchingIntersection || target.ownerDocument !== document) continue;
+              if (Boolean(controller.offscreen) === !isIntersecting) continue;
+              controller.offscreen = !isIntersecting;
+              if (isIntersecting) this.invalidate(controller);
+              else this.suspendScrollRouting(controller);
+            }
+          },
+          { rootMargin: "240px", scrollMargin: "240px" },
+        );
+      }
       this.retiredEndStyles = new WeakMap();
       this.dirty = new Set();
       this.roots = new Set([document.body]);
@@ -401,7 +419,28 @@ module.exports = function createManager(DOMScrollbarController) {
       controller.routing = { owner: snapshot.owner, hover };
     }
 
-    updateScrollRouting(controller, ancestors) {
+    suspendScrollRouting(controller) {
+      if (controller.vertical.drag || controller.horizontal.drag) return;
+      this.removeScrollRouting(controller);
+      // A portal's layer may be outside the subtree that clips its port.
+      controller.layer.style.display = "none";
+    }
+
+    updateScrollRouting(controller, ancestors, hasRail, nested) {
+      const watch = hasRail && nested;
+      if (this.intersections && watch !== Boolean(controller.watchingIntersection)) {
+        controller.watchingIntersection = watch;
+        if (watch) this.intersections.observe(controller.element);
+        else {
+          this.intersections.unobserve(controller.element);
+          controller.offscreen = false;
+        }
+      }
+      if (
+        !hasRail ||
+        (controller.offscreen && !controller.vertical.drag && !controller.horizontal.drag)
+      )
+        return this.removeScrollRouting(controller);
       const previous = controller.scrollAncestors;
       if (
         previous?.length === ancestors.length &&
@@ -445,6 +484,7 @@ module.exports = function createManager(DOMScrollbarController) {
     }
 
     removeRouting(controller) {
+      if (controller.watchingIntersection) this.intersections.unobserve(controller.element);
       this.removeVisibilityRouting(controller);
       this.removeScrollRouting(controller);
     }
@@ -482,6 +522,7 @@ module.exports = function createManager(DOMScrollbarController) {
       this.pending?.dispose?.();
       this.writeRequest?.dispose?.();
       this.mutations.disconnect();
+      this.intersections?.disconnect();
       if (this.hoverPort) this.releaseScrollHover();
       this.pointerTarget = null;
       this.window.removeEventListener("resize", this.resize);
