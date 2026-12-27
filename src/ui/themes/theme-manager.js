@@ -783,7 +783,15 @@ module.exports = class ThemeManager {
     const activePackages = this.packageManager
       .getActivePackages()
       .filter((pack) => pack.getType() !== "theme" && typeof pack.loadStylesheets === "function");
+    // On the first theme pass the startup batch has just loaded and mounted
+    // plain CSS. Later switches must still pick up edits and replacement files.
+    const initial =
+      !this.initialLoadComplete &&
+      oldThemes.length === 0 &&
+      this.packageManager.hasInitializedInitialPackages() &&
+      !this.packageManager.hasActivatedInitialPackages();
     for (const pack of activePackages) {
+      if (initial && pack.stylesheetsActivated) continue;
       try {
         pack.loadStylesheets();
       } catch (error) {
@@ -799,6 +807,7 @@ module.exports = class ThemeManager {
       for (const pack of newThemes) pack.activateStylesheets();
       this.addActiveThemeClasses(newThemes);
       this.#userStylesheet.apply(userStylesheet);
+      if (initial && this.#packageStylesInPlace(activePackages)) return;
       for (const pack of activePackages) {
         pack.deactivateStylesheets();
         pack.activateStylesheets();
@@ -830,6 +839,22 @@ module.exports = class ThemeManager {
     if (generation !== (this.themeOperationGeneration || 0)) return;
     this.initialLoadComplete = true;
     this.emitter.emit("did-change-active-themes");
+  }
+
+  #packageStylesInPlace(packages) {
+    // Reattaching every package moves its sheets together just before the
+    // theme. A dynamic sheet or an out-of-order activation can change that
+    // cascade, in which case retain the normal remount.
+    if (packages.some((pack) => !pack.stylesheetsActivated)) return false;
+    const sheets = this.styleManager.getStyleElements();
+    let end = sheets.findIndex((sheet) => sheet.priority > 0);
+    if (end === -1) end = sheets.length;
+    for (let i = packages.length - 1; i >= 0; i--) {
+      const paths = packages[i].getLoadedStylesheetPaths();
+      for (let j = paths.length - 1; j >= 0; j--)
+        if (sheets[--end]?.sourcePath !== paths[j]) return false;
+    }
+    return true;
   }
 
   // Run `apply` inside a View Transition so the window cross-fades from its

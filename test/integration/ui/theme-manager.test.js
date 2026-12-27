@@ -30,6 +30,58 @@ describe("lumine.themes", () => {
     await lumine.themes.deactivateThemes();
   });
 
+  describe("the first theme in a startup batch", () => {
+    let pack;
+    beforeEach(async (t) => {
+      setActiveThemes(["one-day-ui", "one-night-syntax"]);
+      lumine.packages.loadPackage("one-theme");
+      pack = await lumine.packages.activatePackage("package-with-styles");
+      // The test window has already completed its own first theme switch.
+      const completed = lumine.themes.initialLoadComplete;
+      lumine.themes.initialLoadComplete = false;
+      t.after(() => {
+        lumine.themes.initialLoadComplete = completed;
+      });
+      t.mock.method(lumine.packages, "hasInitializedInitialPackages", () => true);
+      t.mock.method(lumine.packages, "hasActivatedInitialPackages", () => false);
+      t.mock.method(pack, "loadStylesheets");
+      t.mock.method(pack, "deactivateStylesheets");
+    });
+
+    it("keeps live package sheets in place once and refreshes them on a later switch", async () => {
+      const files = pack.getLoadedStylesheetPaths();
+      assert.ok(files.length > 0);
+      const original = files.map((file) => lumine.styles.styleElementsBySourcePath[file]);
+      await lumine.themes.activateThemes();
+      assert.equal(pack.loadStylesheets.mock.callCount(), 0);
+      assert.equal(pack.deactivateStylesheets.mock.callCount(), 0);
+      for (const [i, file] of files.entries())
+        assert.equal(lumine.styles.styleElementsBySourcePath[file], original[i]);
+      const mounted = lumine.styles.getStyleElements();
+      const firstTheme = mounted.findIndex((element) => element.priority === 1);
+      assert.ok(firstTheme > mounted.indexOf(original.at(-1)));
+      await lumine.themes.queueThemeSwitch();
+      assert.equal(pack.loadStylesheets.mock.callCount(), 1);
+      assert.equal(pack.deactivateStylesheets.mock.callCount(), 1);
+    });
+
+    it("retains the cascade when a later dynamic stylesheet interrupted package order", async (t) => {
+      const marker = "startup-dynamic";
+      const dynamic = lumine.styles.addDynamicStyleSheet(marker);
+      t.after(() => dynamic.dispose());
+      await lumine.themes.activateThemes();
+      assert.equal(pack.loadStylesheets.mock.callCount(), 0);
+      assert.equal(pack.deactivateStylesheets.mock.callCount(), 1);
+      const mounted = lumine.styles.getStyleElements();
+      const index = mounted.findIndex((element) => element.dataset.dynamicStyle === marker);
+      assert.ok(index >= 0);
+      const positions = pack
+        .getLoadedStylesheetPaths()
+        .map((file) => mounted.findIndex((e) => e.sourcePath === file));
+      assert.ok(positions.every((p, i) => p > index && (!i || positions[i - 1] < p)));
+    });
+  });
+
   describe("theme getters and setters", () => {
     beforeEach(() => {
       lumine.packages.loadPackages();
