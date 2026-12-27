@@ -110,3 +110,85 @@ test("editing a previously retained script replaces its child language and keeps
   assert.equal(replacement.tree.rootNode.text, before.text);
   assert.equal(before.hasChanges, false);
 });
+
+// Hold the worker at a cooperative boundary without relying on machine speed.
+async function pauseAdoption(t) {
+  const text = block.repeat(6) + "<div>suffix</div>";
+  const state = await setup(t, text);
+  const { host, mode, layers, data } = state;
+  const [first, second] = layers("source.js");
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  const adopt = first.adoptUnchangedTree;
+  t.mock.method(first, "adoptUnchangedTree", function (...args) {
+    const result = adopt.apply(this, args);
+    time += 5;
+    return result;
+  });
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const pause = t.mock.method(mode, "_yieldForInjectionReconcile", () => gate.promise);
+  await host.dispatch("edit", {
+    ...data,
+    beforeRevision: data.revision,
+    revision: ++data.revision,
+    changes: [{ startIndex: text.length, oldEndIndex: text.length, text: "!" }],
+  });
+  assert.equal(pause.mock.callCount(), 1);
+  assert.equal(mode.publicationPending, true);
+  assert.notEqual(first.tree.revision, second.tree.revision);
+  return { ...state, text, resume: gate.resolve };
+}
+
+test("the next input can complete while the worker advances unrelated layer revisions", async (t) => {
+  const { host, data, mode, text, buffer, resume } = await pauseAdoption(t);
+  const index = text.indexOf("const");
+  const result = await host.dispatch("input-indent", {
+    ...data,
+    target: 2,
+    changes: [{ startIndex: index, oldEndIndex: index, text: "    work();" }],
+    ranges: [[1, 1]],
+    tabLength: 4,
+    inline: true,
+    options: { isPastedText: false, rowOptions: new Map([[1, { edited: true }]]) },
+  });
+  assert.equal(result.value.count, 1);
+  assert.equal(mode.publicationPending, true);
+  assert.equal(host.sessions.size, 1);
+  assert.equal(buffer.getText(), text + "!");
+  resume();
+  await host.dispatch("settle", data);
+  assert.equal(mode.publicationPending, false);
+  for (const layer of mode.getAllLanguageLayers())
+    assert.equal(layer.tree.revision, buffer.getTextRevision());
+});
+
+test("a superseding edit retires a suspended walk and updates the complete latest forest", async (t) => {
+  const { host, data, layers, mode, text, buffer, resume } = await pauseAdoption(t);
+  const index = text.lastIndexOf("css");
+  await host.dispatch("edit", {
+    ...data,
+    beforeRevision: data.revision,
+    revision: ++data.revision,
+    changes: [{ startIndex: index, oldEndIndex: index + 3, text: "unknown" }],
+  });
+  resume();
+  await host.dispatch("settle", data);
+  assert.equal(layers("source.css").length, 5);
+  assert.equal(mode.publicationPending, false);
+  for (const layer of mode.getAllLanguageLayers())
+    assert.equal(layer.tree.revision, buffer.getTextRevision());
+});
+
+test("closing the document interrupts a paused walk before another tree is touched", async (t) => {
+  const { host, mode, layers, data, resume } = await pauseAdoption(t);
+  const pending = mode.rootLanguageLayer.currentParsePromise;
+  const [, next] = layers("source.js");
+  const reuse = t.mock.method(next, "reuseUnchangedTree");
+  host.closeSession(data.session);
+  resume();
+  await pending;
+  assert.equal(reuse.mock.callCount(), 0);
+  assert.equal(mode.destroyed, true);
+  assert.equal(host.sessions.size, 0);
+});

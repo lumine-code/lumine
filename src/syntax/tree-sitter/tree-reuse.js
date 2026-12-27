@@ -2,6 +2,7 @@
 
 const TreeSitterParser = require("./parser");
 const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
+const REUSE_SLICE_MS = 4;
 
 // A callback can read outside its own node. Only a complete query that found
 // no matching nodes lets us rule it out without invoking package code.
@@ -45,11 +46,15 @@ function retainsChildOwners(layer, tree, ranges) {
   return Object.keys(layer.grammar.injectionPointsByType).length === 0;
 }
 
-// Advance parents before children. Only yield when a parse or an injection
-// update is actually pending, so a synchronous edit can settle in the same turn.
+// Advance parents before children. A worker can acknowledge the edit and
+// service new input between slices. The ordinary settlement barrier still
+// covers the whole walk and inline language modes retain synchronous updates.
 function advanceUnchangedLayers(mode) {
   const revision = mode.buffer.getTextRevision();
   const layers = mode.getAllInjectionLayers().sort((a, b) => a.depth - b.depth);
+  const budgeted = Boolean(mode.highlightRangeWaiters);
+  let deadline = budgeted ? performance.now() + REUSE_SLICE_MS : Infinity;
+  let progressed = false;
   const advance = (index) => {
     for (; index < layers.length; index++) {
       if (mode.destroyed || revision !== mode.buffer.getTextRevision()) return;
@@ -64,6 +69,14 @@ function advanceUnchangedLayers(mode) {
         return adoption.pending.then(() => advance(index));
       if (layer.tree?.revision === revision) continue;
       if (layer.currentParsePromise) return layer.currentParsePromise.then(() => advance(index));
+      if (budgeted && progressed && performance.now() >= deadline) {
+        return mode._yieldForInjectionReconcile().then(() => {
+          deadline = performance.now() + REUSE_SLICE_MS;
+          progressed = false;
+          return advance(index);
+        });
+      }
+      progressed = true;
       const ranges = layer.currentParserRanges();
       const reused = layer.reuseUnchangedTree(ranges);
       if (reused) {
