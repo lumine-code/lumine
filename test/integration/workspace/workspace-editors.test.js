@@ -3,11 +3,6 @@ const assert = require("node:assert/strict");
 const { copyableElement } = require("../../../spec/helpers/pane-item-fixtures");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const TextEditor = require("../../../src/editor/text-editor");
-const Workspace = require("../../../src/workspace/workspace");
-const Project = require("../../../src/project/project");
-const RepositoryRegistry = require("../../../src/git/repository-registry");
-const GitRepositoryOperationProvider = require("../../../src/git/providers/operation-provider");
-const PaneItemTransferService = require("../../../src/workspace/panes/pane-item-transfer-service");
 const { openFixtureDirectory } = require("../../helpers/workspace");
 
 describe("Workspace", () => {
@@ -17,62 +12,18 @@ describe("Workspace", () => {
     workspace = lumine.workspace;
   });
   async function simulateReload() {
-    const workspaceState = workspace.serialize();
-    const projectState = lumine.project.serialize({ isUnloading: true });
-    lumine.paneItemTransfers.destroy();
-    workspace.destroy();
-    lumine.project.destroy();
-    lumine.repositories.destroy();
-    lumine.repositories = new RepositoryRegistry({
-      config: lumine.config,
-      notificationManager: lumine.notifications,
-    });
-    lumine.repositories.addOperationProvider(new GitRepositoryOperationProvider(), {
-      fallback: true,
-    });
-    lumine.project = new Project({
-      notificationManager: lumine.notifications,
-      packageManager: lumine.packages,
-      confirm: lumine.window.confirm.bind(lumine.window),
-      applicationDelegate: lumine.applicationDelegate,
-      grammarRegistry: lumine.grammars,
-      repositoryRegistry: lumine.repositories,
-    });
-
-    await lumine.project.deserialize(projectState);
-
-    workspace = lumine.workspace = new Workspace({
-      config: lumine.config,
-      project: lumine.project,
-      packageManager: lumine.packages,
-      grammarRegistry: lumine.grammars,
-      styleManager: lumine.styles,
-      deserializerManager: lumine.deserializers,
-      notificationManager: lumine.notifications,
-      commandRegistry: lumine.commands,
-      keymapManager: lumine.keymaps,
-      tooltipManager: lumine.tooltips,
-      applicationDelegate: lumine.applicationDelegate,
-      viewRegistry: lumine.views,
-      assert: lumine.assert.bind(lumine),
-      textEditorRegistry: lumine.textEditors,
-      textEditorFactory: lumine.textEditorFactory,
-    });
-    workspace.initializeEditorWindows(lumine.window, window);
-    workspace.editorWindowHost = lumine.auxiliaryWindowHost;
-    workspace.initialize({ configDirPath: lumine.getConfigDirPath() });
-    workspace.deserialize(workspaceState, lumine.deserializers);
-    lumine.themes.workspace = workspace;
-    lumine.repositories.attachWorkspace(workspace);
-    lumine.workspaceDrops.workspace = workspace;
-    workspace.workspaceDropManager = lumine.workspaceDrops;
-    lumine.paneItemTransfers = new PaneItemTransferService({
-      workspace,
-      workspaceDrops: lumine.workspaceDrops,
-      windowService: lumine.window,
-      applicationDelegate: lumine.applicationDelegate,
-    });
-    workspace.paneItemTransferService = lumine.paneItemTransfers;
+    // Keep the environment's project, transition controller and workspace
+    // wired together. A reset also replaces the text editor subscriptions.
+    const state = lumine.serialize({ isUnloading: true });
+    await lumine.reset();
+    const additions = [];
+    const subscription = lumine.textEditors.observe((editor) => additions.push(editor));
+    try {
+      await lumine.deserialize(state);
+      return additions;
+    } finally {
+      subscription.dispose();
+    }
   }
 
   describe("serialization", () => {
@@ -90,14 +41,9 @@ describe("Workspace", () => {
       it("registers every restored pane editor exactly once", async () => {
         await workspace.open("a");
         await workspace.open("b");
-        const additions = [];
-        const subscription = lumine.textEditors.observe((editor) => additions.push(editor));
-        additions.length = 0;
-
-        await simulateReload();
-
+        const additions = await simulateReload();
+        assert.equal(additions.length, 2);
         assert.deepEqual(additions, workspace.getTextEditors());
-        subscription.dispose();
       });
 
       it("constructs the view with the same panes", async () => {
