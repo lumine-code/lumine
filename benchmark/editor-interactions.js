@@ -11,6 +11,7 @@ const { connect } = require("../script/drive");
 const pulses = 36;
 const word = "xyz".repeat(pulses / 3);
 const expression = " + config.items[0].value";
+const identifier = "_długość_podpór_Δσ_αβγδεζηθι";
 const spacingMs = 20;
 const holdMs = 1500;
 const scopes = {
@@ -429,6 +430,7 @@ async function play(client, op, { x, y, height, edge }, typed) {
         await delay(i * spacingMs);
         if (op === "typing") {
           const text = typed[i];
+          if (typed === identifier) return client.send("Input.insertText", { text });
           const letter = keyFor(text);
           return Promise.all([key("keyDown", { ...letter, text }), key("keyUp", letter)]);
         }
@@ -466,13 +468,13 @@ async function exercise(client, home, rows, extension, typed) {
   let workload = "open";
   fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
   try {
-    const expressions = typed === expression;
-    const metadata = await call("open", file, scopes[extension], rows, expressions);
-    const operations = expressions
-      ? ["typing"]
-      : ["wheel", "held", "drag", "moving", "select", "edge", "down", "up", "typing"];
+    const metadata = await call("open", file, scopes[extension], rows, typed === expression);
+    const operations =
+      typed !== word
+        ? ["typing"]
+        : ["wheel", "held", "drag", "moving", "select", "edge", "down", "up", "typing"];
     for (const op of operations) {
-      workload = expressions ? "expression" : op;
+      workload = typed === identifier ? "identifier" : typed === expression ? "expression" : op;
       const { x, y } = await play(client, op, await call("begin", op), typed);
       const result = await call("finish", x, y);
       console.log(JSON.stringify({ ...metadata, ...result, op: workload }));
@@ -497,24 +499,26 @@ async function main() {
       rows: { type: "string" },
       sofistik: { type: "boolean" },
       expressions: { type: "boolean" },
+      identifiers: { type: "boolean" },
     },
   });
   const port = Number(values.port),
     sizes = values.rows === undefined ? [480, 12000] : [Number(values.rows)];
   if (
     !values.home ||
+    (values.expressions && values.identifiers) ||
     !Number.isInteger(port) ||
     port < 1 ||
     port > 65535 ||
     sizes.some((n) => !Number.isInteger(n) || n < 480 || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions] [--rows N]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers] [--rows N]",
     );
   }
   const home = path.resolve(values.home);
-  const typed = values.expressions ? expression : word;
-  const extensions = values.expressions ? ["js", "py", "ipy"] : ["js", "py"];
+  const typed = values.identifiers ? identifier : values.expressions ? expression : word;
+  const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
