@@ -9,10 +9,16 @@ const { parseArgs } = require("node:util");
 const { connect } = require("../script/drive");
 
 const pulses = 36;
-const typed = "xyz".repeat(pulses / 3);
+const word = "xyz".repeat(pulses / 3);
+const expression = " + config.items[0].value";
 const spacingMs = 20;
 const holdMs = 1500;
-const scopes = { js: "source.js", py: "source.python", dat: "source.sofistik" };
+const scopes = {
+  js: "source.js",
+  py: "source.python",
+  ipy: "source.python.ipy",
+  dat: "source.sofistik",
+};
 
 function fixture(extension, rows) {
   if (extension === "dat") {
@@ -82,7 +88,7 @@ function install(home, typed) {
     );
   };
 
-  async function open(file, scope, rows) {
+  async function open(file, scope, rows, expressions) {
     check(blank(), "unexpected editor");
     const item = await lumine.workspace.open(file, {
       opener: "text-editor",
@@ -99,7 +105,8 @@ function install(home, typed) {
     check(editor.getLineCount() === rows, "fixture size");
     source = editor.getText();
     row = (rows % 4) + 4 * Math.floor(rows / 8) + 1;
-    column = editor.lineTextForBufferRow(row).indexOf("scale") + 5;
+    const target = editor.lineTextForBufferRow(row);
+    column = expressions ? target.replace(/;$/, "").length : target.indexOf("scale") + 5;
     check(column >= 5, "typing position");
     await wait(800);
     check(focused(), "window lost focus");
@@ -165,11 +172,17 @@ function install(home, typed) {
       const pos = editor.getCursorBufferPosition();
       const n = pos.column - column;
       if (pos.row !== row || n <= latency.length || n > inputs.length) return;
-      const expected = original.slice(0, column) + typed.slice(0, n) + original.slice(column);
+      const prefix = typed.slice(0, n);
+      const before = original.slice(0, column) + prefix;
+      const after = original.slice(column);
+      const actual = editor.lineTextForBufferRow(row);
+      // A generated close may precede the corresponding physical key.
+      // The final text still has to match the complete input exactly.
+      const paired = /\[0?$/.test(prefix) && actual === before + "]" + after;
       const r = editor.getCursorScreenPosition().row;
       if (r < view.getFirstVisibleRow() || r > view.getLastVisibleRow()) return;
       if (
-        editor.lineTextForBufferRow(row) !== expected ||
+        (!paired && actual !== before + after) ||
         line(r)?.textContent !== editor.screenLineForScreenRow(r).lineText
       )
         return;
@@ -211,6 +224,7 @@ function install(home, typed) {
     );
     const anchor = hit(x, y);
     const unchanged = editor.captureSelectionState();
+    const checkpoint = op === "typing" ? editor.createCheckpoint() : null;
     const inputs = [],
       latency = [],
       frames = [];
@@ -303,6 +317,10 @@ function install(home, typed) {
       }
       checkGeometry();
       if (op === "select") await checkUndo(selection);
+      if (op === "typing") {
+        editor.revertToCheckpoint(checkpoint);
+        check(editor.getText() === source, "restore typed text");
+      }
       return {
         op,
         elapsedMs: round(last - first),
@@ -352,7 +370,24 @@ async function acknowledge(events) {
   if (failed) throw failed.reason;
 }
 
-async function play(client, op, { x, y, height, edge }) {
+function keyFor(text) {
+  const special = {
+    " ": ["Space", 32],
+    "+": ["Equal", 187, 8],
+    ".": ["Period", 190],
+    "[": ["BracketLeft", 219],
+    "]": ["BracketRight", 221],
+    0: ["Digit0", 48],
+  };
+  const upper = text.toUpperCase();
+  const [code, windowsVirtualKeyCode, modifiers = 0] = special[text] ?? [
+    `Key${upper}`,
+    upper.charCodeAt(0),
+  ];
+  return { key: text, code, windowsVirtualKeyCode, modifiers };
+}
+
+async function play(client, op, { x, y, height, edge }, typed) {
   const key = (type, options) => client.send("Input.dispatchKeyEvent", { type, ...options });
   if (op === "down" || op === "up") {
     const down = op === "down";
@@ -388,33 +423,31 @@ async function play(client, op, { x, y, height, edge }) {
     }
     const initialX = x,
       initialY = y;
-    const pending = Array.from({ length: pulses }, async (_, i) => {
-      await delay(i * spacingMs);
-      if (op === "typing") {
-        const text = typed[i],
-          upper = text.toUpperCase();
-        const letter = {
-          key: text,
-          code: `Key${upper}`,
-          windowsVirtualKeyCode: upper.charCodeAt(0),
-        };
-        return Promise.all([key("keyDown", { ...letter, text }), key("keyUp", letter)]);
-      }
-      if (op === "select") {
-        y = initialY + Math.floor(height * 0.2 * Math.sin(i / 9));
-        return mouse("mouseMoved", { button: "left", buttons: 1 });
-      }
-      const wheel = { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 };
-      if (op === "moving") {
-        x = initialX + 35 + Math.round(25 * Math.sin(i / 5));
-        y = initialY + Math.round(height * 0.1 * Math.sin(i / 9));
-        return Promise.all([
-          mouse("mouseMoved", { button: "left", buttons: 1 }),
-          mouse("mouseWheel", wheel),
-        ]);
-      }
-      return mouse("mouseWheel", wheel);
-    });
+    const pending = Array.from(
+      { length: op === "typing" ? typed.length : pulses },
+      async (_, i) => {
+        await delay(i * spacingMs);
+        if (op === "typing") {
+          const text = typed[i];
+          const letter = keyFor(text);
+          return Promise.all([key("keyDown", { ...letter, text }), key("keyUp", letter)]);
+        }
+        if (op === "select") {
+          y = initialY + Math.floor(height * 0.2 * Math.sin(i / 9));
+          return mouse("mouseMoved", { button: "left", buttons: 1 });
+        }
+        const wheel = { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 };
+        if (op === "moving") {
+          x = initialX + 35 + Math.round(25 * Math.sin(i / 5));
+          y = initialY + Math.round(height * 0.1 * Math.sin(i / 9));
+          return Promise.all([
+            mouse("mouseMoved", { button: "left", buttons: 1 }),
+            mouse("mouseWheel", wheel),
+          ]);
+        }
+        return mouse("mouseWheel", wheel);
+      },
+    );
     await acknowledge(pending);
     if (op === "drag" || op === "held" || op === "moving")
       await client.evaluate("window.editorInteractions.settle()");
@@ -424,7 +457,7 @@ async function play(client, op, { x, y, height, edge }) {
   return { x, y };
 }
 
-async function exercise(client, home, rows, extension) {
+async function exercise(client, home, rows, extension, typed) {
   const call = (method, ...args) =>
     client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
   // Language servers can keep their working directory open after the
@@ -433,22 +466,16 @@ async function exercise(client, home, rows, extension) {
   let workload = "open";
   fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
   try {
-    const metadata = await call("open", file, scopes[extension], rows);
-    for (const op of [
-      "wheel",
-      "held",
-      "drag",
-      "moving",
-      "select",
-      "edge",
-      "down",
-      "up",
-      "typing",
-    ]) {
-      workload = op;
-      const { x, y } = await play(client, op, await call("begin", op));
+    const expressions = typed === expression;
+    const metadata = await call("open", file, scopes[extension], rows, expressions);
+    const operations = expressions
+      ? ["typing"]
+      : ["wheel", "held", "drag", "moving", "select", "edge", "down", "up", "typing"];
+    for (const op of operations) {
+      workload = expressions ? "expression" : op;
+      const { x, y } = await play(client, op, await call("begin", op), typed);
       const result = await call("finish", x, y);
-      console.log(JSON.stringify({ ...metadata, ...result }));
+      console.log(JSON.stringify({ ...metadata, ...result, op: workload }));
     }
   } catch (error) {
     console.error(`Failed ${workload} in ${scopes[extension]} at ${rows} rows`);
@@ -469,6 +496,7 @@ async function main() {
       home: { type: "string" },
       rows: { type: "string" },
       sofistik: { type: "boolean" },
+      expressions: { type: "boolean" },
     },
   });
   const port = Number(values.port),
@@ -481,17 +509,20 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < 480 || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--rows N]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions] [--rows N]",
     );
   }
   const home = path.resolve(values.home);
+  const typed = values.expressions ? expression : word;
+  const extensions = values.expressions ? ["js", "py", "ipy"] : ["js", "py"];
+  if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(`(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)})`);
     try {
       for (const rows of sizes) {
-        for (const extension of values.sofistik ? ["js", "py", "dat"] : ["js", "py"]) {
-          await exercise(client, home, rows, extension);
+        for (const extension of extensions) {
+          await exercise(client, home, rows, extension, typed);
         }
       }
     } finally {

@@ -26,6 +26,8 @@ try {
 
 For a bundled control omit the two lines that create and check the development links and remove `--sofistik`. Mirroring the links keeps the scratch profile's own settings. For comparisons, match the enabled packages, editor configuration, theme, zoom, window dimensions and display. Record the revisions of the editor and packages you change. After quitting, remove the scratch links and profile while preserving the original package directories.
 
+Use `--expressions` for a focused typing pass in JavaScript, Python and IPython. Combine it with `--sofistik` to include a SOFiSTiK comment. Run this pass with the automatic pairing package active and check the same workload with the bundled packages alone.
+
 The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
 
 ## Workloads
@@ -34,6 +36,7 @@ The script checks the explicit home, disabled window-state persistence and an em
 - `select` drags across visible lines. After release it replaces the selection and checks that one undo restores the exact text, range and direction. `edge` holds the pointer near the lower edge for 700 ms.
 - `down` and `up` hold Alt+PageDown and Alt+PageUp for 1500 ms with a reversed selection. Each command must scroll in the requested direction and preserve the selection.
 - `typing` sends 36 letters at 20 ms intervals in an indented function or a SOFiSTiK comment.
+- `expression` sends ` + config.items[0].value` at 20 ms intervals after the expression on the assignment line. An automatically inserted closing bracket can appear before its physical key. The final line must contain the typed expression exactly once, and reverting the typing checkpoint must restore the original source.
 
 ## Read the results
 
