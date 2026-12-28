@@ -131,6 +131,31 @@ describe("show more", () => {
   });
 
   for (const height of [24, 48]) {
+    it(`keeps the first retained row stable when preloading mixed ${height}px and 36px rows`, async () => {
+      const view = bigListView(1000, {
+        renderItem(item, { index }) {
+          const element = document.createElement("li");
+          element.style.height = (index % 2 ? height : 36) + "px";
+          element.textContent = item;
+          return element;
+        },
+      });
+      globalThis.attachToDOM(fixture.listElement());
+      await view.selectItemById("item-900");
+      const port = view.itemViewport;
+      port.style.height = "200px";
+      view.setScrollTop(16000);
+      const list = view.component.refs.windowedList;
+      const first = list.visible.get(list.start).rows[0].component.element;
+      // Refill begins half a viewport before the first mounted row appears.
+      view.setScrollTop(first.offsetTop + port.clientHeight / 2 + 5);
+      const before = first.getBoundingClientRect().top;
+      view.setScrollTop(port.scrollTop - 15);
+      assert.ok(first.previousElementSibling.matches('[role="option"]'));
+      assert.ok(Math.abs(first.getBoundingClientRect().top - before - 15) <= 1);
+      assert.equal(view.getSelectedItem(), "item-900");
+    });
+
     it(`keeps ${height}px rows moving continuously when scrolling back into an estimated gap`, async () => {
       const view = bigListView(1000, {
         renderItem(item) {

@@ -106,16 +106,16 @@ module.exports = class SelectListWindow {
     // whether the current window still covers a variable-height viewport.
     const first = this.visible.get(this.start).rows[0].component.element;
     const last = this.visible.get(this.end - 1).rows.at(-1).component.element;
+    const refillAbove = this.start > 0 && first.offsetTop > top - reserve;
     if (
-      (!this.start || first.offsetTop <= top - reserve) &&
+      !refillAbove &&
       (this.end === this.blocks || last.offsetTop + last.offsetHeight >= bottom + reserve)
     )
       return;
-    // When scrolling back into an estimated gap, the old first row is
-    // still visible. Keep it at the same screen position as real rows
-    // replace that gap. A distant thumb jump has no shared anchor.
-    const anchorTop =
-      this.start && top < first.offsetTop && first.offsetTop < bottom ? first.offsetTop : null;
+    // The reserve can trigger a refill while the first row is still above
+    // the viewport. Anchor it as soon as real rows replace the estimated
+    // gap, except on a distant jump with no shared content.
+    const anchorTop = refillAbove && first.offsetTop < bottom ? first.offsetTop : null;
     this.measureBlocks();
     this.setRange(top, port.clientHeight);
     this.patch();
