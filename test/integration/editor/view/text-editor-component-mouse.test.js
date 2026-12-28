@@ -1681,6 +1681,43 @@ describe("TextEditorComponent", () => {
   });
 
   describe("handleMouseDragUntilMouseUp", () => {
+    for (const gutter of [false, true]) {
+      it(`extends a held ${gutter ? "gutter" : "text"} press on scroll without a mouse move`, async (t) => {
+        const { component, editor } = buildComponent({
+          height: 300,
+          text: ("0123456789".repeat(8) + "\n").repeat(80),
+        });
+        const rect = component.refs.scrollContainer.getBoundingClientRect();
+        const at = { clientX: rect.left + 90, clientY: rect.bottom - 8, detail: 1, button: 0 };
+        if (gutter) component.didMouseDownOnLineNumberGutter(at);
+        else component.didMouseDownOnContent(at);
+        t.after(() => component.stopDragging?.());
+        const start = editor.getSelectedBufferRange();
+        const hit = t.mock.method(component, "screenPositionForMouseEvent");
+        await getNextAnimationFramePromise();
+        assert.equal(hit.mock.callCount(), 0);
+
+        const top = 3 * component.getLineHeight();
+        component.setScrollTop(top);
+        await getNextAnimationFramePromise();
+        await getNextAnimationFramePromise();
+        assert.equal(component.getScrollTop(), top, "the press alone never starts edge scrolling");
+        assert.equal(hit.mock.callCount(), 1);
+        const range = editor.getSelectedBufferRange();
+        assert.deepEqual(range.start, start.start);
+        assert.equal(range.end.row, start.end.row + 3);
+        assert.equal(range.end.column, start.end.column);
+
+        // A second scroll can land between the last drag frame and mouseup.
+        component.setScrollTop(2 * top);
+        window.dispatchEvent(new MouseEvent("mouseup", at));
+        assert.equal(editor.getSelectedBufferRange().end.row, start.end.row + 6);
+        component.setScrollTop(0);
+        await getNextAnimationFramePromise();
+        assert.equal(hit.mock.callCount(), 2);
+      });
+    }
+
     it("pauses hit tests inside the viewport and wakes on scrolling or new input", async (t) => {
       const { component } = buildComponent({
         height: 300,

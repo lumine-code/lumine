@@ -109,8 +109,9 @@ function didMouseDownOnContent(view, event) {
     });
   };
   view.handleMouseDragUntilMouseUp({
-    didDrag: (event) => {
-      const scrolled = view.autoscrollOnMouseDrag(event);
+    initialEvent: event,
+    didDrag: (event, moved = true) => {
+      const scrolled = moved && view.autoscrollOnMouseDrag(event);
       extend(event);
       if (scrolled || view.updateScheduled) view.updateSync();
       return scrolled;
@@ -183,8 +184,9 @@ function didMouseDownOnLineNumberGutter(view, event) {
     });
   };
   view.handleMouseDragUntilMouseUp({
-    didDrag: (event) => {
-      const scrolled = view.autoscrollOnMouseDrag(event, true);
+    initialEvent: event,
+    didDrag: (event, moved = true) => {
+      const scrolled = moved && view.autoscrollOnMouseDrag(event, true);
       extend(event);
       if (scrolled || view.updateScheduled) view.updateSync();
       return scrolled;
@@ -197,35 +199,44 @@ function didMouseDownOnLineNumberGutter(view, event) {
   });
 }
 
-function handleMouseDragUntilMouseUp(view, { didDrag, didStopDragging }) {
+function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragging }) {
   view.stopDragging?.();
   const dragWindow = view.window;
   const { model } = view.props;
   const frame = new AnimationFrame();
-  let lastMousemoveEvent, processed;
+  let pointer, processed;
 
   const advance = () => {
     if (!view.visible || view.window !== dragWindow || model.isDestroyed()) return stop();
     // IntersectionObserver can lag behind a layout change. Keep the loop
     // alive but avoid hit-testing text nodes whose rects have disappeared.
     if (view.isVisible()) {
-      processed = lastMousemoveEvent;
+      const current = pointer;
+      const scrolled = didDrag(current, current !== initialEvent);
+      processed = current;
       // Only edge autoscroll needs another frame at the same pointer
       // position. New input or external scrolling wakes a paused drag.
-      if (didDrag(processed) === false) return;
+      if (scrolled === false) return;
     }
     frame.schedule(dragWindow, advance);
   };
 
   const requestFrame = () => {
-    if (lastMousemoveEvent && !frame.pending) frame.schedule(dragWindow, advance);
+    if (pointer && !frame.pending) frame.schedule(dragWindow, advance);
   };
   const didMouseMove = (event) => {
-    lastMousemoveEvent = event;
+    pointer = event;
     requestFrame();
   };
-  const vertical = view.element.onDidChangeScrollTop?.(requestFrame);
-  const horizontal = view.element.onDidChangeScrollLeft?.(requestFrame);
+  const didScroll = () => {
+    // A wheel gesture can move the text under a held press without a single
+    // mousemove. Track that endpoint, but only a real drag starts edge scrolling.
+    pointer ??= initialEvent;
+    processed = null;
+    requestFrame();
+  };
+  const vertical = view.element.onDidChangeScrollTop?.(didScroll);
+  const horizontal = view.element.onDidChangeScrollLeft?.(didScroll);
 
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
@@ -236,16 +247,16 @@ function handleMouseDragUntilMouseUp(view, { didDrag, didStopDragging }) {
     dragWindow.removeEventListener("mousemove", didMouseMove);
     dragWindow.removeEventListener("mouseup", stop, { capture: true });
     dragWindow.removeEventListener("blur", stop);
-    if (lastMousemoveEvent && !model.isDestroyed()) {
-      // Mouseup can precede the frame for the final move. Apply that
+    if (pointer && !model.isDestroyed()) {
+      // Mouseup can precede the frame for the final move or scroll. Apply that
       // endpoint without advancing autoscroll or replaying a cancelled drag.
       const pending =
         event?.type === "mouseup" &&
-        processed !== lastMousemoveEvent &&
+        processed !== pointer &&
         view.window === dragWindow &&
         view.visible &&
         view.isVisible();
-      didStopDragging(pending ? lastMousemoveEvent : undefined);
+      didStopDragging(pending ? pointer : undefined);
     }
   };
 

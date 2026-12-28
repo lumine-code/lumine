@@ -361,6 +361,38 @@ describe("Native document scrolling", () => {
     assert.equal(port.scrollTop, 2480);
   });
 
+  it("tracks a held pointer across native scrolls on both axes and stops on release", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.scrollContainer.getBoundingClientRect();
+    const at = { clientX: rect.left + 100, clientY: rect.top + 110 };
+    const anchor = view.screenPositionForMouseEvent(at);
+    view.didMouseDownOnContent({ ...at, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    await frame();
+    port.scrollTo({ top: 800, left: 80, behavior: "instant" });
+    await waitForFrames(() => view.getScrollTop() === 800 && view.getScrollLeft() === 80);
+    await frame();
+    const head = editor.getCursorScreenPosition();
+    assert.equal(head.row, anchor.row + 40);
+    assert.ok(head.column > anchor.column);
+    assert.deepEqual(head, view.screenPositionForMouseEvent(at));
+    assert.deepEqual(editor.getSelectedScreenRange().start, anchor);
+
+    port.scrollLeft = 0;
+    await waitForFrames(() => view.getScrollLeft() === 0);
+    window.dispatchEvent(new MouseEvent("mouseup", at));
+    const end = editor.getCursorScreenPosition();
+    assert.equal(end.row, head.row);
+    assert.equal(end.column, anchor.column);
+    port.scrollTop = 0;
+    await waitForFrames(() => view.getScrollTop() === 0);
+    await frame();
+    assert.deepEqual(editor.getCursorScreenPosition(), end);
+  });
+
   it("keeps the gutter and rails stationary during diagonal motion", async (t) => {
     const { editor, view, port } = mount(t);
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
