@@ -64,6 +64,7 @@ class SyntaxSnapshot {
         owner: layer.marker ? extent(layer.marker.getRange(), source) : null,
         ranges: ranges && Object.freeze(ranges.map((range) => extent(range, source))),
         tree: layer.backgroundTree,
+        moveCheckpoint: indentationOnly ? layer.moveCheckpoint : null,
       });
       entries.push(entry);
       for (const marker of layer.childLayerMarkers) {
@@ -184,6 +185,12 @@ class SyntaxSnapshotRestore {
     if (!found) return null;
     if (found.tree.language !== layer.grammar.getLanguageSync()) return null;
     const tree = Parser.copySnapshot(found.tree, this.revision);
+    if (
+      mode.indentationOnly &&
+      found.moveCheckpoint &&
+      found.moveCheckpoint.epoch === snapshot.epoch
+    )
+      layer.moveCheckpoint = { ...found.moveCheckpoint, epoch: mode.getSyntaxRequestEpoch() };
     this.claimed.set(layer, found);
     this.used.add(found);
     return tree;

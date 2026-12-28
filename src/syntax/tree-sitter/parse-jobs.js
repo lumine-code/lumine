@@ -4,7 +4,7 @@ const runtime = require("./runtime");
 const TreeSitterParser = require("./parser");
 const parserScheduler = require("./scheduler");
 const waitWithSignal = require("../../base/wait-with-signal");
-const { captureMoveInput } = require("./input/pending-move");
+const { captureMoveInput, recoverCombinedMove } = require("./input/pending-move");
 const preparedMove = require("./input/prepared-move");
 
 // The snapshot, included ranges and compacted edits must refer to the same
@@ -112,6 +112,13 @@ async function parseAsync(
     if (!fromCheckpoint) layer.errorFreeTree = null;
   }
   if (!fromCheckpoint) capture = captureInput(mode, previous, parseLayer);
+  if (parseLayer?.moveCheckpoint && !extraEdits.length) {
+    const recovery = recoverCombinedMove(parseLayer, capture, includedRanges);
+    if (recovery) {
+      capture = recovery;
+      fromCheckpoint = true;
+    }
+  }
   const comparison = fromCheckpoint ? mode.document.capture(previous) : null;
   const epoch = mode.getSyntaxRequestEpoch();
   return (async () => {
@@ -149,6 +156,21 @@ async function parseAsync(
           ? tryParseSync(mode, parser, previous, capture, options, mode.syncTimeoutMicros)
           : null;
       if (!tree) tree = await parser.parse(capture.text, options);
+      if (fromCheckpoint && depth > 0 && tree?.rootNode.hasError) {
+        // A still-invalid combined child can recover differently from an
+        // earlier clean seed (for example a Python print statement versus
+        // a call). Repeat the ordinary parse before exposing any nodes.
+        if (mode.destroyed || signal?.aborted) return null;
+        fromCheckpoint = false;
+        options.previous = previous;
+        options.edits = comparison.edits;
+        options.comparison = mode.indentationOnly ? null : undefined;
+        tree =
+          mode.syncTimeoutMicros > 0
+            ? tryParseSync(mode, parser, previous, comparison, options, mode.syncTimeoutMicros)
+            : null;
+        if (!tree) tree = await parser.parse(comparison.text, options);
+      }
       if (!tree) return null;
       mode.backgroundSnapshots.add(tree);
       const details = {

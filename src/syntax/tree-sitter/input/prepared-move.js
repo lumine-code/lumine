@@ -2,7 +2,7 @@
 
 const { sameRanges } = require("../parse-ranges");
 const Parser = require("../parser");
-const { wholeLineMoves } = require("./pending-move");
+const { MAX_MOVE_RANGES, wholeLineMoves } = require("./pending-move");
 
 function discard(mode) {
   if (!mode?.preparedMove) return;
@@ -44,6 +44,7 @@ function remember(mode, draft) {
       !tree ||
       layer.destroyed ||
       layer.treeIsDirty ||
+      layer.lastIncludedRanges?.length > MAX_MOVE_RANGES ||
       layer.grammarGeneration !== layer.grammar.queryLoadGeneration ||
       tree.revision !== draft.buffer.getTextRevision() ||
       tree.rootNode.hasError ||
@@ -80,6 +81,7 @@ function claim(mode, layer, capture, ranges) {
     move.epoch !== mode.getSyntaxRequestEpoch() ||
     !mode.document.isCurrent(capture) ||
     !previous ||
+    ranges?.length > MAX_MOVE_RANGES ||
     previous.rootNode.hasError ||
     !wholeLineMoves(capture.edits) ||
     revision !== move.before + 2 ||
