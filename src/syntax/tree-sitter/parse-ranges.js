@@ -1,3 +1,6 @@
+const Point = require("../../text/point");
+const Range = require("../../text/range");
+
 // Parse boundaries subdivide existing ranges without changing which text belongs
 // to the language. Sparse cuts prevent repeated edits from retaining tiny pieces.
 const MINIMUM_BOUNDARY_DISTANCE = 1024;
@@ -26,6 +29,49 @@ function sameRanges(before, after) {
         a.endPosition.column === b.endPosition.column
       );
     })
+  );
+}
+
+// A parser endpoint can fall between CR and LF. Editor markers clip it to
+// the visible end of the line. Remember that distinction on the individual
+// marker so it survives shifts, reordering and mixed line endings.
+const clippedLineBreaks = new WeakMap();
+
+function trackParserRange(buffer, markers, range, existing) {
+  // Finish all buffer reads before allocating or retargeting the marker.
+  // The caller can only register it for rollback once this function returns.
+  const clipped = buffer.clipRange(range);
+  const start = clipped !== range && afterCarriageReturn(buffer, range.start, clipped.start);
+  const end = clipped !== range && afterCarriageReturn(buffer, range.end, clipped.end);
+  const marker = existing ?? markers.markRange(clipped);
+  if (existing) marker.setRange(clipped);
+  if (start || end) clippedLineBreaks.set(marker, { buffer, start, end });
+  else if (existing) clippedLineBreaks.delete(marker);
+  return marker;
+}
+
+function afterCarriageReturn(buffer, raw, clipped) {
+  return (
+    raw.column === clipped.column + 1 &&
+    raw.row === clipped.row &&
+    buffer.lineEndingForRow(raw.row) === "\r\n"
+  );
+}
+
+function restoreColumn(buffer, point) {
+  return buffer.lineLengthForRow(point.row) === point.column &&
+    buffer.lineEndingForRow(point.row) === "\r\n"
+    ? new Point(point.row, point.column + 1)
+    : point;
+}
+
+function parserMarkerRange(marker) {
+  const range = marker.getRange();
+  const clipped = clippedLineBreaks.get(marker);
+  if (!clipped) return range;
+  return new Range(
+    clipped.start ? restoreColumn(clipped.buffer, range.start) : range.start,
+    clipped.end ? restoreColumn(clipped.buffer, range.end) : range.end,
   );
 }
 
@@ -129,6 +175,8 @@ function smallFragmentRegions(fragments) {
 
 module.exports = {
   MINIMUM_BOUNDARY_DISTANCE,
+  trackParserRange,
+  parserMarkerRange,
   sameRanges,
   rangeToTreeSitterRangeSpec,
   smallFragmentRegions,

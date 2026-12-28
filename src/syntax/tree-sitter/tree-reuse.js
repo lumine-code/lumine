@@ -74,6 +74,63 @@ async function yieldForReuse(mode, revision) {
   }
 }
 
+// A pass over existing markers can lose a race with the next edit. Remember
+// its origin on this exact range set, since a queued owner update may replace
+// the ranges while the layer is parsing.
+function leafAdvance(layer, revision) {
+  const { languageMode: mode, marker, injectionPoint } = layer;
+  const root = mode.rootLanguageLayer;
+  if (
+    !mode.highlightRangeWaiters ||
+    !marker ||
+    marker.parentLanguageLayer !== root ||
+    marker.combinedInjectionGroup ||
+    !Number.isInteger(injectionPoint?.patternIndex) ||
+    !injectionPoint.languageName ||
+    !layer.lastIncludedRanges?.length ||
+    !canAdoptUnchangedTree(layer, revision)
+  )
+    return;
+  return {
+    marker,
+    tree: root.tree,
+    version: root.injectionPointVersion,
+    epoch: mode.getSyntaxRequestEpoch(),
+  };
+}
+
+// The root is still waiting for this pass. Its next revision will discover
+// edits to the owner, then revisit the remaining markers in depth order.
+// Leave dirty flags and ranges intact. First parses, nested owners and
+// independent requests still need ordinary parent reconciliation.
+function canRetryWithNextRoot(layer, advance) {
+  if (!advance) return false;
+  const { languageMode: mode, marker } = layer;
+  const root = mode.rootLanguageLayer;
+  return (
+    root?.updating &&
+    root.tree === advance.tree &&
+    root.tree.revision < mode.buffer.getTextRevision() &&
+    root.injectionPointVersion === advance.version &&
+    mode.getSyntaxRequestEpoch() === advance.epoch &&
+    !root.rootRangesRestricted &&
+    !mode.hasExternalInjectionContent &&
+    marker === advance.marker &&
+    marker.parentLanguageLayer === root &&
+    root.childLayerMarkers.has(marker) &&
+    !marker.isDestroyed() &&
+    layer.tree != null &&
+    layer.tree === layer.backgroundTree &&
+    layer.grammarGeneration === layer.grammar.queryLoadGeneration &&
+    !layer.hasInjectionDescendants() &&
+    !layer.updateRequested &&
+    !layer.pendingNodeRangeSet &&
+    !layer.injectionPopulationNeedsRetry &&
+    !layer.injectionPopulationDrainPromise &&
+    !layer.queryReloadPromise
+  );
+}
+
 // Advance parents before children. A worker can acknowledge the edit and
 // service new input between slices. The ordinary settlement barrier still
 // covers the whole walk and inline language modes retain synchronous updates.
@@ -115,6 +172,7 @@ function advanceUnchangedLayers(mode) {
       // The marker ranges can have moved since the last native tree. A fresh
       // parse must also replace the cached coordinates used by later forks.
       const result = layer.update({
+        leafAdvance: leafAdvance(layer, revision),
         getRanges: () => ranges,
         rangesUnchanged: layer.includedRangesAreCurrent && ranges === layer.lastIncludedRanges,
       });
@@ -186,6 +244,7 @@ function adoptUnchangedTree(layer, tree, ranges) {
 module.exports = {
   recordEmptyCallbackScan,
   advanceUnchangedLayers,
+  canRetryWithNextRoot,
   canAdoptUnchangedTree,
   currentParserRanges,
   reuseUnchangedTree,

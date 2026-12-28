@@ -1,6 +1,7 @@
 "use strict";
 
 const { finishInjectionPlanInChunks } = require("./injection-plan");
+const { trackParserRange } = require("./parse-ranges");
 const {
   commitCombinedInjections,
   discardPreparedCombinedMembers,
@@ -88,7 +89,11 @@ function commitInjectionPlan(layer, plan) {
       const { grammar, injectionPoint, languageName, injectionRange, nodeRangeSet } = candidate;
 
       if (!marker) {
-        marker = layer.languageMode.injectionsMarkerLayer.markRange(injectionRange);
+        marker = trackParserRange(
+          layer.buffer,
+          layer.languageMode.injectionsMarkerLayer,
+          injectionRange,
+        );
         createdMarkers.push(marker);
         marker.languageLayer = layer.createChildLayer(marker, grammar, injectionPoint);
         marker.parentLanguageLayer = layer;

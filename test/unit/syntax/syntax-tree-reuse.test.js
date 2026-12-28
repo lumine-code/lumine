@@ -1,6 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Range = require("../../../src/text/range");
+const {
+  trackParserRange,
+  parserMarkerRange,
+} = require("../../../src/syntax/tree-sitter/parse-ranges");
 const openSyntaxDocument = require("../../helpers/syntax-worker-document");
 
 const block = "<script>\nconst style = css`.sample { color: red; }`;\n</script>\n";
@@ -149,6 +153,216 @@ function forest(mode) {
   return layers.sort(
     (a, b) => a.depth - b.depth || a.ranges[0].startIndex - b.ranges[0].startIndex,
   );
+}
+
+async function annotatedPython(t, text) {
+  const { host, data } = await openSyntaxDocument({
+    files: [
+      "language-python/grammars/python.json",
+      "language-todo/grammars/todo.json",
+      "language-hyperlink/grammars/hyperlink.json",
+    ],
+    text,
+  });
+  t.after(() => host.close());
+  const { mode, buffer } = host.sessions.get(data.session);
+  const edit = (startIndex, oldEndIndex, text) =>
+    host.dispatch("edit", {
+      ...data,
+      beforeRevision: data.revision,
+      revision: ++data.revision,
+      changes: [{ startIndex, oldEndIndex, text }],
+    });
+  return { host, data, mode, buffer, edit };
+}
+
+test("keeps both raw parser endpoints without changing the visible marker range", async (t) => {
+  const { buffer } = await annotatedPython(t, "a\r\nb\r\nc\n");
+  const markers = buffer.addMarkerLayer();
+  const raw = new Range([0, 2], [1, 2]);
+  const marker = trackParserRange(buffer, markers, raw);
+  assert.deepEqual(marker.getRange().serialize(), [
+    [0, 1],
+    [1, 1],
+  ]);
+  assert.deepEqual(parserMarkerRange(marker).serialize(), raw.serialize());
+  const ordinary = new Range([0, 1], [1, 1]);
+  trackParserRange(buffer, markers, ordinary, marker);
+  assert.deepEqual(parserMarkerRange(marker).serialize(), ordinary.serialize());
+});
+
+test("keeps raw CRLF comment ranges after an unrelated edit in a mixed-ending buffer", async (t) => {
+  const text = "a = 1\n# TODO first\r\nb = 2\r\n# NOTE last\n";
+  const { host, data, mode, buffer, edit } = await annotatedPython(t, text);
+  const layers = mode.getAllInjectionLayers();
+  assert.equal(layers.length, 2);
+  const comment = layers.find((layer) => layer.tree.rootNode.text.includes("TODO"));
+  assert.equal(comment.tree.rootNode.text, "# TODO first\r");
+  const snapshot = mode.captureSyntaxSnapshot();
+  const saved = snapshot.layers.find((entry) => entry.tree === comment.tree);
+  assert.deepEqual(saved.owner, saved.ranges[0]);
+  const receiver = snapshot.fork(buffer);
+  t.after(() => receiver.close());
+  await edit(0, 0, "# π 🎵\r\n");
+  await host.dispatch("settle", data);
+  const fresh = await annotatedPython(t, buffer.getText());
+  assert.deepEqual(forest(mode), forest(fresh.mode));
+  assert.ok(mode.getAllInjectionLayers().includes(comment));
+  assert.equal(comment.tree.rootNode.text, "# TODO first\r");
+  assert.ok(
+    receiver.claim(mode, mode.rootLanguageLayer, mode.rootLanguageLayer.lastIncludedRanges),
+  );
+  assert.ok(receiver.claim(mode, comment, comment.lastIncludedRanges));
+});
+
+for (const newline of ["\n", "\r\n"]) {
+  test(`retains a matching ${newline.length === 2 ? "CRLF" : "LF"} comment owner across edits`, async (t) => {
+    const text = "a = 1" + newline + "# TODO first" + newline;
+    const { host, data, mode, buffer, edit } = await annotatedPython(t, text);
+    const [comment] = mode.getAllInjectionLayers();
+    const first = text.indexOf("first");
+    await edit(first, first + 5, "other");
+    await host.dispatch("settle", data);
+    const fresh = await annotatedPython(t, buffer.getText());
+    assert.deepEqual(forest(mode), forest(fresh.mode));
+    assert.ok(mode.getAllInjectionLayers()[0] === comment);
+  });
+}
+
+test("retains CR in untouched combined members across edits, line ending changes and undo", async (t) => {
+  const text = "# TODO first\r\ncount = 1\r\n# TODO second\r\npass\n# NOTE third\n";
+  const { host, mode, buffer } = await annotatedPython(t, text);
+  const registration = host.grammars.addInjectionPoint("source.python", {
+    type: "comment",
+    language: "todo",
+    content: (node) => node,
+    includeChildren: true,
+    combined: true,
+  });
+  const check = async () => {
+    await mode.atGrammarSettlement();
+    const layers = mode.getAllInjectionLayers();
+    const group = layers.find((l) => l.marker.combinedInjectionGroup);
+    const expected = [...buffer.getText().matchAll(/#[^\n]*/g)].map((match) => [
+      match.index,
+      match.index + match[0].length,
+    ]);
+    const ranges = (layer) => layer.tree.getIncludedRanges().map((r) => [r.startIndex, r.endIndex]);
+    assert.deepEqual(ranges(group), expected);
+    assert.deepEqual(
+      layers
+        .filter((l) => l !== group)
+        .flatMap(ranges)
+        .sort((a, b) => a[0] - b[0]),
+      expected,
+    );
+  };
+  try {
+    await check();
+    buffer.clearUndoStack();
+    buffer.setTextInRange(
+      [
+        [0, 7],
+        [0, 12],
+      ],
+      "other",
+    );
+    await check();
+    buffer.setTextInRange(
+      [
+        [2, 7],
+        [2, 13],
+      ],
+      "rest",
+    );
+    await check();
+    buffer.setTextInRange(
+      [
+        [0, 12],
+        [1, 0],
+      ],
+      "\n",
+      { normalizeLineEndings: false },
+    );
+    await check();
+    for (let i = 0; i < 3; i++) {
+      assert.ok(buffer.undo());
+      await check();
+    }
+    assert.equal(buffer.getText(), text);
+  } finally {
+    registration.dispose();
+  }
+});
+
+for (const action of [
+  "shift",
+  "replace",
+  "remove",
+  "change language",
+  "new request",
+  "new epoch",
+]) {
+  test(`an edit overtaking an existing annotation refresh preserves the latest owners: ${action}`, async (t) => {
+    const body = "count += 1\r\n".repeat(36);
+    const text = body + "count = 1   # TODO check\r\n" + body + "# NOTE end\r\n";
+    const { host, data, mode, buffer, edit } = await annotatedPython(t, text);
+    const root = mode.rootLanguageLayer;
+    const slow = mode
+      .getAllInjectionLayers()
+      .find((layer) => layer.tree.rootNode.text.includes("TODO"));
+    assert.ok(slow);
+    const populate = t.mock.method(root, "_populateInjections");
+    const reached = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    // Changing the number shifts the comment horizontally. Hold its update
+    // before the revision check, while the root is advancing old markers.
+    const reuse = t.mock.method(slow, "reuseUnchangedTree");
+    const perform = slow._performUpdate;
+    t.mock.method(
+      slow,
+      "_performUpdate",
+      async function (...args) {
+        const result = await perform.apply(this, args);
+        reached.resolve();
+        await resume.promise;
+        return result;
+      },
+      { times: 1 },
+    );
+    try {
+      const first = text.indexOf("1   #");
+      await edit(first, first + 1, "222");
+      await Promise.race([reached.promise, root.currentParsePromise]);
+      assert.equal(reuse.mock.callCount(), 1);
+      assert.ok(slow.updating);
+      if (action === "new request") slow.update({ getRanges: () => slow.currentParserRanges() });
+      if (action === "new epoch") mode.invalidateSyntaxRequestEpoch();
+      const at = buffer.getText().indexOf("TODO");
+      if (action === "remove") await edit(at - 2, at + "TODO check\r\n".length, "");
+      else if (action === "replace") await edit(at, at + 4, "FIXME");
+      else if (action === "change language") await edit(at, at + 4, "https://example.org");
+      else await edit(0, 0, "# π 🎵\r\n");
+    } finally {
+      resume.resolve();
+    }
+    await mode.waitForHighlightRange(buffer.rangeForRow(37));
+    assert.equal((await host.dispatch("settle", data)).syntaxReady, true);
+    assert.equal(mode.publicationPending, false);
+    for (const layer of mode.getAllLanguageLayers()) {
+      assert.equal(layer.tree.revision, buffer.getTextRevision());
+      assert.ok(layer.canHighlightRevision(buffer.getTextRevision()));
+    }
+    const fresh = await annotatedPython(t, buffer.getText());
+    assert.deepEqual(forest(mode), forest(fresh.mode));
+    if (action === "change language")
+      assert.ok(mode.getAllInjectionLayers().some((l) => l.grammar.scopeName === "text.hyperlink"));
+    if (action === "remove") assert.equal(mode.getAllInjectionLayers().length, 1);
+    const rescanned = populate.mock.calls.some(
+      ({ arguments: [range] }) => range.start.row === 0 && range.end.row >= buffer.getLastRow(),
+    );
+    assert.equal(rescanned, action === "new request" || action === "new epoch");
+  });
 }
 
 test("moving intact scripts past CRLF and Unicode edits preserves fresh nested ranges", async (t) => {

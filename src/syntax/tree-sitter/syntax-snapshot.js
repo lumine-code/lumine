@@ -1,5 +1,6 @@
 const { isDeepStrictEqual } = require("node:util");
 const Parser = require("./parser");
+const { parserMarkerRange } = require("./parse-ranges");
 const snapshotRangeMapper = require("./snapshot-ranges");
 
 // Reusable baselines, not a promise that every next-revision language has
@@ -61,7 +62,7 @@ class SyntaxSnapshot {
         injectionPoint: layer.injectionPoint,
         injectionProperties: properties(layer.injectionPoint),
         languageString: layer.marker?.languageString,
-        owner: layer.marker ? extent(layer.marker.getRange(), source) : null,
+        owner: layer.marker ? extent(parserMarkerRange(layer.marker), source) : null,
         ranges: ranges && Object.freeze(ranges.map((range) => extent(range, source))),
         tree: layer.backgroundTree,
         moveCheckpoint: indentationOnly ? layer.moveCheckpoint : null,
@@ -132,7 +133,7 @@ class SyntaxSnapshotRestore {
     if (parent && !previousParent) return null;
     const capture = mode.document.capture({ revision: this.revision });
     if (!capture.previous) return null;
-    const owner = layer.marker && extent(layer.marker.getRange(), capture.text);
+    const owner = layer.marker && extent(parserMarkerRange(layer.marker), capture.text);
     if (!this.mapRange || this.indexRevision !== capture.revision) {
       this.indexRevision = capture.revision;
       this.indexes.clear();

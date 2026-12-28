@@ -42,6 +42,8 @@ const TreeSitterInvalidationRanges = require("./highlighting/invalidation-ranges
 const {
   MINIMUM_BOUNDARY_DISTANCE,
   rangeToTreeSitterRangeSpec,
+  trackParserRange,
+  parserMarkerRange,
   smallFragmentRegions,
   splitIncludedRanges,
 } = require("./parse-ranges");
@@ -815,6 +817,7 @@ class LanguageLayer {
         this.depth > 0 &&
         this.marker?.parentLanguageLayer?.tree?.revision !== this.buffer.getTextRevision()
       ) {
+        if (treeReuse.canRetryWithNextRoot(this, nodeRangeSet?.leafAdvance)) return false;
         this.requestInjectionParentRetry({ layer: this.marker?.parentLanguageLayer });
         return false;
       }
@@ -1507,7 +1510,7 @@ class LanguageLayer {
       `${range.start.row},${range.start.column}/${range.end.row},${range.end.column}`;
 
     for (const marker of oldMarkers) {
-      const key = rangeKey(marker.getRange());
+      const key = rangeKey(parserMarkerRange(marker));
       let markers = markersByRange.get(key);
       if (!markers) {
         markers = [];
@@ -1536,13 +1539,18 @@ class LanguageLayer {
     const unmatchedMarkers = oldMarkers.filter((marker) => !retainedMarkers.has(marker));
     const reusedCount = Math.min(unmatchedMarkers.length, unmatchedRanges.length);
     for (let index = 0; index < reusedCount; index++) {
-      unmatchedMarkers[index].setRange(unmatchedRanges[index]);
+      trackParserRange(
+        this.buffer,
+        this.currentRangesLayer,
+        unmatchedRanges[index],
+        unmatchedMarkers[index],
+      );
     }
     for (let index = reusedCount; index < unmatchedMarkers.length; index++) {
       unmatchedMarkers[index].destroy();
     }
     for (let index = reusedCount; index < unmatchedRanges.length; index++) {
-      this.currentRangesLayer.markRange(unmatchedRanges[index]);
+      trackParserRange(this.buffer, this.currentRangesLayer, unmatchedRanges[index]);
     }
 
     this.currentRangesCache = newRanges;
@@ -1558,7 +1566,7 @@ class LanguageLayer {
     if (!markers || markers.length === 0) {
       this.currentRangesCache = null;
     } else {
-      this.currentRangesCache = markers.map((marker) => marker.getRange());
+      this.currentRangesCache = markers.map(parserMarkerRange);
       // Recreating an earlier member can leave its marker last in insertion
       // order. Both binary lookup and the native parser require source order.
       if (this.currentRangesCache.length > 1)

@@ -1,6 +1,11 @@
 const { rangeForNode } = require("./node-helpers");
+const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 const NodeRangeSet = require("./node-range-set");
-const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
+const {
+  rangeToTreeSitterRangeSpec,
+  trackParserRange,
+  parserMarkerRange,
+} = require("./parse-ranges");
 
 function prepareCombinedInjectionMember(
   parentLayer,
@@ -14,20 +19,37 @@ function prepareCombinedInjectionMember(
   const ranges = memberRanges.getRanges(parentLayer.buffer);
   if (ranges.length === 0) return null;
   parentLayer.combinedInjectionMembersLayer ??= parentLayer.buffer.addMarkerLayer();
-  const marker = parentLayer.combinedInjectionMembersLayer.markRange(injectionRange);
-  return {
+  const marker = trackParserRange(
+    parentLayer.buffer,
+    parentLayer.combinedInjectionMembersLayer,
+    injectionRange,
+  );
+  const member = {
     marker,
-    contentMarkers: ranges.map((range) => {
-      const contentRange = rangeForNode(range);
-      // Both roles use this layer's default marker options. A single exact
-      // content range therefore follows every splice exactly like its owner.
-      return ranges.length === 1 && contentRange.isEqual(injectionRange)
-        ? marker
-        : parentLayer.combinedInjectionMembersLayer.markRange(contentRange);
-    }),
+    contentMarkers: [],
     initialRange: injectionRange,
     initialNodeSpecs: ranges,
   };
+  try {
+    for (const range of ranges) {
+      const contentRange = rangeForNode(range);
+      // Both roles use this layer's default marker options. A single exact
+      // content range therefore follows every splice exactly like its owner.
+      member.contentMarkers.push(
+        ranges.length === 1 && contentRange.isEqual(injectionRange)
+          ? marker
+          : trackParserRange(
+              parentLayer.buffer,
+              parentLayer.combinedInjectionMembersLayer,
+              contentRange,
+            ),
+      );
+    }
+    return member;
+  } catch (error) {
+    // The plan cannot release a member that has not been returned yet.
+    destroyCombinedInjectionMember(member, [error]);
+  }
 }
 
 function discardPreparedCombinedMembers(plan) {
@@ -38,11 +60,12 @@ function discardPreparedCombinedMembers(plan) {
   }
 }
 
-function destroyCombinedInjectionMember(member) {
-  member.marker.destroy();
+function destroyCombinedInjectionMember(member, failures = []) {
+  captureLifecycleError(failures, () => member.marker.destroy());
   for (const marker of member.contentMarkers) {
-    if (marker !== member.marker) marker.destroy();
+    if (marker !== member.marker) captureLifecycleError(failures, () => marker.destroy());
   }
+  throwLifecycleErrors(failures, "Unable to release combined injection markers");
 }
 
 function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMarkers) {
@@ -64,7 +87,7 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
       byRange = new Map();
       membersByPoint.set(injectionPoint, byRange);
     }
-    const key = memberKey(languageName, member.marker.getRange());
+    const key = memberKey(languageName, parserMarkerRange(member.marker));
     let matching = byRange.get(key);
     if (!matching) {
       matching = [];
@@ -84,10 +107,10 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
         member.group.injectionPoint === candidate.injectionPoint &&
         member.group.grammar === candidate.grammar &&
         member.group.languageName === candidate.languageName &&
-        member.marker.getRange().isEqual(candidate.injectionRange) &&
+        parserMarkerRange(member.marker).isEqual(candidate.injectionRange) &&
         member.contentMarkers.length === prepared.contentMarkers.length &&
         member.contentMarkers.every((marker, index) =>
-          marker.getRange().isEqual(prepared.contentMarkers[index].getRange()),
+          parserMarkerRange(marker).isEqual(parserMarkerRange(prepared.contentMarkers[index])),
         ),
     );
     if (!existing) continue;
@@ -212,7 +235,7 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
     const nodes = [];
     let extent = null;
     for (const member of group.members) {
-      const range = member.initialRange ?? member.marker.getRange();
+      const range = member.initialRange ?? parserMarkerRange(member.marker);
       extent = extent ? extent.union(range) : range;
       if (member.initialNodeSpecs) {
         nodes.push(...member.initialNodeSpecs);
@@ -220,7 +243,7 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
         member.initialRange = null;
       } else {
         for (const marker of member.contentMarkers) {
-          nodes.push(rangeToTreeSitterRangeSpec(marker.getRange(), parentLayer.buffer));
+          nodes.push(rangeToTreeSitterRangeSpec(parserMarkerRange(marker), parentLayer.buffer));
         }
       }
     }
@@ -230,7 +253,11 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
     });
     group.rangeSet = ranges;
     if (!group.marker) {
-      const marker = parentLayer.languageMode.injectionsMarkerLayer.markRange(extent);
+      const marker = trackParserRange(
+        parentLayer.buffer,
+        parentLayer.languageMode.injectionsMarkerLayer,
+        extent,
+      );
       createdMarkers.push(marker);
       marker.combinedInjectionGroup = group;
       marker.parentLanguageLayer = parentLayer;
@@ -243,7 +270,12 @@ function commitCombinedInjections(parentLayer, plan, markersToUpdate, createdMar
       parentLayer.childLayerMarkers.add(marker);
       group.marker = marker;
     } else {
-      group.marker.setRange(extent);
+      trackParserRange(
+        parentLayer.buffer,
+        parentLayer.languageMode.injectionsMarkerLayer,
+        extent,
+        group.marker,
+      );
     }
     group.pendingExtent = null;
     markersToUpdate.set(group.marker, ranges);
@@ -261,7 +293,7 @@ function combinedGroupExtent(group) {
   return (
     group.pendingExtent ??
     (group.marker && !group.marker.languageLayer.destroyed
-      ? group.marker.getRange()
+      ? parserMarkerRange(group.marker)
       : combinedMembersExtent(group.members))
   );
 }
@@ -305,7 +337,7 @@ function combinedGroupForRange(pool, range) {
 function combinedMembersExtent(members) {
   let extent = null;
   for (const member of members) {
-    const range = member.initialRange ?? member.marker.getRange();
+    const range = member.initialRange ?? parserMarkerRange(member.marker);
     extent = extent ? extent.union(range) : range;
   }
   return extent;
@@ -314,7 +346,9 @@ function combinedMembersExtent(members) {
 function splitCombinedGroup(group, changedGroups, changedTopology) {
   const { pool } = group;
   const members = [...group.members].sort((a, b) =>
-    (a.initialRange ?? a.marker.getRange()).compare(b.initialRange ?? b.marker.getRange()),
+    (a.initialRange ?? parserMarkerRange(a.marker)).compare(
+      b.initialRange ?? parserMarkerRange(b.marker),
+    ),
   );
   const split = Math.ceil(members.length / 2);
   const next = createCombinedGroup(pool, pool.groups.indexOf(group) + 1);

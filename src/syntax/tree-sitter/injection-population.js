@@ -1,7 +1,7 @@
 "use strict";
 
 const Range = require("../../text/range");
-const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
+const { rangeToTreeSitterRangeSpec, parserMarkerRange } = require("./parse-ranges");
 const { boundedQueryRange } = require("./query/query-budget");
 const { canOmitStaticInjections } = require("./injection-candidates");
 
@@ -208,7 +208,7 @@ function affectedInjections(layer, range) {
     .filter((marker) => !marker.combinedInjectionGroup)
     .map((marker) => ({
       marker,
-      range: marker.getRange(),
+      range: parserMarkerRange(marker),
     }));
   let existingInjectionMarkerEntries = childMarkerRanges.filter((entry) =>
     entry.range.intersectsWith(range),
@@ -233,7 +233,8 @@ function affectedInjections(layer, range) {
 
   // Widen to the owners of combined members, then include any siblings
   // caught by that wider range.
-  for (const member of combinedMembers(layer, range)) range = range.union(member.marker.getRange());
+  for (const member of combinedMembers(layer, range))
+    range = range.union(parserMarkerRange(member.marker));
   const existingCombinedMembers = combinedMembers(layer, range);
   const affectedCombinedGroups = [];
   for (const byLanguage of layer.combinedInjectionGroups.values()) {
