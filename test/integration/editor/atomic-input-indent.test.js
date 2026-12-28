@@ -152,6 +152,33 @@ describe("Atomic input indentation", () => {
     });
   }
 
+  it("types immediately after undoing independent insertions in a Python cell", async (t) => {
+    await lumine.packages.activatePackage("language-ipython");
+    const lines = Array(128).fill("    scale = abs(x * 2)");
+    const original = ["def run(x):", ...lines, "    return x", ""].join("\r\n");
+    const mode = await start(original, "source.python.ipy");
+    const select = (from) =>
+      editor.setSelectedBufferRanges(
+        lines.map((_, i) => [
+          [i + 1, from],
+          [i + 1, 9],
+        ]),
+      );
+    select(9);
+    const checkpoint = editor.createCheckpoint();
+    const prepare = t.mock.method(editor, "createIndentationDraft");
+    for (const c of "_temp") assert.equal(Boolean(editor.insertText(c)?.then), false);
+    editor.revertToCheckpoint(checkpoint);
+    assert.equal(editor.getText(), original);
+    select(4);
+    for (const range of editor.getSelectedBufferRanges())
+      assert.equal(mode.mayIndentEditedText(range, "x"), false);
+    for (const c of "name") assert.equal(Boolean(editor.insertText(c)?.then), false);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.getText(), original.replaceAll("scale", "name"));
+    assert.equal(editor.getCursorCount(), lines.length);
+  });
+
   it("replaces selected JavaScript names without queuing a full indentation draft", async (t) => {
     const lines = Array.from({ length: 128 }, (_, i) => "  const scale" + i + " = 1;");
     const original = ["function run() {", ...lines, "}", ""].join("\n");

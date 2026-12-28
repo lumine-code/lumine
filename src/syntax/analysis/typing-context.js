@@ -343,7 +343,9 @@ function advanceBatch(snapshot, registry, changes, buffer, previousRevision) {
       oldText.length > 4096 ||
       !oldRange.start.isEqual(newRange.start) ||
       newRange.end.row !== row ||
-      newRange.isEmpty()
+      // Undoing a column insertion publishes a batch of deletions. Require
+      // the empty replacement in the journal before testing the old word.
+      (newRange.isEmpty() && (!oldText.length || insertionSource(edit)?.length !== 0))
     )
       return null;
     const length = buffer.lineLengthForRow(row);

@@ -376,6 +376,10 @@ test("reconstructs injected rows from bounded replacements and rejects incomplet
   assert.equal(apply({ ...second, oldText: "s" }), null);
   assert.equal(apply({ ...second, oldRange: new Range([3, 8], [4, 13]) }), null);
   assert.equal(apply({ ...second, newRange: new Range([3, 8], [3, 8]) }), null);
+  const deletion = { ...second, newText: "", newRange: new Range([3, 8], [3, 8]) };
+  assert.ok(apply(deletion));
+  assert.equal(apply({ ...deletion, oldText: "sc%le" }), null);
+  assert.equal(apply({ ...deletion, newText: undefined }), null);
   assert.equal(apply({ ...second, newRange: new Range([3, 8], [3, 10]) }), null);
   assert.equal(
     apply({
