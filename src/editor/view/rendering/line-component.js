@@ -86,6 +86,8 @@ module.exports = class LineComponent {
     if (this.props.screenRow !== newProps.screenRow) {
       this.props.screenRow = newProps.screenRow;
       this.element.dataset.screenRow = newProps.screenRow;
+      // Row-specific CSS can change spacing as well as token colors.
+      this.invalidateTextGeometry();
       this.queueShapingUpdate();
     }
 
