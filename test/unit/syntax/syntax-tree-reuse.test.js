@@ -136,12 +136,19 @@ test("editing a previously retained script replaces its child language and keeps
 });
 
 function forest(mode) {
-  return mode.getAllLanguageLayers().map((layer) => ({
+  // Sibling parsers can finish in any order. Compare disjoint layers by
+  // source position, keeping every parser's own ordered ranges and parent.
+  const layers = mode.getAllLanguageLayers().map((layer) => ({
+    depth: layer.depth,
     scope: layer.grammar.scopeName,
+    parentRanges: layer.marker?.parentLanguageLayer.tree.getIncludedRanges(),
     ranges: layer.tree.getIncludedRanges(),
     tree: layer.tree.rootNode.toString(),
     text: layer.tree.rootNode.text,
   }));
+  return layers.sort(
+    (a, b) => a.depth - b.depth || a.ranges[0].startIndex - b.ranges[0].startIndex,
+  );
 }
 
 test("moving intact scripts past CRLF and Unicode edits preserves fresh nested ranges", async (t) => {
@@ -149,6 +156,8 @@ test("moving intact scripts past CRLF and Unicode edits preserves fresh nested r
   const { mode, layers, edit, buffer } = await setup(t, text);
   const scripts = layers("source.js");
   const original = forest(mode);
+  assert.equal(scripts.length, 6);
+  assert.equal(layers("source.css").length, scripts.length);
   const scans = scripts.map((layer) => t.mock.method(layer, "_populateInjections"));
   const prefix = "📌\r\nnext";
   const index = text.indexOf("text");

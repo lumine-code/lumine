@@ -691,7 +691,12 @@ for (const transport of ["bounded", "streamed"])
       const blocked = observeView(t, host, session, events);
       const getPreview = host.previews.get.bind(host.previews);
       t.mock.method(host.previews, "get", async (...args) => {
-        const preview = await getPreview(...args);
+        // Model a successful load. Expiry is covered by syntax-preview.test.js.
+        // get() registers the preview before yielding. Disarm only its optional
+        // deadline, leaving parser, input and paint scheduling intact.
+        const loading = getPreview(...args);
+        clearTimeout(host.previews.entries.get(session.id)?.timer);
+        const preview = await loading;
         assert.ok(preview);
         preview.mode.queryBudget = { now: () => 0 };
         const build = preview.mode.buildHighlightIterator;
@@ -713,12 +718,22 @@ for (const transport of ["bounded", "streamed"])
         if (host.closed || host.sessions.get(session.id) !== session)
           throw Object.assign(new Error("View was superseded"), { name: "AbortError" });
       };
+      // An operation that fails or finishes too early cannot signal its next
+      // gate. Report the first failure without waiting for the test timeout.
+      const waitForGate = async (gate, task, message) => {
+        const reached = await Promise.race([gate.then(() => true), task.then(() => false)]);
+        assert.ok(reached, message);
+      };
       try {
         const pendingView = track(
           tasks,
           host.previewView(session, [0, 1], async (packet) => packets.push(packet), current),
         );
-        await previewReady.promise;
+        await waitForGate(
+          previewReady.promise,
+          pendingView,
+          "View ended before loading the preview",
+        );
         // A pure whitespace projection settles the retained parent source and
         // supersedes this forced preview. A real token insertion takes the
         // parsed input path, preserving the independent loading-preview case.
@@ -731,9 +746,9 @@ for (const transport of ["bounded", "streamed"])
             return result;
           }),
         );
-        await gates[0].entered.promise;
+        await waitForGate(gates[0].entered.promise, pendingInput, "Input ended before planning");
         releasePreview.resolve();
-        await blocked;
+        await waitForGate(blocked, pendingView, "View ended before waiting for input");
         assert.deepEqual(events, []);
         gates[0].release.resolve();
         await pendingInput;
