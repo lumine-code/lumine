@@ -5,6 +5,7 @@ const TreeSitterParser = require("./parser");
 const parserScheduler = require("./scheduler");
 const waitWithSignal = require("../../base/wait-with-signal");
 const { captureMoveInput } = require("./input/pending-move");
+const preparedMove = require("./input/prepared-move");
 
 // The snapshot, included ranges and compacted edits must refer to the same
 // submitted revision whether a parser finishes now or resumes on a later turn.
@@ -141,6 +142,8 @@ async function parseAsync(
               : null
             : undefined,
       };
+      if (mode.preparedMove && !fromCheckpoint && !extraEdits.length)
+        options.preparedMove = preparedMove.claim(mode, parseLayer, capture, includedRanges);
       let tree =
         mode.syncTimeoutMicros > 0
           ? tryParseSync(mode, parser, previous, capture, options, mode.syncTimeoutMicros)
@@ -187,6 +190,8 @@ function parse(
   const capture = captureInput(mode, previous, budgetOnly ? null : layer);
   const epoch = mode.getSyntaxRequestEpoch();
   const options = parseOptions(mode, capture, scopeName, signal, includedRanges, extraEdits, depth);
+  if (mode.preparedMove && !budgetOnly && !extraEdits.length)
+    options.preparedMove = preparedMove.claim(mode, layer, capture, includedRanges);
   const parser = mode.acquireParserForLanguage(language);
   const finish = (tree) => {
     if (!tree) return null;

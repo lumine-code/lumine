@@ -74,4 +74,4 @@ function captureMoveInput(mode, layer) {
   };
 }
 
-module.exports = { pendingMoveInput, captureMoveInput };
+module.exports = { wholeLineMoves, pendingMoveInput, captureMoveInput };

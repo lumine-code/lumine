@@ -1,6 +1,7 @@
 "use strict";
 
 const { createInputSnapshot } = require("../../tree-sitter/input/snapshot");
+const preparedMove = require("../../tree-sitter/input/prepared-move");
 const { IndentationLevels } = require("../../tree-sitter/indentation/stream");
 const {
   INLINE_INDENT_ROWS,
@@ -70,6 +71,19 @@ async function prepareCandidate(host, session, operation, data, { signal, emit }
       },
       { signal, emit },
     );
+    // Transport releases its signal after success. Only a completed
+    // result can be offered to the independently validated live edit.
+    if (
+      operation === "prepared-indent" &&
+      data.inline &&
+      data.options?.isPastedText === false &&
+      data.changes.length === 2 &&
+      !session.parent &&
+      !signal?.aborted &&
+      session.revision === data.revision &&
+      host.sessions.get(target) === candidate
+    )
+      preparedMove.remember(session.mode, candidate.mode);
     return { ...result, revision: data.revision, generation: session.generation };
   } finally {
     host.closeSession(target);

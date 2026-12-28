@@ -4,6 +4,7 @@ const scheduler = require("./scheduler");
 require("./cursor");
 const { textRangeReader } = require("./node-text");
 const ownTree = require("./tree");
+const { sameRanges } = require("./parse-ranges");
 
 const metadata = new WeakMap();
 const BULK_EDIT_LIMIT = 128;
@@ -422,20 +423,7 @@ class TreeSitterParser {
     }
     const tree = this.prepareTree(previous, text, { edits });
     const shifted = tree.getIncludedRanges();
-    const matches =
-      shifted.length === includedRanges.length &&
-      shifted.every((a, i) => {
-        const b = includedRanges[i];
-        return (
-          a.startIndex === b.startIndex &&
-          a.endIndex === b.endIndex &&
-          a.startPosition.row === b.startPosition.row &&
-          a.startPosition.column === b.startPosition.column &&
-          a.endPosition.row === b.endPosition.row &&
-          a.endPosition.column === b.endPosition.column
-        );
-      });
-    if (!matches) {
+    if (!sameRanges(shifted, includedRanges)) {
       tree.delete();
       return null;
     }
@@ -480,7 +468,7 @@ class TreeSitterParser {
     const reusable = previous?.language === this.language && metadata.has(previous);
     const incremental = reusable && !isBulkChange(previous, edits);
     const oldTree = incremental ? TreeSitterParser.prepareTree(previous, text, { edits }) : null;
-    return (this.pending = {
+    this.pending = {
       text,
       input: textInput(text, PARSE_INPUT_UNITS),
       previous,
@@ -500,7 +488,14 @@ class TreeSitterParser {
       oldTree,
       incremental,
       runtimeContext: options.runtimeContext,
-    });
+    };
+    if (incremental && options.preparedMove) {
+      // Re-enter at the same point as a completed slice. The ordinary
+      // comparison against the live edited tree still owns changed ranges.
+      this.pending.parsedTree = options.preparedMove.copy();
+      this.pending.singleExplicitRange = hasSingleExplicitRange(includedRanges);
+    }
+    return this.pending;
   }
 
   step(job, deadline, signal) {
@@ -610,26 +605,13 @@ class TreeSitterParser {
         // turn a local edit in a large paragraph into a complete reparse.
         const before = rangeCoverage(job.oldTree.getIncludedRanges(), job.text);
         const after = rangeCoverage(this.parser.getIncludedRanges(), job.text);
-        const sameRanges =
-          before.length === after.length &&
-          before.every((range, index) => {
-            const next = after[index];
-            return (
-              range.startIndex === next.startIndex &&
-              range.endIndex === next.endIndex &&
-              range.startPosition.row === next.startPosition.row &&
-              range.startPosition.column === next.startPosition.column &&
-              range.endPosition.row === next.endPosition.row &&
-              range.endPosition.column === next.endPosition.column
-            );
-          });
         const originalRanges = job.previous.getIncludedRanges();
         const unrestricted =
           job.includedRanges == null &&
           originalRanges.length === 1 &&
           originalRanges[0].startIndex === 0 &&
           originalRanges[0].endIndex > sourceOf(job.previous).length;
-        if ((!sameRanges && !unrestricted) || job.previous.rootNode.hasError) {
+        if ((!sameRanges(before, after) && !unrestricted) || job.previous.rootNode.hasError) {
           // The 0.27.2 runtime clears included-range differences when resuming
           // an incremental parse. It can then reuse an old subtree over newly
           // included source. Keep the fast path if the first slice completes;

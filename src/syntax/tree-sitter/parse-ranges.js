@@ -10,6 +10,25 @@ const DOCUMENT_RANGE = Object.freeze({
   endPosition: Object.freeze({ row: MAX_INDEX, column: MAX_INDEX }),
 });
 
+function sameRanges(before, after) {
+  if (after == null)
+    return before.length === 1 && before[0].startIndex === 0 && before[0].endIndex === MAX_INDEX;
+  return (
+    before.length === after.length &&
+    before.every((a, i) => {
+      const b = after[i];
+      return (
+        a.startIndex === b.startIndex &&
+        a.endIndex === b.endIndex &&
+        a.startPosition.row === b.startPosition.row &&
+        a.startPosition.column === b.startPosition.column &&
+        a.endPosition.row === b.endPosition.row &&
+        a.endPosition.column === b.endPosition.column
+      );
+    })
+  );
+}
+
 function rangeToTreeSitterRangeSpec(range, buffer) {
   // Tree-sitter positions can end between CR and LF. Buffer point clipping
   // would drop that CR, so preserve raw UTF-16 columns relative to row starts.
@@ -110,6 +129,7 @@ function smallFragmentRegions(fragments) {
 
 module.exports = {
   MINIMUM_BOUNDARY_DISTANCE,
+  sameRanges,
   rangeToTreeSitterRangeSpec,
   smallFragmentRegions,
   splitIncludedRanges,
