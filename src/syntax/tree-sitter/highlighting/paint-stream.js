@@ -5,6 +5,10 @@ const { PREVIEW_DOCUMENT_UNITS } = require("../../worker/protocol");
 const { nextPaint, paintCovered } = require("./paint-requests");
 const { publishTile } = require("./paint-publication");
 
+function needsMetadata(mode, presentation) {
+  return mode.tokenized && mode.publicationPending && mode.reconciledPresentation === presentation;
+}
+
 // A stream shares its worker-to-renderer scope IDs across tiles. Only the
 // final packet of a tile may update the cache and request a follow-up range.
 function receivePackets(mode, stamp, controller, current) {
@@ -35,7 +39,10 @@ function receivePackets(mode, stamp, controller, current) {
     if (packet.kind !== "end") return;
     publishTile(mode, tile, packet.folds, stamp, current);
     if (current() && tile.quality !== "provisional") {
-      const next = nextPaint(mode, stamp);
+      // Once the worker has reconciled this revision, finish all required
+      // tiles and let the stream return its indentation metadata. The next
+      // pass resumes prefetch without delaying input behind offscreen rows.
+      const next = nextPaint(mode, stamp, !needsMetadata(mode, stamp.presentation));
       mode.activePaint = next;
       return next;
     }
@@ -67,8 +74,6 @@ async function paint(mode) {
     const generation = mode.session.generation;
     const presentation = mode.presentationVersion;
     const stamp = { revision, generation, presentation };
-    const needsMetadata = () =>
-      mode.tokenized && mode.publicationPending && mode.reconciledPresentation === presentation;
     const current = () =>
       !mode.destroyed &&
       revision === mode.buffer.getTextRevision() &&
@@ -76,7 +81,7 @@ async function paint(mode) {
       presentation === mode.presentationVersion;
     const first = nextPaint(mode, stamp);
     if (!first) {
-      if (needsMetadata()) await mode.settle();
+      if (needsMetadata(mode, presentation)) await mode.settle();
       return;
     }
     const controller = (mode.refreshController = new AbortController());
@@ -95,7 +100,7 @@ async function paint(mode) {
       if (!current()) continue;
       if (metadata.optionalPaintPaused) mode.warmupPaused = true;
       if (metadata.syntaxReady === false) {
-        if (needsMetadata()) await mode.settle();
+        if (needsMetadata(mode, presentation)) await mode.settle();
         return;
       }
       mode.receiveMetadata(metadata);

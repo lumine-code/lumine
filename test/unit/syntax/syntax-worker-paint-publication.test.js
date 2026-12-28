@@ -65,6 +65,77 @@ async function fixture() {
   };
 }
 
+for (const phase of ["unchanged", "reconciled", "background"]) {
+  test(`returns current metadata at the visible paint boundary (${phase})`, async () => {
+    const state = await fixture();
+    const { buffer, mode, service } = state;
+    const requests = [];
+    const context = {};
+    const visible = [
+      { range: [0, 1], optional: false },
+      { range: [3, 4], optional: false },
+    ];
+    const optional = { range: [6, 7], optional: true };
+    mode.publicationPending = true;
+    mode.wantedRanges = () => (phase === "background" ? visible : [...visible, optional]);
+    if (phase === "background") {
+      mode.backgroundRange = (stamp) => {
+        assert.equal(mode.typingContext, context, "metadata before optional cache eviction");
+        return mode.cache.covers(buffer.clipPosition([6, 0]), buffer.clipPosition([8, 0]), stamp)
+          ? null
+          : optional.range;
+      };
+    }
+    service.request = async (_session, operation, data, { onChunk }) => {
+      assert.equal(operation, "view");
+      const rows = [];
+      requests.push(rows);
+      await Promise.resolve();
+      let tile = { range: data.ranges[0], optional: data.optional };
+      while (tile) {
+        const [first, last] = tile.range;
+        rows.push(first);
+        if (phase !== "unchanged" && first === 0)
+          mode.receive({
+            event: "highlight",
+            reconciled: true,
+            revision: buffer.getTextRevision(),
+          });
+        if (tile.optional && phase !== "unchanged") {
+          assert.equal(mode.publicationPending, false);
+          assert.equal(mode.typingContext, context);
+        }
+        tile = onChunk({
+          kind: "end",
+          quality: "exact",
+          start: [first, 0],
+          end: [last + 1, 0],
+          names: [[1, "source.test"]],
+          scopes: [1],
+          events: [],
+          folds: [],
+        });
+      }
+      return {
+        queries: [],
+        grammars: [],
+        syntaxReady: true,
+        typingContext: context,
+        typingContextRevision: buffer.getTextRevision(),
+      };
+    };
+    try {
+      await mode.refresh();
+      assert.deepEqual(requests, phase === "unchanged" ? [[0, 3, 6]] : [[0, 3], [6]]);
+      assert.equal(mode.typingContext, context);
+      assert.equal(mode.publicationPending, false);
+      assert.equal(mode.activePaint, null);
+    } finally {
+      state.dispose();
+    }
+  });
+}
+
 test("a tokenization listener can invalidate a completed tile without losing the next publication", async () => {
   const state = await fixture();
   const events = [];

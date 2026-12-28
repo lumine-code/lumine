@@ -288,7 +288,7 @@ function backgroundRange(mode, stamp) {
   return [row, Math.min(last, row + TILE_ROWS - 1)];
 }
 
-function nextPaint(mode, stamp) {
+function nextPaint(mode, stamp, includeOptional = true) {
   const first = mode.wantedRanges().find(({ range }) => !paintCovered(mode, range, stamp));
   if (first && !first.optional) return first;
   const retry = mode.paintRetries.next();
@@ -297,6 +297,7 @@ function nextPaint(mode, stamp) {
     const range = retry.window ? { start, end } : [start.row, end.row - (end.column === 0 ? 1 : 0)];
     return { range, optional: false };
   }
+  if (!includeOptional) return;
   if (first) return first;
   const range = mode.backgroundRange(stamp);
   if (range) return { range, optional: true };
