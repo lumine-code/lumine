@@ -45,6 +45,36 @@ function pulse(scroll, altKey = false) {
 }
 
 describe("Native scroll state in background tabs", () => {
+  it("retires a hidden tab before a queued update measures its token styles", async (t) => {
+    const { editor, element, view, switchAway, show } = documents();
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    const row = view.getFirstVisibleRow() + 1;
+    const update = view.getNextUpdatePromise();
+    editor.getBuffer().setTextInRange(
+      [
+        [row, 0],
+        [row, 4],
+      ],
+      "Edit",
+    );
+    switchAway();
+    assert.equal(element.style.display, "none");
+    const measure = t.mock.method(view, "measureContentDuringUpdateSync");
+    // The queued document write can precede the intersection notification.
+    view.updateSync({ useScheduler: true });
+    await update;
+    assert.equal(measure.mock.callCount(), 0);
+    assert.equal(view.visible, false);
+    assert.ok(!view.nativeScroll);
+    show();
+    assert.equal(view.visible, true);
+    assert.equal(element.getScrollTop(), 2000);
+    const text = view.lineComponentForRow(row).element.textContent;
+    assert.equal(text, editor.lineTextForBufferRow(row));
+    assert.ok(text.startsWith("Edit "));
+  });
+
   it("reuses just the wrappers and releases the active gesture, timer and layers", (t) => {
     const { workspace, editor, element, view, port, show, switchAway, other } = documents();
     const layer = document.createElement("div");

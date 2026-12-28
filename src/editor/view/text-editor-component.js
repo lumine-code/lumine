@@ -1518,14 +1518,18 @@ module.exports = class TextEditorComponent {
     }
   }
 
+  isHiddenPaneItem() {
+    return (
+      this.element.style.display === "none" &&
+      this.element.parentElement?.classList.contains("item-views")
+    );
+  }
+
   didHide({ detaching = false } = {}) {
     // Reparenting every highlighted token when a tab returns forces another
     // layout during focus. Keep just the four wrappers while the pane hides
     // this document. The gesture, listeners and animations still end now.
-    const retainFrame =
-      !detaching &&
-      this.element.style.display === "none" &&
-      this.element.parentElement?.classList.contains("item-views");
+    const retainFrame = !detaching && this.isHiddenPaneItem();
     // An end-of-scroll observer can synchronously ask for a fresh render.
     // It must see the hidden state before the old controller is released.
     const wasVisible = this.visible;

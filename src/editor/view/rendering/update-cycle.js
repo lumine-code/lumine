@@ -116,6 +116,10 @@ module.exports = {
 
   updateSync(view, { useScheduler = false, updateMode = UPDATE_MODE_NORMAL } = {}) {
     cancelOffscreenSyntax(view);
+    // The pane can hide a tab between blur and its queued write. Retire
+    // it before measuring the hidden token tree. A later intersection
+    // notification is harmless and didShow renders any intervening edits.
+    if (useScheduler && view.visible && view.isHiddenPaneItem()) view.didHide();
     // Don't proceed if the model was destroyed (see scheduleUpdate; an
     // already-scheduled update can also land after a synchronous destroy).
     if (view.props.model.isDestroyed()) {
