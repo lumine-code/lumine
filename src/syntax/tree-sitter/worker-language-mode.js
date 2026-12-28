@@ -256,6 +256,14 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return `${this.service.syntaxEpoch}:${this.session?.epoch ?? this.dormantEpoch}`;
   }
 
+  get syntaxConfigurationPending() {
+    return this.service.configurationPending;
+  }
+
+  whenSyntaxConfigured(signal) {
+    return this.service.whenConfigured(signal);
+  }
+
   getHighlightingStatus() {
     return requests.getHighlightingStatus(this);
   }

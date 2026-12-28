@@ -714,6 +714,60 @@ describe("Atomic input indentation", () => {
     assert.equal(editor.lineTextForBufferRow(2), "    work()");
   });
 
+  for (const repeated of [false, true])
+    it(`applies a queued grammar setting before ${repeated ? "repeated" : "direct"} Enter`, async (t) => {
+      const key = "language-javascript.indentation.alignCaseWithSwitch";
+      const mode = await start("switch (value) {case 0: break;\n}", "source.js");
+      const scan = t.mock.method(mode, "prepareInputIndentation");
+      const press = () =>
+        editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+      editor.setCursorBufferPosition([0, 16]);
+      await press();
+      await editor.whenGrammarSettled();
+      const first = "switch (value) {\n    case 0: break;\n}";
+      assert.equal(editor.getText(), first);
+      try {
+        lumine.config.set(key, true);
+        await (repeated ? press() : editor.insertNewline());
+        assert.equal(editor.getText(), "switch (value) {\n    \ncase 0: break;\n}");
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 0]);
+        assert.equal(scan.mock.callCount(), 2);
+        editor.undo();
+        assert.equal(editor.getText(), first);
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 4]);
+      } finally {
+        lumine.config.unset(key);
+      }
+    });
+
+  it("keeps ordinary typing synchronous and cancels a stale target during configuration", async (t) => {
+    const key = "language-javascript.indentation.alignCaseWithSwitch";
+    const mode = await start("function f() {\n    value\n}", "source.js");
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([1, 9]);
+    const gate = Promise.withResolvers();
+    const request = service.client.request.bind(service.client);
+    t.mock.method(service.client, "request", (operation, ...args) =>
+      operation === "configure"
+        ? gate.promise.then(() => request(operation, ...args))
+        : request(operation, ...args),
+    );
+    try {
+      lumine.config.set(key, true);
+      assert.equal(Boolean(editor.insertText("_suffix")?.then), false);
+      const pending = editor.insertNewline();
+      assert.equal(scan.mock.callCount(), 0);
+      editor.moveLeft();
+      assert.equal(await pending, false);
+      assert.equal(editor.getText(), "function f() {\n    value_suffix\n}");
+      assert.equal(scan.mock.callCount(), 0);
+    } finally {
+      gate.resolve();
+      await service.ensureEnvironment();
+      lumine.config.unset(key);
+    }
+  });
+
   it("keeps repeated grouped Enter commands in one undo step", async () => {
     await start("class Record:");
     editor.moveToEndOfLine();

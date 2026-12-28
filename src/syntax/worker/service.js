@@ -166,6 +166,14 @@ class SyntaxWorkerService {
     return this.#connection.ensureEnvironment(this.connect());
   }
 
+  get configurationPending() {
+    return this.#connection.configurationPending;
+  }
+
+  whenConfigured(signal) {
+    return this.#afterConfiguration(signal, () => undefined);
+  }
+
   #afterConfiguration(signal, callback) {
     signal.throwIfAborted();
     // The worker decides which documents used the changed settings. An older

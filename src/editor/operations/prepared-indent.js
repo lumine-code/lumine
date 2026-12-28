@@ -54,7 +54,7 @@ function beginPreparation(editor, options, queue) {
   const tabLength = editor.getTabLength(),
     softTabs = editor.getSoftTabs();
   const lineEnding = buffer.getPreferredLineEnding();
-  const epoch = mode.getSyntaxRequestEpoch?.();
+  let epoch = mode.getSyntaxRequestEpoch?.();
   const selections = editor.getSelections().map((selection) => ({
     selection,
     range: selection.getBufferRange(),
@@ -101,6 +101,16 @@ function beginPreparation(editor, options, queue) {
   return {
     controller,
     textInput: lifecycle.textInput,
+    // A setting changed before this command may still be reaching the worker.
+    // Capture its resulting epoch before starting a syntax request. Keep the
+    // original text, target and mode guards throughout this cancellable wait.
+    waitForConfiguration:
+      mode.syntaxConfigurationPending &&
+      (async () => {
+        await mode.whenSyntaxConfigured(signal);
+        epoch = mode.getSyntaxRequestEpoch?.();
+        check();
+      }),
     signal,
     buffer,
     mode,
@@ -176,7 +186,7 @@ function stageMutation(editor, staged, mutation, request, plan) {
     mutation,
     records,
     mode,
-    request.textInput?.repeatedNewline,
+    request.waitForConfiguration ? null : request.textInput?.repeatedNewline,
   );
   if (plan.mutation.result === false && !draft.getChangesSinceCheckpoint(checkpoint).length)
     return false;
@@ -243,6 +253,7 @@ async function prepare(editor, data, options, queue) {
     // The prospective text can exceed the limit before a committed edit would
     // suspend the live parser. Keep staged indentation without opening a fork.
     if (ranges.length && mode.allowsSyntaxForSnapshot?.(draft.getTextSnapshot()) !== false) {
+      if (request.waitForConfiguration) await request.waitForConfiguration();
       await scanDraft(staged, ranges, data, options, request, plan);
     }
 
