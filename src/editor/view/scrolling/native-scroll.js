@@ -180,7 +180,6 @@ class NativeScroll {
 
   bindWheel() {
     this.wheel = bindModifiedWheel(this.view.element, this.view.didMouseWheel);
-    if (this.view.extendSelectionOnScroll) this.wheel.setSelecting(true);
   }
 
   // Reading token colors immediately after inserting rows forces Blink
@@ -220,10 +219,6 @@ class NativeScroll {
   wheelMode(event) {
     if (!event.isTrusted || !this.port.contains(event.target)) return "editor";
     const modified = event.altKey || event.ctrlKey || event.metaKey;
-    // The selection head and its hit test live on the renderer's clock.
-    // Take the first cancelable wheel pulse there while the button is down.
-    // A noncancelable continuation already belongs to the compositor.
-    const selecting = this.view.extendSelectionOnScroll && event.cancelable !== false;
     // A renderer stall can coalesce an entire sequence of precision events
     // into one large delta. The compositor already owns that gesture.
     const continuing = event.timeStamp - this.lastWheelTime < GESTURE_GAP;
@@ -232,11 +227,10 @@ class NativeScroll {
     if (first) {
       if (
         !modified &&
-        !selecting &&
         (continuing || event.shiftKey || event.deltaMode || Math.abs(event.deltaY) <= this.height)
       )
         return this.wheel.claim() ? "native" : "editor";
-      if (!modified && !selecting) this.resizeReserve(JUMP_TILES);
+      if (!modified) this.resizeReserve(JUMP_TILES);
       this.port.style.overflow = "hidden";
       this.wheel.dispose();
       this.wheel = null;
@@ -250,7 +244,7 @@ class NativeScroll {
     this.onEnd();
     // The compositor may already have advanced the first step before its
     // passive event reaches us. Easing from the old position would rewind it.
-    if (first && !modified && !selecting) return "jump";
+    if (first && !modified) return "jump";
     // Blink may combine the first few pulses into a screen-sized jump,
     // then deliver smaller pulses separately. Keep the whole burst direct
     // so reversing it cannot discard the unfinished part of a glide.
@@ -646,7 +640,9 @@ class NativeScroll {
     if (this.active && (y || this.horizontalMotion)) this.onEnd();
   }
 
-  onScroll() {
+  // Mouseup can precede the scroll notification. Hit testing and the
+  // eventual notification must interpret the pending port offsets alike.
+  pendingPosition() {
     const { port, view, left } = this;
     if (
       view.nativeScroll !== this ||
@@ -664,6 +660,23 @@ class NativeScroll {
     const vertical = y !== this.nativeTop && this.rangeY > 0 && view.getScrollTop() === this.top;
     const horizontal = x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === left;
     if (!vertical && !horizontal) return;
+    // The port still has its last painted range. An edit may already
+    // have changed the logical extent while its new track is pending.
+    return {
+      x,
+      y,
+      top: vertical ? logicalOffset(y, this.rangeY, this.maximum, this.scale) : null,
+      left: horizontal ? logicalOffset(x, this.rangeX, this.right, this.scale) : null,
+    };
+  }
+
+  onScroll() {
+    const pending = this.pendingPosition();
+    if (!pending) return;
+    const { view, left } = this;
+    const { x, y, top } = pending;
+    const vertical = top != null;
+    const horizontal = pending.left != null;
     if (this.shapingPending) view.updateShapingBoundaries();
     this.nativeTop = y;
     this.nativeLeft = x;
@@ -672,18 +685,16 @@ class NativeScroll {
     if (vertical) {
       // The display layer may have refined a wrapped line count since the
       // last paint. The physical end still means the current document end.
-      const maximum = view.getMaxScrollTop();
-      const top = logicalOffset(y, this.rangeY, maximum, this.scale);
       this.top = top;
-      view.setScrollTop(y > 0 && top === maximum ? Infinity : top);
+      view.setScrollTop(y > 0 && top === this.maximum ? Infinity : top);
       if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
     }
     // A vertical scroll observer can reveal a different column synchronously.
     // Its logical offset may already have reached the port, or still be pending.
     if (horizontal && this.nativeLeft === x && view.getScrollLeft() === left) {
       if (!vertical) this.time = this.window.performance.now();
-      this.left = logicalOffset(x, this.rangeX, view.getMaxScrollLeft(), this.scale);
-      view.setScrollLeft(this.left);
+      this.left = pending.left;
+      view.setScrollLeft(x > 0 && this.left === this.right ? Infinity : this.left);
     }
     if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
     if (vertical && !this.verticalActive) {

@@ -28,6 +28,23 @@ The [mouse handler](../src/editor/view/input/mouse-selection.js) remembers the p
 
 The [typing context](../src/syntax/analysis/typing-context.js) lets a grammar certify simple input between syntax publications. A delimiter can change which language owns a later row. In that case the editor can keep a proof for one row and discard the remaining ranges. Dedent triggers, uncertain syntax and changes made by insertion observers still need validation.
 
+### Following the pointer during reversals
+
+A follow-up on Windows at a measured 6.1 ms cadence compared `86e770d454` and the revised drag path in a development window with 252 packages. Thirty trusted pulses of 100 CSS pixels arrived at a requested spacing of 25 ms. The final nine reversed the direction. Each row describes a single gesture on the same 12461-line Python document. Displacement starts just before the first wheel event, excluding the initial drag to the edge. Positive values move down.
+
+| Gesture                     | Requested | Before | Updated |
+| --------------------------- | --------: | -----: | ------: |
+| Ordinary wheel              |      1200 | 1200.5 |  1200.5 |
+| Held at the press position  |      1200 | 1019.1 |  1200.5 |
+| Held after one move         |      1200 |  997.8 |  1200.5 |
+| Moving with each pulse      |      1200 | 1070.3 |  1200.5 |
+| Held near the lower edge    |     -1200 |  678.0 | -1199.7 |
+| Moving along the lower edge |     -1200 |  738.0 | -1199.9 |
+
+The two edge gestures interrupted an active glide 29 and 30 times, respectively. Neither interrupted a glide after the change. The editor now keeps eligible wheel input on the native scroll timeline during a press. It extends the selection after both axes advance and reads the last pending offset on release. Explicit scrolling takes precedence over drag autoscroll, which uses elapsed time to keep the same target speed across refresh rates.
+
+A separate geometry check found a fixed completion popup following the previous wheel position. The error changed sign on reversal and persisted after a 20 or 85 pixel pulse. Computing the anchor from the stationary viewport and the rounded editor offsets removed the lag. The [interaction benchmark](editor-interactions.md) checks the popup after scrolling in each direction before measuring typing.
+
 ## Native wheel and presentation
 
 A follow-up on `5fc99ad7fd` collected Chromium `Display::FrameDisplayed` events across ordinary and held-button wheel gestures. It used the 480-row JavaScript, Python and SOFiSTiK fixtures, the 12000-row JavaScript and Python fixtures and a 43038-row IPython file. Each sequence sent 26 downward and 10 upward pulses at 20 ms intervals. Across these twelve gestures the p95 interval between reported presentations was 8.37–16.68 ms. No pipeline report flagged missing content. Some reports did record dropped frames. For ordinary scrolling in the small JavaScript file the longest callback gap was 25.1 ms and the longest presentation gap was 16.72 ms. These events describe Chromium's compositor, with no direct measurement of the physical panel.

@@ -261,6 +261,39 @@ function install(home, typed, suggestions) {
     await settle();
   }
 
+  // Probe position separately from typing. A native scroll event can see
+  // the previous transform, so check both directions after each wheel stops.
+  async function suggestionAnchor(previous, direction) {
+    if (previous != null) {
+      const limit = now() + 5000;
+      while (view.getScrollTop() === previous) {
+        check(now() < limit, "wheel never reached the editor under the open popup");
+        await frame();
+      }
+      await settle();
+      check((view.getScrollTop() - previous) * direction > 0, "suggestion wheel direction");
+    }
+    const wrapper = element.querySelector("lumine-overlay.autocomplete");
+    const anchor = line(editor.getCursorScreenPosition().row);
+    check(
+      anchor &&
+        wrapper?.checkVisibility({ visibilityProperty: true }) &&
+        !wrapper.hasAttribute("data-overlay-displaced"),
+      "missing or displaced suggestion popup",
+    );
+    const rect = anchor.getBoundingClientRect();
+    const box = wrapper.getBoundingClientRect();
+    const above = wrapper.dataset.overlayPosition === "above";
+    const gap = above ? rect.top - box.bottom : box.top - rect.bottom;
+    check(Math.abs(gap) <= 1, `suggestion popup drifted by ${gap}px`);
+    const viewport = view.refs.contentViewport;
+    const bounds = viewport.getBoundingClientRect();
+    const x = Math.floor(bounds.left + bounds.width * 0.7);
+    const y = Math.floor(bounds.top + bounds.height * (above ? 0.8 : 0.2));
+    check(viewport.contains(document.elementFromPoint(x, y)), "wheel over editor content");
+    return { x, y, top: view.getScrollTop() };
+  }
+
   async function begin(op, count, replace) {
     const page = op === "down" || op === "up";
     const batch = count && prepareCursors(count, replace);
@@ -319,6 +352,7 @@ function install(home, typed, suggestions) {
 
     const subscriptions = [
       element.onDidChangeScrollTop((next) => {
+        if (suggestions && first == null) return;
         high = Math.max(high, next);
         scrollChanges++;
         activity();
@@ -427,6 +461,7 @@ function install(home, typed, suggestions) {
     open,
     begin,
     settle,
+    suggestionAnchor,
     finish: (...args) => sample.finish(...args),
     close() {
       sample?.dispose();
@@ -553,7 +588,21 @@ async function exercise(client, home, rows, extension, typed) {
     const metadata = await call("open", file, scopes[extension], rows, typed === expression);
     const run = async (op, name = op, cursors, replace) => {
       workload = name;
-      const { x, y } = await play(client, op, await call("begin", op, cursors, replace), typed);
+      const point = await call("begin", op, cursors, replace);
+      if (typed === completion) {
+        let target = await call("suggestionAnchor");
+        for (const direction of [1, -1]) {
+          await client.send("Input.dispatchMouseEvent", {
+            type: "mouseWheel",
+            x: target.x,
+            y: target.y,
+            deltaX: 0,
+            deltaY: 40 * direction,
+          });
+          target = await call("suggestionAnchor", target.top, direction);
+        }
+      }
+      const { x, y } = await play(client, op, point, typed);
       const result = await call("finish", x, y);
       console.log(JSON.stringify({ ...metadata, ...result, op: name, cursors }));
     };

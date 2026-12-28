@@ -629,6 +629,45 @@ describe("Native document scrolling", () => {
     assertRow(view, 101, 20);
   });
 
+  it("keeps a fixed overlay on its line through native scroll and immediate scrollend", async (t) => {
+    const { editor, element, view, port } = mount(t);
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    element.setScrollTop(2000);
+    const row = view.getFirstVisibleRow() + 8;
+    const item = document.createElement("div");
+    item.style.cssText = "width: 80px; height: 24px; margin: 3px";
+    editor.decorateMarker(editor.markScreenPosition([row, 20]), { type: "overlay", item });
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    await frame();
+    await frame();
+
+    const line = () => view.lineComponentForRow(row).element.getBoundingClientRect();
+    const box = () => item.parentElement.getBoundingClientRect();
+    const column = box().left - line().left;
+    assert.equal(item.parentElement.dataset.overlayPosition, "below");
+    assert.ok(Math.abs(box().top - line().bottom) <= 1);
+    const initial = port.scrollTop;
+    for (const [dy, left] of [
+      [120, 0],
+      [240, 96],
+      [-80, 48],
+      [0, 0],
+    ]) {
+      // A discrete wheel can deliver both events before Blink has sampled
+      // the new timeline transform. No subsequent wheel repairs the last one.
+      port.scrollTo({ top: initial + dy, left, behavior: "instant" });
+      port.dispatchEvent(new Event("scroll"));
+      port.dispatchEvent(new Event("scrollend"));
+      assert.equal(element.getScrollTop(), 2000 + dy / 2);
+      assert.equal(element.getScrollLeft(), left / 2);
+      assert.ok(Math.abs(box().top - line().bottom) <= 1, "vertical anchor at " + dy);
+      assert.ok(Math.abs(box().left - line().left - column) <= 1, "horizontal anchor at " + left);
+      await frame();
+      assert.ok(Math.abs(box().top - line().bottom) <= 1);
+    }
+  });
+
   it("tracks a held pointer across native scrolls on both axes and stops on release", async (t) => {
     const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
@@ -661,8 +700,137 @@ describe("Native document scrolling", () => {
     assert.deepEqual(editor.getCursorScreenPosition(), end);
   });
 
-  it("uses the editor wheel clock during a held selection and updates both endpoints in the frame", async (t) => {
+  it("uses the same native wheel path during a press and publishes the head with both offsets", (t) => {
     const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const point = { clientX: rect.left + 100, clientY: rect.top + 110 };
+    const anchor = view.screenPositionForMouseEvent(point);
+    view.didMouseDownOnContent({ ...point, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    view.updateSync();
+    assert.equal(view.nativeScroll.wheel.blocking, false);
+    const wheel = { isTrusted: true, cancelable: true, target: port, deltaY: 100, deltaMode: 0 };
+    assert.equal(view.nativeScroll.wheelMode(wheel), "native");
+    assert.equal(port.style.overflow, "auto");
+
+    // A real move already has a drag callback when the wheel changes both axes.
+    const moved = { clientX: point.clientX + 35, clientY: point.clientY + 40 };
+    window.dispatchEvent(new MouseEvent("mousemove", { ...moved, buttons: 1 }));
+    port.scrollTo({ top: 2200, left: 80, behavior: "instant" });
+    port.dispatchEvent(new Event("scroll"));
+    const head = editor.getCursorScreenPosition();
+    assert.equal(head.row, anchor.row + 12);
+    assert.ok(head.column > anchor.column);
+    assert.deepEqual(head, view.screenPositionForMouseEvent(moved));
+    assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+
+    // Blink can send mouseup before notifying the editor of the final offset.
+    port.scrollTop = 2160;
+    assert.equal(view.screenPositionForMouseEvent(moved).row, head.row - 2);
+    window.dispatchEvent(new MouseEvent("mouseup", moved));
+    assert.equal(editor.getCursorScreenPosition().row, head.row - 2);
+    assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+    assert.equal(view.stopDragging, null);
+  });
+
+  it("uses the mounted wheel range for a late pulse while replacing a reversed selection", (t) => {
+    const { editor, element, port, view } = mount(t, {}, 600);
+    editor.setSelectedBufferRange(
+      [
+        [261, 0],
+        [307, 0],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    element.setScrollTop(5000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    assert.equal(port.scrollTop, 10000);
+    const oldMaximum = view.nativeScroll.maximum;
+    editor.insertText("x");
+    assert.ok(view.getMaxScrollTop() < oldMaximum);
+
+    // Blink is still sending pixels from the old track while the new
+    // document height waits for its first paint.
+    port.scrollTop -= 80;
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(view.getScrollTop(), 4960);
+    const row = editor.getCursorScreenPosition().row;
+    assert.ok(view.getFirstVisibleRow() <= row && row <= view.getLastVisibleRow());
+  });
+
+  it("uses the last pointer move before an active scroll timeline has been sampled", (t) => {
+    const { editor, element, port, view } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const point = { clientX: rect.left + 10, clientY: rect.top + 90 };
+    const anchor = view.screenPositionForMouseEvent(point);
+    view.didMouseDownOnContent({ ...point, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    view.updateSync();
+
+    port.scrollTop += 100;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(view.nativeScroll.active);
+    const moved = { ...point, clientY: point.clientY + 40 };
+    window.dispatchEvent(new MouseEvent("mousemove", { ...moved, buttons: 1 }));
+    window.dispatchEvent(new MouseEvent("mouseup", moved));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(editor.getCursorScreenPosition().row, anchor.row + 7);
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(moved));
+  });
+
+  it("keeps explicit wheel input ahead of edge autoscroll and resumes after the pause", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const point = { clientX: rect.left + 70, clientY: rect.bottom - 5 };
+    view.didMouseDownOnContent({ ...point, clientY: rect.top + 90, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    let time = performance.now();
+    t.mock.method(window.performance, "now", () => time);
+    window.dispatchEvent(new MouseEvent("mousemove", { ...point, buttons: 1 }));
+    port.scrollTop = 1880;
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    await frame();
+    await frame();
+    assert.equal(element.getScrollTop(), 1880);
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(point));
+    time += 500;
+    await frame();
+    await frame();
+    assert.ok(element.getScrollTop() > 1880);
+    window.dispatchEvent(new MouseEvent("mouseup", point));
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(point));
+  });
+
+  it("integrates edge motion over elapsed time at different refresh rates", (t) => {
+    const { view, element } = mount(t);
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const at = { clientX: rect.left + 80, clientY: rect.bottom - 6 };
+    const travel = (hz) => {
+      element.setScrollTop(2000);
+      for (let i = 0; i < hz / 10; i++) view.autoscrollOnMouseDrag(at, true, 1000 / hz);
+      return element.getScrollTop() - 2000;
+    };
+    const at60 = travel(60);
+    assert.ok(at60 > 0);
+    assert.ok(Math.abs(travel(120) - at60) < 0.01);
+  });
+
+  it("keeps modified wheel input on the editor clock and updates both selection endpoints", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    t.mock.method(editor, "getAltWheelScrollMultiplier", () => 1);
     const animator = manualFrames(view);
     const native = view.nativeScroll;
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
@@ -676,6 +844,7 @@ describe("Native document scrolling", () => {
       const event = {
         isTrusted: true,
         cancelable: true,
+        altKey: true,
         target: port,
         deltaMode: 0,
         deltaX,
@@ -690,7 +859,7 @@ describe("Native document scrolling", () => {
     view.didMouseDownOnContent({ ...at, button: 0, detail: 1 });
     t.after(() => view.stopDragging?.());
     view.updateSync();
-    assert.equal(native.wheel.blocking, true);
+    assert.equal(native.wheel.blocking, false);
     wheel(200);
     assert.ok(animator.isAnimating());
     assert.equal(port.style.overflow, "hidden");
@@ -705,14 +874,14 @@ describe("Native document scrolling", () => {
     assert.ok(element.getScrollLeft() > 0);
     assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(at));
     await conditionPromise(() => native.wheelTimer == null, "finish the held wheel gesture");
-    assert.equal(native.wheel.blocking, true);
+    assert.equal(native.wheel.blocking, false);
     window.dispatchEvent(new MouseEvent("mouseup", at));
     assert.equal(native.wheel.blocking, false);
     assert.equal(port.style.overflow, "auto");
     assert.equal(native.wheelMode({ isTrusted: true, target: port, deltaY: 100 }), "native");
   });
 
-  it("releases wheel ownership on blur even without any movement", (t) => {
+  it("releases a held selection on blur without blocking native wheel input", (t) => {
     const { view } = mount(t);
     const rect = view.refs.scrollContainer.getBoundingClientRect();
     view.didMouseDownOnContent({
@@ -722,8 +891,10 @@ describe("Native document scrolling", () => {
       detail: 1,
     });
     t.after(() => view.stopDragging?.());
-    assert.equal(view.nativeScroll.wheel.blocking, true);
+    assert.ok(view.extendSelectionOnScroll);
+    assert.equal(view.nativeScroll.wheel.blocking, false);
     window.dispatchEvent(new Event("blur"));
+    assert.equal(view.extendSelectionOnScroll, null);
     assert.equal(view.nativeScroll.wheel.blocking, false);
     assert.equal(view.stopDragging, null);
   });
@@ -760,7 +931,8 @@ describe("Native document scrolling", () => {
       const anchor = editor.getLastSelection().getTailBufferPosition();
       const head = editor.getCursorBufferPosition();
       window.dispatchEvent(new MouseEvent("mouseup", { ...point, button: 2, buttons: 1 }));
-      assert.equal(view.nativeScroll.wheel.blocking, true);
+      assert.ok(view.extendSelectionOnScroll);
+      assert.equal(view.nativeScroll.wheel.blocking, false);
       element.setScrollTop(200);
       await frame();
       assert.equal(editor.getCursorBufferPosition().row, head.row + 10);
@@ -919,7 +1091,8 @@ describe("Native document scrolling", () => {
       view.didMouseWheel({
         isTrusted: true,
         target: port,
-        altKey: change !== "replace",
+        // A held button keeps ordinary scrolling native. Alt still takes over.
+        altKey: true,
         cancelable: true,
         deltaX: 0,
         deltaY: 100,

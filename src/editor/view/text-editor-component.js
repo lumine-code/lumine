@@ -2013,8 +2013,8 @@ module.exports = class TextEditorComponent {
     return handleMouseDragUntilMouseUp(this, handlers);
   }
 
-  autoscrollOnMouseDrag(event, verticalOnly = false) {
-    return autoscrollOnMouseDrag(this, event, verticalOnly);
+  autoscrollOnMouseDrag(event, verticalOnly = false, elapsed) {
+    return autoscrollOnMouseDrag(this, event, verticalOnly, elapsed);
   }
 
   screenPositionForMouseEvent(event) {
@@ -2022,9 +2022,29 @@ module.exports = class TextEditorComponent {
   }
 
   pixelPositionForMouseEvent({ clientX, clientY }) {
-    const scrollContainerRect = this.refs.scrollContainer.getBoundingClientRect();
+    const nativeMotion =
+      this.nativeScroll && (this.nativeScroll.active || this.extendSelectionOnScroll);
+    const viewport = nativeMotion ? this.refs.contentViewport : this.refs.scrollContainer;
+    const scrollContainerRect = viewport.getBoundingClientRect();
     clientX = Math.min(scrollContainerRect.right, Math.max(scrollContainerRect.left, clientX));
     clientY = Math.min(scrollContainerRect.bottom, Math.max(scrollContainerRect.top, clientY));
+    // During a native gesture the animated band can still show the previous
+    // transform, or already have advanced before its scroll event. Project
+    // the pointer once from the stationary viewport into document pixels.
+    if (nativeMotion) {
+      const scale = this.window.devicePixelRatio;
+      const pending = this.nativeScroll.pendingPosition();
+      return {
+        top:
+          clientY -
+          scrollContainerRect.top +
+          roundToPhysicalPixelBoundary(pending?.top ?? this.getScrollTop(), scale),
+        left:
+          clientX -
+          scrollContainerRect.left +
+          roundToPhysicalPixelBoundary(pending?.left ?? this.getScrollLeft(), scale),
+      };
+    }
     const linesRect = this.refs.lineTiles.getBoundingClientRect();
     // Drag autoscroll mutates the logical viewport before its caller updates
     // the DOM. Project through that pending movement on the same physical-pixel

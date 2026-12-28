@@ -96,7 +96,7 @@ module.exports = class ScrollbarManager {
    * Lists that bind navigation directly can supply the wheel option instead.
    * @param {HTMLElement} element - Existing DOM scrollport.
    * @param {Object} [options] - kind (document, panel or inline), layout (overlay or gutter), policy (auto, always or hover), edge (left or right), focusOwner, zIndex and horizontal/vertical axis overrides. Kind selects semantic defaults: persistent document overlays with a separator, transient panel overlays, or reserved always-visible inline gutters. Location supplies the default kind; explicit options or data-scrollbar-kind can select a utility panel even in the center.
-   * @returns {Object|null} A controller with refresh() and dispose(), or null for an inert document.
+   * @returns {Object|null} A controller with refresh(), routeWheel(event) and dispose(), or null for an inert document. Call routeWheel from a sibling control's wheel listener to use this scrollport's handlers and overscroll policy. Reacquire the controller when changing documents.
    * @category DOM Surfaces
    */
   attach(element, options = {}) {

@@ -169,7 +169,20 @@ function updateOverlaysToRender(view) {
 
   // These are constant across every overlay this frame; read them once rather
   // than re-measuring the content rect (a layout read) per overlay.
-  const contentClientRect = view.refs.content.getBoundingClientRect();
+  // A scroll event can arrive before Blink samples the new ScrollTimeline
+  // transform. Measuring the moving content here would leave a fixed overlay
+  // one wheel step behind, even after scrollend. The viewport stays still.
+  // Use the rounded offsets from the same render pass as the mounted lines.
+  let contentClientRect;
+  if (view.nativeScroll) {
+    const viewport = view.refs.contentViewport.getBoundingClientRect();
+    contentClientRect = {
+      top: viewport.top + view.renderOriginTop - view.renderedScrollTop,
+      left: viewport.left + view.renderOriginLeft - view.renderedScrollLeft,
+    };
+  } else {
+    contentClientRect = view.refs.content.getBoundingClientRect();
+  }
   const windowInnerHeight = view.getWindowInnerHeight();
   const windowInnerWidth = view.getWindowInnerWidth();
 

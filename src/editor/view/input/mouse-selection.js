@@ -1,14 +1,17 @@
 const Point = require("../../../text/point");
 const Range = require("../../../text/range");
 const AnimationFrame = require("../../../ui/animation-frame");
-const {
-  ceilToPhysicalPixelBoundary,
-  floorToPhysicalPixelBoundary,
-} = require("../component-helpers");
+const { ceilToPhysicalPixelBoundary } = require("../component-helpers");
 
 const MOUSE_DRAG_AUTOSCROLL_MARGIN = 40;
-function scaleMouseDragAutoscrollDelta(delta) {
-  return Math.pow(delta / 3, 3) / 280;
+const DRAG_FRAME_MS = 1000 / 60;
+const WHEEL_QUIET_MS = 160;
+
+function edgeDistance(delta, scale, elapsed) {
+  // Preserve the established 60 Hz speed. Quantize the reference step only,
+  // so partial frames accumulate rather than rounding up on every refresh.
+  const step = ceilToPhysicalPixelBoundary(Math.pow(delta / 3, 3) / 280, scale);
+  return step * (Math.min(elapsed, 50) / DRAG_FRAME_MS);
 }
 
 function pastePrimarySelection(view, model, dragWindow) {
@@ -63,9 +66,9 @@ function pastePrimarySelection(view, model, dragWindow) {
 
 // Edge scrolling and extending the selection both notify packages. A callback
 // can finish this gesture and start another one, even on the same document.
-function dragSelection(view, event, moved, extend, verticalOnly) {
+function dragSelection(view, event, moved, extend, verticalOnly, elapsed) {
   const owner = view.stopDragging;
-  const scrolled = moved && view.autoscrollOnMouseDrag(event, verticalOnly);
+  const scrolled = moved && view.autoscrollOnMouseDrag(event, verticalOnly, elapsed);
   if (view.stopDragging !== owner) return false;
   extend(event);
   if (view.stopDragging !== owner) return false;
@@ -172,7 +175,8 @@ function didMouseDownOnContent(view, event) {
     dragWindow,
     initialEvent: event,
     extend,
-    didDrag: (event, moved = true) => dragSelection(view, event, moved, extend, false),
+    didDrag: (event, moved = true, elapsed) =>
+      dragSelection(view, event, moved, extend, false, elapsed),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
       model.finalizeSelections();
@@ -247,7 +251,8 @@ function didMouseDownOnLineNumberGutter(view, event) {
     dragWindow,
     initialEvent: event,
     extend,
-    didDrag: (event, moved = true) => dragSelection(view, event, moved, extend, true),
+    didDrag: (event, moved = true, elapsed) =>
+      dragSelection(view, event, moved, extend, true, elapsed),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
       model.mergeIntersectingSelections();
@@ -279,20 +284,36 @@ function handleMouseDragUntilMouseUp(
   if (!current() || view.stopDragging) return;
   const frame = new AnimationFrame();
   let pointer, processed;
-  let wheelPending = false;
+  let previousFrame;
+  let wheelUntil = -Infinity;
+  const noteWheel = () => {
+    wheelUntil = dragWindow.performance.now() + WHEEL_QUIET_MS;
+    previousFrame = undefined;
+  };
 
-  const advance = () => {
-    wheelPending = false;
+  const advance = (timestamp) => {
     if (!current()) return stop();
+    const event = pointer;
+    const moved = event !== initialEvent;
+    // Edge scrolling would cancel a glide or reverse an explicit wheel
+    // gesture. Keep tracking motion, then resume at the stationary edge.
+    const driven =
+      extend &&
+      (dragWindow.performance.now() < wheelUntil ||
+        view.nativeScroll?.active ||
+        view.scrollAnimator?.isAnimating());
+    if (driven && event === processed) {
+      if (moved) frame.schedule(dragWindow, advance);
+      return;
+    }
     // IntersectionObserver can lag behind a layout change. Keep the loop
     // alive but avoid hit-testing text nodes whose rects have disappeared.
     if (view.isVisible()) {
-      const event = pointer;
-      const scrolled = didDrag(event, event !== initialEvent);
+      const elapsed = timestamp > previousFrame ? timestamp - previousFrame : DRAG_FRAME_MS;
+      const scrolled = didDrag(event, moved && !driven, elapsed);
       processed = event;
-      // Only edge autoscroll needs another frame at the same pointer
-      // position. New input or external scrolling wakes a paused drag.
-      if (scrolled === false) return;
+      previousFrame = scrolled ? timestamp : undefined;
+      if (scrolled === false && !(driven && moved)) return;
     }
     frame.schedule(dragWindow, advance);
   };
@@ -310,7 +331,6 @@ function handleMouseDragUntilMouseUp(
       event.clientY === initialEvent.clientY
     )
       return;
-    wheelPending = false;
     pointer = event;
     requestFrame();
   };
@@ -319,7 +339,6 @@ function handleMouseDragUntilMouseUp(
     // mousemove. Track that endpoint, but only a real drag starts edge scrolling.
     pointer ??= initialEvent;
     processed = null;
-    if (!frame.pending && view.scrollAnimator?.applyingFrame) wheelPending = true;
     requestFrame();
   };
   const vertical = view.element.onDidChangeScrollTop?.(didScroll);
@@ -328,10 +347,15 @@ function handleMouseDragUntilMouseUp(
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
     if (event?.type === "mouseup" && event.button !== 0 && event.buttons & 1) return;
+    if (extend && event?.type === "mouseup" && current()) {
+      // The port can move before Blink dispatches the last scroll event.
+      view.nativeScroll?.onScroll();
+      if (view.stopDragging !== stop) return;
+    }
     view.stopDragging = null;
     if (extend) {
       view.extendSelectionOnScroll = null;
-      view.nativeScroll?.wheel?.setSelecting(false);
+      view.element.removeEventListener("wheel", noteWheel);
     }
     frame.dispose();
     vertical?.dispose();
@@ -354,25 +378,28 @@ function handleMouseDragUntilMouseUp(
 
   view.stopDragging = stop;
   if (extend) {
-    // Both axes have advanced by the time the animator publishes its frame.
-    // Resolve the stationary pointer against the pending offset now, so the
-    // following render paints the selection and text together. Real moves
-    // and edge autoscroll still own their scheduled drag frame.
+    view.element.addEventListener("wheel", noteWheel, { passive: true });
+    // Both axes have advanced. Use the newest pointer in this update even
+    // when a mousemove had already queued an independent drag callback.
     view.extendSelectionOnScroll = () => {
-      if (!wheelPending || !current() || !view.isVisible()) return;
-      wheelPending = false;
-      frame.cancel();
+      if (!pointer || pointer === processed || !current() || !view.isVisible()) return;
+      noteWheel();
+      if (pointer === initialEvent) frame.cancel();
       processed = pointer;
       extend(pointer);
     };
-    view.nativeScroll?.wheel?.setSelecting(true);
   }
   dragWindow.addEventListener("mousemove", didMouseMove);
   dragWindow.addEventListener("mouseup", stop, { capture: true });
   dragWindow.addEventListener("blur", stop);
 }
 
-function autoscrollOnMouseDrag(view, { clientX, clientY }, verticalOnly = false) {
+function autoscrollOnMouseDrag(
+  view,
+  { clientX, clientY },
+  verticalOnly = false,
+  elapsed = DRAG_FRAME_MS,
+) {
   let { top, bottom, left, right } = view.refs.scrollContainer.getBoundingClientRect(); // Using var to avoid deopt on += assignments below
   top += MOUSE_DRAG_AUTOSCROLL_MARGIN;
   bottom -= MOUSE_DRAG_AUTOSCROLL_MARGIN;
@@ -399,28 +426,14 @@ function autoscrollOnMouseDrag(view, { clientX, clientY }, verticalOnly = false)
 
   let scrolled = false;
   if (yDelta != null) {
-    let scaledDelta = scaleMouseDragAutoscrollDelta(yDelta) * yDirection;
-    // Snap the delta to physical pixels, but do so in the direction of the
-    // scroll. Err on the side of moving more in that direction rather than
-    // less.
-    scaledDelta =
-      yDirection === 1
-        ? ceilToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio)
-        : floorToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio);
+    const scaledDelta = edgeDistance(yDelta, view.window.devicePixelRatio, elapsed) * yDirection;
     const owner = view.stopDragging;
     scrolled = view.setScrollTop(view.getScrollTop() + scaledDelta) || scrolled;
     if (view.stopDragging !== owner) return scrolled;
   }
 
   if (!verticalOnly && xDelta != null) {
-    let scaledDelta = scaleMouseDragAutoscrollDelta(xDelta) * xDirection;
-    // Snap the delta to physical pixels, but do so in the direction of the
-    // scroll. Err on the side of moving more in that direction rather than
-    // less.
-    scaledDelta =
-      xDirection === 1
-        ? ceilToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio)
-        : floorToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio);
+    const scaledDelta = edgeDistance(xDelta, view.window.devicePixelRatio, elapsed) * xDirection;
     scrolled = view.setScrollLeft(view.getScrollLeft() + scaledDelta) || scrolled;
   }
 
