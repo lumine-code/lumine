@@ -3,6 +3,7 @@ const {
   resolveKeyBindingTarget,
 } = require("../presentation/key-bindings");
 const { validateSelector } = require("../css-selectors");
+const { inactiveEditorTarget } = require("../inactive-editor-target");
 
 const ItemSpecificities = new WeakMap();
 const reportedStateErrors = new WeakSet();
@@ -342,6 +343,8 @@ function createMenuItemReader(commandRegistry) {
 function readRowChoiceState(item, target) {
   if (item.checked == null && item.type !== "checkbox" && item.type !== "radio") return null;
   const type = item.type === "radio" ? "radio" : "checkbox";
+  if (typeof item.checked === "function" && inactiveEditorTarget(target))
+    return { type, checked: false };
   const checked =
     typeof item.checked === "function"
       ? item.checked(Object.freeze({ target, detail: item.commandDetail ?? null }))

@@ -9,6 +9,179 @@ describe("command availability follows model state", () => {
   });
   afterEach(() => registrations.forEach((entry) => entry.dispose()));
 
+  const documentCommands = [
+    "editor:copy-path",
+    "editor:copy-project-path",
+    "editor:checkout-head-revision",
+    "editor:validate-grammar-queries",
+    "editor:toggle-soft-wrap",
+  ];
+
+  function documentMenu() {
+    registrations.push(
+      lumine.menu.add([
+        {
+          label: "Document State",
+          submenu: documentCommands.map((command) => ({ label: command, command })),
+        },
+      ]),
+    );
+    return (target) => {
+      const menu = lumine.menu.prepareNativeTemplate(target);
+      const rows = menu.find((item) => item.label === "Document State").submenu;
+      return Object.fromEntries(rows.map((item) => [item.command, item]));
+    };
+  }
+
+  it("does not recreate a saved native menu target during or after editor destruction", async (t) => {
+    await lumine.packages.activatePackage("language-text");
+    const snapshot = documentMenu();
+    const editor = lumine.workspace.buildTextEditor();
+    const element = editor.getElement();
+    attachToDOM(element);
+    const target = element.getComponent().getHiddenInput();
+    t.after(() => element.getModelIfCreated()?.destroy());
+    const file = require("node:path").join(process.cwd(), "availability.txt");
+    editor.getBuffer().setPath(file);
+    await editor.whenGrammarSettled();
+    editor.setSoftWrapped(true);
+    const repository = { getStatusSnapshot: () => ({ initialized: true, head: { oid: "abc" } }) };
+    t.mock.method(lumine.repositories, "getForPath", (path) => (path === file ? repository : null));
+    const live = snapshot(target);
+    for (const command of documentCommands) assert.equal(live[command].enabled, true, command);
+    assert.equal(live["editor:toggle-soft-wrap"].checked, true);
+
+    const build = t.mock.method(lumine.workspace, "buildTextEditor");
+    let during;
+    editor.onDidDestroy(() => {
+      during = snapshot(target);
+    });
+    editor.destroy();
+    assert.equal(target.closest("lumine-text-editor"), element);
+    const retired = snapshot(target);
+    assert.equal(build.mock.callCount(), 0);
+    assert.equal(element.component, null);
+    for (const items of [during, retired]) {
+      for (const command of documentCommands) assert.equal(items[command].enabled, false, command);
+      assert.equal(items["editor:toggle-soft-wrap"].checked, false);
+    }
+  });
+
+  it("reads command availability and choice state without starting a dormant editor", (t) => {
+    const element = document.createElement("lumine-text-editor");
+    const target = document.createElement("span");
+    element.append(target);
+    t.after(() => element.getModelIfCreated()?.destroy());
+    const build = t.mock.method(lumine.workspace, "buildTextEditor");
+    const enabled = documentCommands.map((command) => lumine.commands.canDispatch(target, command));
+    const choice = lumine.commands.getCommandState("editor:toggle-soft-wrap", { target });
+    assert.equal(build.mock.callCount(), 0);
+    assert.equal(element.component, undefined);
+    assert.deepEqual(
+      enabled,
+      documentCommands.map(() => false),
+    );
+    assert.deepEqual(choice, { type: "checkbox", checked: false });
+  });
+
+  it("keeps package predicates and actions off stale editor inputs", async (t) => {
+    const command = "sample:show-document";
+    const available = t.mock.fn(function () {
+      return this.getModel().isAlive();
+    });
+    const checked = t.mock.fn(({ target }) => {
+      return target.closest("lumine-text-editor").getModel().isAlive();
+    });
+    const run = t.mock.fn();
+    registrations.push(
+      lumine.commands.add("lumine-text-editor", command, {
+        isAvailable: available,
+        checked,
+        didDispatch: run,
+      }),
+      lumine.menu.add([
+        {
+          label: "Package State",
+          submenu: [
+            { label: "Inherited", command },
+            { label: "Explicit", command, checked },
+          ],
+        },
+      ]),
+    );
+    const editor = lumine.workspace.buildTextEditor();
+    const element = editor.getElement();
+    const target = element.getComponent().getHiddenInput();
+    const dormant = document.createElement("lumine-text-editor");
+    dormant.append(document.createElement("span"));
+    t.after(() => {
+      for (const host of [element, dormant]) host.getModelIfCreated()?.destroy();
+    });
+    const menu = (target) =>
+      lumine.menu.prepareNativeTemplate(target).find((item) => item.label === "Package State")
+        .submenu;
+    // A detached editor with a live model still accepts commands.
+    assert.ok(menu(target).every((item) => item.enabled && item.checked));
+    await lumine.commands.dispatch(target, command);
+    assert.equal(run.mock.callCount(), 1);
+    editor.destroy();
+    available.mock.resetCalls();
+    checked.mock.resetCalls();
+    const created = t.mock.method(lumine.workspace, "buildTextEditor");
+    for (const saved of [target, dormant.firstChild]) {
+      const rows = menu(saved);
+      assert.equal(created.mock.callCount(), 0);
+      assert.ok(rows.every((item) => !item.enabled && item.checked === false));
+      const state = lumine.commands.getCommandPresentation(command, { target: saved });
+      assert.equal(state.name, command);
+      assert.equal(state.enabled, false);
+      assert.equal(state.checked, false);
+      assert.equal(lumine.commands.canDispatch(saved, command), false);
+      assert.equal(lumine.commands.dispatch(saved, command), null);
+    }
+    assert.equal(available.mock.callCount(), 0);
+    assert.equal(checked.mock.callCount(), 0);
+    assert.equal(run.mock.callCount(), 1);
+    assert.equal(created.mock.callCount(), 0);
+  });
+
+  for (const phase of ["before dispatch", "in another handler", "after replacement"]) {
+    it(`stops a command whose editor retired ${phase}`, async (t) => {
+      const command = "sample:act-on-document";
+      const editor = lumine.workspace.buildTextEditor();
+      const replacement = lumine.workspace.buildTextEditor();
+      const element = editor.getElement();
+      const input = element.getComponent().getHiddenInput();
+      const stale = t.mock.fn(() => element.getModel());
+      const retire = () => {
+        if (phase === "after replacement") element.setModel(replacement);
+        else editor.destroy();
+      };
+      t.after(() => {
+        element.getModelIfCreated()?.destroy();
+        editor.destroy();
+        replacement.destroy();
+      });
+      registrations.push(lumine.commands.add(element, command, stale));
+      if (phase === "before dispatch") {
+        registrations.push(
+          lumine.commands.onWillDispatch((e) => {
+            if (e.type === command) retire();
+          }),
+        );
+      } else {
+        registrations.push(lumine.commands.add(element, command, retire));
+      }
+      const build = t.mock.method(lumine.workspace, "buildTextEditor");
+      const result = await lumine.commands.dispatch(input, command);
+      assert.equal(stale.mock.callCount(), 0);
+      assert.equal(build.mock.callCount(), 0);
+      if (phase === "before dispatch") assert.equal(result, null);
+      else assert.equal(result.length, 1);
+      if (phase === "after replacement") assert.equal(element.getModelIfCreated(), replacement);
+    });
+  }
+
   it("keeps Save and Save As disabled without a saveable center item", async () => {
     const workspace = lumine.workspace.getElement();
     assert.equal(lumine.commands.canDispatch(workspace, "core:save"), false);

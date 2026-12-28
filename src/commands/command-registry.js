@@ -2,6 +2,7 @@
 
 const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event-kit");
 const { calculateSpecificity, validateSelector } = require("./css-selectors");
+const { commandEditorElement, inactiveEditorTarget } = require("./inactive-editor-target");
 const { keyBindingsForTarget } = require("./presentation/key-bindings");
 const { formatCommandName } = require("./presentation/labels");
 
@@ -356,6 +357,10 @@ module.exports = class CommandRegistry {
       includeState && selectors.some(({ descriptor }) => descriptor.checked != null);
     if (!includeAvailability && !inline && !hasSelectorChoice) return null;
 
+    // Keep the command's presentation, but never run a predicate against
+    // an editor input that has no live owner.
+    const inactive = inactiveEditorTarget(target);
+    if (inactive) includeAvailability = false;
     let descriptor;
     let state = null;
     let enabled = false;
@@ -385,7 +390,8 @@ module.exports = class CommandRegistry {
         if (chooseSelector && (!choice || listener.compare(choice) > 0)) choice = listener;
         if (includeAvailability && !enabled) enabled = available(listener, currentTarget);
       }
-      if (choice?.descriptor.checked != null) state = readChoice(choice, currentTarget, getQuery());
+      if (choice?.descriptor.checked != null)
+        state = readChoice(choice, currentTarget, getQuery(), inactive);
       if (enabled || (descriptor && !includeAvailability)) break;
     }
     return descriptor ? { descriptor, state, enabled } : null;
@@ -627,6 +633,12 @@ module.exports = class CommandRegistry {
   }
 
   handleCommandEvent(event) {
+    const element = commandEditorElement(event.target);
+    const model = element?.getModelIfCreated();
+    if (element && (!model || model.isDestroyed())) {
+      event.abortKeyBinding?.();
+      return null;
+    }
     const targetWindow = commandTargetWindow(event.target);
     let propagationStopped = false;
     let immediatePropagationStopped = false;
@@ -717,6 +729,13 @@ module.exports = class CommandRegistry {
         for (let i = listeners.length - 1; i >= 0; i--) {
           const listener = listeners[i];
           if (immediatePropagationStopped) {
+            break;
+          }
+          // A will-dispatch subscriber or a previous handler can replace the
+          // editor. Never deliver the rest of the command to its successor.
+          if (element && (model.isDestroyed() || element.getModelIfCreated() !== model)) {
+            disabledMatch = true;
+            propagationStopped = true;
             break;
           }
           if (
@@ -928,9 +947,10 @@ function listenerQuery(currentTarget, query) {
   });
 }
 
-function readChoice(listener, currentTarget, query) {
+function readChoice(listener, currentTarget, query, inactive) {
   const { descriptor } = listener;
   const type = descriptor.type === "radio" ? "radio" : "checkbox";
+  if (inactive) return Object.freeze({ type, checked: false });
   try {
     const checked =
       typeof descriptor.checked === "function"

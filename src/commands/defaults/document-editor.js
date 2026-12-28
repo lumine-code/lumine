@@ -3,6 +3,17 @@
 const { scrollAfterFold } = require("../../editor/operations/folding");
 const { stopEventPropagation, stopEventPropagationAndGroupUndo } = require("./editor-listeners");
 
+// A menu can retain the input through did-destroy and past component release.
+// Query only the model that owns this element. getModel() would create one.
+function currentEditor(element) {
+  const editor = element.getModelIfCreated?.();
+  return editor && !editor.isDestroyed() ? editor : null;
+}
+
+function hasFilePath() {
+  return Boolean(currentEditor(this)?.getPath());
+}
+
 module.exports = function registerDocumentEditorCommands({
   commandRegistry,
   notificationManager,
@@ -64,7 +75,10 @@ module.exports = function registerDocumentEditorCommands({
         },
       },
       "editor:toggle-soft-wrap": {
-        checked: ({ currentTarget }) => currentTarget.getModel().isSoftWrapped(),
+        isAvailable() {
+          return Boolean(currentEditor(this));
+        },
+        checked: ({ currentTarget }) => currentEditor(currentTarget)?.isSoftWrapped() ?? false,
         didDispatch: function () {
           return this.toggleSoftWrapped();
         },
@@ -125,7 +139,7 @@ module.exports = function registerDocumentEditorCommands({
         description: "Report the errors in this Tree-sitter grammar's own queries.",
         isAvailable() {
           return (
-            typeof this.getModel().getBuffer().getLanguageMode().validateGrammarQueries ===
+            typeof currentEditor(this)?.getBuffer().getLanguageMode().validateGrammarQueries ===
             "function"
           );
         },
@@ -146,18 +160,14 @@ module.exports = function registerDocumentEditorCommands({
       },
       "editor:copy-path": {
         description: "Copy this file's full path from the filesystem root.",
-        isAvailable() {
-          return Boolean(this.getModel().getPath());
-        },
+        isAvailable: hasFilePath,
         didDispatch: function () {
           return copyPathToClipboard(this, project, clipboard, false);
         },
       },
       "editor:copy-project-path": {
         description: "Copy this file's path relative to the project root.",
-        isAvailable() {
-          return Boolean(this.getModel().getPath());
-        },
+        isAvailable: hasFilePath,
         didDispatch: function () {
           return copyPathToClipboard(this, project, clipboard, true);
         },
@@ -244,7 +254,7 @@ module.exports = function registerDocumentEditorCommands({
       "editor:checkout-head-revision": {
         description: "Discard this file's changes and restore it from Git HEAD.",
         isAvailable() {
-          return canCheckoutEditor(this.getModel(), repositories);
+          return canCheckoutEditor(currentEditor(this), repositories);
         },
         didDispatch: function () {
           return workspace.checkoutHeadRevision(this);
@@ -298,7 +308,7 @@ module.exports = function registerDocumentEditorCommands({
 };
 
 function canCheckoutEditor(editor, repositories) {
-  const filePath = editor.getPath();
+  const filePath = editor?.getPath();
   const repository = filePath && repositories.getForPath(filePath);
   if (!repository || repository.isDestroyed?.()) return false;
   const status = repository.getStatusSnapshot?.();
