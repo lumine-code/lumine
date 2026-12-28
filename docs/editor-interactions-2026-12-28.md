@@ -111,6 +111,21 @@ The [panel benchmark](../benchmark/panel-navigation.test.js) switches among 18 J
 
 Before the fix at `e215bb2af3`, three runs had a median of 55.3 ms to reach the first verified layout. Three subsequent runs at `b2858bb119` took 42.1–47.0 ms, with a median of 44.0 ms. A final repetition at `c264406eb4` took 42.0–42.8 ms across three runs, with a median of 42.2 ms. This measurement includes the synchronous layout checks and the first animation callback. The target for this combined operation was 50 ms.
 
+## TypeScript and TSX
+
+In the same 252-package environment, a 12005-row fixture contained five blank rows and 3000 four-row functions. Each function assigned a local variable and returned a value or a JSX element. The TypeScript file used LF and the TSX file used CRLF. Each run inserted 32 letters at 19 ms intervals inside the indented variable name near the middle of the file. A second fixture included a complete template string and a template literal type at the top.
+
+These are individual p95 input-to-layout times in milliseconds. Before the changes the callback interval was already 8.5 ms at p95 in both ordinary fixtures, even in a run where the TSX input took 260.5 ms at p95 to reach the visible line.
+
+| Fixture                   | Before       | After    |
+| ------------------------- | ------------ | -------- |
+| TypeScript                | 66.0, 30.6   | 8.8, 9.4 |
+| TSX                       | 260.5, 230.1 | 9.1, 9.2 |
+| TypeScript with templates | 61.5         | 9.6, 9.2 |
+| TSX with templates        | 166.4        | 8.8, 9.1 |
+
+The original editor was `cd9807052c` with `language-typescript` at `05c2cc432c`. Both grammars now declare their [word triggers](tree-sitter-grammars.md#word-triggers-during-typing) in `60f60684c0`. Core can recognize complete nodes of either template kind and leave their rows to syntax analysis. In 39 comparison cases the text and caret matched the original results, including type arguments, JSX tags, switch labels and opt-in indentation after a braceless conditional. The checks also covered undo and redo.
+
 ## Dense rows and many language layers
 
 A wide JavaScript file with wrapping disabled exposed a separate cost. The viewport and its reserve contained over 56000 spans. Toggling a selection can require new ligature boundaries if a stylesheet changes token colors. Across 24 toggles the median / p95 synchronous update fell from 53.1 / 58.5 ms to 9.6 / 10.4 ms with the live selector check. The comparison started at `3efc331a2f`. Ordinary views keep the existing token checks. Test CSSOM changes, nested styles and shadow hosts when changing this optimization.

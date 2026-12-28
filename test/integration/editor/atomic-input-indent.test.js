@@ -234,6 +234,61 @@ describe("Atomic input indentation", () => {
     });
   }
 
+  for (const scope of ["source.ts", "source.tsx"]) {
+    it(`types ordinary ${scope} names synchronously and preserves indentation triggers`, async (t) => {
+      await lumine.packages.activatePackage("language-typescript");
+      const source = [
+        "type Route<K extends string> = `row-${K}`;",
+        "const label = `x`;",
+        "function render(name: string) {",
+        "  let local = name.trim();",
+        "  return local;",
+        "}",
+      ].join("\r\n");
+      const mode = await start(source, scope);
+      editor.update({ tabLength: 2 });
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      editor.setSelectedBufferRange(
+        [
+          [3, 6],
+          [3, 11],
+        ],
+        { reversed: true },
+      );
+      for (const c of "value_1") assert.equal(Boolean(editor.insertText(c)?.then), false);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getText(), source.replace("local", "value_1"));
+      const check = (text) => mode.mayIndentEditedText(editor.getSelectedBufferRange(), text);
+      assert.equal(check("`"), true);
+      const pending = async (before, text) => {
+        editor.setText(before);
+        await editor.whenGrammarSettled();
+        editor.setCursorBufferPosition([Infinity, Infinity]);
+        assert.equal(check(text), true, before);
+      };
+      await pending("switch (x) {\n    cas", "e");
+      await pending("switch (x) {\n    defaul", "t");
+      await pending("type Box<\n  T,\n    ", ">");
+      await pending("const sheet = css`\n    body", "x");
+      await pending("type Key = `value\n    raw", "x");
+      if (scope === "source.tsx") {
+        await pending("const x = <Button\n    prop={1}\n    /", ">");
+        await pending("const x = <div>\n    </div", ">");
+      }
+      editor.setText("if (ready)\n    run");
+      await editor.whenGrammarSettled();
+      editor.setCursorBufferPosition([1, Infinity]);
+      assert.equal(check("s"), false);
+      const key = "language-typescript.indentation.indentAfterBracelessIf";
+      try {
+        lumine.config.set(key, true);
+        assert.equal(check("s"), true);
+      } finally {
+        lumine.config.unset(key);
+      }
+    });
+  }
+
   it("retains JavaScript syntax checks for switch labels, JSX, templates and braceless if", async () => {
     const mode = await start("switch (value) {\n        cas\n}", "source.js");
     const check = (text) => mode.mayIndentEditedText(editor.getSelectedBufferRange(), text);
