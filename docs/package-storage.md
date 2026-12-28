@@ -11,14 +11,15 @@ An empty project uses its window's persistent identity. Restoring that window re
 
 ## API
 
-| Method                       | Contract                                                                                                          |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `get(key, defaultValue)`     | Read a detached JSON value synchronously from the loaded cache.                                                   |
-| `keys()`                     | Return the stored keys in the package namespace.                                                                  |
-| `update(key, value)`         | Store detached JSON data, or delete the key for `undefined`; resolve after commit.                                |
-| `mutate(key, updater)`       | Atomically transform the latest committed value with a synchronous updater.                                       |
-| `observe(key, callback)`     | Deliver the current value immediately, then deliver committed values and project rebindings; return a disposable. |
-| `onDidChange(key, callback)` | Deliver `{oldValue, newValue}` when the value changes; return a disposable.                                       |
+| Method                         | Contract                                                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `get(key, defaultValue)`       | Read a detached JSON value synchronously from the loaded cache.                                                      |
+| `keys()`                       | Return the stored keys in the package namespace.                                                                     |
+| `scopeId()`                    | Compare the current scope by identity during project changes. Treat the returned string as opaque and session-local. |
+| `update(key, value, options?)` | Store detached JSON data or delete the key for `undefined`. Resolve after commit.                                    |
+| `mutate(key, updater)`         | Atomically transform the latest committed value with a synchronous updater.                                          |
+| `observe(key, callback)`       | Deliver the current value immediately, then deliver committed values and project rebindings; return a disposable.    |
+| `onDidChange(key, callback)`   | Deliver `{oldValue, newValue}` when the value changes; return a disposable.                                          |
 
 Keys are opaque strings within the owning package. Values must be JSON data; they cannot contain cycles, functions, class instances or undefined members. Pass `undefined` to `update()` for deletion. Reading or mutating an object returned by `get()` cannot change the stored value. Storage failures reject writes; observer failures are reported without reversing a successful commit.
 
@@ -40,6 +41,14 @@ module.exports = {
   },
 };
 ```
+
+## Coalescing frequent position updates
+
+For positions that change with every keystroke, call `workspaceState.update("position", point, { coalesce: true })`. Each call captures the scope and a detached value immediately. Consecutive replacements of the same key in the same package and scope share one promise. A timer starts with the first update and releases the latest value after 200 ms. Further updates in the group do not restart the timer. The wait holds no database lock.
+
+An ordinary write, a deletion, a change to another key, a queued storage operation, a project switch, a flush or a close ends the group early. Synchronous reads still return the last committed value. After a successful commit, observers see the final change. All callers share any failure. A crash before commit can lose the most recent position.
+
+The transaction checks whether another window changed the same key while the update was pending. A conflicting value or deletion wins and is reflected in the local cache when the promise resolves. Keep this option for replaceable snapshots. Use the default `update` when every write matters and `mutate` to combine changes from different windows.
 
 ## Concurrency and project changes
 

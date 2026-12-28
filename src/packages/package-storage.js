@@ -8,9 +8,21 @@ const GLOBAL_SCOPE = "global";
 const DELETE = Symbol("delete");
 const VALUE_CHANGE = Object.freeze({ scopeChanged: false });
 const SCOPE_CHANGE = Object.freeze({ scopeChanged: true });
+const REPLACEMENT_WINDOW_MS = 200;
+
+function sameKey(write, scopeId, packageName, key) {
+  return write.scopeId === scopeId && write.packageName === packageName && write.key === key;
+}
+
+function storedValue(record, packageName, key) {
+  return own(own(record.packages, packageName), key);
+}
 
 /** Package-owned JSON values, shared by profile or project rather than workspace snapshots. */
 module.exports = class PackageStorage {
+  #batch = null;
+  #queuedBatches = new Set();
+
   constructor({ onDidCommit } = {}) {
     this.onDidCommit = onDidCommit;
     this.sourceId = crypto.randomUUID();
@@ -33,6 +45,7 @@ module.exports = class PackageStorage {
     enabled = true,
   }) {
     this.assertOpen();
+    this.#releaseBatch();
     const nextProjectScopeId = projectScopeId(projectPaths, windowStateId);
     this.windowStateId = windowStateId;
     if (!enabled && !this.stateStore) {
@@ -78,6 +91,7 @@ module.exports = class PackageStorage {
   switchProject(paths) {
     this.assertOpen();
     this.assertReadable();
+    this.#releaseBatch();
     const scopeId = projectScopeId(paths, this.windowStateId);
     if (scopeId !== this.projectScopeId) {
       const record = this.stateStore
@@ -106,6 +120,7 @@ module.exports = class PackageStorage {
   }
 
   flush() {
+    this.#releaseBatch();
     return this.operationPromise;
   }
 
@@ -131,6 +146,7 @@ module.exports = class PackageStorage {
       await this.stateStore?.clear();
       const before = this.records;
       this.records = new Map();
+      for (const batch of this.#queuedBatches) batch.expected = undefined;
       this.notifyScope(GLOBAL_SCOPE, before.get(GLOBAL_SCOPE), emptyRecord());
       this.notifyScope(this.projectScopeId, before.get(this.projectScopeId), emptyRecord());
       this.broadcast({ scopeId: "*" });
@@ -139,6 +155,7 @@ module.exports = class PackageStorage {
 
   close() {
     if (this.closePromise) return this.closePromise;
+    this.#releaseBatch();
     this.closing = true;
     this.closePromise = this.operationPromise.then(() => {
       this.stateStore?.close();
@@ -155,6 +172,7 @@ module.exports = class PackageStorage {
   }
 
   enqueue(operation) {
+    this.#releaseBatch();
     const result = this.operationPromise.then(operation);
     this.operationPromise = result.catch(() => {});
     return result;
@@ -190,39 +208,89 @@ module.exports = class PackageStorage {
     return Object.keys(own(this.record(scopeId).packages, packageName) ?? {});
   }
 
-  write(scopeId, packageName, key, updater) {
+  // Only consecutive replacements for the same key can share an operation.
+  // Take a queue position immediately, but wait outside the SQLite transaction.
+  #releaseBatch() {
+    const batch = this.#batch;
+    if (!batch) return;
+    this.#batch = null;
+    clearTimeout(batch.timer);
+    batch.release();
+  }
+
+  write(scopeId, packageName, key, updater, coalesce = false) {
     this.assertOpen();
     this.assertReadable();
-    return this.enqueue(async () => {
-      let changed = false;
-      const update = (stored) => {
-        const record = normalizeRecord(stored);
-        const values = own(record.packages, packageName) ?? {};
-        const oldValue = own(values, key);
-        const next = updater(copyOptional(oldValue));
-        if (typeof next?.then === "function") {
-          Promise.resolve(next).catch(() => {});
-          throw new TypeError("A package storage updater must be synchronous");
-        }
-        const newValue = next === DELETE ? undefined : copyJson(next);
-        if (isDeepStrictEqual(oldValue, newValue)) return record;
-        const nextValues = { ...values };
-        if (next === DELETE) delete nextValues[key];
-        else Object.defineProperty(nextValues, key, { value: newValue, enumerable: true });
-        changed = true;
-        return {
-          version: 1,
-          revision: record.revision + 1,
-          packages: { ...record.packages, [packageName]: nextValues },
-        };
-      };
-      const record = this.stateStore
-        ? await this.stateStore.update(scopeId, update)
-        : update(this.record(scopeId));
-      this.applyRecord(scopeId, record, { force: true });
-      if (changed) this.broadcast({ scopeId, revision: record.revision });
-      return this.get(scopeId, packageName, key);
+    if (!coalesce) return this.enqueue(() => this.#commit(scopeId, packageName, key, updater));
+    if (this.#batch && sameKey(this.#batch, scopeId, packageName, key)) {
+      this.#batch.updater = updater;
+      return this.#batch.result;
+    }
+
+    const gate = Promise.withResolvers();
+    const batch = {
+      scopeId,
+      packageName,
+      key,
+      updater,
+      expected: storedValue(this.record(scopeId), packageName, key),
+      release: gate.resolve,
+    };
+    batch.result = this.enqueue(async () => {
+      await gate.promise;
+      this.#queuedBatches.delete(batch);
+      await this.#commit(scopeId, packageName, key, batch.updater, batch);
     });
+    this.#queuedBatches.add(batch);
+    this.#batch = batch;
+    batch.timer = setTimeout(() => this.#releaseBatch(), REPLACEMENT_WINDOW_MS);
+    return batch.result;
+  }
+
+  async #commit(scopeId, packageName, key, updater, batch) {
+    let changed = false;
+    let superseded = false;
+    const update = (stored) => {
+      const record = normalizeRecord(stored);
+      const values = own(record.packages, packageName) ?? {};
+      const oldValue = own(values, key);
+      // Check the actual key, even if a project round trip has already
+      // refreshed our cache. Another window may have cleared it meanwhile.
+      if (batch && !isDeepStrictEqual(batch.expected, oldValue)) {
+        superseded = true;
+        return record;
+      }
+      const next = updater(copyOptional(oldValue));
+      if (typeof next?.then === "function") {
+        Promise.resolve(next).catch(() => {});
+        throw new TypeError("A package storage updater must be synchronous");
+      }
+      const newValue = next === DELETE ? undefined : copyJson(next);
+      if (isDeepStrictEqual(oldValue, newValue)) return record;
+      const nextValues = { ...values };
+      if (next === DELETE) delete nextValues[key];
+      else Object.defineProperty(nextValues, key, { value: newValue, enumerable: true });
+      changed = true;
+      return {
+        version: 1,
+        revision: record.revision + 1,
+        packages: { ...record.packages, [packageName]: nextValues },
+      };
+    };
+    const record = this.stateStore
+      ? await this.stateStore.update(scopeId, update)
+      : update(this.record(scopeId));
+    // A local write ahead of a queued batch legitimately advances its base.
+    // An incoming change to another key has no bearing on the comparison.
+    if (!superseded) {
+      for (const waiting of this.#queuedBatches) {
+        if (sameKey(waiting, scopeId, packageName, key))
+          waiting.expected = storedValue(record, packageName, key);
+      }
+    }
+    this.applyRecord(scopeId, record, { force: true });
+    if (changed) this.broadcast({ scopeId, revision: record.revision });
+    if (!batch) return this.get(scopeId, packageName, key);
   }
 
   applyRecord(scopeId, record, { force = false } = {}) {
@@ -289,6 +357,13 @@ class StorageScope {
     this.disposed = false;
   }
 
+  /**
+   * @public
+   * @status extended
+   *
+   * Identify the currently bound scope, including during a scope transition.
+   * @returns {String} An opaque identifier for equality checks within this session.
+   */
   scopeId() {
     if (this.disposed) throw new Error("Package storage scope is disposed");
     this.manager.assertOpen();
@@ -328,13 +403,22 @@ class StorageScope {
    * The input is detached when this method is called.
    * @param {String} key - Package-owned key.
    * @param {*} value - JSON value to persist, or `undefined` to remove the key.
-   * @returns {Promise<void>} Resolves after the transaction commits.
+   * @param {Object} [options] - Write options.
+   * @param {Boolean} [options.coalesce=false] - Group consecutive replacements for 200 ms.
+   *   A conflicting change from another window takes precedence over a delayed value.
+   * @returns {Promise<void>} Resolves after the transaction commits and the cache is current.
    */
-  update(key, value) {
-    return this.write(key, () => {
-      const detached = value === undefined ? DELETE : copyJson(value);
-      return () => detached;
-    }).then(() => {});
+  update(key, value, options = {}) {
+    const coalesce = value !== undefined && options?.coalesce === true;
+    const result = this.write(
+      key,
+      () => {
+        const detached = value === undefined ? DELETE : copyJson(value);
+        return () => detached;
+      },
+      coalesce,
+    );
+    return coalesce ? result : result.then(() => {});
   }
 
   /**
@@ -360,12 +444,12 @@ class StorageScope {
     });
   }
 
-  write(key, prepareUpdater) {
+  write(key, prepareUpdater, coalesce = false) {
     try {
       assertKey(key);
       const scopeId = this.scopeId();
       const updater = prepareUpdater();
-      return this.manager.write(scopeId, this.packageName, key, updater);
+      return this.manager.write(scopeId, this.packageName, key, updater, coalesce);
     } catch (error) {
       return Promise.reject(error);
     }

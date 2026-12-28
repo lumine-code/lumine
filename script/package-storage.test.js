@@ -419,6 +419,176 @@ test("reset clears fixture memory but preserves persistent values, and close dra
   assert.equal(second.forPackage("example").globalState.get("value"), 3);
 });
 
+test("coalesced replacements detach each input and publish just the last value", async (t) => {
+  const { open } = await profile(t);
+  const manager = await open();
+  const values = manager.forPackage("positions").workspaceState;
+  const commits = t.mock.method(manager.stateStore, "update");
+  const changes = [];
+  values.observe("jump", (value) => changes.push(value));
+  const pending = [];
+  for (let column = 0; column < 35; column++) {
+    const value = { position: [1, column] };
+    pending.push(values.update("jump", value, { coalesce: true }));
+    value.position[1] = -1;
+  }
+  assert.equal(new Set(pending).size, 1);
+  assert.equal(values.get("jump"), undefined);
+  await manager.flush();
+  assert.ok((await Promise.all(pending)).every((v) => v === undefined));
+  assert.equal(commits.mock.callCount(), 1);
+  assert.deepEqual(changes, [undefined, { position: [1, 34] }]);
+  assert.deepEqual(values.get("jump"), { position: [1, 34] });
+});
+
+test("continuous input cannot reset the original write deadline", async (t) => {
+  const manager = new PackageStorage();
+  t.after(() => manager.close());
+  const values = manager.forPackage("example").workspaceState;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = values.update("value", 1, { coalesce: true });
+  await Promise.resolve();
+  t.mock.timers.tick(180);
+  assert.equal(values.get("value"), undefined);
+  assert.equal(first, values.update("value", 2, { coalesce: true }));
+  t.mock.timers.tick(20);
+  assert.equal(await first, undefined);
+  assert.equal(values.get("value"), 2);
+  const next = values.update("value", 3, { coalesce: true });
+  assert.notEqual(next, first);
+  await manager.close();
+  await next;
+});
+
+test("other operations preserve write order and do not wait for a coalescing timer", async (t) => {
+  const manager = new PackageStorage();
+  t.after(() => manager.close());
+  const a = manager.forPackage("one");
+  const b = manager.forPackage("two");
+  const seen = [];
+  a.workspaceState.observe("key", (value) => seen.push(value));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const queue = (v) => a.workspaceState.update("key", v, { coalesce: true });
+  const jobs = [
+    a.workspaceState.update("key", 1),
+    queue(2),
+    queue(3),
+    b.workspaceState.update("key", "other", { coalesce: true }),
+    queue(4),
+    a.globalState.update("key", "global", { coalesce: true }),
+    queue(5),
+    a.workspaceState.mutate("key", (n) => n + 1),
+    queue(7),
+    a.workspaceState.update("name", "separate"),
+    queue(8),
+    a.workspaceState.update("key", undefined),
+    queue(9),
+  ];
+  await manager.flush();
+  await Promise.all(jobs);
+  assert.deepEqual(seen, [undefined, 1, 3, 4, 5, 6, 7, 8, undefined, 9]);
+  assert.equal(a.globalState.get("key"), "global");
+  assert.equal(b.workspaceState.get("key"), "other");
+  assert.equal(a.workspaceState.get("name"), "separate");
+});
+
+test("a deferred update belongs to its original roots through an immediate round trip", async (t) => {
+  const { open } = await profile(t);
+  const manager = await open();
+  const values = manager.forPackage("positions").workspaceState;
+  const moving = values.update("history", "outgoing", { coalesce: true });
+  const away = manager.switchProject(["b"]);
+  assert.equal(values.get("history"), undefined);
+  const second = values.update("history", "incoming", { coalesce: true });
+  const back = manager.switchProject(["project-a"]);
+  await Promise.all([moving, second, away, back]);
+  assert.equal(values.get("history"), "outgoing");
+  await manager.switchProject(["b"]);
+  assert.equal(values.get("history"), "incoming");
+});
+
+for (const replacement of ["another window", undefined]) {
+  test(
+    "a deferred update respects a newer " +
+      (replacement ? "value" : "deletion") +
+      " in another window",
+    async (t) => {
+      const { open } = await profile(t);
+      const local = await open();
+      const remote = await open({ windowStateId: "second" });
+      const first = local.forPackage("positions").workspaceState;
+      const second = remote.forPackage("positions").workspaceState;
+      await first.update("history", "original");
+      const moving = first.update("history", "stale", { coalesce: true });
+      await second.update("history", replacement);
+      const switching = local.switchProject(["b"]);
+      const returning = local.switchProject(["project-a"]);
+      await Promise.all([moving, switching, returning]);
+      assert.equal(first.get("history"), replacement);
+      const fresh = await open();
+      assert.equal(fresh.forPackage("positions").workspaceState.get("history"), replacement);
+    },
+  );
+}
+
+test("unrelated changes in another window do not suppress a deferred update", async (t) => {
+  const { open } = await profile(t);
+  const local = await open();
+  const remote = await open({ windowStateId: "second" });
+  const first = local.forPackage("one").workspaceState;
+  const second = remote.forPackage("two").workspaceState;
+  const moving = first.update("key", "mine", { coalesce: true });
+  await second.update("key", "theirs");
+  await local.flush();
+  await moving;
+  assert.equal(first.get("key"), "mine");
+  assert.equal(local.forPackage("two").workspaceState.get("key"), "theirs");
+});
+
+test("clear, reset and close drain pending replacements in order", async (t) => {
+  const { open } = await profile(t);
+  const manager = await open();
+  const values = manager.forPackage("example").globalState;
+  const write = values.update("key", "old", { coalesce: true });
+  const clearing = manager.clear();
+  const after = values.update("key", "new", { coalesce: true });
+  await manager.reset();
+  await Promise.all([clearing, write, after]);
+  const replacement = manager.forPackage("example").globalState;
+  assert.equal(replacement.get("key"), "new");
+  const final = replacement.update("key", "last", { coalesce: true });
+  await manager.close();
+  await final;
+  const fresh = await open();
+  assert.equal(fresh.forPackage("example").globalState.get("key"), "last");
+});
+
+test("a failed batch rejects every caller and the next write recovers", async (t) => {
+  const { open } = await profile(t);
+  const storage = await open();
+  const state = storage.forPackage("positions").workspaceState;
+  const error = new Error("unavailable");
+  t.mock.method(
+    storage.stateStore,
+    "update",
+    async () => {
+      throw error;
+    },
+    { times: 1 },
+  );
+  const first = state.update("value", 1, { coalesce: true });
+  const latest = state.update("value", 2, { coalesce: true });
+  const results = Promise.allSettled([first, latest]);
+  await storage.flush();
+  for (const result of await results) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason, error);
+  }
+  assert.equal(state.get("value"), undefined);
+  await state.update("value", 3);
+  assert.equal(state.get("value"), 3);
+});
+
 test("explicit clear leaves unrelated session tables intact", async (t) => {
   const { open, configDirPath } = await profile(t);
   const manager = await open();
