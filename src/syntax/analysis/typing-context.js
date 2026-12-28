@@ -78,6 +78,7 @@ function capture(mode) {
     if (count > 128) return null;
     contexts.push({
       owner: root.grammar.scopeName,
+      scopeName: layer.grammar.scopeName,
       // A target-owned content filter can change eligibility independently of
       // the parent's lexical policy. Keep that decision with the parser.
       policy: layer.grammar.injectionContentRegex
@@ -96,11 +97,12 @@ function capture(mode) {
     : null;
 }
 
-function policyAccepts(registry, owner, name, edit) {
+function policyAccepts(registry, owner, name, edit, method) {
   const file = registry.grammarForScopeName(owner)?.contentEditPolicies?.get(name);
   if (!file) return false;
   try {
-    const policy = require(file);
+    const exported = require(file);
+    const policy = method ? exported[method] : exported;
     if (typeof policy !== "function") return false;
     const accepted = policy(edit);
     if (accepted?.then) Promise.resolve(accepted).catch(() => {});
@@ -117,6 +119,16 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
   const oldText = oldLine.slice(range.start.column, range.end.column);
   const after = oldLine.slice(range.end.column);
   const nextLine = before + newText + after;
+  if (snapshot.wordLine) {
+    return (
+      range.start.row === snapshot.wordLine.row &&
+      !oldText &&
+      !after &&
+      /^\w+$/.test(newText) &&
+      /^[\t ]*\w+$/.test(nextLine) &&
+      !filters.mayMatch(snapshot.wordLine.rules, nextLine)
+    );
+  }
   if (snapshot.words) {
     const { triggers, excludeCharacter, disabledBy } = snapshot.words;
     if (oldText || !/^\w+$/.test(newText) || nextLine.includes(excludeCharacter)) return false;
@@ -172,6 +184,45 @@ function keepsDelimiterAbsent(change, character) {
   );
 }
 
+// Do not project the injection forest through Enter. A parent policy may
+// instead vouch for the first word on just the newly inserted blank row,
+// strictly inside a single controlling language. Its own dedent rules apply.
+function wordAfterNewline(snapshot, registry, change, buffer, edits) {
+  const { oldRange, newRange } = change;
+  const { row, column } = oldRange.start;
+  if (
+    !snapshot.contexts ||
+    snapshot.rootPolicies?.length ||
+    !oldRange.isEmpty() ||
+    !oldRange.start.isEqual(newRange.start) ||
+    newRange.end.row !== row + 1 ||
+    column > 4096 ||
+    newRange.end.column > 4096 ||
+    buffer.lineLengthForRow(row) !== column ||
+    buffer.lineLengthForRow(row + 1) !== newRange.end.column
+  )
+    return null;
+  let point = oldRange.start;
+  for (const edit of edits) {
+    if (!edit.oldRange.isEmpty() || !edit.oldRange.start.isEqual(point)) return null;
+    point = edit.newRange.end;
+  }
+  if (!point.isEqual(newRange.end) || !/^[\t ]*$/.test(buffer.lineForRow(row + 1))) return null;
+  let owner;
+  for (const context of snapshot.contexts) {
+    for (const part of context.ranges) {
+      if (part.end.row < row || part.start.row > row) continue;
+      if (owner || part.start.row >= row || part.end.row <= row + 1) return null;
+      owner = context;
+    }
+  }
+  if (!owner?.controlsIndentation || !owner.rules || !owner.policy) return null;
+  const edit = Object.freeze({ scopeName: owner.scopeName, before: buffer.lineForRow(row) });
+  if (!policyAccepts(registry, owner.owner, owner.policy, edit, "canStartWordOnNewLine"))
+    return null;
+  return { wordLine: { row: row + 1, rules: owner.rules } };
+}
+
 function advance(snapshot, registry, change, buffer, previousRevision) {
   if (!snapshot) return null;
   const revision = previousRevision == null ? null : buffer.getTextRevision();
@@ -179,8 +230,7 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
     // Enter and its indentation can publish as one display change over
     // several revisions. Only a complete, bounded journal proves the
     // delimiter is still absent. Range-based ownership cannot skip edits.
-    if (!snapshot.words || previousRevision >= revision || revision - previousRevision > 128)
-      return null;
+    if (previousRevision >= revision || revision - previousRevision > 128) return null;
     const journal = buffer.getPendingAppliedChanges();
     if (
       journal?.beforeRevision !== previousRevision ||
@@ -188,6 +238,8 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
       journal.changes.length !== revision - previousRevision
     )
       return null;
+    if (!snapshot.words)
+      return wordAfterNewline(snapshot, registry, change, buffer, journal.changes);
     return journal.changes.every((edit) =>
       keepsDelimiterAbsent(edit, snapshot.words.excludeCharacter),
     )
@@ -200,8 +252,9 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
     return keepsDelimiterAbsent(change, snapshot.words.excludeCharacter) ? snapshot : null;
   }
   const { oldRange, newRange } = change;
-  if (oldRange.start.row !== oldRange.end.row || newRange.start.row !== newRange.end.row)
-    return null;
+  if (oldRange.start.row !== oldRange.end.row) return null;
+  if (newRange.start.row !== newRange.end.row)
+    return wordAfterNewline(snapshot, registry, change, buffer, [change]);
   const row = oldRange.start.row;
   if (buffer.lineLengthForRow(row) > 4096 || oldRange.end.column - oldRange.start.column > 4096)
     return null;
@@ -210,6 +263,7 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
   const oldLine =
     line.slice(0, oldRange.start.column) + change.oldText + line.slice(newRange.end.column);
   if (!permits(snapshot, registry, oldRange, text, oldLine, { indentation: false })) return null;
+  if (snapshot.wordLine) return snapshot;
   const delta = newRange.end.column - oldRange.end.column;
   for (const context of snapshot.contexts)
     for (const part of context.ranges)

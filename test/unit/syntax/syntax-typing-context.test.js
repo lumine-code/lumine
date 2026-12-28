@@ -167,6 +167,52 @@ test("retains word rules only across a complete journal with no new delimiter", 
   assert.equal(check(edit("a"), 7), null);
 });
 
+test("keeps only the first word on a new interior row with one approved indentation owner", () => {
+  const context = snapshot();
+  const owner = context.contexts[0];
+  owner.scopeName = "source.child";
+  owner.controlsIndentation = true;
+  const insert = (start, end) => ({
+    oldRange: new Range(start, start),
+    newRange: new Range(start, end),
+  });
+  const change = insert([2, 6], [3, 4]);
+  const journal = {
+    beforeRevision: 7,
+    afterRevision: 9,
+    changes: [insert([2, 6], [3, 0]), insert([3, 0], [3, 4])],
+  };
+  const buffer = {
+    getTextRevision: () => 9,
+    getPendingAppliedChanges: () => journal,
+    lineLengthForRow: (row) => (row === 2 ? 6 : 4),
+    lineForRow: (row) => (row === 2 ? "ready:" : "    "),
+  };
+  const update = () => advance(context, registry, change, buffer, 7);
+  const next = update();
+  const at = (row, column) => new Range([row, column], [row, column]);
+  assert.ok(permits(next, registry, at(3, 4), "start", "    "));
+  assert.ok(permits(next, registry, at(3, 7), "x", "    els"));
+  assert.equal(permits(next, registry, at(3, 7), "e", "    els"), false);
+  assert.equal(permits(next, registry, at(3, 4), "%time", "    "), false);
+  assert.equal(permits(next, registry, at(4, 4), "x", "    "), false);
+  assert.equal(permits(next, registry, at(3, 4), "x", "    suffix"), false);
+  owner.controlsIndentation = false;
+  assert.equal(update(), null);
+  owner.controlsIndentation = true;
+  owner.scopeName = "source.other";
+  assert.equal(update(), null);
+  owner.scopeName = "source.child";
+  context.contexts.push(owner);
+  assert.equal(update(), null);
+  context.contexts.pop();
+  journal.changes[1] = insert([3, 1], [3, 4]);
+  assert.equal(update(), null);
+  journal.changes[1] = insert([3, 0], [3, 4]);
+  owner.ranges[0].end.row = 3;
+  assert.equal(update(), null);
+});
+
 test("policy exceptions and asynchronous results cannot opt an edit into the fast path", (t) => {
   require(policyFile);
   const edit = () => permits(snapshot(), registry, new Range([2, 10], [2, 10]), "a", "    value=");

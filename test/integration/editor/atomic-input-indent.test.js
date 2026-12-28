@@ -147,6 +147,25 @@ describe("Atomic input indentation", () => {
     }
   });
 
+  it("starts an ordinary word immediately after Enter in an interior IPython row", async (t) => {
+    await lumine.packages.activatePackage("language-ipython");
+    const original =
+      "# %% First\r\ndef run():\r\n    value = 'Δ'\r\n    return value\r\n\r\n# %% Second\r\nother = 1";
+    const mode = await start(original, "source.python.ipy");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([2, Infinity]);
+    await editor.insertNewline();
+    for (const character of "els") assert.equal(Boolean(editor.insertText(character)?.then), false);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(3), "    els");
+    const close = editor.insertText("e");
+    assert.ok(close?.then);
+    await close;
+    assert.equal(prepare.mock.callCount(), 2);
+    for (let i = 0; i < 5; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
   it("keeps ordinary Python typing synchronous without indentation requests", async (testContext) => {
     await start("class Record:\n    field = ");
     editor.setCursorBufferPosition([1, Infinity]);

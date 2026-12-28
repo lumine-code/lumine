@@ -177,6 +177,12 @@ The performance benefit comes from structural selection in the query and fewer n
 
 Run `node script/test-renderer.js benchmark/tree-sitter-static-injections.test.js` from the editor repository for a diagnostic comparison of equivalent JavaScript and static rules. It measures initial parsing with warm languages and queries, edits inside content and prefix shifts, and verifies owner ranges, content, syntax trees, scopes and layer counts outside the timers. It reports samples and medians without performance thresholds; set `LUMINE_STATIC_INJECTION_BENCHMARK_CONFIG` to a JSON object with `sizes`, `samples` and `warmups` to change the workload.
 
+### Starting a word after Enter
+
+A content edit policy can export an optional synchronous `canStartWordOnNewLine({ scopeName, before })` function. It receives the child grammar's scope and the unchanged line before a newly appended blank row. Return `true` only if an indented ASCII identifier on that new row remains in the same child language. The parent must still recognize the same boundaries and exclude the same holes. Verify the ranges with the real parser after both the line break and the first word.
+
+The worker must already have confirmed a single controlling language around the line. Core verifies the insertion and its indentation journal, then uses the child's word rules on just the new row. Completing a dedent trigger, adding punctuation, editing another row, an ambiguous owner or a missing policy restores full preparation. The next syntax result supersedes this temporary information.
+
 ## Conservative indentation
 
 An `indentsQuery` should change indentation only when syntax provides a clear reason. Start with paired block delimiters and explicit suite headers. Preserve the preceding indentation when a partial expression, optional block, layout-sensitive construct or parser error leaves the intended structure ambiguous. A missing query is a valid policy for a grammar without reliable structural hints; it keeps ordinary newline indentation without guessing an extra level.
