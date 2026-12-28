@@ -1211,7 +1211,8 @@ describe("TextEditorComponent", () => {
       }
 
       it("queues a Linux PRIMARY paste before later typing and preserves both input events", async (t) => {
-        const { editor, read, pasted, settled } = pendingMiddleClick(t);
+        const { editor, component, read, pasted, settled } = pendingMiddleClick(t);
+        component.element.setModel(editor);
         const typed = editor.dispatchTextInput({ kind: "insert", text: "!" }, () =>
           editor.insertText("!"),
         );
@@ -1232,6 +1233,19 @@ describe("TextEditorComponent", () => {
         read.resolve("late");
         await pasted;
         assert.equal(editor.getText(), "x" + original);
+      });
+
+      it("cancels a pending PRIMARY read when a view leaves and returns to a model", async (t) => {
+        const { editor, component, read, pasted } = pendingMiddleClick(t);
+        const other = new TextEditor();
+        t.after(() => other.destroy());
+        const before = editor.getText();
+        component.element.setModel(other);
+        component.element.setModel(editor);
+        await pasted;
+        read.resolve("late");
+        await new Promise(setImmediate);
+        assert.equal(editor.getText(), before);
       });
 
       it("releases a pending PRIMARY read when the editor closes", async (t) => {

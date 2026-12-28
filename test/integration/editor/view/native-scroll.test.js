@@ -842,6 +842,55 @@ describe("Native document scrolling", () => {
     });
   }
 
+  for (const change of ["replace", "reveal", "hide"]) {
+    it(`discards a wheel takeover after a native scroll-end observer requests ${change}`, (t) => {
+      const { view, element, port } = mount(t, { wheelScrollMultiplier: 1 });
+      const animator = manualFrames(view);
+      const next = replacementEditor(t);
+      port.scrollTop = 500;
+      port.dispatchEvent(new Event("scroll"));
+      if (change === "replace") {
+        const rect = view.refs.scrollContainer.getBoundingClientRect();
+        view.didMouseDownOnContent({
+          button: 0,
+          detail: 1,
+          clientX: rect.left + 70,
+          clientY: rect.top + 110,
+        });
+        t.after(() => view.stopDragging?.());
+        assert.ok(view.extendSelectionOnScroll);
+      }
+      assert.ok(view.nativeScroll.active);
+      let position;
+      const sub = element.onDidEndScrollAnimation(() => {
+        sub.dispose();
+        if (change === "replace") element.setModel(next);
+        else if (change === "reveal") element.setScrollTop(1200);
+        else view.didHide();
+        position = view.getScrollTop();
+      });
+      t.after(() => sub.dispose());
+      const preventDefault = t.mock.fn();
+      view.didMouseWheel({
+        isTrusted: true,
+        target: port,
+        altKey: change !== "replace",
+        cancelable: true,
+        deltaX: 0,
+        deltaY: 100,
+        deltaMode: 0,
+        timeStamp: 0,
+        preventDefault,
+      });
+      assert.equal(preventDefault.mock.callCount(), 1);
+      if (change === "replace") assert.ok(element.getModel() === next);
+      if (change === "reveal") assert.equal(position, 1200);
+      if (change === "hide") assert.equal(view.visible, false);
+      assert.equal(animator.isAnimating(), false);
+      assert.equal(view.getScrollTop(), position);
+    });
+  }
+
   it("does not scroll the new document on the second axis of an immediate diagonal wheel", (t) => {
     const { editor, element, view } = mount(t, { smoothScrolling: false });
     editor.setText(("a".repeat(150) + "\n").repeat(400));

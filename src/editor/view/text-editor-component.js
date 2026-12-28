@@ -328,6 +328,7 @@ module.exports = class TextEditorComponent {
       if (!this.attached && this.element.isConnected && !this.props.model.isDestroyed()) {
         this.didAttach();
       }
+      this.element.emitter.emit("did-change-model", previousProps.model);
     } else {
       this.props = props;
     }
@@ -1597,7 +1598,17 @@ module.exports = class TextEditorComponent {
 
   didMouseWheel(event, blocking = true) {
     if (event.defaultPrevented) return;
-    const mode = this.nativeScroll?.wheelMode(event);
+    const { nativeScroll, scrollIntentVersion } = this;
+    const mode = nativeScroll?.wheelMode(event);
+    // Taking over a native gesture can synchronously publish scroll-end.
+    // A replacement viewport or a reveal from that observer owns the next frame.
+    if (
+      nativeScroll &&
+      (this.nativeScroll !== nativeScroll || this.scrollIntentVersion !== scrollIntentVersion)
+    ) {
+      if (blocking && event.cancelable !== false) event.preventDefault();
+      return;
+    }
     if (!blocking && mode === "editor") return;
     if (mode === "native") {
       if (event.deltaX || event.deltaY) {

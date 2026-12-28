@@ -36,6 +36,9 @@ function pastePrimarySelection(view, model, dragWindow) {
     model.onDidChangeSelectionSet(cancel),
     model.onDidChangeSelectionPreview(cancel),
     model.onDidChangeReadOnly(cancel),
+    view.element.emitter.on("did-change-model", (previous) => {
+      if (previous === model) cancel();
+    }),
     view.element.onDidDetach(cancel),
     view.element.onDidChangeVisibility(cancel),
   );
