@@ -430,6 +430,7 @@ describe("WorkspaceElement", () => {
 
       // Mouse over the dock
       await moveMouse({ clientX: 460, clientY: 150 });
+      specClock.tick(250);
       expectToggleButtonHidden(leftDock);
       expectToggleButtonVisible(rightDock, "icon-chevron-right");
       expectToggleButtonHidden(bottomDock);
@@ -465,6 +466,7 @@ describe("WorkspaceElement", () => {
 
       // Mouse over the dock
       await moveMouse({ clientX: 140, clientY: 150 });
+      specClock.tick(250);
       expectToggleButtonVisible(leftDock, "icon-chevron-left");
       expectToggleButtonHidden(rightDock);
       expectToggleButtonHidden(bottomDock);
@@ -505,6 +507,7 @@ describe("WorkspaceElement", () => {
 
       // Mouse over the dock
       await moveMouse({ clientX: 300, clientY: 210 });
+      specClock.tick(250);
       expectToggleButtonHidden(leftDock);
       expectToggleButtonHidden(rightDock);
       expectToggleButtonVisible(bottomDock, "icon-chevron-down");
@@ -532,6 +535,49 @@ describe("WorkspaceElement", () => {
       expectToggleButtonHidden(bottomDock);
     });
 
+    it("ignores quick crossings but lets the pointer move within the same reveal area", async () => {
+      const dock = lumine.workspace.getLeftDock();
+      dock.setState({ visible: true, size: 150 });
+      const near = { clientX: 140, clientY: 150 };
+      workspaceElement.handleCenterEnter();
+      await moveMouse(near);
+      specClock.tick(100);
+      await moveMouse({ clientX: 300, clientY: 150 });
+      specClock.tick(250);
+      expectToggleButtonHidden(dock);
+
+      // The pointer can leave just before the timer, ahead of the next frame.
+      await moveMouse(near);
+      specClock.tick(249);
+      workspaceElement.handleEdgesMouseMove({ clientX: 300, clientY: 150 });
+      specClock.tick(1);
+      expectToggleButtonHidden(dock);
+
+      await moveMouse(near);
+      specClock.tick(100);
+      await moveMouse({ clientX: 160, clientY: 180 });
+      specClock.tick(149);
+      expectToggleButtonHidden(dock);
+      specClock.tick(1);
+      expectToggleButtonVisible(dock, "icon-chevron-left");
+    });
+
+    it("cancels a pending reveal on window leave or dock visibility change", async () => {
+      const dock = lumine.workspace.getLeftDock();
+      dock.setState({ visible: true, size: 150 });
+      const near = { clientX: 140, clientY: 150 };
+      await moveMouse(near);
+      workspaceElement.handleWindowLeave();
+      specClock.tick(250);
+      expectToggleButtonHidden(dock);
+
+      await moveMouse(near);
+      dock.hide();
+      dock.show();
+      specClock.tick(250);
+      expectToggleButtonHidden(dock);
+    });
+
     for (const location of ["left", "right", "bottom"]) {
       it(`scales the ${location} toggle reveal area with the open dock's divider`, async () => {
         const axis = location === "bottom" ? "width" : "height";
@@ -540,7 +586,7 @@ describe("WorkspaceElement", () => {
         dock.setState({ visible: true, size: 150 });
         const icon = `icon-chevron-${location === "bottom" ? "down" : location}`;
         // Measure from the fixed mask, even while the button slides in or out.
-        const move = (depth, along) => {
+        const move = async (depth, along) => {
           const bounds = dock.refs.toggleButton.element.getBoundingClientRect();
           const x = bounds.left + bounds.width / 2;
           const y = bounds.top + bounds.height / 2;
@@ -549,27 +595,28 @@ describe("WorkspaceElement", () => {
             right: { clientX: bounds.right + depth, clientY: y + along },
             bottom: { clientX: x + along, clientY: bounds.bottom + depth },
           }[location];
-          return moveMouseInViewport(point);
+          await moveMouseInViewport(point);
+          specClock.tick(250);
         };
 
         await move(21, 0);
         expectToggleButtonHidden(dock);
-        await move(10, -121);
+        await move(10, -101);
         expectToggleButtonHidden(dock);
-        await move(20, -120);
+        await move(20, -100);
         expectToggleButtonVisible(dock, icon);
-        await move(30, -130);
+        await move(30, -110);
         expectToggleButtonVisible(dock, icon);
         await move(31, 0);
         expectToggleButtonHidden(dock);
 
         workspaceElement.handleCenterEnter();
-        await move(-10, 150);
+        await move(-10, 125);
         expectToggleButtonHidden(dock);
         workspaceElement.style[axis] = "500px";
-        await move(-10, 150);
+        await move(-10, 125);
         expectToggleButtonVisible(dock, icon);
-        await move(-10, 161);
+        await move(-10, 136);
         expectToggleButtonHidden(dock);
       });
 
@@ -599,6 +646,7 @@ describe("WorkspaceElement", () => {
               ? { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
               : edge;
             await moveMouseInViewport(point);
+            if (visible) specClock.tick(250);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(
@@ -617,6 +665,7 @@ describe("WorkspaceElement", () => {
             assert.equal(dock.isVisible(), visible);
 
             await moveMouseInViewport(point);
+            if (visible) specClock.tick(250);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(

@@ -595,14 +595,14 @@ module.exports = class Dock {
       : Math.max(bounds.left - point.x, point.x - bounds.right);
     if (across > 20 + extra) return false;
 
-    // Cover 30% of the dock on each side of the button's center. Keep the
+    // Cover 25% of the dock on each side of the button's center. Keep the
     // entire button reachable even when the dock is very short.
     const dock = this.refs.innerElement.getBoundingClientRect();
     const length = horizontal ? dock.width : dock.height;
     const radius = (horizontal ? bounds.width : bounds.height) / 2;
     const center = (horizontal ? bounds.left : bounds.top) + radius;
     const along = (horizontal ? point.x : point.y) - center;
-    return Math.abs(along) <= Math.max(length * 0.3, radius) + extra;
+    return Math.abs(along) <= Math.max(length / 4, radius) + extra;
   }
 
   // Closed docks and drag targets use the whole dock and the window edge,

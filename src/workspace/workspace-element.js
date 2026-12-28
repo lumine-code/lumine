@@ -5,6 +5,7 @@ const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const AnimationFrame = require("../ui/animation-frame");
 const bindModifiedWheel = require("../ui/scroll/modified-wheel");
+const DOCK_REVEAL_DELAY_MS = 250;
 
 class WorkspaceElement extends HTMLElement {
   connectedCallback() {
@@ -205,6 +206,7 @@ class WorkspaceElement extends HTMLElement {
     this.subscriptions = new CompositeDisposable(
       this.hoverFrame,
       new Disposable(() => {
+        this.cancelDockReveal();
         this.paneContainer.removeEventListener("mouseenter", this.handleCenterEnter);
         this.paneContainer.removeEventListener("mouseleave", this.handleCenterLeave);
         window.removeEventListener("mousemove", this.handleEdgesMouseMove);
@@ -293,6 +295,8 @@ class WorkspaceElement extends HTMLElement {
   }
 
   handleDragStart(event) {
+    this.hoverFrame.cancel();
+    this.cancelDockReveal();
     if (!isTab(event.target)) return;
     const { item } = event.target;
     if (!item) return;
@@ -365,6 +369,7 @@ class WorkspaceElement extends HTMLElement {
     // Dock hit areas extend past the window edges, so leaving the document must
     // clear hover explicitly. A queued mouse move must not restore it afterward.
     this.hoverFrame.cancel();
+    this.cancelDockReveal();
     this.cursorInCenter = false;
     for (const dock of [
       this.model.getLeftDock(),
@@ -379,8 +384,9 @@ class WorkspaceElement extends HTMLElement {
   handleEdgesMouseMove({ clientX: x, clientY: y }) {
     // Sample the final pointer position before paint. Crossing an edge and
     // returning in the same frame should never start a reveal animation.
+    this.dockPointer = { x, y };
     this.hoverFrame.schedule(this.ownerDocument.defaultView, () =>
-      this.updateHoveredDock({ x, y }),
+      this.updateHoveredDock(this.dockPointer),
     );
   }
 
@@ -399,8 +405,10 @@ class WorkspaceElement extends HTMLElement {
         mousePosition.x < center.right - clearance &&
         mousePosition.y >= center.top &&
         mousePosition.y < center.bottom - clearance
-      )
+      ) {
+        this.cancelDockReveal();
         return;
+      }
     }
 
     if (this.hoveredDock?.pointWithinToggleArea(mousePosition, true)) return;
@@ -409,9 +417,27 @@ class WorkspaceElement extends HTMLElement {
     const nextHoveredDock = docks.find(
       (dock) => dock !== this.hoveredDock && dock.pointWithinToggleArea(mousePosition),
     );
-    docks.forEach((dock) => {
-      dock.setHovered(dock === nextHoveredDock);
-    });
+    if (nextHoveredDock && this.pendingDockReveal?.dock === nextHoveredDock) return;
+    this.cancelDockReveal();
+    this.hoveredDock?.setHovered(false);
+    if (!nextHoveredDock) return;
+    if (!nextHoveredDock.isVisible()) return nextHoveredDock.setHovered(true);
+
+    // Movement inside the same area doesn't restart the delay. Recheck the
+    // latest pointer in case a move is still waiting for its animation frame.
+    const timer = window.setTimeout(() => {
+      this.cancelDockReveal();
+      if (nextHoveredDock.pointWithinToggleArea(this.dockPointer)) nextHoveredDock.setHovered(true);
+    }, DOCK_REVEAL_DELAY_MS);
+    const visibility = nextHoveredDock.onDidChangeVisible(() => this.cancelDockReveal());
+    this.pendingDockReveal = { dock: nextHoveredDock, timer, visibility };
+  }
+
+  cancelDockReveal() {
+    if (!this.pendingDockReveal) return;
+    window.clearTimeout(this.pendingDockReveal.timer);
+    this.pendingDockReveal.visibility.dispose();
+    this.pendingDockReveal = null;
   }
 
   checkCleanupDockHoverEvents() {
