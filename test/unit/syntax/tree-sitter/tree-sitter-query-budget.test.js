@@ -569,3 +569,67 @@ test("budget validation rejects accidental unbounded execution", () => {
   assert.throws(() => boundedQueryRange("abc", NaN, 2), RangeError);
   assert.throws(() => boundedQueryRange("abc", 0, 3, 1), RangeError);
 });
+
+test("native query predicates exclude required parsing from their own deadline", () => {
+  withQuery("[1]", "(number) @n", (query, tree) => {
+    const original = query.textPredicates;
+    for (const method of ["captures", "matches"]) {
+      for (const outcome of ["complete", "timeout", "cancelled", "predicate-text-limit"]) {
+        let clock = 0;
+        const controller = new AbortController();
+        original[0] = [
+          () => {
+            clock += 3;
+            withoutPredicateTextBudget(() => {
+              checkPredicateTextLength(1000);
+              clock += 100;
+              if (outcome === "cancelled") controller.abort();
+            });
+            clock += outcome === "timeout" ? 3 : 1;
+            checkPredicateTextLength(outcome === "predicate-text-limit" ? 5 : 1);
+            return true;
+          },
+        ];
+        const result = runQuery(
+          query,
+          tree.rootNode,
+          {},
+          {
+            method,
+            now: () => clock,
+            timeoutMs: 5,
+            maxPredicateTextLength: 4,
+            signal: controller.signal,
+          },
+        );
+        assert.equal(result.reason, outcome === "complete" ? null : outcome);
+        assert.equal(result.captureCount, outcome === "complete" ? 1 : 0);
+        assert.equal(query.textPredicates, original);
+      }
+    }
+  });
+});
+
+test("a failed clock read after required parsing restores the predicate context", () => {
+  let failed = false;
+  const result = withPredicateTextBudget(
+    () => {
+      assert.throws(
+        () =>
+          withoutPredicateTextBudget(() => {
+            failed = true;
+          }),
+        /clock failed/,
+      );
+      checkPredicateTextLength(2);
+    },
+    {
+      now: () => {
+        if (failed) throw new Error("clock failed");
+        return 0;
+      },
+      maxPredicateTextLength: 1,
+    },
+  );
+  assert.equal(result.reason, "predicate-text-limit");
+});

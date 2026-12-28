@@ -49,8 +49,8 @@ function withoutPredicateTextBudget(callback) {
   try {
     return callback();
   } finally {
-    previous.extendDeadline(Math.max(0, previous.now() - start));
     predicateTextBudget = previous;
+    previous.extendDeadline(Math.max(0, previous.now() - start));
   }
 }
 
@@ -122,7 +122,7 @@ function runQuery(query, node, options = {}, budget = {}) {
     countLimit(options.matchLimit, matchBudget, "options.matchLimit", 1, 65536),
   );
   const now = budget.now ?? (() => performance.now());
-  const deadline = now() + timeoutMs;
+  let deadline = now() + timeoutMs;
   let reason = null;
   let deferredError = null;
   let acceptedResults = 0;
@@ -190,6 +190,8 @@ function runQuery(query, node, options = {}, budget = {}) {
     const previousTextBudget = predicateTextBudget;
     predicateTextBudget = {
       maxLength: maxPredicateTextLength,
+      now,
+      extendDeadline: (elapsed) => (deadline += elapsed),
       check() {
         if (stopped()) throw new QueryBudgetExceeded(reason);
       },
