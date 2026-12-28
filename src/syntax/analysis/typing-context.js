@@ -106,9 +106,8 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
       !after &&
       !filters.mayMatch(rules, nextLine) &&
       ((/^\w+$/.test(newText) && /^[\t ]*\w+$/.test(nextLine)) ||
-        (/^[\t ]*\w/.test(before) &&
-          (policyAccepts(registry, owner, policy, edit) ||
-            acceptsSuffix(snapshot.wordLine, registry, before, newText))))
+        (/^[\t ]*\p{XID_Continue}/u.test(before) && policyAccepts(registry, owner, policy, edit)) ||
+        acceptsSuffix(snapshot.wordLine, registry, before, newText))
     );
   }
   if (wordIndentation.covers(snapshot, range.start.row))
@@ -212,7 +211,7 @@ function acceptsSuffix(context, registry, before, newText) {
 // certify the leading identifier of this one row, strictly inside a single
 // controlling child. Never carry the rest of the forest through that edit.
 function wordAfterSuffix(snapshot, registry, row, before, newText) {
-  if (!newText || !/^[\t ]*\w/.test(before)) return null;
+  if (!newText || !/^[\t ]*\p{XID_Continue}/u.test(before)) return null;
   const owner = interiorOwner(snapshot, row);
   if (!owner || filters.mayMatch(owner.rules, before + newText)) return null;
   return acceptsSuffix(owner, registry, before, newText) ? oneRow(owner, row) : null;

@@ -229,6 +229,33 @@ describe("Atomic input indentation", () => {
     assert.equal(editor.getText(), original);
   });
 
+  it("keeps Unicode IPython identifiers synchronous in a statement and after Enter", async (t) => {
+    await lumine.packages.activatePackage("language-shellscript");
+    await lumine.packages.activatePackage("language-ipython");
+    const original =
+      "# %%\ndef run():\n    value = item\n    return value\n\n# %%\n%%bash\necho ok\n";
+    const mode = await start(original, "source.python.ipy");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([2, Infinity]);
+    const append = (word) => {
+      for (const character of word)
+        assert.equal(Boolean(editor.insertText(character)?.then), false, character);
+    };
+    const word = "_długość_σ_e\u0301_𐐀";
+    append(word);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow(2), "    value = item" + word);
+    await editor.insertNewline();
+    const line = "Δ = wartości[0].szerokość";
+    append(line);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(3), "    " + line);
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "?"));
+    assert.ok(mode.mayIndentEditedText(new Range([4, 8], [4, 8]), "x"));
+    for (let i = 0; i <= [...word, ...line].length; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
   it("types an IPython subscript without carrying old language owners to other rows", async (t) => {
     await lumine.packages.activatePackage("language-shellscript");
     await lumine.packages.activatePackage("language-ipython");

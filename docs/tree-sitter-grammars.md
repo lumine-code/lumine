@@ -185,6 +185,8 @@ The worker must already have confirmed a single controlling language around the 
 
 An optional synchronous `canAppendToWordLine({ scopeName, before, newText })` hook can certify the leading word's indentation owner for an insertion at the end of one interior row. For example, appending an opening bracket after a Python identifier can hide a later IPython cell. A positive result keeps only the current row's word rules and immediately discards all other ownership evidence. The full range policy must still decline this edit. Test both the leading word and any downstream changes with the actual grammars.
 
+On a new row already certified by `canStartWordOnNewLine`, the suffix hook may see a blank prefix. IPython uses it to accept the first Unicode identifier after Enter. Its full range policy accepts Python identifier characters inside a statement and still checks the scanner's ASCII string prefixes separately. Test accented letters, combining marks and non-BMP identifiers alongside quote and interpolation boundaries.
+
 ## Conservative indentation
 
 An `indentsQuery` should change indentation only when syntax provides a clear reason. Start with paired block delimiters and explicit suite headers. Preserve the preceding indentation when a partial expression, optional block, layout-sensitive construct or parser error leaves the intended structure ambiguous. A missing query is a valid policy for a grammar without reliable structural hints; it keeps ordinary newline indentation without guessing an extra level.
