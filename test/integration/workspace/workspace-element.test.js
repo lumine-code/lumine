@@ -450,6 +450,7 @@ describe("WorkspaceElement", () => {
       await moveMouse({ clientX: 575, clientY: 150 });
       expectToggleButtonHidden(rightDock);
       await moveMouse({ clientX: 598, clientY: 150 });
+      specClock.tick(250);
       expectToggleButtonVisible(rightDock, "icon-chevron-left");
 
       // Click the toggle button again
@@ -486,6 +487,7 @@ describe("WorkspaceElement", () => {
       await moveMouse({ clientX: 25, clientY: 150 });
       expectToggleButtonHidden(leftDock);
       await moveMouse({ clientX: 2, clientY: 150 });
+      specClock.tick(250);
       expectToggleButtonVisible(leftDock, "icon-chevron-right");
 
       // Click the toggle button again
@@ -525,8 +527,9 @@ describe("WorkspaceElement", () => {
 
       // Mouse to edge of the window
       await moveMouse({ clientX: 300, clientY: 290 });
-      expectToggleButtonHidden(leftDock);
+      expectToggleButtonHidden(bottomDock);
       await moveMouse({ clientX: 300, clientY: 299 });
+      specClock.tick(250);
       expectToggleButtonVisible(bottomDock, "icon-chevron-up");
 
       // Click the toggle button again
@@ -579,6 +582,38 @@ describe("WorkspaceElement", () => {
     });
 
     for (const location of ["left", "right", "bottom"]) {
+      it(`reveals the closed ${location} dock only after lingering in the middle half of the edge`, async () => {
+        workspaceElement.style.width = workspaceElement.style.height = "400px";
+        const dock = lumine.workspace.paneContainers[location];
+        const icon = { left: "right", right: "left", bottom: "up" }[location];
+        const move = (along, inset = 2) =>
+          moveMouse(
+            {
+              left: { clientX: inset, clientY: along },
+              right: { clientX: 400 - inset, clientY: along },
+              bottom: { clientX: along, clientY: 400 - inset },
+            }[location],
+          );
+
+        await move(99);
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+        await move(100);
+        specClock.tick(249);
+        await move(301);
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+
+        await move(300);
+        specClock.tick(250);
+        expectToggleButtonVisible(dock, `icon-chevron-${icon}`);
+        await move(200, 15);
+        expectToggleButtonVisible(dock, `icon-chevron-${icon}`);
+        await clickToggle(dock);
+        assert.equal(dock.isVisible(), true);
+        expectToggleButtonHidden(dock);
+      });
+
       it(`scales the ${location} toggle reveal area with the open dock's divider`, async () => {
         const axis = location === "bottom" ? "width" : "height";
         workspaceElement.style[axis] = "400px";
@@ -646,7 +681,9 @@ describe("WorkspaceElement", () => {
               ? { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
               : edge;
             await moveMouseInViewport(point);
-            if (visible) specClock.tick(250);
+            specClock.tick(249);
+            expectToggleButtonHidden(dock);
+            specClock.tick(1);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(
@@ -665,7 +702,7 @@ describe("WorkspaceElement", () => {
             assert.equal(dock.isVisible(), visible);
 
             await moveMouseInViewport(point);
-            if (visible) specClock.tick(250);
+            specClock.tick(250);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(
@@ -767,6 +804,7 @@ describe("WorkspaceElement", () => {
       await new Promise((resolve) => window.requestAnimationFrame(resolve));
       assert.equal(hover.mock.callCount(), 1);
       assert.deepEqual(hover.mock.calls[0].arguments[0], { x: 599, y: 150 });
+      specClock.tick(250);
       assert.equal(leftChanges.mock.callCount(), 0);
       assert.equal(render.mock.callCount(), 0);
       expectToggleButtonHidden(left);
@@ -823,6 +861,7 @@ describe("WorkspaceElement", () => {
         );
         await waitForFrames(() => true, { frames: 2, description: "window re-entry render" });
         assert.equal(updateHoveredDock.mock.callCount(), 1);
+        specClock.tick(250);
         expectToggleButtonVisible(dock, "icon-chevron-right");
       } finally {
         workspaceElement.htmlElement.removeEventListener(

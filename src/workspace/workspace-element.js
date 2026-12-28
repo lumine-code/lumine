@@ -421,7 +421,6 @@ class WorkspaceElement extends HTMLElement {
     this.cancelDockReveal();
     this.hoveredDock?.setHovered(false);
     if (!nextHoveredDock) return;
-    if (!nextHoveredDock.isVisible()) return nextHoveredDock.setHovered(true);
 
     // Movement inside the same area doesn't restart the delay. Recheck the
     // latest pointer in case a move is still waiting for its animation frame.

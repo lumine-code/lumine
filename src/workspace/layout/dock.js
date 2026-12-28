@@ -580,9 +580,7 @@ module.exports = class Dock {
   }
 
   pointWithinToggleArea(point, detectingExit) {
-    if (!this.state.visible) return this.pointWithinHoverArea(point, detectingExit);
-
-    // The mask stays in place while the inner button slides in and out.
+    // The mask stays in place at the divider or window edge while the button slides.
     const bounds = this.refs?.toggleButton?.element.getBoundingClientRect();
     if (!bounds?.width || !bounds.height) return false;
 
@@ -605,7 +603,7 @@ module.exports = class Dock {
     return Math.abs(along) <= Math.max(length / 4, radius) + extra;
   }
 
-  // Closed docks and drag targets use the whole dock and the window edge,
+  // An active drag target includes the whole dock and the window edge,
   // including panels such as the footer beyond the bottom dock.
   pointWithinHoverArea(point, detectingExit) {
     // A mouse move can reach the workspace before this dock has rendered, so
