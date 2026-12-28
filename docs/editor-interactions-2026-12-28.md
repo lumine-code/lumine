@@ -112,6 +112,25 @@ A later comparison used editor `096491a523` and `5cc50dc532` with the same devel
 
 The Python example had 16 TODO layers that could not affect indentation. The worker now replays a bounded journal without waiting for those layers. It also accepts a small move immediately behind a posted edit and waits for both replies before publishing. The full sequence in that file took 1.31–2.17 s earlier and 0.87–1.29 s after the change. The most expensive steps still cross temporarily invalid syntax. In those cases checking indentation can require a fresh parse. The median improvement does not extend to every tail measurement.
 
+A separate comparison of `01fcb2b522` and `9e565555fd` covered the two IPython files above in A B B A and B A A B order. All 288 moves produced matching text, ranges and selection directions. A replay of the 43038-row document exposed a duplicate parse when a move repaired a temporary syntax error inside the combined Python layer. The worker now reuses the clean draft for the matching edit and compares it with the previously published tree to find the regions to repaint. For the twelfth move, which waited on that work, dispatch to visible layout took 132.8–145.2 ms before and 88.9–94.3 ms after the change. The median across the two adjacent moves changed from 135.8 to 135.9 ms. Across all moves in this document the p95 changed from 145.2 to 139.7 ms. The generated document had p95 values of 55.1 and 55.8 ms.
+
+### Annotations and line endings
+
+A worker diagnostic opened a 12461-row Python document with TODO and hyperlink annotations. Each of four trials per version produced 27045 matches. Many queries capture a comment or string twice, as both the owner and the content. Comparing the node identities before reading the end offsets reduced the time spent collecting those matches from 36.0–37.3 to 12.6–13.5 ms. Opening the syntax document and waiting for grammar settlement took 313.9–321.7 ms before and 292.5–302.9 ms after this change in `1fe134433c`. These times exclude the editor window and the first paint.
+
+The four-file comparison of `01fcb2b522` and `1fe134433c` exposed a higher p95 for the generated Python example, from 50.6 to 77.1 ms. The file contained no strings or comments. A separate comparison used two source archives and opened only the two generated files. The Python p95 was then 59.2 and 59.7 ms, with one 167.4 ms first move in the second version. Its command spent 126.7 ms in synchronous dispatch. The indentation request took 16.9 ms.
+
+A comment can include the carriage return in a CRLF line ending. Editor markers stop at the visible end of the line. Reconstructing the parser range directly from those markers lost one UTF-16 unit, which also prevented reuse when earlier rows shifted. In a separate replay, each new move could interrupt a pending annotation update and force discovery across all 12461 rows. With a 2 ms pause after each edit, 24 moves triggered 23 full scans. Retaining the raw endpoints eliminated all 23. A horizontal shift can still require an update to an existing annotation. If the next edit interrupts it, the new root revision now revisits that marker. A change to the grammar or an independent request still triggers reconciliation.
+
+A final A B B A and B A A B comparison used `1fe134433c` and `102934cead` with 252 packages. The table shows median / p95 dispatch-to-layout times in milliseconds for 72 moves per document and version. All 576 moves matched in text, selection range and direction. The large Python file had shorter stalls. The generated Python file recorded a higher p95, and some steps in every document still exceeded the frame budget.
+
+| Document                              | Earlier      | Updated      |
+| ------------------------------------- | ------------ | ------------ |
+| Python with annotation layers         | 22.6 / 235.8 | 22.2 / 166.4 |
+| IPython with an embedded Python layer | 90.8 / 139.3 | 90.9 / 139.2 |
+| Generated Python functions            | 25.5 / 50.7  | 26.4 / 56.5  |
+| Generated IPython functions           | 40.9 / 54.6  | 41.6 / 54.9  |
+
 ## Unicode input
 
 The `--identifiers` pass sends one character at a time through `Input.insertText`. Its 28 characters include Polish and Greek letters. The editor code matches `7c3dc12721`. The bundled comparison used the same updated sources with the previous IPython grammar `971e449093` and then the installed `75bc2fdd04` package. The CSV identifies the editor and IPython package separately. The development runs also used the updated grammar.
@@ -185,6 +204,8 @@ The original editor was `cd9807052c` with `language-typescript` at `05c2cc432c`.
 A wide JavaScript file with wrapping disabled exposed a separate cost. The viewport and its reserve contained over 56000 spans. Toggling a selection can require new ligature boundaries if a stylesheet changes token colors. Across 24 toggles the median / p95 synchronous update fell from 53.1 / 58.5 ms to 9.6 / 10.4 ms with the live selector check. The comparison started at `3efc331a2f`. Ordinary views keep the existing token checks. Test CSSOM changes, nested styles and shadow hosts when changing this optimization.
 
 A syntax worker diagnostic opened a 6000-row generated Markdown list with a heading every 15 rows and local fragment links. It used the block, inline, HTML and hyperlink grammars with the Markdown syntax module. Opening and grammar settlement originally took 10.27 s. Checking the root first cut full layer enumerations from 6003 to 2. Batching parser starts reduced the peak queue from 5998 to 8 in the next run. Omitting empty URL layers reduced the number of child layers from 12000 to 6000. The final opening and settlement took 1.62 s. This measures worker completion separately from time to first paint.
+
+Four trials per version checked the cost of tracking parser ranges on the same Markdown fixture. Median worker settlement times in milliseconds were 1597.5 → 1599.2 for opening, 254.0 → 252.8 for typing, 269.2 → 274.8 for Enter and 208.1 → 208.9 for adding a link. Those runs compared `1fe134433c` with the range fix before the final snapshot adjustment. Both versions performed two complete layer walks per operation. In a separate 252-package window on `5fc99ad7fd`, all 32 typed characters reached the visible layout of a 12000-row Markdown file. The median / p95 / maximum input-to-layout times were 6.7 / 11.3 / 12.7 ms. The two measurements have different endpoints and document sizes.
 
 ## Development packages in the paired runs
 
