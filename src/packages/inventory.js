@@ -153,7 +153,11 @@ module.exports = class PackageInventory {
   //
   // Returns a package descriptor or null.
   resolveAvailablePackage(nameOrPath) {
-    if (fs.isDirectorySync(nameOrPath)) {
+    // A project may contain its own snippets/ or settings/ directory. A
+    // bare package name must keep the inventory's normal precedence. An
+    // explicit relative or absolute path still selects that directory.
+    const explicitPath = path.basename(nameOrPath) !== nameOrPath;
+    if (explicitPath && fs.isDirectorySync(nameOrPath)) {
       return this.describePackagePath(nameOrPath);
     }
 
@@ -169,6 +173,9 @@ module.exports = class PackageInventory {
       return this.describePackagePath(packagePath);
     }
 
+    // Preserve unqualified local packages when no registered copy exists.
+    if (!explicitPath && fs.isDirectorySync(nameOrPath))
+      return this.describePackagePath(nameOrPath);
     return null;
   }
 

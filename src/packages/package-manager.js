@@ -337,8 +337,11 @@ module.exports = class PackageManager {
    * @status public
    *
    * Resolve the given package name to a path on disk.
+   * A registered name takes precedence over a same-named directory in the
+   * working directory. Use an explicit path such as `./snippets` to select
+   * that directory.
    *
-   * @param {String} name - The `String` package name.
+   * @param {String} name - Package name or path.
    * @returns {String|null} folder path or `null` if it could not be resolved.
    */
   resolvePackagePath(name) {

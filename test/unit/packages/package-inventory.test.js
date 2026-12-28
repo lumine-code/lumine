@@ -24,6 +24,29 @@ function fixture(t) {
   return { inventory, link, write };
 }
 
+test("a package name wins over a same-named resource directory in the working directory", (t) => {
+  const { inventory, link, write } = fixture(t);
+  write('{"name":"snippets","version":"1.0.0","engines":{"lumine":"^1.0.0"}}');
+  const project = path.join(path.dirname(path.dirname(link)), "project");
+  const resources = path.join(project, "snippets");
+  fs.mkdirSync(resources, { recursive: true });
+  const previous = process.cwd();
+  try {
+    process.chdir(project);
+    const active = inventory.resolveAvailablePackage("snippets");
+    assert.equal(active.path, link);
+    assert.equal(active.nameSource, "manifest");
+    assert.equal(inventory.resolveAvailablePackage("./snippets").path, resources);
+    assert.equal(inventory.resolveAvailablePackage(resources).path, resources);
+    fs.writeFileSync(path.join(resources, "package.json"), '{"name":"different"}');
+    inventory.refreshPackageIndex(resources);
+    assert.equal(inventory.resolveAvailablePackage("snippets").path, link);
+    assert.equal(inventory.resolveAvailablePackage("./snippets").name, "different");
+  } finally {
+    process.chdir(previous);
+  }
+});
+
 test("startup reads linked manifests and winning resource directories off the synchronous path", async (t) => {
   const { inventory, link, write } = fixture(t);
   write('{"name":"linked","version":"v1.2.3"}');
