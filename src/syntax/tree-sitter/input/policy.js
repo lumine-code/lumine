@@ -5,6 +5,37 @@ const { usesSyntaxIndentation } = require("../../indentation/typing-rules");
 
 const MAX_CONTEXT = 4096;
 
+function delimiterFor(group, name) {
+  if (group && typeof name === "string" && Object.hasOwn(group, name)) return group[name];
+}
+
+// A whitespace insertion cannot create a contiguous non-whitespace
+// delimiter. Check the original immutable text, including joins between
+// pieces, without flattening a document for a single Enter key.
+function excludesDelimiters(snapshot, delimiters, check) {
+  const { source, layers } = snapshot;
+  if (
+    !snapshot.complete ||
+    layers.length !== 1 ||
+    layers[0].tree?.rootNode?.hasError !== false ||
+    source.length > 4 * 1024 * 1024
+  )
+    return false;
+  const overlap = Math.max(...Array.from(delimiters, (text) => text.length)) - 1;
+  let suffix = "";
+  let count = 0;
+  for (const chunk of source.chunks()) {
+    if (++count > 2048) return false;
+    check();
+    const join = overlap ? suffix + chunk.slice(0, overlap) : "";
+    for (const text of delimiters) {
+      if (chunk.includes(text) || join.includes(text)) return false;
+    }
+    if (overlap) suffix = (chunk.length >= overlap ? chunk : join).slice(-overlap);
+  }
+  return true;
+}
+
 function normalizeInputEditPolicy(grammarPath, value) {
   if (value == null) return null;
   if (typeof value !== "string" || !value.trim())
@@ -15,7 +46,7 @@ function normalizeInputEditPolicy(grammarPath, value) {
 // A policy proves ownership stability, not the indentation itself. A grammar
 // without possible indenting injections needs no such proof; the existing
 // topology and proposed source remain the input to its indentation query.
-function needsOwnershipProof(grammar, mode) {
+function needsOwnershipProof(grammar, mode, snapshot, check) {
   const affectsIndentation = (language) => {
     if (typeof language !== "string" || !language) return true;
     const child = mode.grammarForLanguageString(language);
@@ -36,8 +67,19 @@ function needsOwnershipProof(grammar, mode) {
   ) {
     const descriptors = grammar.queryCache?.get("injectionsQuery")?.injectionDescriptors;
     if (!descriptors) return true;
-    for (const { languageName } of descriptors.values())
-      if (affectsIndentation(languageName)) return true;
+    const declared = snapshot && grammar.queryPaths?.injectionDelimiters;
+    let required;
+    for (const { languageName, contentEditPolicy } of descriptors.values()) {
+      if (!affectsIndentation(languageName)) continue;
+      const literal =
+        delimiterFor(declared?.byPolicy, contentEditPolicy) ??
+        delimiterFor(declared?.byLanguage, languageName);
+      if (typeof literal !== "string" || !/^\S{1,16}$/.test(literal)) return true;
+      required ??= new Set();
+      required.add(literal);
+      if (required.size > 8) return true;
+    }
+    if (required && !excludesDelimiters(snapshot, required, check)) return true;
   }
   return false;
 }
@@ -131,7 +173,7 @@ function allowsInputProjection(mode, snapshot, changes, check = () => {}) {
   const root = snapshot.layers[0];
   if (changes.length && root && !root.parent && !root.grammar.inputEditPolicy) {
     check();
-    if (needsOwnershipProof(root.grammar, mode)) return false;
+    if (needsOwnershipProof(root.grammar, mode, snapshot, check)) return false;
     proof.set(root.grammar, false);
   }
   const findLayers = containingLayers(snapshot.layers);

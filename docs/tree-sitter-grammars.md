@@ -195,6 +195,12 @@ The [Neovim Tree-sitter indentation vocabulary](https://github.com/nvim-treesitt
 
 Regression cases should exercise Enter after an incomplete header, a completed one-line construct, nested and sibling branches, closing delimiters, comments and multiline strings. Check edits to existing code, manual indentation, relative paste adjustment and undo where the change affects those operations. Run package specs against the working checkout and include all language directories in `LUMINE_GRAMMAR_PACKAGE_ROOTS` when running `test/integration/syntax/grammar-query-validation.test.js`.
 
+### Injection delimiters during Enter
+
+A root grammar can declare `treeSitter.injectionDelimiters` when an injection always requires a particular non-whitespace literal in the source. Use `byPolicy` for all patterns with the same `injection.content-edit-policy` and `byLanguage` for a fixed `injection.language`. A matching policy takes precedence. JavaScript declares a backtick for its tagged template rules and `/**` for JSDoc. Keep these declarations consistent with grammar recovery and every applicable query pattern.
+
+For whitespace insertions the worker can project the existing syntax into the private draft if all possible indenting query patterns have declared delimiters and the source contains none of them. A complete snapshot with one error-free root is required. The check covers up to eight distinct literals of 1–16 UTF-16 units, 4 Mi UTF-16 units of source and 2,048 text chunks. Other cases, including indenting callback injections and custom root ranges, keep the existing ownership checks. The indentation queries still run.
+
 ### Word triggers during typing
 
 A root grammar can set `treeSitter.wordIndentation` when it can name every leading word that might change indentation in a document without a particular delimiter. JavaScript uses this for ordinary code outside template literals. Its `triggers` are `["case", "default"]`, its `excludeCharacter` is a backtick and `disabledBy` names the grammar setting that enables braceless conditional indentation. That setting must resolve to `false` at the grammar scope. Keep this declaration in sync with all indentation and injection rules, including recovery cases.

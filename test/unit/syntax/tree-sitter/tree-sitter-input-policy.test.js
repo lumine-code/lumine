@@ -97,6 +97,83 @@ test("dynamic and unloaded injection descriptors require an explicit policy", ()
   }
 });
 
+function delimited(text = "function f() {\n}") {
+  const grammar = injecting(undefined);
+  grammar.queryPaths.injectionDelimiters = {
+    byPolicy: { tagged: "`" },
+    byLanguage: { jsdoc: "/**" },
+  };
+  const descriptors = grammar.queryCache.get("injectionsQuery").injectionDescriptors;
+  descriptors.set(0, { contentEditPolicy: "tagged" });
+  descriptors.set(1, { languageName: "jsdoc" });
+  const f = fixture(grammar, text);
+  f.languages.set("jsdoc", indented());
+  f.snapshot.complete = true;
+  f.root.tree = { rootNode: { hasError: false } };
+  return f;
+}
+
+test("a complete root can rule out all indenting query patterns for whitespace only", () => {
+  const f = delimited();
+  assert.equal(allows(f, [insertion(14), insertion(15, "  ")]), true);
+  assert.equal(allows(f, [insertion(14, "x")]), false);
+  assert.equal(allows(f, [insertion(14, "`")]), false);
+  assert.equal(allows(delimited("const value = tag`text`;"), [insertion(4)]), false);
+  assert.equal(allows(delimited("/** doc */"), [insertion(4)]), false);
+  for (const split of [1, 2]) {
+    const f = delimited();
+    const prefix = "/**";
+    f.snapshot.source = new PieceTree(prefix.slice(0, split)).replace(
+      split,
+      split,
+      new PieceTree(prefix.slice(split)),
+    );
+    assert.equal(allows(f, [insertion(0)]), false);
+  }
+});
+
+test("unknown owners, callbacks and ambiguous trees keep the parsed path", () => {
+  for (const change of [
+    ({ root }) => (root.tree.rootNode.hasError = true),
+    ({ snapshot }) => (snapshot.complete = false),
+    ({ snapshot }) => (snapshot.policy = {}),
+    ({ snapshot, root }) => snapshot.layers.push({ parent: root, grammar: indented() }),
+    ({ root }) => (root.grammar.injectionPointsByType = { body: [{ language: "jsdoc" }] }),
+    ({ root }) => root.grammar.queryCache.get("injectionsQuery").injectionDescriptors.set(2, {}),
+    ({ root }) => {
+      root.grammar.queryPaths.injectionDelimiters.byPolicy.undefined = "@";
+      root.grammar.queryCache.get("injectionsQuery").injectionDescriptors.set(2, {});
+    },
+    ({ root }) => (root.grammar.queryPaths.injectionDelimiters.byPolicy.tagged = " "),
+    ({ root }) => (root.grammar.queryPaths.injectionDelimiters.byLanguage.jsdoc = ""),
+  ]) {
+    const f = delimited();
+    change(f);
+    assert.equal(allows(f, [insertion(14)]), false);
+  }
+});
+
+test("the delimiter scan bounds work and observes cancellation between pieces", () => {
+  const f = delimited();
+  f.snapshot.source = { length: 4 * 1024 * 1024 + 1 };
+  assert.equal(allows(f, [insertion(0)]), false);
+  f.snapshot.source = {
+    length: 2049,
+    *chunks() {
+      for (let i = 0; i < 2049; i++) yield ".";
+    },
+  };
+  assert.equal(allows(f, [insertion(0)]), false);
+  let calls = 0;
+  assert.throws(
+    () =>
+      allowsInputProjection(f.mode, f.snapshot, [insertion(0)], () => {
+        if (++calls === 4) throw new Error("superseded");
+      }),
+    /superseded/,
+  );
+});
+
 test("proof follows possible descendants of fixed injected grammars", () => {
   const f = fixture(injecting("child"));
   f.languages.set("child", injecting(undefined));
