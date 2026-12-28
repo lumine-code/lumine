@@ -1,6 +1,7 @@
 const { Worker } = require("node:worker_threads");
 const { EventEmitter } = require("node:events");
 const { setTimeout, clearTimeout } = require("node:timers");
+const WORKER_STARTUP_TIMEOUT_MS = 5000;
 const WORKER_WATCHDOG_MS = 1500;
 const { MAX_SOURCE_LENGTH, lineDiffBudgetError } = require("./diff-options");
 
@@ -53,8 +54,14 @@ function createLineDiffWorker() {
 // A single lazy worker keeps CPU work off git-host's dispatch loop and bounds
 // the number of inputs copied to a worker at once.
 module.exports = class GitLineDiffWorker {
-  constructor({ createWorker = createLineDiffWorker, watchdogMs = WORKER_WATCHDOG_MS } = {}) {
+  constructor({
+    createWorker = createLineDiffWorker,
+    startupTimeoutMs = WORKER_STARTUP_TIMEOUT_MS,
+    watchdogMs = WORKER_WATCHDOG_MS,
+  } = {}) {
     this.createWorker = createWorker;
+    this.startupTimeoutMs = startupTimeoutMs;
+    this.starting = false;
     this.watchdogMs = watchdogMs;
     this.queue = new Set();
     this.active = null;
@@ -96,8 +103,16 @@ module.exports = class GitLineDiffWorker {
 
   startWorker() {
     const worker = this.createWorker();
+    this.starting = true;
     worker.on("message", (hunks) => {
-      if (this.worker !== worker || !this.active) return;
+      if (this.worker !== worker) return;
+      if (hunks === "ready") {
+        if (!this.starting) return;
+        this.starting = false;
+        if (this.active) this.armWatchdog(worker, this.active);
+        return;
+      }
+      if (!this.active) return;
       this.settleActive(hunks === null ? lineDiffBudgetError() : null, hunks);
       this.pump();
     });
@@ -110,6 +125,25 @@ module.exports = class GitLineDiffWorker {
     return worker;
   }
 
+  // Both transports accept messages before the worker has loaded its modules.
+  // Bound that cold start separately so it cannot consume the first diff's budget.
+  armWatchdog(worker, request) {
+    clearTimeout(request.timer);
+    const starting = this.starting;
+    request.timer = setTimeout(
+      () => {
+        if (this.active !== request || this.worker !== worker) return;
+        const error = starting
+          ? Object.assign(new Error("The Git line diff worker did not start in time"), {
+              code: "ERR_GIT_LINE_DIFF_WORKER_STARTUP_TIMEOUT",
+            })
+          : lineDiffBudgetError();
+        this.retireWorker(worker, error);
+      },
+      starting ? this.startupTimeoutMs : this.watchdogMs,
+    );
+  }
+
   pump() {
     while (!this.closed && !this.retiring && !this.active && this.queue.size > 0) {
       const request = this.queue.values().next().value;
@@ -117,10 +151,7 @@ module.exports = class GitLineDiffWorker {
       this.active = request;
       try {
         this.worker ??= this.startWorker();
-        request.timer = setTimeout(
-          () => this.retireWorker(this.worker, lineDiffBudgetError()),
-          this.watchdogMs,
-        );
+        this.armWatchdog(this.worker, request);
         this.worker.postMessage(request.message);
       } catch (error) {
         this.settleActive(error);
@@ -141,6 +172,7 @@ module.exports = class GitLineDiffWorker {
   retireWorker(worker, error) {
     if (this.worker !== worker) return;
     this.worker = null;
+    this.starting = false;
     this.retiring = true;
     this.settleActive(error);
     // Wait for the retired thread before starting another CPU job.

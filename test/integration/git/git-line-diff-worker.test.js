@@ -121,10 +121,62 @@ describe("Git line diff worker", () => {
     assert.deepEqual(await survivor, []);
   });
 
+  it("encodes repeated indented rows consistently across both inputs", async () => {
+    client = new GitLineDiffWorker();
+    const before = "header\n  item\n\titem\n \t\n  item\nend\n";
+    const after = "new\n\titem\n  item\n    \nheader\nlast";
+    assert.deepEqual(await client.request(before, after, { encodeLines: true }), {
+      before: "0\n  1\n\t2\n \t\n  1\n3\n",
+      after: "4\n\t2\n  1\n    \n0\n5",
+    });
+  });
+
+  it("gives a cold worker its full comparison budget only after startup", async () => {
+    const worker = createFakeWorker();
+    client = new GitLineDiffWorker({ createWorker: () => worker, watchdogMs: 5 });
+    const first = client.request("a", "b").catch((error) => error);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    worker.emit("message", "ready");
+    worker.emit("message", []);
+    assert.deepEqual(await first, []);
+    assert.equal(worker.terminate.mock.callCount(), 0);
+
+    const next = client.request("b", "c");
+    worker.emit("message", "ready");
+    await assert.rejects(next, { code: "ERR_GIT_LINE_DIFF_TOO_LARGE" });
+    assert.equal(worker.terminate.mock.callCount(), 1);
+  });
+
+  it("bounds startup and ignores late readiness from a retired worker", async () => {
+    const workers = [];
+    client = new GitLineDiffWorker({
+      createWorker: () => {
+        const worker = createFakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      startupTimeoutMs: 10,
+      watchdogMs: 100,
+    });
+    const first = assert.rejects(client.request("a", "b"), {
+      code: "ERR_GIT_LINE_DIFF_WORKER_STARTUP_TIMEOUT",
+    });
+    const next = client.request("a", "a").catch((error) => error);
+    await first;
+    assert.equal(workers[0].terminate.mock.callCount(), 1);
+    workers[0].emit("message", "ready");
+    workers[0].emit("message", false);
+    workers[1].emit("message", "ready");
+    workers[1].emit("message", []);
+    assert.deepEqual(await next, []);
+  });
+
   it("bounds work that cannot finish by the watchdog deadline", async () => {
     const worker = createFakeWorker();
     client = new GitLineDiffWorker({ createWorker: () => worker, watchdogMs: 5 });
-    await assert.rejects(client.request("a", "b"), { code: "ERR_GIT_LINE_DIFF_TOO_LARGE" });
+    const request = client.request("a", "b");
+    worker.emit("message", "ready");
+    await assert.rejects(request, { code: "ERR_GIT_LINE_DIFF_TOO_LARGE" });
     assert.equal(worker.terminate.mock.callCount(), 1);
   });
 });

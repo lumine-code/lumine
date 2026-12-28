@@ -16,16 +16,16 @@ function encodeLines(left, right) {
       if (++rows > 262144) return null;
       const end = text.indexOf("\n", start);
       const line = text.slice(start, end === -1 ? text.length : end);
-      const indent = /^[ \t]*/.exec(line)[0];
-      if (indent.length === line.length) result.push(line);
-      else {
-        let id = ids.get(line);
-        if (id === undefined) {
-          id = ids.size;
-          ids.set(line, id);
+      let encoded = ids.get(line);
+      if (encoded === undefined) {
+        const indent = /^[ \t]*/.exec(line)[0];
+        if (indent.length === line.length) encoded = line;
+        else {
+          encoded = indent + ids.size;
+          ids.set(line, encoded);
         }
-        result.push(indent + id);
       }
+      result.push(encoded);
       if (end === -1) break;
       result.push("\n");
       start = end + 1;
@@ -48,8 +48,10 @@ function compute({ oldSource, newSource, options }) {
 if (require.main === module) {
   const { parentPort } = require("node:worker_threads");
   parentPort.on("message", (message) => parentPort.postMessage(compute(message)));
+  parentPort.postMessage("ready");
 }
 
 exports.connect = (scope) => {
   scope.onmessage = ({ data }) => scope.postMessage(compute(data));
+  scope.postMessage("ready");
 };

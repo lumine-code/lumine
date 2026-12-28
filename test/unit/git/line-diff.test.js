@@ -2,6 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { simpleLineDiff } = require("../../../src/git/diff/line-diff");
 const GitRepositoryDiffProvider = require("../../../src/git/providers/diff-provider");
+const GitLineDiffWorker = require("../../../src/git/diff/line-diff-worker-client");
 const provider = new GitRepositoryDiffProvider();
 function gitHunks(a, b, options = {}) {
   return provider.getBufferHunks(__dirname, a, b, "histogram", options);
@@ -11,6 +12,17 @@ function gitHunks(a, b, options = {}) {
 // added/modified/removed gutter marks. These assertions pin Git's deletion
 // new-start convention so removed markers remain correctly anchored.
 describe("editor line diffs", () => {
+  it("announces readiness once before returning results from a Node worker", async (t) => {
+    const client = new GitLineDiffWorker();
+    t.after(() => client.dispose());
+    const first = client.request("same", "same");
+    const messages = [];
+    client.worker.on("message", (value) => messages.push(value));
+    assert.deepEqual(await first, []);
+    assert.equal(await client.request("before\na", "after\nb"), false);
+    assert.deepEqual(messages, ["ready", [], false]);
+  });
+
   it("reuses alignment only for an isolated edit to an unmatched line", () => {
     const baseline = "start\noriginal\nmatch\nend\n";
     const previous = "start\nunique replacement\nmatch\nextra\nend\n";
