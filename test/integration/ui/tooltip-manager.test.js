@@ -67,6 +67,142 @@ describe("TooltipManager", () => {
     assert.equal(manager.findTooltips(native)[0].getTitle(), "Native title");
   });
 
+  it("keeps an untitled target unchanged on lookup and lazy on reuse", (t) => {
+    const init = t.mock.method(Tooltip.prototype, "init");
+    const before = element.outerHTML;
+    const first = manager.add(element, { title: "First" });
+    assert.equal(manager.findTooltips(element)[0].getTitle(), "First");
+    assert.equal(element.outerHTML, before);
+    first.dispose();
+    assert.equal(element.outerHTML, before);
+    const next = manager.add(element, { title: "Next" });
+    assert.equal(init.mock.callCount(), 1);
+    mouseEnter(element);
+    assert.equal(init.mock.callCount(), 2);
+    assert.equal(element.hasAttribute("title"), false);
+    assert.equal(element.hasAttribute("data-original-title"), false);
+    next.dispose();
+    assert.equal(element.outerHTML, before);
+  });
+
+  it("suppresses an inherited title only until the last tooltip is disposed", () => {
+    const parent = createElement("parent");
+    parent.title = "Parent";
+    const wrapper = document.createElement("div");
+    parent.append(wrapper);
+    wrapper.append(element);
+    const first = manager.add(element, { title: "First" });
+    const second = manager.add(element, { title: "Second" });
+    mouseEnter(element);
+    assert.equal(element.getAttribute("title"), "");
+    assert.equal(element.hasAttribute("data-original-title"), false);
+    first.dispose();
+    assert.equal(element.getAttribute("title"), "");
+    assert.equal(manager.findTooltips(element)[0].getTitle(), "Second");
+    second.dispose();
+    assert.equal(element.hasAttribute("title"), false);
+    assert.equal(parent.title, "Parent");
+  });
+
+  it("checks the parent again when a looked-up target moves before hover", () => {
+    const registration = manager.add(element, { title: "Child" });
+    manager.findTooltips(element);
+    const parent = createElement("parent");
+    parent.title = "Parent";
+    parent.append(element);
+    hover(element, () => {
+      assert.equal(element.getAttribute("title"), "");
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Child");
+    });
+    registration.dispose();
+    assert.equal(element.hasAttribute("title"), false);
+  });
+
+  it("leaves an explicit empty title and an existing tooltip title alone", () => {
+    const parent = createElement("parent");
+    parent.title = "Parent";
+    parent.append(element);
+    element.title = "";
+    const empty = manager.add(element, { title: "Fallback" });
+    assert.equal(manager.findTooltips(element)[0].getTitle(), "Fallback");
+    assert.equal(element.hasAttribute("data-original-title"), false);
+    empty.dispose();
+    assert.equal(element.getAttribute("title"), "");
+
+    element.removeAttribute("title");
+    element.setAttribute("data-original-title", "Provided");
+    const provided = manager.add(element, { title: "Fallback" });
+    assert.equal(manager.findTooltips(element)[0].getTitle(), "Provided");
+    assert.equal(element.getAttribute("title"), "");
+    provided.dispose();
+    assert.equal(element.hasAttribute("title"), false);
+    assert.equal(element.getAttribute("data-original-title"), "Provided");
+  });
+
+  it("restores both original title attributes after overlapping native registrations", () => {
+    element.title = "Native";
+    element.setAttribute("data-original-title", "Earlier");
+    const first = manager.add(element, { title: "First" });
+    const second = manager.add(element, { title: "Second" });
+    assert.equal(element.getAttribute("title"), "");
+    assert.deepEqual(
+      manager.findTooltips(element).map((tip) => tip.getTitle()),
+      ["Native", "Native"],
+    );
+    second.dispose();
+    assert.equal(element.getAttribute("title"), "");
+    first.dispose();
+    assert.equal(element.title, "Native");
+    assert.equal(element.getAttribute("data-original-title"), "Earlier");
+  });
+
+  it("keeps external title changes when a target is reused", () => {
+    element.title = "Native";
+    const first = manager.add(element, { title: "First" });
+    element.title = "Replacement";
+    first.dispose();
+    assert.equal(element.title, "Replacement");
+    assert.equal(element.hasAttribute("data-original-title"), false);
+    const second = manager.add(element, { title: "Second" });
+    assert.equal(manager.findTooltips(element)[0].getTitle(), "Replacement");
+    element.setAttribute("data-original-title", "External");
+    second.dispose();
+    assert.equal(element.title, "Replacement");
+    assert.equal(element.getAttribute("data-original-title"), "External");
+  });
+
+  it("uses a new native title on hover and does not resurrect it after removal", () => {
+    element.title = "Original";
+    const first = manager.add(element, { title: "First" });
+    element.title = "Changed";
+    hover(element, () => {
+      assert.equal(element.getAttribute("title"), "");
+      assert.equal(document.body.querySelector(".tooltip").textContent, "Changed");
+    });
+    element.removeAttribute("title");
+    const second = manager.add(element, { title: "Second" });
+    assert.deepEqual(
+      manager.findTooltips(element).map((tip) => tip.getTitle()),
+      ["First", "Second"],
+    );
+    first.dispose();
+    second.dispose();
+    assert.equal(element.hasAttribute("title"), false);
+    assert.equal(element.hasAttribute("data-original-title"), false);
+  });
+
+  it("keeps an externally replaced empty title after suppressing an inherited one", () => {
+    const parent = createElement("parent");
+    parent.title = "Parent";
+    parent.append(element);
+    const registration = manager.add(element, { title: "Child" });
+    manager.findTooltips(element);
+    element.removeAttribute("title");
+    element.title = "";
+    registration.dispose();
+    assert.equal(element.getAttribute("title"), "");
+  });
+
   it("disposes a tooltip after its target's auxiliary window closes", async () => {
     specClock.useRealClock();
     const disposable = manager.add(element, { title: "Title" });

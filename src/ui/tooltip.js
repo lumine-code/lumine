@@ -2,6 +2,7 @@
 
 const EventKit = require("@lumine-code/event-kit");
 const tooltipComponentsByElement = new WeakMap();
+const suppressedTitles = new WeakMap();
 const listen = require("./delegated-listener");
 
 // This tooltip class is derived from Bootstrap 3, but modified to not require
@@ -222,6 +223,7 @@ Tooltip.prototype.isVisible = function () {
 };
 
 Tooltip.prototype.enter = function (event) {
+  if (this.destroyed) return;
   if (this.options.isSuppressed?.()) return this.cancel();
   const document =
     (this.element?.nodeType === 9 ? this.element : this.element?.ownerDocument) ??
@@ -235,6 +237,9 @@ Tooltip.prototype.enter = function (event) {
 
     this.inState[event.type === "focusin" ? "focus" : "hover"] = true;
   }
+
+  // The target or its parent may have acquired a title since the first lookup.
+  if (!this.options.selector) this.fixTitle();
 
   if (this.isVisible() || this.hoverState === "in") {
     this.hoverState = "in";
@@ -565,14 +570,59 @@ Tooltip.prototype.cancel = function () {
 };
 
 Tooltip.prototype.fixTitle = function () {
-  if (
-    this.element.getAttribute("title") ||
-    typeof this.element.getAttribute("data-original-title") !== "string"
-  ) {
-    this.element.setAttribute("data-original-title", this.element.getAttribute("title") || "");
-    this.element.setAttribute("title", "");
+  const { element } = this;
+  const attribute = element.getAttributeNode("title");
+  let state = suppressedTitles.get(element);
+  if (state && state.attribute !== attribute) {
+    // The owner removed or replaced the attribute, possibly with another
+    // empty one. Stop using the former tooltip text as well.
+    restoreStoredTitle(element, state);
+    state.nativeTitle = state.attribute = null;
   }
+  // Most targets have no title. An explicitly empty one already blocks
+  // inheritance. Neither case needs a write or an ownership record.
+  if (!attribute && !element.parentElement?.closest("[title]")?.getAttribute("title")) return;
+  if (attribute?.value === "" && !state?.attribute) return;
+  if (!state) {
+    state = { users: 0, attribute: null, nativeTitle: null, storedTitle: null };
+    suppressedTitles.set(element, state);
+  }
+  if (!this.titleState) {
+    this.titleState = state;
+    state.users++;
+  }
+  if (attribute?.value === "") return;
+  if (attribute) {
+    const stored = element.getAttribute("data-original-title");
+    if (!state.nativeTitle || stored !== state.nativeTitle) state.storedTitle = stored;
+    state.nativeTitle = attribute.value;
+    if (stored !== state.nativeTitle)
+      element.setAttribute("data-original-title", state.nativeTitle);
+  }
+  element.setAttribute("title", "");
+  state.attribute = element.getAttributeNode("title");
 };
+
+function restoreStoredTitle(element, { nativeTitle, storedTitle }) {
+  if (
+    !nativeTitle ||
+    storedTitle === nativeTitle ||
+    element.getAttribute("data-original-title") !== nativeTitle
+  )
+    return;
+  if (storedTitle == null) element.removeAttribute("data-original-title");
+  else element.setAttribute("data-original-title", storedTitle);
+}
+
+function restoreTitle(element, state) {
+  if (--state.users) return;
+  suppressedTitles.delete(element);
+  restoreStoredTitle(element, state);
+  if (state.attribute?.ownerElement === element && state.attribute.value === "") {
+    if (state.nativeTitle == null) element.removeAttribute("title");
+    else element.setAttribute("title", state.nativeTitle);
+  }
+}
 
 Tooltip.prototype.hasContent = function () {
   return this.getTitle() || this.options.item;
@@ -713,6 +763,7 @@ Tooltip.prototype.destroy = function () {
   clearTimeout(this.timeout);
   this.tip && this.tip.remove();
   this.disposables.dispose();
+  if (this.titleState) restoreTitle(this.element, this.titleState);
 };
 
 Tooltip.prototype.getDelegateComponent = function (element) {
