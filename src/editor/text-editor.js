@@ -1066,6 +1066,20 @@ module.exports = class TextEditor {
    * @public
    * @status experimental
    *
+   * Capture the current user input before awaiting a package decision.
+   * Call the returned function with the edit to publish while that input
+   * is still pending. Outside the original input it runs the edit normally.
+   * The caller remains responsible for checking the source and selections.
+   * @returns {Function} Runs a callback and returns its result.
+   */
+  captureTextInputPublication() {
+    return require("./input/input-queue").capturePublication(this);
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
    * Contribute synchronous edits to an insertion before its final indentation
    * and publication. Edit only the supplied editor: worker-backed input uses a
    * private candidate. This hook also runs inside ordinary insertion transactions.

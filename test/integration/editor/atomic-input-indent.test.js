@@ -640,6 +640,32 @@ describe("Atomic input indentation", () => {
     assert.equal(editor.getText(), "class Record:\n    field");
   });
 
+  it("keeps a deferred package edit in the original input and releases that identity afterwards", async () => {
+    await start("");
+    editor.update({ autoIndent: false });
+    const events = [];
+    editor.onDidSettleTextInput(({ text }) => events.push(text));
+    let publish;
+    const first = editor.dispatchTextInput({ kind: "insert", text: "a" }, async () => {
+      publish = editor.captureTextInputPublication();
+      await Promise.resolve();
+      return publish(() => {
+        assert.ok(editor.isApplyingTextInput());
+        return editor.insertText("a");
+      });
+    });
+    const next = editor.dispatchTextInput({ kind: "insert", text: "b" }, () =>
+      editor.insertText("b"),
+    );
+    await Promise.all([first, next]);
+    await publish(() => {
+      assert.equal(editor.isApplyingTextInput(), false);
+      return editor.insertText("c");
+    });
+    assert.equal(editor.getText(), "abc");
+    assert.deepEqual(events, ["a", "b"]);
+  });
+
   it("emits the settled input with revisions after prepared indentation is published", async () => {
     await start("class Record:");
     editor.moveToEndOfLine();

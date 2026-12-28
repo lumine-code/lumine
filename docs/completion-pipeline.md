@@ -30,6 +30,8 @@ Provider requests receive an AbortSignal. Replacing or cancelling a request abor
 
 Autocomplete starts automatic requests from `TextEditor.onDidSettleTextInput`, which reports interactive inserts, deletions, paste and composition after their owned edits settle. Programmatic mutations and history changes invalidate older requests through the buffer revision. They do not themselves accept a completion or open the list.
 
+An input handler that waits for syntax can capture `const publish = editor.captureTextInputPublication()` before its first await. Return the pending operation to the editor so later keystrokes stay queued. Check that the source and selections still match, then run the delayed edit inside `publish(() => …)`. The wrapper preserves input attribution until the original operation settles. It does not validate the target or cancel work on its own.
+
 Confirmation validates the complete edit plan in buffer coordinates before writing. With syntax-dependent indentation, `transactWithAutoIndentation` prepares the plan on a private draft and publishes the text and selections together. The primary replacement, additional changes and any reindentation share one undo step. An independent edit or loss of the completion session cancels unpublished work.
 
 ## Incremental word index
