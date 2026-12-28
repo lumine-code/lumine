@@ -10,6 +10,8 @@ Historical native-era records include [text change boundary measurements](text-c
 
 The [editor interaction benchmark](editor-interactions.md) exercises typing, selection, edge dragging, wheel reversals and held keyboard scroll commands in an isolated window. Run it with both the bundled packages and your active development packages. Record input-to-layout latency as well as frame intervals. A syntax request can delay the first visible edit for many frames while an otherwise idle renderer continues to run callbacks on time.
 
+The [development fleet comparison](editor-interactions-2026-12-28.md) covers held mouse selections, keyboard scrolling, rapid expressions, Unicode identifiers and line moves. Its [synthetic results](../benchmark/results/editor-interactions-2026-12-28.csv) record the viewport, source revisions, frame intervals and typing latency for each gesture.
+
 The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) covers 12 commands with LF and CRLF documents in the syntax worker, plus Git patch publication, navigation, scrolling, file loading and notebook returns. It includes the measured command, layout, syntax and history costs and the inputs for repeating the comparison.
 
 ## Workspace navigation
