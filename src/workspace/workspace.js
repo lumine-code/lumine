@@ -4,6 +4,7 @@ const { Emitter, Disposable, CompositeDisposable } = require("@lumine-code/event
 const fs = require("@lumine-code/fs-plus");
 const ProjectDirectory = require("../project/directories/project-directory");
 const Dock = require("./layout/dock");
+const LayoutChange = require("./layout/layout-change");
 const DefaultDockItems = require("./layout/default-dock-items");
 const Model = require("../base/model");
 const StateStore = require("../session/storage/state-store");
@@ -1140,35 +1141,10 @@ module.exports = class Workspace extends Model {
       this.destroyedItemURIs = state.destroyedItemURIs;
     }
 
-    // Carry persistent items over to the restored layout instead of destroying
-    // them with the current one. The detach, teardown, restore, and re-attach
-    // all happen in the same tick so the swap causes no visible flicker.
-    const restoringLayout = state.paneContainers;
-    const persistentItems = [];
-    try {
-      if (restoringLayout) {
-        this.detachPersistentDockItems(locations, persistentItems, assertLayoutCurrent);
-        assertLayoutCurrent();
-        this.destroyPanes(locations);
-      }
-
-      if (state.paneContainers) {
-        for (const location of locations) {
-          assertLayoutCurrent();
-          this.paneContainers[location].deserialize(
-            state.paneContainers[location],
-            deserializerManager,
-          );
-        }
-      }
-
-      this.attachPersistentDockItems(persistentItems, assertLayoutCurrent);
-      assertLayoutCurrent();
-      this.hasActiveTextEditor = this.getActiveTextEditor() != null;
-      this.didChangeCenterTextEditorResolutions(this.getCenter().getActivePaneItem());
-    } catch (error) {
-      this.#recoverPersistentItems(persistentItems, assertLayoutCurrent, error);
-    }
+    new LayoutChange(this, locations, assertLayoutCurrent).restore(
+      state.paneContainers,
+      deserializerManager,
+    );
   }
 
   hasPaneItemsToRestore(state, { locations = ALL_LOCATIONS } = {}) {
@@ -1204,92 +1180,20 @@ module.exports = class Workspace extends Model {
    * @category Layout
    */
   async clear(options = {}, assertCurrent = () => {}) {
-    const assertLayoutCurrent = this.#layoutGuard(assertCurrent);
-    assertLayoutCurrent();
-    const locations = options.locations || ALL_LOCATIONS;
-    const persistentItems = [];
-    try {
-      this.detachPersistentDockItems(locations, persistentItems, assertLayoutCurrent);
-      for (const pane of this.getPanesIn(locations)) {
-        assertLayoutCurrent();
-        await Promise.all(pane.getItems().map((item) => pane.destroyItem(item, true)));
-        assertLayoutCurrent();
-      }
-      assertLayoutCurrent();
-      this.destroyPanes(locations);
-      this.attachPersistentDockItems(persistentItems, assertLayoutCurrent);
-      assertLayoutCurrent();
-      this.destroyedItemURIs = [];
-      this.hasActiveTextEditor = this.getActiveTextEditor() != null;
-      this.didChangeCenterTextEditorResolutions(this.getCenter().getActivePaneItem());
-    } catch (error) {
-      this.#recoverPersistentItems(persistentItems, assertLayoutCurrent, error);
-    }
+    return this.#layoutChange(options, assertCurrent).clear();
   }
 
   /** @private Prepare every close before a project snapshot, without changing its layout. */
   async prepareToClear(options = {}, assertCurrent = () => {}) {
-    const guard = this.#layoutGuard(assertCurrent);
-    guard();
-    const locations = options.locations || ALL_LOCATIONS;
-    const panes = this.getPanesIn(locations);
-    const entries = panes.map((pane) => ({ pane, items: pane.getItems() }));
-    const results = await Promise.allSettled(
-      entries.flatMap(({ pane, items }) =>
-        items
-          .filter(
-            (item) =>
-              !(typeof item.isPersistentDockItem === "function" && item.isPersistentDockItem()),
-          )
-          .map((item) => pane.prepareToDestroyItem(item, true)),
-      ),
+    return this.#layoutChange(options, assertCurrent).prepareToClear();
+  }
+
+  #layoutChange(options, assertCurrent) {
+    return new LayoutChange(
+      this,
+      options.locations || ALL_LOCATIONS,
+      this.#layoutGuard(assertCurrent),
     );
-    const failures = results
-      .filter((result) => result.status === "rejected")
-      .map((result) => result.reason);
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1)
-      throw new AggregateError(failures, "Unable to prepare the workspace for closing");
-    const prepared = results.map((result) => result.value);
-    const validate = () => {
-      guard();
-      const current = this.getPanesIn(locations);
-      if (
-        current.length !== panes.length ||
-        current.some((pane, index) => pane !== panes[index]) ||
-        entries.some(({ pane, items }) => {
-          const present = pane.getItems();
-          return (
-            present.length !== items.length || present.some((item, index) => item !== items[index])
-          );
-        }) ||
-        prepared.some((item) => !item?.canDestroy())
-      ) {
-        throw new Error("The workspace changed or an item prevented the project from closing.");
-      }
-    };
-    validate();
-    const clear = () => {
-      validate();
-      const persistentItems = [];
-      try {
-        this.detachPersistentDockItems(locations, persistentItems, guard);
-        for (const item of prepared) {
-          guard();
-          item.destroy();
-        }
-        guard();
-        this.destroyPanes(locations);
-        this.attachPersistentDockItems(persistentItems, guard);
-        guard();
-        this.destroyedItemURIs = [];
-        this.hasActiveTextEditor = this.getActiveTextEditor() != null;
-        this.didChangeCenterTextEditorResolutions(this.getCenter().getActivePaneItem());
-      } catch (error) {
-        this.#recoverPersistentItems(persistentItems, guard, error);
-      }
-    };
-    return { assertReady: validate, clear };
   }
 
   #layoutGuard(assertCurrent) {
@@ -1304,40 +1208,6 @@ module.exports = class Workspace extends Model {
     };
   }
 
-  #recoverPersistentItems(persistentItems, assertCurrent, error) {
-    const failures = [error];
-    for (const entry of persistentItems) {
-      let current = true;
-      try {
-        assertCurrent();
-      } catch {
-        current = false;
-      }
-      try {
-        if (current) {
-          this.attachPersistentDockItems([entry], assertCurrent);
-        } else if (!this.paneForItem(entry.item) && !entry.item.isDestroyed?.()) {
-          // Reset cannot dispose an item detached from its old pane. Dispose
-          // that orphan without reviving it in the replacement layout, while
-          // preserving an item the new generation has already adopted.
-          entry.item.destroy?.();
-        }
-      } catch (cleanupError) {
-        failures.push(cleanupError);
-      }
-    }
-    if (failures.length > 1) {
-      throw new AggregateError(
-        failures,
-        "Unable to change the workspace layout and recover its items",
-        {
-          cause: error,
-        },
-      );
-    }
-    throw error;
-  }
-
   /**
    * Every pane across the given pane container locations.
    *
@@ -1345,87 +1215,6 @@ module.exports = class Workspace extends Model {
    */
   getPanesIn(locations) {
     return locations.flatMap((location) => this.paneContainers[location].getPanes());
-  }
-
-  /**
-   * Removes every persistent dock item from its pane without
-   * destroying it, recording where it came from so
-   * {@link #attachPersistentDockItems} can put it back.
-   *
-   * @private
-   */
-  detachPersistentDockItems(locations, persistentItems, assertCurrent) {
-    for (const pane of this.getPanesIn(locations)) {
-      for (const item of pane.getItems()) {
-        assertCurrent();
-        if (typeof item.isPersistentDockItem !== "function" || !item.isPersistentDockItem()) {
-          continue;
-        }
-        const container = this.paneContainerForItem(item);
-        persistentItems.push({
-          item,
-          location: container.getLocation(),
-          visible: typeof container.isVisible === "function" ? container.isVisible() : true,
-        });
-        pane.removeItem(item, true);
-        assertCurrent();
-      }
-    }
-    return persistentItems;
-  }
-
-  /**
-   * Puts the items {@link #detachPersistentDockItems} took out back into
-   * whatever layout now exists.
-   *
-   * @private
-   */
-  attachPersistentDockItems(persistentItems, assertCurrent = () => {}) {
-    for (const { item, location, visible } of persistentItems) {
-      assertCurrent();
-      if (item.isDestroyed?.()) continue;
-      let uri;
-      if (typeof item.getURI === "function") uri = item.getURI();
-
-      let container;
-      if (this.paneForItem(item)) {
-        container = this.paneContainerForItem(item);
-      } else if (uri && this.paneForURI(uri)) {
-        // The restored layout recreated its own copy of the item.
-        if (typeof item.destroy === "function") item.destroy();
-        assertCurrent();
-        container = this.paneContainerForURI(uri);
-      } else {
-        container = this.paneContainers[location] || this.paneContainers.center;
-        const pane = container.getActivePane();
-        pane.addItem(item);
-        assertCurrent();
-        pane.activateItem(item);
-        assertCurrent();
-      }
-      if (visible && container && typeof container.show === "function") {
-        container.show();
-      }
-    }
-  }
-
-  /**
-   * Destroys every pane in the given locations. A container's last
-   * pane empties itself rather than disappearing, so each one is left with a
-   * single empty pane.
-   *
-   * @private
-   */
-  destroyPanes(locations) {
-    for (const pane of this.getPanesIn(locations)) {
-      // Restoration has already captured or confirmed the outgoing documents.
-      // Empty the final pane directly rather than starting another save dialog.
-      for (const item of pane.getItems()) {
-        pane.removeItem(item, false, { preservePane: true });
-        item.destroy?.();
-      }
-      pane.destroy();
-    }
   }
 
   getPackageNamesWithActiveGrammars() {

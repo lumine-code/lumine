@@ -153,6 +153,11 @@ describe("Workspace", () => {
 
     const runLayoutChange = (operation) => {
       if (operation === "clear") return isolatedWorkspace.clear({ locations: ["center"] });
+      if (operation === "prepared clear") {
+        return isolatedWorkspace
+          .prepareToClear({ locations: ["center"] })
+          .then((plan) => plan.clear());
+      }
       const state = isolatedWorkspace.serialize();
       return Promise.resolve().then(() =>
         isolatedWorkspace.deserialize(state, environment.deserializers, { locations: ["center"] }),
@@ -181,6 +186,100 @@ describe("Workspace", () => {
       assert.equal(persistent.destroy.mock.callCount(), 0);
     });
 
+    it("keeps an item if an async close listener cancels the layout change", async () => {
+      const pane = isolatedWorkspace.getCenter().getActivePane();
+      const item = buildItem("Still open");
+      pane.addItem(item);
+      const controller = new AbortController();
+      const subscription = pane.onWillDestroyItem(async () => {
+        await Promise.resolve();
+        controller.abort();
+      });
+      try {
+        await assert.rejects(
+          isolatedWorkspace.clear({ locations: ["center"] }, () =>
+            controller.signal.throwIfAborted(),
+          ),
+          (error) => error === controller.signal.reason,
+        );
+        assert.equal(item.destroy.mock.callCount(), 0);
+        assert.equal(isolatedWorkspace.paneForItem(item), pane);
+      } finally {
+        subscription.dispose();
+      }
+    });
+
+    it("retires pending closes when another close fails and the layout recovers", async (t) => {
+      const pane = isolatedWorkspace.getCenter().getActivePane();
+      const persistent = buildItem("Persistent", true);
+      const failing = buildItem("Failing");
+      const late = buildItem("Pending");
+      for (const item of [persistent, failing, late]) pane.addItem(item);
+      const closing = t.mock.method(pane, "destroyItem");
+      const pending = Promise.withResolvers();
+      const error = new Error("Cannot close");
+      const subscription = pane.onWillDestroyItem(({ item }) => {
+        if (item === failing) throw error;
+        if (item === late) return pending.promise;
+      });
+      try {
+        await assert.rejects(
+          isolatedWorkspace.clear({ locations: ["center"] }),
+          (e) => e === error,
+        );
+        assert.equal(isolatedWorkspace.paneForItem(persistent), pane);
+        pending.resolve();
+        const lateClose = closing.mock.calls.find((call) => call.arguments[0] === late);
+        assert.equal(await lateClose.result, false);
+        assert.equal(isolatedWorkspace.paneForItem(late), pane);
+        assert.equal(late.destroy.mock.callCount(), 0);
+      } finally {
+        pending.resolve();
+        subscription.dispose();
+      }
+    });
+
+    it("stops a synchronous restore when the first outgoing item cancels it", () => {
+      const pane = isolatedWorkspace.getCenter().getActivePane();
+      const first = buildItem("First");
+      const second = buildItem("Second");
+      const controller = new AbortController();
+      first.destroy = mock.fn(() => controller.abort());
+      pane.addItem(first);
+      pane.addItem(second);
+      const state = isolatedWorkspace.serialize();
+      assert.throws(
+        () =>
+          isolatedWorkspace.deserialize(
+            state,
+            environment.deserializers,
+            { locations: ["center"] },
+            () => controller.signal.throwIfAborted(),
+          ),
+        (error) => error === controller.signal.reason,
+      );
+      assert.equal(first.destroy.mock.callCount(), 1);
+      assert.equal(second.destroy.mock.callCount(), 0);
+      assert.equal(isolatedWorkspace.paneForItem(second), pane);
+    });
+
+    it("rejects a stale prepared clear before detaching persistent items", async () => {
+      const pane = isolatedWorkspace.getCenter().getActivePane();
+      const persistent = buildItem("Persistent", true);
+      const outgoing = buildItem("Outgoing");
+      pane.addItem(persistent);
+      pane.addItem(outgoing);
+      const plan = await isolatedWorkspace.prepareToClear({ locations: ["center"] });
+      plan.assertReady();
+      const incoming = buildItem("Incoming");
+      pane.addItem(incoming);
+      const before = pane.getItems();
+      assert.throws(plan.assertReady, /workspace changed/);
+      assert.throws(plan.clear, /workspace changed/);
+      assert.deepEqual(pane.getItems(), before);
+      for (const item of pane.getItems()) assert.equal(item.destroy.mock.callCount(), 0);
+    });
+
     for (const adoptPersistentItem of [false, true]) {
       it(`preserves the replacement pane and ${adoptPersistentItem ? "its adopted persistent item" : "disposes detached old items"} after cancellation during clear`, async (t) => {
         const oldPane = isolatedWorkspace.getCenter().getActivePane();
@@ -198,10 +297,13 @@ describe("Workspace", () => {
         };
         const clearing = isolatedWorkspace.clear({ locations: ["center"] }, assertCurrent);
         const rejected = assert.rejects(clearing, (thrown) => thrown === cancelled);
-        globalThis.assertCalledWith(oldPane.destroyItem, outgoing, true);
+        const { canDestroy } = oldPane.destroyItem.mock.calls[0].arguments[2];
+        globalThis.assertCalledWith(oldPane.destroyItem, outgoing, true, { canDestroy });
+        assert.equal(canDestroy(), true);
         assert.equal(isolatedWorkspace.paneForItem(persistent), undefined);
 
         current = false;
+        assert.throws(canDestroy, (error) => error === cancelled);
         isolatedWorkspace.reset(environment.packages);
         const newPane = isolatedWorkspace.getCenter().getActivePane();
         const incoming = buildItem("New generation item");
@@ -246,7 +348,7 @@ describe("Workspace", () => {
       assert.equal(pane.isDestroyed(), false);
     });
 
-    for (const operation of ["clear", "deserialize"]) {
+    for (const operation of ["clear", "prepared clear", "deserialize"]) {
       it(`recovers partially detached items when a ${operation} removal observer throws`, async () => {
         const pane = isolatedWorkspace.getCenter().getActivePane();
         const first = buildItem("First persistent item", true);
