@@ -179,16 +179,15 @@ module.exports = class Selection {
    */
   setBufferRange(bufferRange, options = {}) {
     bufferRange = Range.fromObject(bufferRange);
-    if (options.reversed == null) options.reversed = this.isReversed();
     if (!options.preserveFolds)
       this.editor.destroyFoldsContainingBufferPositions([bufferRange.start, bufferRange.end], true);
     this.modifySelection(() => {
-      const needsFlash = options.flash;
-      options.flash = null;
+      // The marker preserves its own direction when omitted. A single options
+      // object can be shared by selections with opposite heads.
       this.marker.setBufferRange(bufferRange, options);
       const autoscroll = options.autoscroll != null ? options.autoscroll : this.isLastSelection();
       if (autoscroll) this.autoscroll({ mode: options.mode });
-      if (needsFlash) this.decoration.flash("flash", this.editor.selectionFlashDuration);
+      if (options.flash) this.decoration.flash("flash", this.editor.selectionFlashDuration);
     });
   }
 

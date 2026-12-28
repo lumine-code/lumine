@@ -1090,16 +1090,16 @@ describe("TextEditor", () => {
                 editor.getSelectedBufferRanges().map((range) => range.serialize()),
                 [
                   [
-                    [6, 2],
-                    [6, 9],
+                    [2, 2],
+                    [2, 9],
                   ],
                   [
                     [4, 2],
                     [4, 9],
                   ],
                   [
-                    [2, 2],
-                    [2, 9],
+                    [6, 2],
+                    [6, 9],
                   ],
                 ],
               );
@@ -1200,16 +1200,16 @@ describe("TextEditor", () => {
                 editor.getSelectedBufferRanges().map((range) => range.serialize()),
                 [
                   [
-                    [9, 0],
-                    [9, 3],
+                    [2, 2],
+                    [2, 6],
                   ],
                   [
                     [7, 0],
                     [7, 4],
                   ],
                   [
-                    [2, 2],
-                    [2, 6],
+                    [9, 0],
+                    [9, 3],
                   ],
                 ],
               );
@@ -1256,12 +1256,12 @@ describe("TextEditor", () => {
                 editor.getSelectedBufferRanges().map((range) => range.serialize()),
                 [
                   [
-                    [7, 0],
-                    [7, 4],
-                  ],
-                  [
                     [6, 2],
                     [6, 6],
+                  ],
+                  [
+                    [7, 0],
+                    [7, 4],
                   ],
                 ],
               );
@@ -1317,12 +1317,12 @@ describe("TextEditor", () => {
               editor.getSelectedBufferRanges().map((range) => range.serialize()),
               [
                 [
-                  [5, 2],
-                  [5, 9],
-                ],
-                [
                   [3, 2],
                   [3, 9],
+                ],
+                [
+                  [5, 2],
+                  [5, 9],
                 ],
               ],
             );
@@ -1372,12 +1372,12 @@ describe("TextEditor", () => {
               editor.getSelectedBufferRanges().map((range) => range.serialize()),
               [
                 [
-                  [4, 12],
-                  [4, 13],
-                ],
-                [
                   [4, 2],
                   [4, 9],
+                ],
+                [
+                  [4, 12],
+                  [4, 13],
                 ],
               ],
             );

@@ -9,6 +9,40 @@ describe("TextEditor", () => {
   });
 
   describe("buffer manipulation", () => {
+    it("keeps each selection's direction when assigning ranges without an explicit direction", () => {
+      editor.setText("abc\ndef");
+      const ranges = [
+        [
+          [0, 0],
+          [0, 1],
+        ],
+        [
+          [1, 0],
+          [1, 1],
+        ],
+      ];
+      editor.setSelectedBufferRanges(ranges);
+      const [first, second] = editor.getSelections();
+      first.setBufferRange(ranges[0], { reversed: true });
+      editor.setSelectedBufferRanges([
+        [
+          [0, 1],
+          [0, 2],
+        ],
+        [
+          [1, 1],
+          [1, 2],
+        ],
+      ]);
+      assert.equal(first.isReversed(), true);
+      assert.equal(second.isReversed(), false);
+      const options = Object.freeze({ autoscroll: false });
+      second.setBufferRange(ranges[1], options);
+      first.setBufferRange(ranges[0], options);
+      assert.equal(first.isReversed(), true);
+      assert.equal(second.isReversed(), false);
+    });
+
     describe(".moveSelectionLeft()", () => {
       it("moves one active selection on one line one column to the left", () => {
         editor.setSelectedBufferRange([

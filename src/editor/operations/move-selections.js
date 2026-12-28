@@ -3,6 +3,10 @@ const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { MIN_BATCHED_MOVES, tryApplyMoves } = require("../../buffer/edits/transfer-edits");
 
+// Transfers keep the original text, including mixed line endings and lone
+// carriage returns. Normalizing the latter would introduce extra rows.
+const TRANSFER_OPTIONS = { normalizeLineEndings: false };
+
 // Moving a screen line can move several buffer rows if it touches a fold.
 // Process groups from the edge they move towards so pending coordinates stay valid.
 function moveLines(editor, direction, options) {
@@ -14,52 +18,59 @@ function moveLines(editor, direction, options) {
       require("./prepared-indent").moveLines(editor, command, options),
     );
 
-  const selections = editor.getSelectedBufferRanges();
-  selections.sort(up ? (a, b) => a.compare(b) : (a, b) => b.compare(a));
-  if (
-    up &&
-    (selections[0].start.row === 0 ||
-      (selections.at(-1).start.row === editor.getLastBufferRow() &&
-        editor.buffer.lineLengthForRow(editor.buffer.getLastRow()) === 0))
-  )
-    return;
+  const targets = editor.getSelectionsOrderedByBufferPosition().map((selection) => ({
+    selection,
+    range: selection.getBufferRange(),
+    reversed: selection.isReversed(),
+  }));
+  if (!up) targets.reverse();
+  const groups = [];
+  // Keep the original endpoints for restoring each selection. A selection
+  // ending at column zero excludes that row, which can still be selected by
+  // another cursor. Move adjacent rows and intersecting folds as one block.
+  const { displayLayer } = editor;
+  const folded = displayLayer.foldsMarkerLayer.getMarkerCount() > 0;
+  for (const { range } of targets) {
+    const { start, end } = range;
+    const last = end.row > start.row && end.column === 0 ? end.row - 1 : end.row;
+    const startRow = folded ? displayLayer.findBoundaryPrecedingBufferRow(start.row) : start.row;
+    const endRow = folded ? displayLayer.findBoundaryFollowingBufferRow(last + 1) : last + 1;
+    const group = groups.at(-1);
+    if (group && startRow <= group.endRow && endRow >= group.startRow) {
+      group.startRow = Math.min(startRow, group.startRow);
+      group.endRow = Math.max(endRow, group.endRow);
+      group.count++;
+    } else {
+      groups.push({ startRow, endRow, count: 1 });
+    }
+  }
+  const lastRow = editor.getLastBufferRow();
+  if (up) {
+    if (groups[0].startRow === 0) return;
+    if (targets.at(-1).range.start.row === lastRow && editor.buffer.lineLengthForRow(lastRow) === 0)
+      return;
+  } else if (groups[0].endRow > lastRow) return;
 
   editor.transact(() => {
-    if (!up) editor.consolidateSelections();
-    const moved = [];
-    let index = 0;
-    while (index < selections.length) {
-      const first = index;
-      const selection = selections[index++];
-      while (index < selections.length) {
-        const next = selections[index];
-        if (up) {
-          if (selection.end.row !== next.start.row) break;
-          selection.end.row = next.end.row;
-        } else {
-          if (selection.start.row !== next.end.row) break;
-          selection.start.row = next.start.row;
-        }
-        index++;
+    editor.mergeIntersectingSelections(() => {
+      let index = 0;
+      for (const { startRow, endRow, count } of groups) {
+        const delta = moveLineGroup(editor, startRow, endRow, up);
+        for (const stop = index + count; index < stop; index++)
+          targets[index].range = targets[index].range.translate([delta, 0]);
       }
-
-      const delta = moveLineGroup(editor, selection, up);
-      for (let i = first; i < index; i++) moved.push(selections[i].translate([delta, 0]));
-    }
-
-    editor.setSelectedBufferRanges(moved, { autoscroll: false, preserveFolds: true });
+      // Processing order is independent of cursor creation order. Retain
+      // each selection's owner and reveal the same active head in both directions.
+      for (const { selection, range, reversed } of targets)
+        selection.setBufferRange(range, { reversed, autoscroll: false, preserveFolds: true });
+    });
     if (editor.shouldAutoIndent()) editor.autoIndentSelectedRows();
-    editor.scrollToBufferPosition([moved[0].start.row - (up ? 0 : 1), 0]);
+    if (options.autoscroll !== false) editor.getLastSelection().autoscroll({ mode: options.mode });
   });
 }
 
-function moveLineGroup(editor, selection, up) {
+function moveLineGroup(editor, startRow, endRow, up) {
   const { buffer, displayLayer } = editor;
-  const { start, end } = selection;
-  // A range ending at column zero excludes that last row.
-  const last = end.row > start.row && end.column === 0 ? end.row - 1 : end.row;
-  const startRow = displayLayer.findBoundaryPrecedingBufferRow(start.row);
-  const endRow = displayLayer.findBoundaryFollowingBufferRow(last + 1);
   const linesRange = new Range(Point(startRow, 0), Point(endRow, 0));
   const destination = up
     ? displayLayer.findBoundaryPrecedingBufferRow(startRow - 1)
@@ -70,10 +81,17 @@ function moveLineGroup(editor, selection, up) {
     .map((range) => range.translate([delta, 0]));
 
   let lines = buffer.getTextSnapshotInRange(linesRange);
-  if (up && lines.charCodeAt(lines.length - 1) !== 10) {
-    lines = lines.replace(lines.length, lines.length, buffer.lineEndingForRow(endRow - 2));
-  } else if (!up && destination - 1 === buffer.getLastRow()) {
-    lines = lines.replace(0, 0, "\n");
+  if (up ? lines.charCodeAt(lines.length - 1) !== 10 : destination > buffer.getLastRow()) {
+    const offset = up ? lines.length : 0;
+    // At EOF append a separator without absorbing a final literal CR.
+    const snapshot = buffer.getTextSnapshot();
+    const ending =
+      snapshot.charCodeAt(snapshot.length - 1) === 13
+        ? "\r\n"
+        : buffer.getPreferredLineEnding() ||
+          buffer.lineEndingForRow(buffer.getLastRow() - 1) ||
+          "\n";
+    lines = lines.replace(offset, offset, ending);
   }
 
   const source = buffer.clipRange(linesRange);
@@ -81,7 +99,7 @@ function moveLineGroup(editor, selection, up) {
   buffer.transact({ textTransfers: [{ start: source.start, end: source.end, target }] }, () => {
     // Change the later range first to keep the earlier offset valid.
     if (up) buffer.delete(linesRange);
-    buffer.insert([destination, 0], lines);
+    buffer.insert([destination, 0], lines, TRANSFER_OPTIONS);
     if (!up) buffer.delete(linesRange);
   });
   for (const range of folds) displayLayer.foldBufferRange(range);
@@ -167,13 +185,12 @@ function horizontalMove(buffer, start, end, direction) {
   };
 }
 
-// Touching spans can change each other's adjacent grapheme. They must be
-// read and edited one at a time, in the same order as the original cursors.
-function areIndependent(moves, left) {
-  const sorted = moves.toSorted((a, b) => a.start.compare(b.start));
-  for (let i = 1; i < sorted.length; i++) {
-    const previous = sorted[i - 1],
-      next = sorted[i];
+// Only batch disjoint splices. Otherwise an edit can change the grapheme
+// read by the next cursor.
+function areIndependent(moves, order, left) {
+  for (let i = 1; i < order.length; i++) {
+    const previous = moves[order[i - 1]],
+      next = moves[order[i]];
     if (
       (left
         ? previous.end.compare(next.adjacent.start)
@@ -188,11 +205,41 @@ function applyMoves(buffer, moves, left) {
   buffer.transact({ textTransfers: moves.map((move) => move.transfer) }, () => {
     if (tryApplyMoves(buffer, moves, left)) return;
     for (const { start, end, text, adjacent } of moves) {
-      if (left) buffer.insert(end, text);
+      if (left) buffer.insert(end, text, TRANSFER_OPTIONS);
       buffer.delete(adjacent);
-      if (!left) buffer.insert(start, text);
+      if (!left) buffer.insert(start, text, TRANSFER_OPTIONS);
     }
   });
+}
+
+function lastTouching(selections, order, index) {
+  while (
+    index + 1 < order.length &&
+    selections[order[index]].end.isEqual(selections[order[index + 1]].start)
+  )
+    index++;
+  return index;
+}
+
+// Joining a literal CR to an LF turns it into part of the row separator.
+// Check both splices before committing anything, like a line-edge guard.
+function joinsCarriageReturn(buffer, selections, order, direction) {
+  const source = buffer.getTextSnapshot();
+  if (!source.hasLoneCarriageReturn) return false;
+  for (let i = 0; i < selections.length; i++) {
+    const start = selections[order ? order[i] : i].start;
+    if (order) i = lastTouching(selections, order, i);
+    const end = selections[order ? order[i] : i].end;
+    const { adjacent, text } = horizontalMove(buffer, start, end, direction);
+    if (text === "\r" && source.charCodeAt(source.offsetAt(direction < 0 ? end : start)) === 10)
+      return true;
+    if (
+      source.charCodeAt(source.offsetAt(adjacent.start) - 1) === 13 &&
+      source.charCodeAt(source.offsetAt(adjacent.end)) === 10
+    )
+      return true;
+  }
+  return false;
 }
 
 // Exchange each selection with the adjacent character in a single undo step.
@@ -209,18 +256,25 @@ function moveHorizontally(editor, direction, options) {
     return;
 
   // Only a move across a line ending changes the lengths of other rows.
-  // Apply those moves in document order, retaining the original cursor order.
-  const order = selections.some((range) => range.start.row !== range.end.row)
-    ? selections.map((_, index) => index).sort((a, b) => selections[a].compare(selections[b]))
-    : null;
+  // Adjacent selections must exchange the same outside grapheme as one
+  // group, even when their cursors were added in a different order.
+  const order =
+    selections.length > 1
+      ? selections.map((_, index) => index).sort((a, b) => selections[a].compare(selections[b]))
+      : null;
+  const grouped = order?.some((index, i) => {
+    const { start, end } = selections[index];
+    return start.row !== end.row || (i > 0 && start.isEqual(selections[order[i - 1]].end));
+  });
+  if (joinsCarriageReturn(buffer, selections, order, direction)) return;
   editor.transact(() => {
     // Independent moves share one paint map and one marker checkpoint. Keep the
     // splice order so other views and ordinary buffer markers follow the edits.
-    if (!order && selections.length >= MIN_BATCHED_MOVES) {
+    if (!grouped && selections.length >= MIN_BATCHED_MOVES) {
       const moves = selections.map(({ start, end }) =>
         horizontalMove(buffer, start, end, direction),
       );
-      if (areIndependent(moves, left)) {
+      if (areIndependent(moves, order, left)) {
         applyMoves(buffer, moves, left);
         editor.setSelectedBufferRanges(moves.map((move) => move.selection));
         return;
@@ -230,13 +284,28 @@ function moveHorizontally(editor, direction, options) {
     let shiftedRow = -1;
     let shift = 0;
     for (let i = 0; i < selections.length; i++) {
-      const index = order ? order[i] : i;
-      let { start, end } = selections[index];
+      const first = i;
+      const index = grouped ? order[i] : i;
+      if (grouped) i = lastTouching(selections, order, i);
+      let start = selections[index].start;
+      let end = selections[grouped ? order[i] : i].end;
       if (start.row === shiftedRow) start = start.translate([0, shift]);
       if (end.row === shiftedRow) end = end.translate([0, shift]);
       const move = horizontalMove(buffer, start, end, direction);
       applyMoves(buffer, [move], left);
-      moved[index] = move.selection;
+      if (first === i) {
+        moved[index] = move.selection;
+      } else {
+        // Only points on the first row of the group move horizontally.
+        // Include any earlier transfer into that row in the same delta.
+        const delta = move.selection.start.column - selections[index].start.column;
+        const project = (point) => (point.row === start.row ? point.translate([0, delta]) : point);
+        for (let j = first; j <= i; j++) {
+          const target = order[j];
+          const range = selections[target];
+          moved[target] = new Range(project(range.start), project(range.end));
+        }
+      }
       if (start.row !== end.row) {
         shiftedRow = end.row;
         shift = start.column - move.selection.start.column;

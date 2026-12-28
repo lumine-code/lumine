@@ -16,7 +16,261 @@ function fixture(t, text, ranges) {
 
 const selected = (editor) => editor.getSelections().map((selection) => selection.getText());
 
+const selectionState = (editor) =>
+  editor.getSelections().map((selection) => ({
+    range: selection.getBufferRange().serialize(),
+    reversed: selection.isReversed(),
+    text: selection.getText(),
+  }));
+
+for (const command of ["moveLineUp", "moveLineDown"]) {
+  test(command + " keeps each range when a block ends at a shared column-zero boundary", (t) => {
+    const text = "zero\r\none\r\ntwo\r\nthree\r\nfour\r\nfive";
+    const ranges = [
+      [
+        [1, 1],
+        [2, 0],
+      ],
+      [
+        [2, 1],
+        [3, 2],
+      ],
+      [
+        [3, 3],
+        [3, 4],
+      ],
+    ];
+    const editor = fixture(t, text, [ranges[2], ranges[0], ranges[1]]);
+    const owners = editor.getSelections();
+    const active = editor.getLastSelection();
+    active.setBufferRange(ranges[1], { reversed: true });
+    const scroll = t.mock.method(active, "autoscroll");
+    const before = selectionState(editor);
+    const up = command === "moveLineUp";
+    const expected = up
+      ? "one\r\ntwo\r\nthree\r\nzero\r\nfour\r\nfive"
+      : "zero\r\nfour\r\none\r\ntwo\r\nthree\r\nfive";
+    const after = before.map(({ range, ...state }) => ({
+      ...state,
+      range: range.map(([row, column]) => [row + (up ? -1 : 1), column]),
+    }));
+    editor[command]();
+    assert.equal(editor.getText(), expected);
+    assert.deepEqual(selectionState(editor), after);
+    for (const [i, selection] of editor.getSelections().entries())
+      assert.equal(selection, owners[i]);
+    assert.equal(editor.getLastSelection(), active);
+    assert.equal(scroll.mock.callCount(), 1);
+    editor.undo();
+    assert.equal(editor.getText(), text);
+    assert.deepEqual(selectionState(editor), before);
+    editor.redo();
+    assert.equal(editor.getText(), expected);
+    assert.deepEqual(selectionState(editor), after);
+  });
+}
+
+for (const ending of ["", "\r\n"]) {
+  test("moveLineDown leaves every cursor alone at EOF " + JSON.stringify(ending), (t) => {
+    const text = "one\r\ntwo\r\nthree" + ending;
+    const row = ending ? 3 : 2;
+    const editor = fixture(t, text, [
+      [
+        [0, 1],
+        [0, 2],
+      ],
+      [
+        [row, 0],
+        [row, 0],
+      ],
+    ]);
+    const before = selectionState(editor);
+    const revision = editor.getBuffer().getTextRevision();
+    editor.moveLineDown();
+    assert.equal(editor.getText(), text);
+    assert.deepEqual(selectionState(editor), before);
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
+  });
+}
+
+for (const command of ["moveSelectionLeft", "moveSelectionRight"]) {
+  const left = command === "moveSelectionLeft";
+  test(command + " shifts touching ranges together across one grapheme in arbitrary order", (t) => {
+    const glyph = "👩🏽‍💻";
+    const col = left ? glyph.length : 0;
+    const original = left ? glyph + "abcdefgh" : "abcdefgh" + glyph;
+    const expected = left ? "abcdefgh" + glyph : glyph + "abcdefgh";
+    const ranges = [4, 2, 7, 0, 5, 1, 6, 3].map((i) => [
+      [0, i + col],
+      [0, i + col + 1],
+    ]);
+    const editor = fixture(t, original, ranges);
+    editor.getSelections()[1].setBufferRange(ranges[1], { reversed: true });
+    const before = selectionState(editor);
+    const after = before.map(({ range, ...state }) => ({
+      ...state,
+      range: range.map(([row, column]) => [row, column + (left ? -1 : 1) * glyph.length]),
+    }));
+    editor[command]();
+    assert.equal(editor.getText(), expected);
+    assert.deepEqual(selectionState(editor), after);
+    editor.undo();
+    assert.equal(editor.getText(), original);
+    assert.deepEqual(selectionState(editor), before);
+    editor.redo();
+    assert.equal(editor.getText(), expected);
+    assert.deepEqual(selectionState(editor), after);
+  });
+
+  test(
+    command + " keeps touching multiline selections and a later range on their final row",
+    (t) => {
+      const text = left ? "👋ab\r\ncd\r\nefgh" : "ab\r\ncd\r\ne👋fgh";
+      const col = left ? 2 : 4;
+      const editor = fixture(t, text, [
+        [
+          [2, col],
+          [2, col + 1],
+        ],
+        [
+          [0, left ? 2 : 0],
+          [1, 1],
+        ],
+        [
+          [1, 1],
+          [2, 1],
+        ],
+      ]);
+      const before = selected(editor);
+      const expected = left ? "ab\r\ncd\r\ne👋gfh" : "👋ab\r\ncd\r\nefhg";
+      editor[command]();
+      assert.equal(editor.getText(), expected);
+      assert.deepEqual(selected(editor), before);
+      editor.undo();
+      assert.equal(editor.getText(), text);
+      editor.redo();
+      assert.equal(editor.getText(), expected);
+      assert.deepEqual(selected(editor), before);
+    },
+  );
+}
+
+for (const [command, line, range] of [
+  [
+    "moveSelectionLeft",
+    "a\rb\ncd",
+    [
+      [1, 2],
+      [1, 3],
+    ],
+  ],
+  [
+    "moveSelectionRight",
+    "a\rb\ncd",
+    [
+      [1, 1],
+      [1, 2],
+    ],
+  ],
+  [
+    "moveSelectionLeft",
+    "a\rb\ncd",
+    [
+      [1, 3],
+      [2, 1],
+    ],
+  ],
+  [
+    "moveSelectionRight",
+    "ab\nc\rd",
+    [
+      [1, 2],
+      [2, 1],
+    ],
+  ],
+]) {
+  test(command + " rejects a move that would absorb a CR at " + JSON.stringify(range), (t) => {
+    const text = "other\n" + line;
+    const editor = fixture(t, text, [
+      [
+        [0, 1],
+        [0, 3],
+      ],
+      range,
+    ]);
+    const before = selectionState(editor);
+    const revision = editor.getBuffer().getTextRevision();
+    editor[command]();
+    assert.equal(editor.getText(), text);
+    assert.deepEqual(selectionState(editor), before);
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
+  });
+}
+
 for (const [command, text, range, expected] of [
+  [
+    "moveLineUp",
+    "a\nb\r",
+    [
+      [1, 0],
+      [1, 2],
+    ],
+    "b\r\r\na\n",
+  ],
+  [
+    "moveLineDown",
+    "a\nb\r",
+    [
+      [0, 0],
+      [0, 1],
+    ],
+    "b\r\r\na\n",
+  ],
+  [
+    "moveLineUp",
+    "a\nb\rc\r\nd\ne",
+    [
+      [1, 0],
+      [2, 0],
+    ],
+    "b\rc\r\na\nd\ne",
+  ],
+  [
+    "moveLineDown",
+    "a\nb\rc\r\nd\ne",
+    [
+      [1, 0],
+      [2, 0],
+    ],
+    "a\nd\nb\rc\r\ne",
+  ],
+  [
+    "moveLineDown",
+    "a\r\nb\rc\r\nd",
+    [
+      [1, 0],
+      [2, 0],
+    ],
+    "a\r\nd\r\nb\rc\r\n",
+  ],
+  [
+    "moveSelectionLeft",
+    "a\rbcd\nother",
+    [
+      [0, 2],
+      [0, 3],
+    ],
+    "ab\rcd\nother",
+  ],
+  [
+    "moveSelectionRight",
+    "ab\rcd\nother",
+    [
+      [0, 1],
+      [0, 2],
+    ],
+    "a\rbcd\nother",
+  ],
   [
     "moveSelectionLeft",
     "ab\r\ncd",
