@@ -99,4 +99,23 @@ describe("SelectList score cache", () => {
     await list.setQuery("al");
     assert.equal(list.getMatchCount(), values.length);
   });
+
+  it("keeps a revisited prefix for one extra turn and eventually releases it", async (t) => {
+    const items = Array.from({ length: 128 }, (_, i) => `alpha-${i}`);
+    list = lumine.workspace.buildSelectList({ items, search: { scoreModifier: (score) => score } });
+    for (const q of ["a", "al", "a", "alp", "alph", "alpha", "1", "2", "3", "4", "5"])
+      await list.setQuery(q);
+    const preparation = list.workerPreparation;
+    const request = t.mock.method(preparation.client, "request");
+    await list.setQuery("a");
+    assert.equal(request.mock.callCount(), 0);
+    assert.equal(list.getMatchCount(), items.length);
+    for (let i = 10; i < 30; i++) await list.setQuery(String(i));
+    assert.equal(preparation.rankings.has("a"), false);
+    assert.equal(preparation.rankings.size, 8);
+    assert.equal(
+      preparation.rankingBytes,
+      Array.from(preparation.rankings.values()).reduce((sum, entry) => sum + entry.bytes, 0),
+    );
+  });
 });

@@ -15,6 +15,26 @@ function copyHighlights(highlights) {
   return highlights.map(({ id, indexes }) => ({ id, indexes: indexes?.slice() ?? null }));
 }
 
+// Backtracking through a prefix is a better signal of reuse than typing past
+// it once. Give revisited rankings one extra turn before eviction. Each pass
+// either releases bytes or clears a flag, even if every entry was revisited.
+function makeRoom(preparation, bytes) {
+  const { rankings } = preparation;
+  while (
+    rankings.size >= MAX_CACHED_RANKINGS ||
+    preparation.rankingBytes + bytes > MAX_CACHED_RANKING_BYTES
+  ) {
+    const [query, cached] = rankings.entries().next().value;
+    rankings.delete(query);
+    if (cached.revisited) {
+      cached.revisited = false;
+      rankings.set(query, cached);
+    } else {
+      preparation.rankingBytes -= cached.bytes;
+    }
+  }
+}
+
 // A list's local matcher and worker own their prepared candidates and ranking
 // state. SelectListQueryController handles publication and progress.
 module.exports = class SelectListMatching {
@@ -344,6 +364,7 @@ module.exports = class SelectListMatching {
       cached.version === options.scoreModifierVersion
     ) {
       preparation.rankings.delete(query);
+      cached.revisited = true;
       preparation.rankings.set(query, cached);
       return {
         order: cached.order,
@@ -401,22 +422,16 @@ module.exports = class SelectListMatching {
       if (bytes <= MAX_CACHED_RANKING_BYTES) {
         preparation.rankingBytes -= preparation.rankings.get(query)?.bytes ?? 0;
         preparation.rankings.delete(query);
+        makeRoom(preparation, bytes);
         preparation.rankings.set(query, {
           order: result.order,
           highlights: copyHighlights(result.highlights),
           modifier: options.scoreModifier,
           version: options.scoreModifierVersion,
           bytes,
+          revisited: false,
         });
         preparation.rankingBytes += bytes;
-        while (
-          preparation.rankings.size > MAX_CACHED_RANKINGS ||
-          preparation.rankingBytes > MAX_CACHED_RANKING_BYTES
-        ) {
-          const oldest = preparation.rankings.keys().next().value;
-          preparation.rankingBytes -= preparation.rankings.get(oldest).bytes;
-          preparation.rankings.delete(oldest);
-        }
       }
     }
     return result;
