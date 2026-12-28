@@ -315,13 +315,18 @@ module.exports = class TextEditor {
     cancelBackgroundWork(this.backgroundWorkHandle);
     this.backgroundWorkHandle = null;
     const previousLongestRow = this.getApproximateLongestScreenRow();
+    const previousRows = this.getApproximateScreenLineCount();
     if (this.displayLayer.doBackgroundWork(deadline)) {
       this.backgroundWorkHandle = requestBackgroundWork(this.doBackgroundWork);
     } else {
       this.backgroundWorkHandle = null;
     }
 
-    if (this.component && this.getApproximateLongestScreenRow() !== previousLongestRow) {
+    if (
+      this.component &&
+      (this.getApproximateLongestScreenRow() !== previousLongestRow ||
+        this.getApproximateScreenLineCount() !== previousRows)
+    ) {
       this.component.scheduleUpdate();
     }
   }
@@ -444,6 +449,10 @@ module.exports = class TextEditor {
     );
     this.disposables.add(
       this.displayLayer.onDidReset(() => {
+        // A width change can discard the wrapping index after the initial
+        // background pass has finished. Continue from the visible prefix.
+        if (this.backgroundWorkHandle == null && this.displayLayer.softWrapColumn !== Infinity)
+          this.backgroundWorkHandle = requestBackgroundWork(this.doBackgroundWork);
         this.notifySoftWrapColumn();
         this.mergeIntersectingSelections();
         if (this.component) this.component.didResetDisplayLayer();

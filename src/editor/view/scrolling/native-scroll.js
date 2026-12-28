@@ -621,9 +621,10 @@ class NativeScroll {
     if (vertical) {
       // The display layer may have refined a wrapped line count since the
       // last paint. The physical end still means the current document end.
-      const top = logicalOffset(y, this.rangeY, view.getMaxScrollTop(), this.scale);
+      const maximum = view.getMaxScrollTop();
+      const top = logicalOffset(y, this.rangeY, maximum, this.scale);
       this.top = top;
-      view.setScrollTop(top);
+      view.setScrollTop(y > 0 && top === maximum ? Infinity : top);
       if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
     }
     if (horizontal) {

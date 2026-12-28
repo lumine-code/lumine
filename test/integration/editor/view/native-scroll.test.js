@@ -40,6 +40,32 @@ function manualFrames({ scrollAnimator: animator }) {
   return animator;
 }
 
+// Make the first few hundred rows unrepresentative of the wrapping in
+// the rest of the document. No background task runs during this resize.
+function narrowDocument(t, longFirst = false) {
+  const { editor, element, view, port } = mount(t, {
+    softWrapped: true,
+    softWrapMinColumn: 0,
+    softWrapMaxColumn: 0,
+    wheelScrollMultiplier: 1,
+  });
+  const wide = "    example ".repeat(9) + "\n";
+  editor.setText(
+    longFirst ? wide.repeat(300) + "text\n".repeat(900) : "text\n".repeat(300) + wide.repeat(900),
+  );
+  editor.setCursorBufferPosition([0, 0]);
+  element.style.width = "1600px";
+  view.didResize();
+  view.updateSync();
+  editor.doBackgroundWork({ timeRemaining: () => Infinity });
+  assert.equal(editor.getScreenLineCount(), editor.getLineCount());
+  element.style.width = "430px";
+  view.didResize();
+  view.updateSync();
+  assert.ok(editor.displayLayer.indexedBufferRowCount < editor.getLineCount());
+  return { editor, element, view, port };
+}
+
 function assertRow(view, row, expected) {
   const origin = view.refs.clientContainer.getBoundingClientRect().top;
   for (const selector of [".line", ".line-number"]) {
@@ -60,6 +86,53 @@ function assertThumb(view, top) {
 }
 
 describe("Native document scrolling", () => {
+  for (const action of ["scrollToBottom", "thumb", "native"])
+    it(`reaches the exact wrapped end via ${action} before background indexing finishes`, (t) => {
+      const { editor, element, view, port } = narrowDocument(t);
+      const estimate = view.getMaxScrollTop();
+      if (action === "scrollToBottom") element.scrollToBottom();
+      if (action === "thumb")
+        view.didScrollScrollbar({ orientation: "vertical", position: estimate });
+      if (action === "native") {
+        port.scrollTop = port.scrollHeight;
+        port.dispatchEvent(new Event("scroll"));
+      }
+      const top = view.getScrollTop();
+      const last = view.getLastVisibleRow();
+      const count = editor.getScreenLineCount();
+      assert.ok(view.getMaxScrollTop() > estimate);
+      assert.equal(top, view.getMaxScrollTop());
+      assert.equal(last, count - 1);
+      assert.ok(view.lineComponentForRow(last).element.isConnected);
+      assert.equal(port.scrollTop, port.scrollHeight - port.clientHeight);
+    });
+
+  it("keeps ordinary wrapped scrolling local and corrects an overestimated end", (t) => {
+    const { editor, element, view } = narrowDocument(t, true);
+    const estimate = view.getMaxScrollTop();
+    element.setScrollTop(120);
+    assert.equal(view.getScrollTop(), 120);
+    assert.ok(editor.displayLayer.indexedBufferRowCount < editor.getLineCount());
+    element.scrollToBottom();
+    const top = view.getScrollTop();
+    const last = view.getLastVisibleRow();
+    assert.equal(last, editor.getScreenLineCount() - 1);
+    assert.ok(view.getMaxScrollTop() < estimate);
+    assert.equal(top, view.getMaxScrollTop());
+  });
+
+  it("continues indexing after resize and updates the scroll track when only row count changes", (t) => {
+    const { editor, view, port } = narrowDocument(t);
+    const oldHeight = port.scrollHeight;
+    assert.ok(editor.backgroundWorkHandle != null);
+    editor.doBackgroundWork({ timeRemaining: () => Infinity });
+    assert.equal(editor.backgroundWorkHandle, null);
+    assert.equal(editor.displayLayer.indexedBufferRowCount, editor.getLineCount());
+    assert.ok(port.scrollHeight > oldHeight);
+    assert.equal(port.scrollHeight - port.clientHeight, view.getMaxScrollTop());
+    assert.equal(view.getScrollTop(), 0);
+  });
+
   it("inherits Core scrolling in embedded editors unless explicitly overridden", (t) => {
     lumine.config.set("core.smoothScrolling", false);
     lumine.config.set("core.wheelScrollDuration", 0);

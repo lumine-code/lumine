@@ -1818,7 +1818,10 @@ module.exports = class TextEditorComponent {
     this.scrollAnimator.cancel();
     let scrollPositionChanged = false;
     if (orientation === "vertical") {
-      scrollPositionChanged = this.setScrollTop(position);
+      const maximum = this.refs.verticalScrollbar?.scrollbar.maximum;
+      scrollPositionChanged = this.setScrollTop(
+        position > 0 && position >= maximum ? Infinity : position,
+      );
     } else if (orientation === "horizontal") {
       scrollPositionChanged = this.setScrollLeft(position);
     }
@@ -2983,6 +2986,13 @@ module.exports = class TextEditorComponent {
 
   setScrollTop(scrollTop) {
     if (Number.isNaN(scrollTop) || scrollTop == null) return false;
+    // Only an explicit end request needs an exact extent. Until background
+    // wrapping catches up, a short prefix can badly misestimate the
+    // number of rows in a document. Keep partial scrolls local to the view.
+    if (scrollTop === Infinity && this.props.model.displayLayer.softWrapColumn !== Infinity) {
+      this.props.model.getScreenLineCount();
+      this.derivedDimensionsCache = {};
+    }
 
     // The stored position is exact; only outputs quantize (the content
     // transform and the gutter each snap to the physical grid themselves).
