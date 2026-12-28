@@ -218,6 +218,12 @@ The query is loaded before parsing and participates in query validation and relo
 
 Repeated edits can create short fragments between surviving boundaries. The editor consolidates dense runs with bounded metadata-only invalidations before reparsing; it changes no source text, coordinates, or language ownership. This keeps fragment collection and reuse costs stable over a long editing session.
 
+### Interchangeable ASCII characters
+
+Set `treeSitter.interchangeableAsciiGraphicCharacters` to `true` only if replacing any character from U+0021 through U+007E with any other character in that range always preserves node types, ranges and lexer and scanner state. Verify this property whenever the parser changes. Spaces and other whitespace are outside the range.
+
+For dense, disjoint replacements in an unrestricted root without injected layers, the editor can check the changed text within its parse budget and reuse the tree structure with a new text snapshot. Queries run against the updated text. Changes in length, whitespace or non-ASCII characters require parsing as usual. Grammars without this declaration use the regular parser.
+
 ### Runtime snapshots and updates
 
 The editor loads portable grammar `.wasm` files through `web-tree-sitter`. Grammar packages remain platform-independent. The native Node-API and Wasmtime experiment is archived; it is not an editor dependency.

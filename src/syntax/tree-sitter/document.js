@@ -52,7 +52,7 @@ class TreeSitterDocument {
       last.beforeRevision === previous.revision &&
       last.afterRevision === this.buffer.getTextRevision()
     )
-      return { ...this.capture(), bulkReplacement: true };
+      return { ...this.capture(), bulkReplacement: true, replacements: last.changes };
 
     const capture = this.capture(previous);
     // Older bases and pending edits need the normal bounded replay. Classify

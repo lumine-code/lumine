@@ -34,6 +34,34 @@ function captureInput(mode, previous, layer) {
   return mode.document.capture(previous);
 }
 
+function tryParseSync(mode, parser, previous, capture, options, timeout) {
+  const deadline = parserScheduler.deadline(timeout);
+  const root = mode.rootLanguageLayer;
+  if (
+    capture.replacements &&
+    previous &&
+    !options.includedRanges &&
+    !options.edits.length &&
+    mode.grammar?.queryPaths?.interchangeableAsciiGraphicCharacters === true &&
+    !root.rootRangeInvalidationPending &&
+    !root.rootRangesRestricted &&
+    !root.hasInjectionDescendants()
+  ) {
+    options.signal?.throwIfAborted();
+    const reused = runtime.run(options.runtimeContext, () =>
+      TreeSitterParser.reuseAsciiGraphics(
+        previous,
+        capture.text,
+        capture.revision,
+        capture.replacements,
+        deadline,
+      ),
+    );
+    if (reused) return reused;
+  }
+  return parser.tryParseSync(capture.text, { ...options, deadline });
+}
+
 function describeParseFailure(mode, error, { scopeName, includedRanges }) {
   const where = scopeName ? `grammar '${scopeName}'` : "an unknown grammar";
   const ranges = includedRanges?.length ? ` over ${includedRanges.length} included range(s)` : "";
@@ -110,10 +138,7 @@ async function parseAsync(
       };
       let tree =
         mode.syncTimeoutMicros > 0
-          ? parser.tryParseSync(capture.text, {
-              ...options,
-              deadline: parserScheduler.deadline(mode.syncTimeoutMicros),
-            })
+          ? tryParseSync(mode, parser, previous, capture, options, mode.syncTimeoutMicros)
           : null;
       if (!tree) tree = await parser.parse(capture.text, options);
       if (!tree) return null;
@@ -175,14 +200,16 @@ function parse(
     const tree =
       canResume ||
       (budgetOnly && (!mode.shouldParseSynchronously() || mode.shouldBudgetSynchronousParse()))
-        ? parser.tryParseSync(capture.text, {
-            ...options,
-            deadline: parserScheduler.deadline(
-              capture.bulkReplacement || mode.shouldBudgetSynchronousParse()
-                ? (mode.editTimeoutMicros ?? mode.syncTimeoutMicros)
-                : mode.syncTimeoutMicros,
-            ),
-          })
+        ? tryParseSync(
+            mode,
+            parser,
+            previous,
+            capture,
+            options,
+            capture.bulkReplacement || mode.shouldBudgetSynchronousParse()
+              ? (mode.editTimeoutMicros ?? mode.syncTimeoutMicros)
+              : mode.syncTimeoutMicros,
+          )
         : parser.parseSync(capture.text, options);
     if (tree) return finish(tree);
     if (mode.shouldBudgetSynchronousParse()) {

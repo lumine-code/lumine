@@ -80,6 +80,48 @@ function interruptedEditedLine(text, edits, byteOffset) {
   return false;
 }
 
+// Only a grammar that treats every printable non-space ASCII character as
+// equivalent may claim that these replacements preserve the entire tree.
+function sameGraphicShape(previous, text, replacements, deadline) {
+  const source = metadata.get(previous)?.text;
+  if (
+    !source ||
+    source.length !== text.length ||
+    performance.now() >= deadline ||
+    previous.rootNode.hasError
+  )
+    return false;
+  const before = textInput(source, PARSE_INPUT_UNITS);
+  const after = textInput(text, PARSE_INPUT_UNITS);
+  let base,
+    left,
+    right,
+    limit = 0;
+  // The journal is strictly descending. Walk it forward and share bounded
+  // reads across nearby replacements without scanning the gaps.
+  for (let i = replacements.length - 1; i >= 0; i--) {
+    const { startIndex, oldEndIndex, newEndIndex } = replacements[i];
+    if (oldEndIndex !== newEndIndex) return false;
+    for (let at = startIndex; at < oldEndIndex;) {
+      if (at >= limit) {
+        if (performance.now() >= deadline) return false;
+        base = at;
+        left = before(at);
+        right = after(at);
+        limit = base + Math.min(left.length, right.length);
+        if (limit === base) return false;
+      }
+      const end = Math.min(oldEndIndex, limit);
+      for (; at < end; at++) {
+        const a = left.charCodeAt(at - base);
+        const b = right.charCodeAt(at - base);
+        if (a !== b && (a < 33 || a > 126 || b < 33 || b > 126)) return false;
+      }
+    }
+  }
+  return performance.now() < deadline;
+}
+
 function isBulkChange(previous, edits) {
   if (!previous) return true;
   if (edits.length >= BULK_EDIT_LIMIT) return true;
@@ -303,6 +345,19 @@ class TreeSitterParser {
       revision,
       false,
       metadata.get(tree)?.singleExplicitRange,
+    );
+  }
+
+  static reuseAsciiGraphics(previous, text, revision, replacements, deadline) {
+    if (!sameGraphicShape(previous, text, replacements, deadline)) return null;
+    // Keep distinct tree handles and readers. A query may inspect the new
+    // characters even though the structure did not change.
+    return publish(
+      previous.copy(),
+      text,
+      revision,
+      false,
+      metadata.get(previous).singleExplicitRange,
     );
   }
 
