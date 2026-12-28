@@ -19,6 +19,11 @@ function selectionClassIsUnused(view, before, after) {
 
   const doc = view.element.ownerDocument;
   if (view.element.getRootNode() !== doc) return false;
+  // A light-DOM editor can still inherit styles from ::slotted or :host.
+  // The host's own selectors are absent from the document's stylesheets.
+  for (let node = view.element; node; node = node.parentElement) {
+    if (node.assignedSlot || node.shadowRoot) return false;
+  }
   let remaining = MAX_RULES;
   let oldClass, newClass;
   function dependsOnClass(selector) {

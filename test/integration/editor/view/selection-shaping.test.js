@@ -60,6 +60,19 @@ test("selection-dependent styles are checked again after CSSOM changes", (t) => 
   assert.equal(toggle(), 4);
 });
 
+test("a slotted editor keeps color checks for selectors inside a shadow root", (t) => {
+  const { doc, view, toggle } = fixture(t);
+  const host = doc.body.appendChild(doc.createElement("div"));
+  host.append(view.element);
+  const shadow = host.attachShadow({ mode: "open" });
+  const style = shadow.appendChild(doc.createElement("style"));
+  style.textContent = "::slotted(.has-selection) { color: rgb(200, 1, 2) }";
+  shadow.appendChild(doc.createElement("slot"));
+  const checks = toggle();
+  assert.equal(doc.defaultView.getComputedStyle(view.element).color, "rgb(200, 1, 2)");
+  assert.equal(checks, 1);
+});
+
 test("a scope or inaccessible stylesheet keeps the full shaping check", (t) => {
   const { doc, style, toggle } = fixture(t);
   style.textContent = "@scope (.has-selection) { .line { color: red } }";
