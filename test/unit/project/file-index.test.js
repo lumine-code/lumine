@@ -19,10 +19,10 @@ function fixture(t, roots = [root], aliases = new Map()) {
       })),
     onDidChangePaths: () => new Disposable(),
     onDidChangeFiles: () => new Disposable(),
-    crawl({ directoryPaths: [name], didFindPaths }) {
+    crawl({ directoryPaths: [name], didFindPaths, linkScan }) {
       const { promise, resolve, reject } = Promise.withResolvers();
       promise.cancel = resolve;
-      handles.set(name, { didFindPaths, resolve, reject, promise });
+      handles.set(name, { didFindPaths, linkScan, resolve, reject, promise });
       return promise;
     },
   };
@@ -37,6 +37,155 @@ function fixture(t, roots = [root], aliases = new Map()) {
   };
   return { index, handles, finish };
 }
+
+// As on watcher readiness, replace the first listing before it has delivered
+// any paths. The link-aware worker publishes its policy flag at completion.
+function linkedFixture(t) {
+  const { index, handles } = fixture(t);
+  const { project } = index;
+  index.config = { get: (key) => (key === "core.followSymlinks" ? true : undefined) };
+  project.fileWatchClient = {};
+  project.repositoryForPath = async () => null;
+  const file = { isFile: () => true, isSymbolicLink: () => false };
+  const stat = t.mock.method(fs.promises, "lstat", async () => file);
+  t.mock.method(index, "hasNonVcsIgnoreFileAsync", async () => false);
+  const scopes = [];
+  const crawl = project.crawl.bind(project);
+  t.mock.method(project, "crawl", (options) => {
+    const names = options.linkScan?.scopes;
+    if (!names) return crawl(options);
+    scopes.push(names);
+    // The worker honors *.{js,py} and !ok.js, which Git alone cannot decide.
+    if (names.includes("ok.js")) options.didFindPaths([under("ok.js")]);
+    return Promise.resolve();
+  });
+  const start = () => {
+    const done = index.refresh();
+    return { ...handles.get(root), done };
+  };
+  const create = (...names) =>
+    index.handleFileEvents(names.map((name) => ({ action: "created", path: under(name) })));
+  return { index, start, create, file, stat, scopes };
+}
+
+test("holds ordinary creates until the full listing has identified brace rules", async (t) => {
+  const { index, start, create, scopes } = linkedFixture(t);
+  const initial = start();
+  const seen = [];
+  index.observe(({ added }) => seen.push(...added));
+  create("existing.py", "ok.js");
+  await index.whenIdle();
+  assert.ok(!index.has(under("existing.py")));
+  assert.equal(scopes.length, 0);
+  initial.linkScan.needsPolicyCheck = true;
+  initial.didFindPaths([under("ordinary.txt")]);
+  initial.resolve();
+  await initial.done;
+  await index.whenIdle();
+  assert.equal(scopes.length, 1);
+  assert.deepEqual(scopes[0].sort(), ["existing.py", "ok.js"]);
+  assert.equal(index.project.crawl.mock.callCount(), 2);
+  assert.deepEqual(index.getPaths(), [under("ordinary.txt"), under("ok.js")]);
+  assert.ok(!seen.includes(under("existing.py")));
+});
+
+for (const result of ["ordinary", "brace", "failed"]) {
+  test("a delayed stat uses the result of the current listing: " + result, async (t) => {
+    const { index, start, create, file, stat, scopes } = linkedFixture(t);
+    const scan = start();
+    const pending = Promise.withResolvers();
+    stat.mock.mockImplementationOnce(() => pending.promise);
+    create("existing.py");
+    assert.equal(stat.mock.callCount(), 1);
+    scan.linkScan.needsPolicyCheck = result === "brace";
+    if (result === "failed") scan.reject(new Error("Listing failed"));
+    else scan.resolve();
+    await scan.done;
+    pending.resolve(file);
+    await index.whenIdle();
+    assert.equal(index.has(under("existing.py")), result === "ordinary");
+    assert.deepEqual(scopes, result === "ordinary" ? [] : [["existing.py"]]);
+  });
+}
+
+test("a replacement listing retires queued policy checks and late stats", async (t) => {
+  const { index, start, create, file, stat, scopes } = linkedFixture(t);
+  const initial = start();
+  initial.resolve();
+  await initial.done;
+  const previous = start();
+  create("ok.js");
+  await index.whenIdle();
+  assert.ok(!index.has(under("ok.js")));
+  const late = Promise.withResolvers();
+  stat.mock.mockImplementationOnce(() => late.promise);
+  create("late.js");
+  const replacement = start();
+  replacement.didFindPaths([under("ordinary.txt")]);
+  replacement.resolve();
+  await Promise.all([previous.done, replacement.done]);
+  late.resolve(file);
+  await index.whenIdle();
+  assert.deepEqual(scopes, []);
+  assert.deepEqual(index.getPaths(), [under("ordinary.txt")]);
+});
+
+test("an ignore-file change invalidates a normal admission during the final stat", async (t) => {
+  const { index, start, create, file, stat, scopes } = linkedFixture(t);
+  const initial = start();
+  initial.resolve();
+  await initial.done;
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  stat.mock.mockImplementationOnce(() => {
+    started.resolve();
+    return pending.promise;
+  }, 1);
+  create("existing.py");
+  await started.promise;
+  index.handleFileEvents([{ action: "updated", path: under(".gitignore") }]);
+  pending.resolve(file);
+  await index.whenIdle();
+  assert.ok(!index.has(under("existing.py")));
+  assert.deepEqual(scopes, [["existing.py"]]);
+});
+
+test("a listing cannot overwrite a newer policy change before the next refresh", async (t) => {
+  const { index, start, create, scopes } = linkedFixture(t);
+  const initial = start();
+  index.handleFileEvents([
+    { action: "renamed", oldPath: under(".gitignore"), path: under("rules") },
+  ]);
+  await index.whenIdle();
+  initial.resolve();
+  await initial.done;
+  await index.whenIdle();
+  create("existing.py");
+  await index.whenIdle();
+  assert.ok(!index.has(under("existing.py")));
+  assert.deepEqual(scopes, [["rules"], ["existing.py"]]);
+  const fresh = start();
+  fresh.resolve();
+  await fresh.done;
+  create("existing.py");
+  await index.whenIdle();
+  assert.ok(index.has(under("existing.py")));
+  assert.equal(scopes.length, 2);
+});
+
+test("a bulk reconciliation alone does not require scoped checks for ordinary creates", async (t) => {
+  const { index, start, create, scopes } = linkedFixture(t);
+  const initial = start();
+  initial.resolve();
+  await initial.done;
+  create(...Array.from({ length: 101 }, (_, i) => "bulk-" + i));
+  await index.whenIdle();
+  assert.equal(index.entries.get(root).dirty, true);
+  create("ordinary.txt");
+  await index.whenIdle();
+  assert.ok(index.has(under("ordinary.txt")));
+  assert.deepEqual(scopes, []);
+});
 
 test("destroy cancels every crawl even when a subscription and a link disposer fail", (t) => {
   const { index, handles } = fixture(t, [root, root + "-other"]);

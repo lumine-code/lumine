@@ -371,6 +371,9 @@ module.exports = class FileIndex {
       );
     }
     const linkScan = entry.links ? { links: new Map() } : undefined;
+    // Unknown until this listing succeeds. Queue literal paths behind the
+    // listing instead of admitting watcher replays into the staging set.
+    entry.needsPolicyCheck = null;
 
     // The crawler schedules child processes across calls. Keep one request
     // per root for independent cancellation and membership under nested roots.
@@ -450,7 +453,8 @@ module.exports = class FileIndex {
     entry.stagingTree = null;
     entry.seeded = true;
     this.clearSuppressionIfIdle(entry);
-    entry.needsPolicyCheck = Boolean(linkScan?.needsPolicyCheck);
+    // An ignore-file event during this listing can supersede its rules.
+    entry.needsPolicyCheck ??= Boolean(linkScan?.needsPolicyCheck);
     if (linkScan) this.bindLinks(entry, linkScan.links);
     this.flushLinkChanges(entry);
 
@@ -672,6 +676,8 @@ module.exports = class FileIndex {
 
       // Custom providers can send a rename as one event. Apply its deletion first.
       const renamed = event.action === "renamed";
+      if (renamed && event.oldPath && this.isIgnoreRuleFile(event.oldPath))
+        this.markRootsContainingPathDirty(event.oldPath, generations);
       const removed = event.action === "deleted" ? eventPath : renamed && event.oldPath;
       if (removed) {
         rootsByPath ??= this.indexRootAliases(generations);
@@ -692,8 +698,10 @@ module.exports = class FileIndex {
       if (
         this.isCurrentEventEntry(entry, generations) &&
         this.toIndexPath(entry, eventPath, folded) != null
-      )
+      ) {
+        entry.needsPolicyCheck = true;
         this.markDirty(entry);
+      }
     }
   }
 
@@ -828,7 +836,10 @@ module.exports = class FileIndex {
         ) {
           return null;
         }
-        if (entry.links && (stats.isSymbolicLink() || (stats.isFile() && entry.needsPolicyCheck))) {
+        if (
+          entry.links &&
+          (stats.isSymbolicLink() || (stats.isFile() && entry.needsPolicyCheck !== false))
+        ) {
           this.queueLinkChange(entry, indexPath);
           return null;
         }
@@ -981,6 +992,10 @@ module.exports = class FileIndex {
       return;
     }
 
+    // An ignore-file event may have invalidated the policy during the
+    // repository lookup or the second stat, before the next crawl starts.
+    if (entry.links && entry.needsPolicyCheck !== false)
+      return this.queueLinkChange(entry, indexPath);
     this.addToRoot(entry, indexPath);
     if (entry.staging) {
       if (entry.staging !== entry.paths) entry.staging.add(indexPath);
