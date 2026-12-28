@@ -789,16 +789,15 @@ class TextStore {
 
   // Offsets address one source snapshot. The facade validates the independent-edit
   // contract; storage shares untouched pieces and publishes only one root.
-  prepareEdits(edits, column = null, preparedDiff = null) {
+  prepareEdits(edits, column = null, preparedDiff = null, reverseChanges = preparedDiff?.changes) {
     const revision = this.#revision;
     let snapshot, deltas, draft, historyPatch;
-    if (preparedDiff) {
-      // The facade accepted all changes of this exact diff on independent
-      // rows. Its target is already the complete immutable document. Keep
-      // the descending deltas for dirty tracking and the word index.
-      snapshot = preparedDiff.target;
-      historyPatch = preparedDiff.patch.copy({ discardIdentityChanges: false });
-      deltas = preparedDiff.changes.toReversed().map((change) => ({
+    if (reverseChanges) {
+      // A mirror already has the validated old and new sources, but needs
+      // its own document root. Computed diffs also provide the target.
+      snapshot = preparedDiff?.target ?? this.#text.replaceAll(edits);
+      historyPatch = preparedDiff?.patch.copy({ discardIdentityChanges: false });
+      deltas = reverseChanges.toReversed().map((change) => ({
         oldRange: { start: change.oldStart, end: change.oldEnd },
         newRange: { start: change.newStart, end: change.newEnd },
         removed: change.oldTextSource,

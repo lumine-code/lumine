@@ -1219,3 +1219,156 @@ test("prepared paste transports only bounded new text against the existing worke
     buffer.destroy();
   }
 });
+
+test("mirrors descending replacements with one source per splice and keeps dirty state and word results", async (t) => {
+  const { editDocument } = require("../../../src/syntax/worker/host/edits");
+  const count = 128;
+  const line = (i, word) => word + i + " 🐟" + (i % 2 ? "\r\n" : "\n");
+  function revision(from, to) {
+    let source = "";
+    const changes = [];
+    for (let i = 0; i < count; i++) {
+      const startIndex = source.length;
+      source += line(i, from);
+      changes.push({ startIndex, oldEndIndex: source.length, text: line(i, to) });
+      source += "unchanged " + i + "\r\n";
+    }
+    return { source, changes: changes.reverse() };
+  }
+  const before = revision("alpha", "longerword"),
+    after = revision("longerword", "alpha");
+  const buffer = new TextBuffer({ text: before.source });
+  t.after(() => buffer.destroy());
+  const anchor = buffer.markRange(
+    [
+      [129, 1],
+      [129, 4],
+    ],
+    { invalidate: "touch" },
+  );
+  const session = { buffer, revision: 0, jobs: new Set() };
+  const events = [],
+    batches = [];
+  buffer.onDidChange((event) => events.push(event));
+  buffer.onDidApplyChanges((batch) => batches.push(batch));
+  const writes = t.mock.method(PieceTree.prototype, "replaceAll");
+  const words = async (query) =>
+    (await buffer.buffer.findWordCandidates(query, { maxCount: count }))
+      .map((match) => match.word)
+      .sort();
+  const original = await words("alpha");
+  assert.equal(original.length, count);
+  for (const [from, to, word, removed] of [
+    [before, after, "longerword", "alpha"],
+    [after, before, "alpha", "longerword"],
+  ]) {
+    writes.mock.resetCalls();
+    editDocument({ closeSession() {} }, session, {
+      changes: from.changes,
+      beforeRevision: session.revision,
+      revision: session.revision + count,
+    });
+    assert.ok(buffer.getText() === to.source);
+    assert.equal(buffer.buffer.isModified(), to === after);
+    assert.ok(anchor.isValid());
+    assert.deepEqual(anchor.getRange().serialize(), [
+      [129, 1],
+      [129, 4],
+    ]);
+    const batch = batches.at(-1),
+      event = events.at(-1);
+    assert.equal(event.origin, "syntax-sync");
+    assert.equal(event.changes.length, count);
+    assert.equal(batch.changes.length, count);
+    assert.equal(writes.mock.callCount(), 1);
+    const [edits] = writes.mock.calls[0].arguments;
+    for (let i = 0; i < count; i++) {
+      const applied = batch.changes[count - 1 - i],
+        published = event.changes[i];
+      assert.ok(applied.newTextSource === edits[i].text);
+      assert.equal(published.oldText, applied.oldTextSource.toString());
+      assert.equal(published.newText, applied.newTextSource.toString());
+      assert.deepEqual(published.oldRange, applied.oldRange);
+      assert.deepEqual(published.newRange, applied.newRange);
+      assert.equal(published.oldRange.start.row, 2 * i);
+    }
+    assert.deepEqual(await words(removed), []);
+    assert.deepEqual(
+      await words(word),
+      original.map((value) => value.replace("alpha", word)).sort(),
+    );
+  }
+  assert.equal(events.length, 2);
+  assert.equal(batches.length, 2);
+  assert.equal(events[0].changes[0].oldText, line(0, "alpha"));
+  assert.equal(events[0].changes[0].newText, line(0, "longerword"));
+});
+
+for (const stage of ["planning", "preparation"]) {
+  test(`rejects a stale mirror when the snapshot changes after ${stage}`, (t) => {
+    const { editDocument } = require("../../../src/syntax/worker/host/edits");
+    const buffer = new TextBuffer({ text: "a\n".repeat(128) });
+    t.after(() => buffer.destroy());
+    const changes = Array.from({ length: 128 }, (_, i) => ({
+      startIndex: i * 2,
+      oldEndIndex: i * 2 + 1,
+      text: "b",
+    })).reverse();
+    const original = buffer.buffer.prepareEdits.bind(buffer.buffer);
+    const prepare = t.mock.method(buffer.buffer, "prepareEdits", (...args) => {
+      const edit = original(...args);
+      if (stage === "preparation") buffer.buffer.reset("other");
+      return edit;
+    });
+    const host = { closeSession: t.mock.fn() };
+    if (stage === "planning") buffer.onWillChange(() => buffer.buffer.reset("other"));
+    assert.throws(
+      () =>
+        editDocument(
+          host,
+          { buffer, id: 1, jobs: new Set(), revision: 0 },
+          { changes, revision: 128, beforeRevision: 0 },
+        ),
+      { code: "ERR_STALE_EDIT" },
+    );
+    assert.equal(prepare.mock.callCount(), stage === "planning" ? 0 : 1);
+    assert.equal(host.closeSession.mock.callCount(), 1);
+    assert.equal(buffer.getTextSnapshot().toString(), "other");
+  });
+}
+
+test("rechecks observers and CRLF seams before applying a mirror batch", (t) => {
+  const { editDocument } = require("../../../src/syntax/worker/host/edits");
+  for (const seam of [true, false]) {
+    const buffer = new TextBuffer({ text: "a\n".repeat(128) });
+    t.after(() => buffer.destroy());
+    const changes = Array.from({ length: 128 }, (_, row) => ({
+      startIndex: row * 2,
+      oldEndIndex: row * 2 + 1,
+      text: seam ? "\r" : "b",
+    })).reverse();
+    const seen = [];
+    if (!seam)
+      buffer.onWillChange(() => {
+        const layer = buffer.addMarkerLayer({
+          trackRanges(ranges) {
+            seen.push([buffer.lineForRow(0), buffer.lineForRow(127)]);
+            return ranges;
+          },
+        });
+        layer.markRange(buffer.getRange());
+      });
+    const prepare = t.mock.method(buffer.buffer, "prepareEdits");
+    editDocument(
+      { closeSession() {} },
+      { buffer, revision: 0, jobs: new Set() },
+      { changes, revision: 128, beforeRevision: 0 },
+    );
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(buffer.getText(), (seam ? "\r\n" : "b\n").repeat(128));
+    if (!seam) {
+      assert.ok(seen.some(([start, end]) => start === "a" && end === "b"));
+      assert.deepEqual(seen.at(-1), ["b", "b"]);
+    }
+  }
+});

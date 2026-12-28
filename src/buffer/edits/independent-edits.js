@@ -190,7 +190,31 @@ function tryApplyIndependentEdits(
       change.oldStart.row === change.newEnd.row &&
       (!i || changes[i - 1].oldStart.row < change.oldStart.row),
   );
-  const edit = owner.buffer.prepareEdits(storageEdits, column ? changes : null, preparedDiff);
+  if (reverseDiff && owner.getTextSnapshot() !== source)
+    throw Object.assign(new Error("Planned edits no longer match the buffer revision"), {
+      code: "ERR_STALE_EDIT",
+    });
+  const mirror =
+    reverseDiff === edits &&
+    !preparedDiff &&
+    !recordHistory &&
+    changes.every(
+      (change, i) =>
+        change.oldEnd.row === change.newEnd.row &&
+        (!i || changes[i - 1].oldEnd.row < change.oldStart.row) &&
+        change.oldText !== change.newText,
+    );
+  if (mirror) {
+    // The mirror already owns immutable fragments for the applied journal.
+    // Reuse the inserted pieces when building the storage root.
+    for (let i = 0; i < changes.length; i++) storageEdits[i].text = changes[i].newTextSource;
+  }
+  const edit = owner.buffer.prepareEdits(
+    storageEdits,
+    column ? changes : null,
+    preparedDiff,
+    mirror ? changes : undefined,
+  );
   const wasApplying = owner.applyingEdit;
   try {
     owner.applyingEdit = true;
