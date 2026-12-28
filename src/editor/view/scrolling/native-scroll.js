@@ -465,14 +465,13 @@ class NativeScroll {
       this.gesture &&
       !this.gesture.largeStep &&
       this.gesture.center == null;
-    if (
-      (view.keyboardScroll.active ||
-        steadyWheel ||
-        (this.animatorStep && view.scrollAnimator.isAnimating())) &&
-      mounted != null &&
+    // Growing a moving wheel reserve already adds two tiles. Slide from
+    // the mounted start, so that one small step cannot also recenter it.
+    // The slack uses the new span and never consults the old end row.
+    const slidingAnimation =
       !this.refill &&
-      this.previousRows === rows
-    ) {
+      (view.keyboardScroll.active || (this.animatorStep && view.scrollAnimator.isAnimating()));
+    if ((steadyWheel || slidingAnimation) && mounted != null && this.previousRows === rows) {
       const slack = Math.floor(this.extra / 2) * rows;
       return Math.max(0, Math.min(center + slack, Math.max(mounted, center - slack)));
     }

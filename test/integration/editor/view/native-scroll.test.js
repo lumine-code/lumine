@@ -247,28 +247,35 @@ describe("Native document scrolling", () => {
     assertRow(view, row, 20);
   });
 
-  it("slides a warm reserve through small wheel steps without recentering whole groups", (t) => {
-    const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
-    element.setScrollTop(8000);
-    const native = view.nativeScroll;
-    native.resizeReserve(8);
-    view.updateSync();
-    const rows = view.getRowsPerTile();
-    const original = view.mountedTileStartRow;
-    let previous = original;
-    for (let step = 0; step < 25; step++) {
-      port.scrollTop += 60;
-      port.dispatchEvent(new Event("scroll"));
-      assert.equal(view.getScrollTop(), port.scrollTop);
-      assert.ok(view.mountedTileStartRow - previous <= rows);
-      previous = view.mountedTileStartRow;
-      assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
-      assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
-    }
-    assert.ok(previous > original + rows);
-    port.dispatchEvent(new Event("scrollend"));
-    assertRow(view, 476, 20);
-  });
+  for (const interval of [8, 2]) {
+    it(`slides a warm reserve without recentering on small wheel steps every ${interval} ms`, (t) => {
+      const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+      element.setScrollTop(8000);
+      const native = view.nativeScroll;
+      native.resizeReserve(8);
+      view.updateSync();
+      const rows = view.getRowsPerTile();
+      const original = view.mountedTileStartRow;
+      let previous = original;
+      let time = performance.now();
+      t.mock.method(window.performance, "now", () => time);
+      for (let step = 0; step < 25; step++) {
+        time += interval;
+        port.scrollTop += 60;
+        port.dispatchEvent(new Event("scroll"));
+        assert.equal(view.getScrollTop(), port.scrollTop);
+        assert.ok(view.mountedTileStartRow - previous <= rows);
+        previous = view.mountedTileStartRow;
+        assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
+        assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+      }
+      // The faster series reaches the first growth threshold on its last step.
+      assert.equal(native.extra, interval === 2 ? 9 : 8);
+      assert.ok(previous > original + rows);
+      port.dispatchEvent(new Event("scrollend"));
+      assertRow(view, 476, 20);
+    });
+  }
 
   it("reuses compatible token markup when the wheel brings in similarly highlighted rows", async (t) => {
     await lumine.packages.activatePackage("language-javascript");
