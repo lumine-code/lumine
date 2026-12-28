@@ -1,14 +1,42 @@
 "use strict";
 
+const dispatchInput = require("../../input/input-queue");
+const cancelledComposition = Object.freeze({});
+
+function guardPreview(model) {
+  // An editor can become read-only while the candidate is visible. Allow
+  // only its rollback in that case. Insertion checks input permission again.
+  return model.captureTextMutationGuard({ bypassReadOnly: true });
+}
+
+function insert(model, kind, text, accented) {
+  return model.dispatchTextInput({ kind, text }, () => {
+    // macOS replaces the original character when choosing an accented variant.
+    if (accented) model.selectLeft();
+    model.applyOvertype();
+    return model.insertText(text, { groupUndo: true });
+  });
+}
+
+function finishComposition(view, text) {
+  const composition = view.composition;
+  view.composition = null;
+  const { model } = composition;
+  if (!model || model.isDestroyed()) return;
+  // Undo the temporary previews in queue order, outside the settled input's
+  // change observer. Only the final insertion belongs to that input.
+  return dispatchInput(model, () => {
+    if (!composition.current?.() || !model.revertToCheckpoint(composition.checkpoint)) return;
+    if (text && view.props.model === model && view.isInputEnabled())
+      return insert(model, "composition", text, composition.accented);
+  });
+}
+
 module.exports = {
   didTextInput(view, event) {
     if (view.keyboardScroll.pin) view.scrollAnimator.finish();
-    const kind = view.compositionCheckpoint ? "composition" : "insert";
-    if (view.compositionCheckpoint) {
-      view.props.model.revertToCheckpoint(view.compositionCheckpoint);
-      view.compositionCheckpoint = null;
-    }
-
+    const ended = view.endedComposition;
+    view.endedComposition = null;
     if (view.isInputEnabled()) {
       event.stopPropagation();
 
@@ -24,24 +52,12 @@ module.exports = {
       // the input, which no other character does.
       event.preventDefault();
 
-      // If the input event is fired while the accented character menu is open it
-      // means that the user has chosen one of the accented alternatives. Thus, we
-      // will replace the original non accented character with the selected
-      // alternative.
-      if (view.accentedCharacterMenuIsOpen) {
-        view.props.model.commitSelectionPreview();
-        view.props.model.selectLeft();
-      }
-
-      // In overtype mode, expand empty selections over the following character
-      // so the typed text overwrites it instead of being inserted before it.
-      const model = view.props.model;
-      const text = event.data;
-      model.dispatchTextInput({ kind, text }, () => {
-        model.applyOvertype();
-        return model.insertText(text, { groupUndo: true });
-      });
-    }
+      const accented = view.accentedCharacterMenuIsOpen;
+      view.accentedCharacterMenuIsOpen = false;
+      if (view.composition) finishComposition(view, event.data);
+      else if (event.data && event.data !== ended)
+        insert(view.props.model, "insert", event.data, accented);
+    } else if (view.composition) finishComposition(view);
   },
 
   // We need to get clever to detect when the accented character menu is
@@ -62,6 +78,8 @@ module.exports = {
   // Got that?
   didKeydown(view, event) {
     view.keyboardScroll.keydown(event);
+    view.endedComposition = null;
+    if (view.composition === cancelledComposition && !event.isComposing) view.composition = null;
     // Stop dragging when user interacts with the keyboard. This prevents
     // unwanted selections in the case edits are performed while selecting text
     // at the same time. Modifier keys are exempt to preserve the ability to
@@ -97,23 +115,17 @@ module.exports = {
 
   didKeyup(view, event) {
     view.keyboardScroll.keyup(event);
+    if (view.lastKeydown?.code === event.code) view.lastKeydown = null;
     if (view.lastKeydownBeforeKeypress && view.lastKeydownBeforeKeypress.code === event.code) {
       view.lastKeydownBeforeKeypress = null;
     }
   },
 
-  // The IME composition events work like this:
-  //
-  // User types 's', chromium pops up the completion helper
-  //   1. compositionstart fired
-  //   2. compositionupdate fired; event.data == 's'
-  // User hits arrow keys to move around in completion helper
-  //   3. compositionupdate fired; event.data == 's' for each arry key press
-  // User escape to cancel OR User chooses a completion
-  //   4. compositionend fired
-  //   5. textInput fired; event.data == the completion string
+  // Chromium can repeat the last compositionupdate immediately before
+  // textInput. The final insertion may arrive on either side of compositionend.
   didCompositionStart(view) {
     if (view.keyboardScroll.pin) view.scrollAnimator.finish();
+    view.endedComposition = null;
     // Workaround for Chromium not preventing composition events when
     // preventDefault is called on the keydown event that precipitated them.
     if (view.lastKeydown && view.lastKeydown.defaultPrevented) {
@@ -127,20 +139,71 @@ module.exports = {
       return;
     }
 
-    view.props.model.commitSelectionPreview();
-    view.compositionCheckpoint = view.props.model.createCheckpoint();
-    if (view.accentedCharacterMenuIsOpen) {
-      view.props.model.selectLeft();
-    }
+    if (view.composition) finishComposition(view);
+    if (!view.isInputEnabled()) return;
+    const { model } = view.props;
+    const composition = { model, accented: view.accentedCharacterMenuIsOpen };
+    view.composition = composition;
+    // An earlier Enter may still be preparing indentation. Its changes must
+    // be on the safe side of the checkpoint.
+    dispatchInput(model, () => {
+      if (composition.cancelled || view.props.model !== model || !view.isInputEnabled()) return;
+      composition.checkpoint = model.createCheckpoint();
+      if (composition.accented) model.selectLeft();
+      composition.current = guardPreview(model);
+    });
   },
 
-  didCompositionUpdate(view, event) {
-    require("../../input/input-queue")(view.props.model, () =>
-      view.props.model.insertText(event.data, { select: true }),
-    );
+  didCompositionUpdate(view, { data }) {
+    const composition = view.composition;
+    const model = composition?.model;
+    if (!model || model !== view.props.model) return;
+    dispatchInput(model, () => {
+      if (
+        composition.cancelled ||
+        !composition.current?.() ||
+        model !== view.props.model ||
+        !view.isInputEnabled()
+      )
+        return;
+      if (data === composition.preview) return;
+      // These edits are temporary. Computing indentation for a preview can
+      // put a worker round trip between a character and its replacement.
+      const buffer = model.getBuffer();
+      const limit = buffer.getTextRevision() + model.getCursorCount();
+      const result = model.insertText(data, {
+        select: true,
+        autoDecreaseIndent: false,
+        autoIndentNewline: false,
+      });
+      const record = (accepted) => {
+        if (accepted === false || model.isDestroyed()) return;
+        // A preview writes at most once per selection. Never adopt another
+        // edit made by a synchronous observer into the rollback checkpoint.
+        if (buffer.getTextRevision() > limit) return;
+        composition.preview = data;
+        composition.current = guardPreview(model);
+      };
+      return result?.then ? result.then(record) : record(result);
+    });
   },
 
   didCompositionEnd(view, event) {
     event.target.value = "";
+    if (!view.composition) return;
+    // No textInput yet. Commit or cancel now and consume a matching echo
+    // only until the next key or composition starts.
+    view.endedComposition = event.data;
+    view.accentedCharacterMenuIsOpen = false;
+    finishComposition(view, view.isInputEnabled() ? event.data : null);
+  },
+
+  cancelComposition(view) {
+    if (!view.composition?.model) return;
+    view.composition.cancelled = true;
+    finishComposition(view);
+    // Ignore the old input's remaining native events even if the same model
+    // returns. Keep no reference to the document while waiting for them.
+    view.composition ??= cancelledComposition;
   },
 };

@@ -296,6 +296,8 @@ module.exports = class TextEditorComponent {
       const previousProps = this.props;
       this.stopDragging?.();
       if (this.props.model !== previousProps.model) return;
+      textInput.cancelComposition(this);
+      if (this.props.model !== previousProps.model) return;
       this.endScrollbarDrags();
       this.keyboardScroll.blur();
       if (this.props.model !== previousProps.model) return;
