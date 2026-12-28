@@ -784,6 +784,36 @@ describe("WorkspaceElement", () => {
       });
     }
 
+    for (const [location, point] of [
+      ["Right", { clientX: 595, clientY: 150 }],
+      ["Bottom", { clientX: 300, clientY: 295 }],
+    ]) {
+      it(`keeps the ${location} dock toggle out of a scrollbar gesture`, async () => {
+        const dock = lumine.workspace[`get${location}Dock`]();
+        const track = document.createElement("div");
+        track.dataset.scrollbarChrome = "";
+        const thumb = track.appendChild(document.createElement("div"));
+        await moveMouseInViewport(point);
+        assert.ok(workspaceElement.pendingDockReveal);
+        // The reveal timeout can fire before the next animation frame.
+        workspaceElement.handleEdgesMouseMove({ ...point, target: thumb });
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+        await moveMouseInViewport({ ...point, target: track });
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+        await moveMouseInViewport({ ...point, target: thumb, buttons: 1 });
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+        await moveMouseInViewport(point);
+        specClock.tick(250);
+        expectToggleButtonVisible(
+          dock,
+          location === "Right" ? "icon-chevron-left" : "icon-chevron-up",
+        );
+      });
+    }
+
     it("shows only the last dock reached before paint without rendering the entire dock", async (t) => {
       const left = lumine.workspace.getLeftDock();
       const right = lumine.workspace.getRightDock();

@@ -381,7 +381,18 @@ class WorkspaceElement extends HTMLElement {
     window.removeEventListener("dragend", this.handleDockDragEnd);
   }
 
-  handleEdgesMouseMove({ clientX: x, clientY: y }) {
+  handleEdgesMouseMove({ clientX: x, clientY: y, target }) {
+    // The toggle overlaps the middle of the rail. Cancel a pending reveal
+    // immediately so its timer cannot cover the thumb before the next frame.
+    if (
+      target?.hasAttribute?.("data-scrollbar-chrome") ||
+      target?.parentElement?.hasAttribute("data-scrollbar-chrome")
+    ) {
+      this.hoverFrame.cancel();
+      this.cancelDockReveal();
+      this.hoveredDock?.setHovered(false);
+      return;
+    }
     // Sample the final pointer position before paint. Crossing an edge and
     // returning in the same frame should never start a reveal animation.
     this.dockPointer = { x, y };
