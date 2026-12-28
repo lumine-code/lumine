@@ -20,9 +20,10 @@ const WindowOperations = require("./windows/window-operations");
 const { WindowRestore, hasPaneItemsToRestore } = require("./windows/window-restore");
 const { discardEditorWindows, releaseEditorWindow } = require("./windows/window-cleanup");
 const transferPaneLayout = require("./panes/pane-window-transfer");
-const { fileEditorForItem, embeddedEditorForItem } = require("./items/item-text-editors");
+const { fileEditorForItem } = require("./items/item-text-editors");
 const { confirmItemsClose } = require("./panes/pane-item-close-batch");
 const PaneItemSaveBatch = require("./panes/pane-item-save-batch");
+const PaneCommandContext = require("./panes/command-context");
 const { createWorkspaceElement } = require("./workspace-element");
 const layoutDrag = require("./layout/layout-drag");
 const layoutResize = require("../ui/layout-resize");
@@ -307,7 +308,9 @@ module.exports = class Workspace extends Model {
   #layoutGeneration = 0;
   #itemIndex = new WorkspaceItemIndex(this);
   #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#itemIndex.register(item) });
-  #paneItemTargets = new WeakMap();
+  #commandContext = new PaneCommandContext(this, this.#paneItemRegistry, (pane) =>
+    this.#ownsPane(pane),
+  );
   #windows = new WindowRegistry(this);
   #operations = new WindowOperations(this, this.#windows);
   #openerRegistry;
@@ -570,13 +573,7 @@ module.exports = class Workspace extends Model {
    * @category Command Context
    */
   addPaneItemTarget(element, item) {
-    const registration = { item };
-    this.#paneItemTargets.set(element, registration);
-    return new Disposable(() => {
-      if (this.#paneItemTargets.get(element) === registration) {
-        this.#paneItemTargets.delete(element);
-      }
-    });
+    return this.#commandContext.addTarget(element, item);
   }
 
   /**
@@ -589,13 +586,7 @@ module.exports = class Workspace extends Model {
    * @category Command Context
    */
   getPaneItemForTarget(target) {
-    let element = target?.nodeType === 1 ? target : target?.parentElement;
-    for (; element; element = element.parentElement) {
-      const registration = this.#paneItemTargets.get(element);
-      if (registration && this.#paneItemRegistry.hasItem(registration.item)) {
-        return registration.item;
-      }
-    }
+    return this.#commandContext.itemForTarget(target);
   }
 
   /**
@@ -608,44 +599,7 @@ module.exports = class Workspace extends Model {
    * @category Command Context
    */
   resolveCommandContext(eventOrElement) {
-    const target = eventOrElement?.target ?? eventOrElement;
-    const window =
-      this.getWindowForElement(target) ?? this.getFocusedWindow() ?? this.getMainWindow();
-    let element = target?.nodeType === 1 ? target : target?.parentElement;
-    let pane = null;
-    while (element) {
-      const candidate = element.closest?.("lumine-pane")?.getModel?.();
-      if (this.#ownsPane(candidate)) {
-        pane = candidate;
-        break;
-      }
-      try {
-        element = element.ownerDocument?.defaultView?.frameElement;
-      } catch {
-        break;
-      }
-    }
-    const documentPane =
-      pane?.getContainer().getLocation() === "center"
-        ? pane
-        : pane
-          ? this.getCenter().getActivePane()
-          : (window?.getEditorContainer().getActivePane() ?? this.getCenter().getActivePane());
-    pane ??= documentPane;
-    const documentItem = documentPane?.getActiveItem();
-    const directEditor = this.getTextEditorForElement(target, { includeMini: false });
-    return Object.freeze({
-      window,
-      pane,
-      item: pane?.getActiveItem(),
-      editor: directEditor ?? (documentItem instanceof TextEditor ? documentItem : undefined),
-      fileEditor: this.#paneItemRegistry.hasItem(directEditor)
-        ? directEditor
-        : fileEditorForItem(documentItem),
-      embeddedEditor: directEditor ?? embeddedEditorForItem(documentItem),
-      documentPane,
-      documentItem,
-    });
+    return this.#commandContext.resolve(eventOrElement);
   }
 
   #ownsPane(pane) {
@@ -673,63 +627,7 @@ module.exports = class Workspace extends Model {
    * @category Command Context
    */
   capturePaneActivation(pane, { acceptsItem } = {}) {
-    const subscriptions = new CompositeDisposable();
-    const controller = new AbortController();
-    const { signal } = controller;
-    const dispose = () => {
-      subscriptions.dispose();
-      controller.abort();
-    };
-    const container = pane?.getContainer();
-    const window = container?.getWindow();
-    if (
-      !window ||
-      window.isDestroyed() ||
-      pane.isDestroyed() ||
-      container.getActivePane() !== pane
-    ) {
-      dispose();
-      return { signal, isCurrent: () => false, dispose };
-    }
-
-    const activeItem = pane.getActiveItem();
-    const focusedWindow = this.getFocusedWindow();
-    const document = window.getDocument();
-    const focusDocument = focusedWindow?.getDocument() ?? document;
-    const focusedElement = focusDocument?.activeElement;
-    const matchesItem = (item) => item === activeItem || acceptsItem?.(item) === true;
-    subscriptions.add(
-      pane.onWillDestroy(dispose),
-      pane.onDidChangeWindow(dispose),
-      window.onWillDestroy(dispose),
-      container.onDidChangeActivePane((activePane) => {
-        if (activePane !== pane) dispose();
-      }),
-      pane.onDidChangeActiveItem((item) => {
-        if (!matchesItem(item)) dispose();
-      }),
-    );
-    if (focusedWindow) subscriptions.add(focusedWindow.onDidBlur(dispose));
-    if (focusDocument) {
-      const onFocusIn = () => {
-        if (focusDocument.activeElement !== focusedElement) dispose();
-      };
-      focusDocument.addEventListener("focusin", onFocusIn, true);
-      subscriptions.add(
-        new Disposable(() => focusDocument.removeEventListener("focusin", onFocusIn, true)),
-      );
-    }
-
-    const isCurrent = () =>
-      !signal.aborted &&
-      pane.getContainer() === container &&
-      container.getWindow() === window &&
-      container.getActivePane() === pane &&
-      matchesItem(pane.getActiveItem()) &&
-      this.getFocusedWindow() === focusedWindow &&
-      window.getDocument() === document &&
-      focusDocument?.activeElement === focusedElement;
-    return { signal, isCurrent, dispose };
+    return this.#commandContext.captureActivation(pane, acceptsItem);
   }
 
   /**

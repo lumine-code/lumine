@@ -1,6 +1,7 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const Environment = require("../../../src/app/renderer/environment");
 
 describe("Workspace pane activation captures", () => {
   let workspace, pane, source;
@@ -10,6 +11,74 @@ describe("Workspace pane activation captures", () => {
     pane = workspace.getCenter().getActivePane();
     source = workspace.buildTextEditor();
     pane.activateItem(source);
+  });
+
+  it("rejects a pane from another workspace without subscribing to it", (t) => {
+    const other = new Environment({ applicationDelegate: lumine.applicationDelegate });
+    t.after(() => other.destroy());
+    const foreign = other.workspace.getCenter().getActivePane();
+    const observe = t.mock.method(foreign, "onWillDestroy");
+    const capture = workspace.capturePaneActivation(foreign);
+    try {
+      assert.equal(capture.isCurrent(), false);
+      assert.equal(capture.signal.aborted, true);
+      assert.equal(observe.mock.callCount(), 0);
+    } finally {
+      capture.dispose();
+    }
+  });
+
+  it("does not approve activation when the acceptance callback revokes the capture", () => {
+    const expected = workspace.buildTextEditor();
+    let revoke = false;
+    const capture = workspace.capturePaneActivation(pane, {
+      acceptsItem(item) {
+        if (revoke) capture.dispose();
+        return item === expected;
+      },
+    });
+    try {
+      pane.activateItem(expected);
+      assert.equal(capture.isCurrent(), true);
+      revoke = true;
+      assert.equal(capture.isCurrent(), false);
+      assert.equal(capture.signal.aborted, true);
+    } finally {
+      capture.dispose();
+    }
+  });
+
+  it("releases earlier listeners if a window cannot subscribe to blur", (t) => {
+    const window = pane.getContainer().getWindow();
+    const observePane = t.mock.method(pane, "onWillDestroy");
+    const observeWindow = t.mock.method(window, "onWillDestroy");
+    const failure = new Error("Cannot observe window focus");
+    t.mock.method(workspace, "getFocusedWindow", () => window);
+    t.mock.method(window, "onDidBlur", () => {
+      throw failure;
+    });
+    assert.throws(
+      () => workspace.capturePaneActivation(pane),
+      (error) => error === failure,
+    );
+    assert.equal(observePane.mock.calls[0].result.disposed, true);
+    assert.equal(observeWindow.mock.calls[0].result.disposed, true);
+  });
+
+  it("aborts pending work even when a focus listener fails to unsubscribe", (t) => {
+    const window = pane.getContainer().getWindow();
+    const failure = new Error("Cannot release focus listener");
+    t.mock.method(workspace, "getFocusedWindow", () => window);
+    t.mock.method(window, "onDidBlur", () => ({
+      dispose() {
+        throw failure;
+      },
+    }));
+    const capture = workspace.capturePaneActivation(pane);
+    assert.throws(capture.dispose, (error) => error === failure);
+    assert.equal(capture.signal.aborted, true);
+    assert.equal(capture.isCurrent(), false);
+    capture.dispose();
   });
 
   it("allows an expected result and expires after selecting a different tab", () => {

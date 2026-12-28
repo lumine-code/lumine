@@ -238,6 +238,28 @@ describe("Workspace", () => {
   });
 
   describe("::getPaneItemForTarget()", () => {
+    it("keeps a replacement control registration when the old one is disposed", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const first = copyableElement("div");
+      const second = copyableElement("div");
+      pane.addItem(first);
+      pane.addItem(second);
+      const control = document.createElement("button");
+      const text = document.createTextNode("Tab");
+      control.append(text);
+      const old = workspace.addPaneItemTarget(control, first);
+      const current = workspace.addPaneItemTarget(control, second);
+      try {
+        old.dispose();
+        assert.equal(workspace.getPaneItemForTarget(text), second);
+        current.dispose();
+        assert.equal(workspace.getPaneItemForTarget(text), undefined);
+      } finally {
+        old.dispose();
+        current.dispose();
+      }
+    });
+
     it("resolves a registered control without changing the active command context", async () => {
       globalThis.attachToDOM(workspace.getElement());
       const representedItem = await workspace.open();
@@ -276,6 +298,31 @@ describe("Workspace", () => {
   });
 
   describe("::resolveCommandContext()", () => {
+    it("uses the same pane for a link and an event targeting that link", () => {
+      const active = workspace.getCenter().getActivePane();
+      const other = active.splitRight({ activate: false });
+      const link = document.createElement("a");
+      link.target = "_blank";
+      other.getElement().append(link);
+      const fromEvent = workspace.resolveCommandContext({ target: link });
+      const fromLink = workspace.resolveCommandContext(link);
+      assert.ok(fromEvent.pane === other);
+      assert.ok(fromLink.pane === other);
+      assert.ok(fromLink.documentPane === other);
+      assert.ok(workspace.getCenter().getActivePane() === active);
+      assert.ok(Object.isFrozen(fromLink));
+    });
+
+    it("resolves an event on a text node to its containing embedded editor", (t) => {
+      const editor = workspace.buildTextEditor();
+      t.after(() => editor.destroy());
+      const text = document.createTextNode("Cell");
+      editor.getElement().append(text);
+      const context = workspace.resolveCommandContext({ target: text });
+      assert.ok(context.embeddedEditor === editor);
+      assert.ok(context.editor === editor);
+    });
+
     it("captures a directly targeted file editor and the backing editor of an embedded cell", async () => {
       globalThis.attachToDOM(workspace.getElement());
       const direct = await workspace.open();
