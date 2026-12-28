@@ -179,24 +179,21 @@ lumine-text-editor {
   /* The text and line numbers scroll behind a fixed highlight during a
      repeated vertical cursor movement. Keep embedded editors independent. */
   .pinned-cursor-line,
-  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
-    > .gutter-container::after {
+  .gutter-container[data-pinned-cursor]::after {
     position: absolute;
     pointer-events: none;
     inset-inline: 0;
-    top: var(--pinned-cursor-top);
-    height: var(--pinned-cursor-height);
   }
 
-  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
-    > .gutter-container::after {
+  .gutter-container[data-pinned-cursor]::after {
     content: "";
+    top: var(--pinned-cursor-top);
+    height: var(--pinned-cursor-height);
     z-index: 1;
     background: var(--syntax-cursor-line-background-color, transparent);
   }
 
-  :is([data-pinned-cursor], [data-pinned-cursor] > .editor-scroll-track > .editor-scroll-frame)
-    > .gutter-container
+  .gutter-container[data-pinned-cursor]
     :is(.gutter, .editor-scroll-band)
     .line-number.active-line-number {
     --syntax-gutter-background-color-selected: transparent;

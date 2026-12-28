@@ -830,6 +830,25 @@ describe("Keyboard scrolling", () => {
     });
   }
 
+  it("keeps pinned cursor geometry local to the highlight and gutter", () => {
+    const { component, element, arrow } = buildArrowEditor(1);
+    const gutter = component.refs.gutterContainer.element;
+    arrow(false);
+    arrow();
+    const band = element.querySelector(".pinned-cursor-line");
+    const text = lineNodeForScreenRow(component, 40);
+    const css = getComputedStyle(gutter, "::after");
+    assert.equal(css.top, getComputedStyle(band).top);
+    assert.equal(css.height, getComputedStyle(band).height);
+    for (const property of ["--pinned-cursor-top", "--pinned-cursor-height"])
+      assert.equal(getComputedStyle(text).getPropertyValue(property), "");
+    component.keyboardScroll.interrupt();
+    assert.equal(gutter.hasAttribute("data-pinned-cursor"), false);
+    assert.equal(gutter.style.getPropertyValue("--pinned-cursor-top"), "");
+    assert.equal(gutter.style.getPropertyValue("--pinned-cursor-height"), "");
+    assert.equal(element.querySelector(".pinned-cursor-line"), null);
+  });
+
   it("keeps arrow repeats direct without smooth scrolling and for multiple cursors", () => {
     const { editor, component, animator, start, height, arrow } = buildArrowEditor(1, {
       smoothScrolling: false,

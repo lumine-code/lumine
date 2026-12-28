@@ -56,7 +56,7 @@ module.exports = class CursorsAndInputComponent {
     this.lastClassName = className;
   }
 
-  pinCursor({ clientContainer, contentViewport }, line, y, height) {
+  pinCursor({ gutterContainer, contentViewport }, line, y, height) {
     const doc = this.element.ownerDocument;
     const band = doc.createElement("div");
     if (line?.element.classList.contains("cursor-line")) {
@@ -69,12 +69,19 @@ module.exports = class CursorsAndInputComponent {
       band.style.backgroundColor = style.backgroundColor;
     }
     band.className = "pinned-cursor-line";
+    band.style.top = y + "px";
+    band.style.height = height + "px";
     // Draw behind the text so even a fully opaque theme color leaves glyphs visible.
     contentViewport.prepend(band);
-    clientContainer.setAttribute("data-pinned-cursor", "");
-    clientContainer.style.setProperty("--pinned-cursor-top", y + "px");
-    clientContainer.style.setProperty("--pinned-cursor-height", height + "px");
-    this.pin = { y, band, clientContainer };
+    // Only the gutter pseudo-element needs inherited dimensions. Publishing
+    // them on the scrollport restyles every token on press and release.
+    const gutter = gutterContainer?.element;
+    if (gutter) {
+      gutter.setAttribute("data-pinned-cursor", "");
+      gutter.style.setProperty("--pinned-cursor-top", band.style.top);
+      gutter.style.setProperty("--pinned-cursor-height", band.style.height);
+    }
+    this.pin = { y, band, gutter };
     this.movePinToLine(line);
   }
 
@@ -96,13 +103,15 @@ module.exports = class CursorsAndInputComponent {
 
   releasePin() {
     if (!this.pin) return;
-    const { band, clientContainer, line } = this.pin;
+    const { band, gutter, line } = this.pin;
     const geometryChanged = line?.setCursorLinePinned(false);
     this.pin = null;
     this.element.style.translate = "";
-    clientContainer.removeAttribute("data-pinned-cursor");
-    clientContainer.style.removeProperty("--pinned-cursor-top");
-    clientContainer.style.removeProperty("--pinned-cursor-height");
+    if (gutter) {
+      gutter.removeAttribute("data-pinned-cursor");
+      gutter.style.removeProperty("--pinned-cursor-top");
+      gutter.style.removeProperty("--pinned-cursor-height");
+    }
     band.remove();
     return geometryChanged;
   }
