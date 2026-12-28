@@ -444,11 +444,18 @@ class NativeScroll {
   startRow(first, rows, mounted) {
     const view = this.view;
     const center = first - this.extra * rows;
-    // Page commands move on the renderer's clock. Leave short taps and
-    // reversals inside the reserve, then slide only as far as necessary to
-    // keep half on each side. Recentering in bursts delays the next frame.
+    // Keep short taps and reversals inside the reserve. In sustained
+    // motion slide just far enough to retain half the margin on each side.
+    // Recentering many tiles at once delays keyboard and drag updates.
+    const steadyWheel =
+      this.extra >= FOCUSED_TILES &&
+      this.gesture &&
+      !this.gesture.largeStep &&
+      this.gesture.center == null;
     if (
-      view.keyboardScroll.active &&
+      (view.keyboardScroll.active ||
+        steadyWheel ||
+        (view.keyboardScroll.trackingCursor && view.scrollAnimator.applyingFrame)) &&
       mounted != null &&
       !this.refill &&
       this.previousRows === rows

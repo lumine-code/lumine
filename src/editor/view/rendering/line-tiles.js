@@ -198,6 +198,7 @@ function syncVisibleTiles(view, startRow, endRow, seenTileIds, starts, recent) {
       recent &&
       tileComponent &&
       tileComponent.props.slot !== slot &&
+      (recent.has(slot) || !tileComponent.hasSimilarMarkup(view.renderedScreenLines, from, to)) &&
       tileComponent.detachForScroll()
     ) {
       const previous = tileComponent.props.slot;

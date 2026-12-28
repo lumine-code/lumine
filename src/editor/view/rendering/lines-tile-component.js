@@ -100,6 +100,29 @@ module.exports = class LinesTileComponent {
     this.element.remove();
   }
 
+  // When successive tiles have the same token structure it is cheaper
+  // to update text in place than to detach and recreate every span. This
+  // only chooses between reuse strategies. retarget() still validates
+  // each DOM tree and replaces the line if it no longer owns the markup.
+  hasSimilarMarkup(lines, start, end) {
+    const count = this.lineComponents.length;
+    if (count !== end - start) return false;
+    let matches = 0;
+    for (let i = 0; i < count; i++) {
+      const line = this.lineComponents[i];
+      if (!line.unpooledContents) continue;
+      const before = line.props.screenLine.tags;
+      const after = lines[start + i].tags;
+      if (before.length !== after.length || before.length > MAX_SAVED_TAGS) continue;
+      // Positive tags are lengths of text runs. Only the scope tags
+      // need to agree exactly for the likely fast path.
+      if (after.every((tag, index) => tag === before[index] || (tag > 0 && before[index] > 0))) {
+        if (++matches * 2 >= count) return true;
+      }
+    }
+    return false;
+  }
+
   detachForScroll() {
     const {
       blockDecorations,

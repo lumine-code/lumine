@@ -240,6 +240,59 @@ describe("Native document scrolling", () => {
     assertRow(view, row, 20);
   });
 
+  it("slides a warm reserve through small wheel steps without recentering whole groups", (t) => {
+    const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(8000);
+    const native = view.nativeScroll;
+    native.resizeReserve(8);
+    view.updateSync();
+    const rows = view.getRowsPerTile();
+    const original = view.mountedTileStartRow;
+    let previous = original;
+    for (let step = 0; step < 25; step++) {
+      port.scrollTop += 60;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollTop(), port.scrollTop);
+      assert.ok(view.mountedTileStartRow - previous <= rows);
+      previous = view.mountedTileStartRow;
+      assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
+      assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+    }
+    assert.ok(previous > original + rows);
+    port.dispatchEvent(new Event("scrollend"));
+    assertRow(view, 476, 20);
+  });
+
+  it("reuses compatible token markup when the wheel brings in similarly highlighted rows", async (t) => {
+    await lumine.packages.activatePackage("language-javascript");
+    const { view, port, editor, element } = mount(t, { wheelScrollMultiplier: 1 });
+    const source = Array.from({ length: 600 }, (_, i) => "const score" + i + " = 1;");
+    editor.setText(source.join("\n"));
+    editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
+    await editor.whenGrammarSettled();
+    element.setScrollTop(5000);
+    view.updateSync();
+    const row = view.mountedTileStartRow;
+    const line = view.lineComponentForRow(row);
+    const token = line.element.querySelector(".syntax--keyword, .syntax--storage");
+    assert.ok(token && line.unpooledContents);
+    const id = line.props.screenLine.id;
+    port.scrollTop = 5700;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(view.mountedTileStartRow > row);
+    assert.ok(!view.lineComponentsByScreenLineId.has(id));
+    assert.ok(line.element.isConnected);
+    assert.ok(line.element.contains(token));
+    const next = line.props.screenRow;
+    assert.ok(next > row);
+    assert.ok(view.lineComponentForRow(next) === line);
+    assert.equal(line.element.textContent, source[next]);
+    port.scrollTop = 5000;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.lineComponentForRow(row).element.textContent, source[row]);
+    port.dispatchEvent(new Event("scrollend"));
+  });
+
   it("reuses a detached tile on reversal without exposing it to hit tests or retaining it at rest", async (t) => {
     const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
     element.setScrollTop(5000);
