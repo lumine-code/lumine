@@ -126,16 +126,81 @@ describe("Workspace", () => {
       }
     });
 
-    it("retires the old item's file-state subscription and debounce when resetting", (t) => {
+    it("retires the old item's file-state subscription and debounce when resetting", async (t) => {
       const current = environment.workspace;
       const release = t.mock.fn();
       const item = copyableElement("div");
       item.onDidChangeFileState = () => new Disposable(release);
       current.getCenter().getActivePane().addItem(item);
-      assert.notEqual(current.stoppedChangingActivePaneItemTimeout, null);
       current.reset(environment.packages);
       assert.equal(release.mock.callCount(), 1);
-      assert.equal(current.stoppedChangingActivePaneItemTimeout, null);
+      const stopped = t.mock.fn();
+      current.onDidStopChangingActivePaneItem(stopped);
+      await timeoutPromise(125);
+      assert.equal(stopped.mock.callCount(), 0);
+    });
+
+    it("ignores a queued file state callback from the previous workspace", (t) => {
+      const current = environment.workspace;
+      const item = copyableElement("div");
+      let notify;
+      item.onDidChangeFileState = (callback) => {
+        notify = callback;
+        return new Disposable();
+      };
+      current.getCenter().getActivePane().addItem(item);
+      current.reset(environment.packages);
+      const edited = t.mock.method(
+        current.applicationDelegate,
+        "setWindowDocumentEdited",
+        () => {},
+      );
+      notify();
+      assert.equal(edited.mock.callCount(), 0);
+    });
+
+    it("keeps the new item's edited state when the outgoing getter switches tabs", (t) => {
+      const current = environment.workspace;
+      const pane = current.getCenter().getActivePane();
+      const item = copyableElement("div");
+      const next = copyableElement("div");
+      let notify;
+      item.save = () => {};
+      item.getFileState = () => "unmodified";
+      item.onDidChangeFileState = (callback) => {
+        notify = callback;
+        return new Disposable();
+      };
+      pane.activateItem(item);
+      const changes = [];
+      t.mock.method(current.applicationDelegate, "setWindowDocumentEdited", (dirty) =>
+        changes.push(dirty),
+      );
+      item.getFileState = () => {
+        pane.activateItem(next);
+        return "modified";
+      };
+      notify();
+      assert.ok(pane.getActiveItem() === next);
+      assert.deepEqual(changes, [false]);
+    });
+
+    it("ignores a notebook notification triggered while releasing file state on reset", (t) => {
+      const current = environment.workspace;
+      const item = copyableElement("div");
+      const read = t.mock.fn();
+      let notify;
+      item.getFileTextEditor = read;
+      item.onDidChangeActiveTextEditors = (callback) => {
+        notify = callback;
+        return new Disposable();
+      };
+      item.onDidChangeFileState = () => new Disposable(() => notify());
+      current.getCenter().getActivePane().addItem(item);
+      assert.equal(typeof notify, "function");
+      read.mock.resetCalls();
+      current.reset(environment.packages);
+      assert.equal(read.mock.callCount(), 0);
     });
 
     it("unregisters and invalidates its provider when the workspace is destroyed", () => {
@@ -177,7 +242,28 @@ describe("Workspace", () => {
       assert.equal(pane.getActiveItem(), editor);
       assert.equal(observed.length, 1);
       assert.equal(observed[0], editor);
-      assert.equal(workspace.hasActiveTextEditor, true);
+      pane.activateItem(copyableElement("div"));
+      assert.equal(observed.length, 2);
+      assert.equal(observed[1], undefined);
+    });
+
+    it("publishes the final editor once when an item observer switches away and back", () => {
+      const pane = workspace.getCenter().getActivePane();
+      const editor = workspace.buildTextEditor();
+      const middle = copyableElement("div");
+      pane.activateItem(middle);
+      const seen = [];
+      workspace.onDidChangeActiveTextEditor((value) => seen.push(value));
+      const once = workspace.onDidChangeActivePaneItem((item) => {
+        if (item !== editor) return;
+        once.dispose();
+        pane.activateItem(middle);
+        pane.activateItem(editor);
+      });
+      pane.activateItem(editor);
+      assert.ok(pane.getActiveItem() === editor);
+      assert.equal(seen.length, 1);
+      assert.ok(seen[0] === editor);
     });
 
     it("invokes observers when the active item of the active pane stops changing", async () => {

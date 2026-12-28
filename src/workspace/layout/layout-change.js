@@ -127,8 +127,7 @@ module.exports = class LayoutChange {
     for (const entry of detached) this.#attach(entry);
     this.guard();
     if (clearHistory) workspace.destroyedItemURIs = [];
-    workspace.hasActiveTextEditor = workspace.getActiveTextEditor() != null;
-    workspace.didChangeCenterTextEditorResolutions(workspace.getCenter().getActivePaneItem());
+    workspace.refreshCenterEditors();
   }
 
   #destroyPanes() {

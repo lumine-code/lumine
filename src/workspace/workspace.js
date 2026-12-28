@@ -20,7 +20,7 @@ const WindowOperations = require("./windows/window-operations");
 const { WindowRestore, hasPaneItemsToRestore } = require("./windows/window-restore");
 const { discardEditorWindows, releaseEditorWindow } = require("./windows/window-cleanup");
 const transferPaneLayout = require("./panes/pane-window-transfer");
-const { fileEditorForItem } = require("./items/item-text-editors");
+const { fileEditorForItem, embeddedEditorForItem } = require("./items/item-text-editors");
 const { confirmItemsClose } = require("./panes/pane-item-close-batch");
 const PaneItemSaveBatch = require("./panes/pane-item-save-batch");
 const PaneCommandContext = require("./panes/command-context");
@@ -39,6 +39,7 @@ const ItemRegistry = require("./items/item-registry");
 const observeDockItemVisibility = require("./items/dock-item-visibility");
 const EditorBufferObservers = require("./items/editor-buffer-observers");
 const EditorGrammarObservers = require("./items/editor-grammar-observers");
+const ActiveItemObservers = require("./items/active-item-observers");
 const WorkspaceItemIndex = require("./items/item-index");
 const CommandAvailabilityObserver = require("../commands/availability-observer");
 const { defaultLocationForItem, allowedLocationsForItem } = require("./panes/pane-item-locations");
@@ -48,7 +49,6 @@ const ItemCreation = require("./items/item-creation");
 const openTextFile = require("./items/text-file-opening");
 const { SPLIT_METHODS } = require("./items/open-destination");
 
-const STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY = 100;
 const ALL_LOCATIONS = ["center", "left", "right", "bottom"];
 
 /**
@@ -305,6 +305,7 @@ module.exports = class Workspace extends Model {
   #textFileProbe = new TextFileProbe();
   #editorBufferObservers;
   #grammarObservers;
+  #activeItems;
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
@@ -326,7 +327,6 @@ module.exports = class Workspace extends Model {
     super(...arguments);
 
     this.disposables = new CompositeDisposable(this.#services);
-    this.updateDocumentEdited = this.updateDocumentEdited.bind(this);
     this.didDestroyPaneItem = this.didDestroyPaneItem.bind(this);
     this.didChangeActivePaneOnPaneContainer = this.didChangeActivePaneOnPaneContainer.bind(this);
     this.didChangeActivePaneItemOnPaneContainer =
@@ -387,7 +387,6 @@ module.exports = class Workspace extends Model {
     this.paneItemURIs = new WeakMap();
     this.destroyedItemURIs = [];
     this.longTitles = null;
-    this.stoppedChangingActivePaneItemTimeout = null;
 
     this.#search = new WorkspaceSearch({ config: this.config, project: this.project });
     this.consumeServices(this.packageManager);
@@ -401,6 +400,7 @@ module.exports = class Workspace extends Model {
       this.textEditorRegistry,
       this.packageManager.hooks,
     );
+    this.#activeItems = new ActiveItemObservers(this, this.#grammarObservers);
     this.paneContainers = {
       center: this.createCenter(),
       left: this.createDock("left"),
@@ -408,9 +408,6 @@ module.exports = class Workspace extends Model {
       bottom: this.createDock("bottom"),
     };
     this.activePaneContainer = this.paneContainers.center;
-    this.hasActiveTextEditor = false;
-    this.previousActiveFileTextEditor = undefined;
-    this.previousActiveEmbeddedTextEditor = undefined;
     this.panelContainers = {};
     for (const location of ["top", "left", "right", "bottom", "header", "footer", "modal"]) {
       this.panelContainers[location] = new PanelContainer({
@@ -847,15 +844,11 @@ module.exports = class Workspace extends Model {
       this.#fileMoves.resetReadiness();
       void this.modalDialogFactory.destroy();
       this.modalDialogFactory = new ModalDialogFactory(this.modalDialogServices);
-      this.cancelStoppedChangingActivePaneItemTimeout();
-      captureLifecycleError(failures, () => this.activeItemSubscriptions?.dispose());
-      this.activeItemSubscriptions = null;
+      captureLifecycleError(failures, () => this.#activeItems.dispose());
       this.emitter.dispose();
       this.emitter = new Emitter();
 
       captureLifecycleError(failures, () => this.#grammarObservers.dispose());
-      captureLifecycleError(failures, () => this.activeItemTextEditorsSubscription?.dispose());
-      this.activeItemTextEditorsSubscription = null;
 
       this.paneContainers.center.destroy();
       this.paneContainers.left.destroy();
@@ -1100,7 +1093,7 @@ module.exports = class Workspace extends Model {
       this.activePaneContainer = paneContainer;
       const pane = paneContainer.getActivePane();
       const item = pane.getActiveItem();
-      this.didChangeActivePaneItem(item);
+      this.#activeItems.observeFocusedItem(item);
       if (this.activePaneContainer !== paneContainer) return;
       this.emitter.emit("did-change-active-pane-container", paneContainer);
       if (this.activePaneContainer !== paneContainer || paneContainer.getActivePane() !== pane)
@@ -1118,117 +1111,11 @@ module.exports = class Workspace extends Model {
   }
 
   didChangeActivePaneItemOnPaneContainer(paneContainer, item) {
-    if (paneContainer === this.getActivePaneContainer()) {
-      this.didChangeActivePaneItem(item);
-      if (
-        paneContainer === this.getActivePaneContainer() &&
-        paneContainer.getActivePaneItem() === item
-      )
-        this.emitter.emit("did-change-active-pane-item", item);
-    }
-
-    // Both the item and editor events are synchronous. If a listener
-    // selected something else it already published the new center state.
-    if (paneContainer === this.getCenter() && paneContainer.getActivePaneItem() === item) {
-      const hadActiveTextEditor = this.hasActiveTextEditor;
-      this.hasActiveTextEditor = item instanceof TextEditor;
-
-      if (this.hasActiveTextEditor || hadActiveTextEditor) {
-        const itemValue = this.hasActiveTextEditor ? item : undefined;
-        this.emitter.emit("did-change-active-text-editor", itemValue);
-      }
-
-      if (paneContainer === this.getCenter() && paneContainer.getActivePaneItem() === item)
-        this.didChangeCenterTextEditorResolutions(item);
-    }
+    this.#activeItems.itemChanged(paneContainer, item);
   }
 
-  // The center's active item decides the derived file and embedded text
-  // editors; an item that embeds its editors also reports when they change,
-  // through the same protocol the getters read (see
-  // {@link #getActiveFileTextEditor} and {@link #getActiveEmbeddedTextEditor}).
-  didChangeCenterTextEditorResolutions(item) {
-    const previous = this.activeItemTextEditorsSubscription;
-    const current =
-      !(item instanceof TextEditor) && typeof item?.onDidChangeActiveTextEditors === "function"
-        ? new CompositeDisposable()
-        : null;
-    this.activeItemTextEditorsSubscription = current;
-    previous?.dispose();
-    if (this.activeItemTextEditorsSubscription !== current) return;
-    if (current) {
-      const subscription = item.onDidChangeActiveTextEditors(() => {
-        if (!current.disposed) this.emitTextEditorResolutionChanges();
-      });
-      // Registering a notebook listener can synchronously switch views.
-      if (current.disposed) {
-        subscription?.dispose();
-        return;
-      }
-      if (subscription) current.add(subscription);
-    }
-
-    this.emitTextEditorResolutionChanges();
-  }
-
-  // Emit-if-changed for both derived editors. Items fire their change signal
-  // freely — a view refresh, an editor rebuild — so the dedup lives here, and
-  // switching between two views of one document stays silent.
-  emitTextEditorResolutionChanges() {
-    const fileTextEditor = this.getActiveFileTextEditor();
-    if (fileTextEditor !== this.previousActiveFileTextEditor) {
-      this.previousActiveFileTextEditor = fileTextEditor;
-      this.emitter.emit("did-change-active-file-text-editor", fileTextEditor);
-      if (this.previousActiveFileTextEditor !== fileTextEditor) return;
-    }
-
-    const embeddedTextEditor = this.getActiveEmbeddedTextEditor();
-    if (embeddedTextEditor !== this.previousActiveEmbeddedTextEditor) {
-      this.previousActiveEmbeddedTextEditor = embeddedTextEditor;
-      this.emitter.emit("did-change-active-embedded-text-editor", embeddedTextEditor);
-      if (
-        this.previousActiveFileTextEditor !== fileTextEditor ||
-        this.previousActiveEmbeddedTextEditor !== embeddedTextEditor
-      )
-        return;
-    }
-
-    this.#grammarObservers.updateActiveItem(
-      this.getCenter().getActivePaneItem(),
-      fileTextEditor,
-      embeddedTextEditor,
-    );
-  }
-
-  didChangeActivePaneItem(item) {
-    this.cancelStoppedChangingActivePaneItemTimeout();
-    const previous = this.activeItemSubscriptions;
-    const current = (this.activeItemSubscriptions = new CompositeDisposable());
-    previous?.dispose();
-    if (current.disposed) return;
-    this.updateDocumentEdited();
-    if (current.disposed) return;
-
-    if (item != null && typeof item.onDidChangeFileState === "function") {
-      const subscription = item.onDidChangeFileState(this.updateDocumentEdited);
-      if (current.disposed) {
-        subscription?.dispose();
-        return;
-      }
-      if (subscription) current.add(subscription);
-    }
-
-    this.stoppedChangingActivePaneItemTimeout = setTimeout(() => {
-      this.stoppedChangingActivePaneItemTimeout = null;
-      this.emitter.emit("did-stop-changing-active-pane-item", item);
-    }, STOPPED_CHANGING_ACTIVE_PANE_ITEM_DELAY);
-  }
-
-  cancelStoppedChangingActivePaneItemTimeout() {
-    if (this.stoppedChangingActivePaneItemTimeout != null) {
-      clearTimeout(this.stoppedChangingActivePaneItemTimeout);
-      this.stoppedChangingActivePaneItemTimeout = null;
-    }
+  refreshCenterEditors() {
+    this.#activeItems.refreshCenter();
   }
 
   setDraggingItem(draggingItem) {
@@ -1355,19 +1242,6 @@ module.exports = class Workspace extends Model {
     saved?.catch((error) => console.error("Unable to save the pane item location", error));
   }
 
-  // On macOS, fades the application window's proxy icon when the current item
-  // has a dirty file state.
-  updateDocumentEdited() {
-    const activePaneItem = this.getActivePaneItem();
-    const dirty =
-      activePaneItem != null &&
-      typeof activePaneItem.getFileState === "function" &&
-      (typeof activePaneItem.save === "function" || typeof activePaneItem.saveAs === "function")
-        ? activePaneItem.getFileState() !== "unmodified"
-        : false;
-    this.applicationDelegate.setWindowDocumentEdited(dirty);
-  }
-
   /**
    * @category Event Subscription
    */
@@ -1477,9 +1351,8 @@ module.exports = class Workspace extends Model {
     this.invalidateLongTitles();
     this.itemOpened(item);
     this.#rememberItemLocation(item, newURI, pane.getContainer().getLocation());
-    if (this.getActivePaneItem() === item) this.didChangeActivePaneItem(item);
-    if (this.getCenter().getActivePaneItem() === item)
-      this.didChangeCenterTextEditorResolutions(item);
+    if (this.getActivePaneItem() === item) this.#activeItems.observeFocusedItem(item);
+    if (this.getCenter().getActivePaneItem() === item) this.refreshCenterEditors();
     this.emitter.emit("did-change-pane-item-uri", { item, pane, oldURI, newURI });
   }
 
@@ -3055,15 +2928,7 @@ module.exports = class Workspace extends Model {
    * @category Text Editors
    */
   getActiveFileTextEditor() {
-    const activeItem = this.getCenter().getActivePaneItem();
-    if (activeItem instanceof TextEditor) {
-      return activeItem;
-    }
-    const editor =
-      typeof activeItem?.getFileTextEditor === "function" ? activeItem.getFileTextEditor() : null;
-    if (editor instanceof TextEditor) {
-      return editor;
-    }
+    return fileEditorForItem(this.getCenter().getActivePaneItem());
   }
 
   /**
@@ -3085,17 +2950,7 @@ module.exports = class Workspace extends Model {
    * @category Text Editors
    */
   getActiveEmbeddedTextEditor() {
-    const activeItem = this.getCenter().getActivePaneItem();
-    if (activeItem instanceof TextEditor) {
-      return activeItem;
-    }
-    const editor =
-      typeof activeItem?.getActiveEmbeddedTextEditor === "function"
-        ? activeItem.getActiveEmbeddedTextEditor()
-        : null;
-    if (editor instanceof TextEditor) {
-      return editor;
-    }
+    return embeddedEditorForItem(this.getCenter().getActivePaneItem());
   }
 
   // Save all pane items.
@@ -3443,14 +3298,13 @@ module.exports = class Workspace extends Model {
     this.#layoutGeneration++;
     capture(() => this.#itemOpenRequests.destroy());
     this.incoming.clear();
+    capture(() => this.#activeItems.dispose());
     capture(() => this.#grammarObservers.dispose());
     capture(() => this.fileDocumentObservation?.dispose());
     capture(() => this.#editorBufferObservers?.dispose());
     capture(() => this.fileDocuments.dispose());
     capture(() => this.#search.dispose());
     capture(() => this.closeStateStore());
-    capture(() => this.activeItemTextEditorsSubscription?.dispose());
-    this.activeItemTextEditorsSubscription = null;
     capture(() => {
       void this.modalDialogFactory.destroy();
     });
@@ -3458,11 +3312,6 @@ module.exports = class Workspace extends Model {
     capture(() => this.paneContainers.left.destroy());
     capture(() => this.paneContainers.right.destroy());
     capture(() => this.paneContainers.bottom.destroy());
-    capture(() => this.cancelStoppedChangingActivePaneItemTimeout());
-    if (this.activeItemSubscriptions != null) {
-      capture(() => this.activeItemSubscriptions.dispose());
-      this.activeItemSubscriptions = null;
-    }
     if (this.element) capture(() => this.element.destroy());
     throwLifecycleErrors(failures, "Unable to destroy every workspace presentation cleanly.");
   }

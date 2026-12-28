@@ -664,6 +664,43 @@ describe("Workspace", () => {
       cellEditorB.destroy();
     });
 
+    it("ignores non-callable editor properties and invalid results across command and pane lookups", () => {
+      item.element = document.createElement("div");
+      pane.activateItem(item);
+      for (const invalid of [true, () => ({})]) {
+        item.getFileTextEditor = invalid;
+        item.getActiveEmbeddedTextEditor = invalid;
+        assert.equal(workspace.getActiveFileTextEditor(), undefined);
+        assert.equal(workspace.getActiveEmbeddedTextEditor(), undefined);
+        assert.equal(pane.getContainer().getActiveFileTextEditor(), undefined);
+        assert.equal(pane.getContainer().getActiveEmbeddedTextEditor(), undefined);
+        const context = workspace.resolveCommandContext(pane.getElement());
+        assert.equal(context.fileEditor, undefined);
+        assert.equal(context.embeddedEditor, undefined);
+      }
+    });
+
+    it("propagates errors from an active item's editor methods", () => {
+      pane.activateItem(item);
+      const error = new Error("Cannot read the active editor");
+      item.getFileTextEditor = item.getActiveEmbeddedTextEditor = () => {
+        throw error;
+      };
+      try {
+        assert.throws(
+          () => workspace.getActiveFileTextEditor(),
+          (thrown) => thrown === error,
+        );
+        assert.throws(
+          () => workspace.getActiveEmbeddedTextEditor(),
+          (thrown) => thrown === error,
+        );
+      } finally {
+        item.getFileTextEditor = () => fileEditor;
+        item.getActiveEmbeddedTextEditor = () => activeEmbedded;
+      }
+    });
+
     it("resolves both editors through the active item's protocol methods", () => {
       const files = [];
       const embedded = [];
@@ -703,6 +740,31 @@ describe("Workspace", () => {
       assert.equal(changeCallbacks.length, 0);
     });
 
+    it("keeps the selection made while releasing the previous notebook listener", () => {
+      const next = { ...item, getTitle: () => "New notebook" };
+      const skipped = copyableElement("div");
+      item.onDidChangeActiveTextEditors = () => ({
+        dispose() {
+          if (pane.getActiveItem() === skipped) pane.activateItem(next);
+        },
+      });
+      pane.activateItem(item);
+      const files = [];
+      const cells = [];
+      workspace.onDidChangeActiveFileTextEditor((value) => files.push(value));
+      workspace.onDidChangeActiveEmbeddedTextEditor((value) => cells.push(value));
+      pane.activateItem(skipped);
+      assert.ok(pane.getActiveItem() === next);
+      assert.equal(files.length, 0);
+      assert.equal(cells.length, 0);
+      activeEmbedded = cellEditorB;
+      for (const change of [...changeCallbacks]) change();
+      assert.equal(cells.length, 1);
+      assert.ok(cells[0] === cellEditorB);
+      pane.activateItem(copyableElement("div"));
+      assert.equal(changeCallbacks.length, 0);
+    });
+
     it("does not restore a notebook grammar lease after a file observer switches views", (t) => {
       const next = copyableElement("div");
       const file = t.mock.method(fileEditor, "observeGrammar");
@@ -717,6 +779,28 @@ describe("Workspace", () => {
       assert.equal(cell.mock.callCount(), 0);
       assert.equal(changeCallbacks.length, 0);
     });
+
+    for (const getter of ["getFileTextEditor", "getActiveEmbeddedTextEditor"]) {
+      it(`ignores the result when ${getter} switches to a different item`, () => {
+        pane.activateItem(item);
+        const next = copyableElement("div");
+        const files = [];
+        const cells = [];
+        workspace.onDidChangeActiveFileTextEditor((value) => files.push(value));
+        workspace.onDidChangeActiveEmbeddedTextEditor((value) => cells.push(value));
+        item[getter] = () => {
+          pane.activateItem(next);
+          return getter === "getFileTextEditor" ? fileEditor : cellEditorA;
+        };
+        for (const change of [...changeCallbacks]) change();
+        assert.ok(pane.getActiveItem() === next);
+        assert.equal(files.length, 1);
+        assert.equal(files[0], undefined);
+        assert.equal(cells.length, 1);
+        assert.equal(cells[0], undefined);
+        assert.equal(changeCallbacks.length, 0);
+      });
+    }
 
     it("shares one grammar observer between a registered fragment and the active cell", (t) => {
       const observe = t.mock.method(cellEditorA, "observeGrammar");
