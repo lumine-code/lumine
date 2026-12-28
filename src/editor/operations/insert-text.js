@@ -5,13 +5,9 @@ function isPromise(value) {
   return value != null && typeof value.then === "function";
 }
 
-function insertText(editor, text, options = {}) {
-  editor.commitSelectionPreview();
-  if (!editor.ensureWritable("insertText", options)) return;
-  options = { ...options };
-  const input = inputFor(editor);
-  input.notifyInput();
-  const pendingInput = input.preparing;
+// A null result requires a private indentation draft. Keep the requested
+// options intact in case a will-insert observer redirects the insertion.
+function directOptions(editor, text, options, pendingInput) {
   const mode = editor.buffer.getLanguageMode();
   const newline = text === "\n" || text === "\r\n";
   let editedCanChange =
@@ -28,13 +24,68 @@ function insertText(editor, text, options = {}) {
       (newline && (options.autoIndentNewline ?? editor.shouldAutoIndent())) ||
       (options.autoIndent && text.includes("\n")) ||
       editedCanChange)
-  ) {
-    return editor.transactWithAutoIndentation(
-      (editor) => editor.insertText(text, options),
-      options,
-    );
+  )
+    return null;
+  return options;
+}
+
+function insertText(editor, text, options = {}) {
+  editor.commitSelectionPreview();
+  if (!editor.ensureWritable("insertText", options)) return;
+  if (editor.isDestroyed() || options.signal?.aborted || options.isCurrent?.() === false)
+    return false;
+  options = { ...options };
+  const input = inputFor(editor);
+  input.notifyInput();
+  let direct = directOptions(editor, text, options, input.preparing);
+  if (!direct)
+    return editor.transactWithAutoIndentation((draft) => draft.insertText(text, options), options);
+  if (editor.emitter.listenerCountForEventName("will-insert-text")) {
+    const buffer = editor.buffer;
+    const revision = buffer.getTextRevision();
+    const mode = buffer.getLanguageMode();
+    const epoch = mode.getSyntaxRequestEpoch?.();
+    const autoIndent = editor.shouldAutoIndent();
+    const intent = editor.selectionIntent;
+    // Invalidate on any selection change without copying every cursor.
+    const unchanged = editor.cacheSelectionCheck(() => false);
+    if (
+      !editor.emitWillInsertTextEvent(text) ||
+      options.signal?.aborted ||
+      options.isCurrent?.() === false ||
+      editor.isDestroyed() ||
+      buffer.isDestroyed() ||
+      editor.buffer !== buffer ||
+      editor.selectionIntent !== intent ||
+      (!options.bypassReadOnly && editor.isReadOnly())
+    )
+      return false;
+    if (
+      !unchanged() ||
+      buffer.getTextRevision() !== revision ||
+      buffer.getLanguageMode() !== mode ||
+      mode.getSyntaxRequestEpoch?.() !== epoch ||
+      mode.syntaxConfigurationPending ||
+      autoIndent !== editor.shouldAutoIndent() ||
+      input.preparing
+    ) {
+      direct = directOptions(editor, text, options, input.preparing);
+      // The observer has accepted this input exactly once, even if its new
+      // target now requires asynchronous indentation.
+      if (!direct)
+        return editor.transactWithAutoIndentation(
+          (draft) => insertAccepted(draft, text, { ...options }),
+          options,
+        );
+    }
+  } else if (!editor.emitWillInsertTextEvent(text)) {
+    // Private drafts forward the event to the live editor.
+    return false;
   }
-  if (!editor.emitWillInsertTextEvent(text)) return false;
+  return insertAccepted(editor, text, direct);
+}
+
+function insertAccepted(editor, text, options) {
   let groupLastChanges = false;
   if (options.undo === "skip") {
     options = Object.assign({}, options);
