@@ -896,6 +896,37 @@ test("deleting inserted paint rolls back the boundary and current worker paint r
   assert.deepEqual(at(cache, point(0, 4)), [1, 8]);
 });
 
+test("keeps unchanged scope prefixes across independent edits and accounts for split boundaries", () => {
+  const cache = new HighlightCache();
+  const events = [];
+  for (let row = 0; row < 256; row++) {
+    events.push({ position: point(row), open: [2, 3], close: [] });
+    events.push({ position: point(row, 5), close: [3, 2], open: [] });
+  }
+  record(cache, point(0), point(256), [1], events);
+  const snapshot = cache.snapshots[0];
+  assert.deepEqual(at(cache, point(255, 4)), [1, 2, 3]);
+  const saved = cache.scopeCheckpoints.get(snapshot);
+  const prefix = saved.scopes[2];
+  const initial = cache.getStats().checkpointBytes;
+  assert.ok(prefix);
+  cache.edit(insertion(64, 5), { extendScopes: [1, 2, 3] });
+  assert.deepEqual(at(cache, point(64, 5)), [1, 2, 3]);
+  assert.equal(cache.scopeCheckpoints.get(snapshot), saved);
+  assert.equal(cache.getStats().checkpointBytes, initial);
+  cache.edit(insertion(96, 5), { extendScopes: [1, 2] });
+  assert.deepEqual(at(cache, point(96, 5)), [1, 2]);
+  assert.equal(cache.scopeCheckpoints.get(snapshot).scopes[2], prefix);
+  assert.equal(saved.scopes.length, 4);
+  assert.equal(saved.count, snapshot.events.length);
+  assert.ok(cache.getStats().checkpointBytes < initial);
+  assert.equal(cache.getStats().checkpointBytes, saved.bytes);
+  assert.deepEqual(at(cache, point(255, 5)), [1]);
+  assert.equal(cache.getStats().checkpointBytes, saved.bytes);
+  cache.removeSnapshot(0);
+  assert.equal(cache.getStats().checkpointBytes, 0);
+});
+
 test("invalidates dense scope checkpoints after boundary splitting with unchanged event count", () => {
   const cache = new HighlightCache();
   const events = [];

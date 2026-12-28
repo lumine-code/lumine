@@ -23,10 +23,14 @@ const snapshotBytes = (snapshot) =>
   snapshot.events.reduce((bytes, event) => bytes + eventBytes(event), 0);
 const applyScopes = (scopes, event) => {
   for (const id of event.close) {
+    if (scopes[scopes.length - 1] === id) {
+      scopes.pop();
+      continue;
+    }
     const index = scopes.lastIndexOf(id);
     if (index !== -1) scopes.splice(index, 1);
   }
-  scopes.push(...event.open);
+  if (event.open.length) scopes.push(...event.open);
 };
 
 function shift(point, edit, right = false) {
@@ -128,6 +132,23 @@ class HighlightCache {
     const saved = this.scopeCheckpoints.get(snapshot);
     if (saved) this.checkpointBytes -= saved.bytes;
     this.scopeCheckpoints.delete(snapshot);
+  }
+  // A checkpoint describes the stack *before* its first event. A split
+  // later in the tile must not make every cursor replay the entire prefix.
+  trimCheckpoints(snapshot, start, previousCount) {
+    const saved = this.scopeCheckpoints.get(snapshot);
+    if (!saved) return;
+    if (start < 64 || saved.count !== previousCount) return this.dropCheckpoints(snapshot);
+    const last = Math.floor(start / 64);
+    let freed = 0;
+    while (saved.scopes.length > last + 1) freed += 32 + saved.scopes.pop().length * 8;
+    if (saved.tail && saved.tail.index > last) {
+      freed += saved.tail.bytes;
+      saved.tail = null;
+    }
+    saved.count = snapshot.events.length;
+    saved.bytes -= freed;
+    this.checkpointBytes -= freed;
   }
   forgetSnapshot(snapshot) {
     const cost = this.snapshotCosts.get(snapshot);
@@ -298,6 +319,7 @@ class HighlightCache {
   }
   extendBoundary(snapshot, start, edit) {
     if (compare(snapshot.start, edit.start) > 0) return start;
+    const count = snapshot.events.length;
     let end = start;
     while (end < snapshot.events.length && compare(snapshot.events[end].position, edit.start) === 0)
       end++;
@@ -318,8 +340,26 @@ class HighlightCache {
         inserted.reduce((bytes, event) => bytes + eventBytes(event), 0),
         2,
       );
-      this.dropCheckpoints(snapshot);
+      this.trimCheckpoints(snapshot, start, count);
       return start + 2;
+    }
+    if (end === start + 1) {
+      const event = snapshot.events[start];
+      // When all closes stay together, moving one boundary leaves the
+      // entire scope sequence intact, including checkpoints past the edit.
+      if (
+        (event.close.length || event.open.length) &&
+        event.close.every((id) => edit.extendScopes.has(id))
+      ) {
+        snapshot.events[start] = { ...event, position: copy(edit.newEnd) };
+        return end;
+      }
+      if (
+        event.close.length &&
+        !event.open.length &&
+        !event.close.some((id) => edit.extendScopes.has(id))
+      )
+        return end;
     }
     const left = [],
       right = [],
@@ -351,7 +391,7 @@ class HighlightCache {
     );
     // Splitting/reordering boundaries changes scope prefixes even when the
     // number of events happens to remain identical.
-    this.dropCheckpoints(snapshot);
+    this.trimCheckpoints(snapshot, start, count);
     return start + left.length + right.length;
   }
   materialize(snapshot) {
