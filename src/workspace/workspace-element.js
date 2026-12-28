@@ -403,12 +403,11 @@ class WorkspaceElement extends HTMLElement {
         return;
     }
 
-    // If we haven't left the currently hovered dock, don't change anything.
-    if (this.hoveredDock && this.hoveredDock.pointWithinHoverArea(mousePosition, true)) return;
+    if (this.hoveredDock?.pointWithinToggleArea(mousePosition, true)) return;
 
     const docks = [this.model.getLeftDock(), this.model.getRightDock(), this.model.getBottomDock()];
     const nextHoveredDock = docks.find(
-      (dock) => dock !== this.hoveredDock && dock.pointWithinHoverArea(mousePosition),
+      (dock) => dock !== this.hoveredDock && dock.pointWithinToggleArea(mousePosition),
     );
     docks.forEach((dock) => {
       dock.setHovered(dock === nextHoveredDock);

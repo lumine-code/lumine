@@ -205,9 +205,7 @@ module.exports = class Dock {
       this.restoreRequestedVisible = !(this.restoreRequestedVisible ?? this.state.visible);
       return;
     }
-    const state = { visible: !this.state.visible };
-    if (!state.visible) state.hovered = false;
-    this.setState(state);
+    this.setState({ visible: !this.state.visible });
   }
 
   /**
@@ -244,6 +242,8 @@ module.exports = class Dock {
     const wasContentVisible = this.isContentVisible();
     const prevState = this.state;
     const nextState = Object.assign({}, prevState, newState);
+    // Hover at the window edge doesn't follow the toggle to the divider or back.
+    if (prevState.hovered && prevState.visible !== nextState.visible) nextState.hovered = false;
 
     this.state = nextState;
 
@@ -375,7 +375,7 @@ module.exports = class Dock {
     if (this.state.restoring || retainView) return;
     // Hide the dock if you remove the last item.
     if (!this.hasPaneItems()) {
-      this.setState({ visible: false, hovered: false, size: null });
+      this.setState({ visible: false, size: null });
     }
   }
 
@@ -579,12 +579,31 @@ module.exports = class Dock {
     window.removeEventListener("dragend", this.handleDragEnd);
   }
 
-  // Determine whether the cursor is within the dock hover area. This isn't as simple as just using
-  // mouseenter/leave because we want to be a little more forgiving. For example, if the cursor is
-  // over the footer, we want to show the bottom dock's toggle button. Also note that our criteria
-  // for detecting entry are different than detecting exit but, in order for us to avoid jitter, the
-  // area considered when detecting exit MUST fully encompass the area considered when detecting
-  // entry.
+  pointWithinToggleArea(point, detectingExit) {
+    if (!this.state.visible) return this.pointWithinHoverArea(point, detectingExit);
+
+    // The mask stays in place while the inner button slides in and out.
+    const bounds = this.refs?.toggleButton?.element.getBoundingClientRect();
+    if (!bounds?.width || !bounds.height) return false;
+
+    // Make the toggle easy to find along the divider, with a little extra
+    // room to leave in either direction without flickering at the boundary.
+    const extra = detectingExit ? 10 : 0;
+    const along = 75 + extra;
+    const across = 20 + extra;
+    const horizontal = this.location === "bottom";
+    const marginX = horizontal ? along : across;
+    const marginY = horizontal ? across : along;
+    return (
+      point.x >= bounds.left - marginX &&
+      point.x <= bounds.right + marginX &&
+      point.y >= bounds.top - marginY &&
+      point.y <= bounds.bottom + marginY
+    );
+  }
+
+  // Closed docks and drag targets use the whole dock and the window edge,
+  // including panels such as the footer beyond the bottom dock.
   pointWithinHoverArea(point, detectingExit) {
     // A mouse move can reach the workspace before this dock has rendered, so
     // neither `refs` nor its elements exist yet. An unrendered dock occupies

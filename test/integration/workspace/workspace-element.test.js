@@ -371,7 +371,7 @@ describe("WorkspaceElement", () => {
       );
     });
 
-    it("shows the toggle button when the dock is open", async () => {
+    it("moves each toggle between the divider and the window edge without carrying over hover", async () => {
       await Promise.all([
         lumine.workspace.open({
           canCopy: () => false,
@@ -422,8 +422,8 @@ describe("WorkspaceElement", () => {
 
       // --- Right Dock ---
 
-      // Mouse over where the toggle button would be if the dock were hovered
-      await moveMouse({ clientX: 440, clientY: 150 });
+      // Moving inside the dock away from the divider keeps the button hidden.
+      await moveMouse({ clientX: 540, clientY: 150 });
       expectToggleButtonHidden(leftDock);
       expectToggleButtonHidden(rightDock);
       expectToggleButtonHidden(bottomDock);
@@ -454,12 +454,11 @@ describe("WorkspaceElement", () => {
       // Click the toggle button again
       await clickToggle(rightDock);
       assert.equal(rightDock.isVisible(), true);
-      expectToggleButtonVisible(rightDock, "icon-chevron-right");
+      expectToggleButtonHidden(rightDock);
 
       // --- Left Dock ---
 
-      // Mouse over where the toggle button would be if the dock were hovered
-      await moveMouse({ clientX: 160, clientY: 150 });
+      await moveMouse({ clientX: 60, clientY: 150 });
       expectToggleButtonHidden(leftDock);
       expectToggleButtonHidden(rightDock);
       expectToggleButtonHidden(bottomDock);
@@ -490,7 +489,7 @@ describe("WorkspaceElement", () => {
       // Click the toggle button again
       await clickToggle(leftDock);
       assert.equal(leftDock.isVisible(), true);
-      expectToggleButtonVisible(leftDock, "icon-chevron-left");
+      expectToggleButtonHidden(leftDock);
 
       // --- Bottom Dock ---
 
@@ -499,8 +498,7 @@ describe("WorkspaceElement", () => {
       workspaceElement.handleCenterLeave(
         new MouseEvent("mouseleave", { clientX: 140, clientY: 150 }),
       );
-      // Mouse over where the toggle button would be if the dock were hovered
-      await moveMouse({ clientX: 300, clientY: 190 });
+      await moveMouse({ clientX: 300, clientY: 270 });
       expectToggleButtonHidden(leftDock);
       expectToggleButtonHidden(rightDock);
       expectToggleButtonHidden(bottomDock);
@@ -531,10 +529,43 @@ describe("WorkspaceElement", () => {
       // Click the toggle button again
       await clickToggle(bottomDock);
       assert.equal(bottomDock.isVisible(), true);
-      expectToggleButtonVisible(bottomDock, "icon-chevron-down");
+      expectToggleButtonHidden(bottomDock);
     });
 
     for (const location of ["left", "right", "bottom"]) {
+      it(`reveals the open ${location} dock toggle only near its position on the divider`, async () => {
+        const dock = lumine.workspace.paneContainers[location];
+        dock.setState({ visible: true, size: 150 });
+        const bounds = dock.refs.toggleButton.element.getBoundingClientRect();
+        const icon = `icon-chevron-${location === "bottom" ? "down" : location}`;
+        // Measure from the fixed mask, even while the button slides in or out.
+        const move = (depth, along) => {
+          const point = {
+            left: { clientX: bounds.left - depth, clientY: bounds.bottom + along },
+            right: { clientX: bounds.right + depth, clientY: bounds.bottom + along },
+            bottom: { clientX: bounds.right + along, clientY: bounds.bottom + depth },
+          }[location];
+          return moveMouseInViewport(point);
+        };
+
+        await move(21, 0);
+        expectToggleButtonHidden(dock);
+        await move(10, 76);
+        expectToggleButtonHidden(dock);
+        await move(20, 75);
+        expectToggleButtonVisible(dock, icon);
+        await move(30, 85);
+        expectToggleButtonVisible(dock, icon);
+        await move(31, 0);
+        expectToggleButtonHidden(dock);
+
+        workspaceElement.handleCenterEnter();
+        await move(-10, -25);
+        expectToggleButtonVisible(dock, icon);
+        await move(-10, 86);
+        expectToggleButtonHidden(dock);
+      });
+
       it(`hides the ${location} dock toggle when the pointer leaves the window and restores it on return`, async () => {
         const dock = lumine.workspace[`get${location[0].toUpperCase()}${location.slice(1)}Dock`]();
         const edge = {
@@ -555,8 +586,12 @@ describe("WorkspaceElement", () => {
 
         try {
           for (const visible of [false, true]) {
-            if (visible) dock.show();
-            await moveMouse(edge);
+            if (visible) dock.setState({ visible: true, size: 150 });
+            const bounds = dock.refs.toggleButton.element.getBoundingClientRect();
+            const point = visible
+              ? { clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2 }
+              : edge;
+            await moveMouseInViewport(point);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(
@@ -566,7 +601,7 @@ describe("WorkspaceElement", () => {
 
             // Chromium can report the last point inside the window on exit.
             // That point still belongs to the dock's expanded hover area.
-            workspaceElement.htmlElement.dispatchEvent(new MouseEvent("mouseleave", edge));
+            workspaceElement.htmlElement.dispatchEvent(new MouseEvent("mouseleave", point));
             specClock.tick(100);
             await waitForFrames(() => true, { frames: 2, description: "window leave render" });
 
@@ -574,7 +609,7 @@ describe("WorkspaceElement", () => {
             for (const candidate of docks) expectToggleButtonHidden(candidate);
             assert.equal(dock.isVisible(), visible);
 
-            await moveMouse(edge);
+            await moveMouseInViewport(point);
             assert.equal(dock.state.hovered, true);
             assert.ok(
               dock.refs.toggleButton.element.classList.contains(
@@ -742,18 +777,17 @@ describe("WorkspaceElement", () => {
       }
     });
 
-    // Coordinates below are relative to the workspace element, not to the
-    // viewport. `pointWithinHoverArea` compares against
-    // `getBoundingClientRect()`, so passing raw viewport pixels only works
-    // while the workspace happens to start at the viewport origin — which it
-    // does when this file runs alone and does not when the whole suite has
-    // been leaving elements in the body before it.
-    async function moveMouse(coordinates) {
+    // Convert workspace-relative fixture positions to viewport coordinates.
+    function moveMouse(coordinates) {
       const bounds = workspaceElement.getBoundingClientRect();
-      workspaceElement.handleEdgesMouseMove({
+      return moveMouseInViewport({
         clientX: bounds.left + coordinates.clientX,
         clientY: bounds.top + coordinates.clientY,
       });
+    }
+
+    async function moveMouseInViewport(point) {
+      workspaceElement.handleEdgesMouseMove(point);
       await new Promise((resolve) => window.requestAnimationFrame(resolve));
     }
 
