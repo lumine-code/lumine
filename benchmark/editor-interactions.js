@@ -12,6 +12,7 @@ const pulses = 36;
 const word = "xyz".repeat(pulses / 3);
 const expression = " + config.items[0].value";
 const identifier = "_długość_podpór_Δσ_αβγδεζηθι";
+const multicursor = "thisisalongervariablename";
 const spacingMs = 20;
 const holdMs = 1500;
 const scopes = {
@@ -167,7 +168,31 @@ function install(home, typed) {
     }
   }
 
-  function onTypingLayout(inputs, latency, activity) {
+  function prepareCursors(count, replace) {
+    const stride = editor.getGrammar().scopeName === "source.sofistik" ? 1 : 4;
+    const rows = editor.getLineCount();
+    const start = row + (count - 1) * stride < rows ? row : (rows % 4) + 1;
+    const lines = source.split("\n");
+    const targets = Array.from({ length: count }, (_, i) => {
+      const r = start + i * stride;
+      const end = lines[r].indexOf("scale") + 5;
+      check(end >= 5, "multicursor fixture");
+      const from = replace ? end - 5 : end;
+      lines[r] = lines[r].slice(0, from) + typed + lines[r].slice(end);
+      return { row: r, column: from, end };
+    });
+    editor.setSelectedBufferRanges(
+      targets.map(({ row, column, end }) => [
+        [row, column],
+        [row, end],
+      ]),
+      { autoscroll: false },
+    );
+    check(editor.getCursorCount() === count, "initial cursors");
+    return { targets, expected: lines.join("\n") };
+  }
+
+  function onTypingLayout(inputs, latency, activity, { row, column, end }) {
     const original = editor.lineTextForBufferRow(row);
     return element.onDidLayoutVisibleLines(() => {
       const pos = editor.getCursorBufferPosition();
@@ -175,7 +200,7 @@ function install(home, typed) {
       if (pos.row !== row || n <= latency.length || n > inputs.length) return;
       const prefix = typed.slice(0, n);
       const before = original.slice(0, column) + prefix;
-      const after = original.slice(column);
+      const after = original.slice(end);
       const actual = editor.lineTextForBufferRow(row);
       // A generated close may precede the corresponding physical key.
       // The final text still has to match the complete input exactly.
@@ -203,8 +228,9 @@ function install(home, typed) {
     }
   }
 
-  async function begin(op) {
+  async function begin(op, count, replace) {
     const page = op === "down" || op === "up";
+    const batch = count && prepareCursors(count, replace);
     if (page)
       editor.setSelectedBufferRange(
         [
@@ -213,7 +239,7 @@ function install(home, typed) {
         ],
         { reversed: true },
       );
-    else editor.setCursorBufferPosition([row, column]);
+    else if (!batch) editor.setCursorBufferPosition([row, column]);
     editor.scrollToCursorPosition({ mode: "center" });
     await wait(600);
     const rect = view.refs.scrollContainer.getBoundingClientRect();
@@ -267,7 +293,10 @@ function install(home, typed) {
         if (type === `editor:scroll-${op}`) command = true;
       }),
     ];
-    if (op === "typing") subscriptions.push(onTypingLayout(inputs, latency, activity));
+    if (op === "typing") {
+      const target = batch?.targets.at(-1) ?? { row, column, end: column };
+      subscriptions.push(onTypingLayout(inputs, latency, activity, target));
+    }
     const observe = (t) => {
       frames.push(t);
       if (!document.hasFocus()) lostFocus = true;
@@ -297,13 +326,22 @@ function install(home, typed) {
         check(extendedWhileScrolling, "selection froze during scroll");
       if (op === "edge") check(delta > 0, "edge autoscroll");
       if (op === "typing") {
-        const at = editor.getBuffer().characterIndexForPosition({ row, column });
-        check(
-          inputs.length === typed.length &&
-            latency.length === typed.length &&
-            editor.getText() === source.slice(0, at) + typed + source.slice(at),
-          "typed text or DOM",
-        );
+        check(inputs.length === typed.length && latency.length === typed.length, "typing layouts");
+        if (batch) {
+          const positions = editor.getCursorBufferPositions();
+          check(
+            positions.length === count &&
+              batch.targets.every(
+                ({ row, column }, i) =>
+                  positions[i].row === row && positions[i].column === column + typed.length,
+              ),
+            "final cursor positions",
+          );
+          check(editor.getText() === batch.expected, "multicursor text");
+        } else {
+          const at = editor.getBuffer().characterIndexForPosition({ row, column });
+          check(editor.getText() === source.slice(0, at) + typed + source.slice(at), "typed text");
+        }
       } else {
         check(editor.getText() === source, "scroll or selection edited text");
         if (page || op === "wheel") check(unchanged(), "selection moved");
@@ -321,6 +359,7 @@ function install(home, typed) {
       if (op === "typing") {
         editor.revertToCheckpoint(checkpoint);
         check(editor.getText() === source, "restore typed text");
+        if (batch) check(unchanged(), "restore multicursor selection");
       }
       return {
         op,
@@ -469,15 +508,32 @@ async function exercise(client, home, rows, extension, typed) {
   fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
   try {
     const metadata = await call("open", file, scopes[extension], rows, typed === expression);
-    const operations =
-      typed !== word
-        ? ["typing"]
-        : ["wheel", "held", "drag", "moving", "select", "edge", "down", "up", "typing"];
-    for (const op of operations) {
-      workload = typed === identifier ? "identifier" : typed === expression ? "expression" : op;
-      const { x, y } = await play(client, op, await call("begin", op), typed);
+    const run = async (op, name = op, cursors, replace) => {
+      workload = name;
+      const { x, y } = await play(client, op, await call("begin", op, cursors, replace), typed);
       const result = await call("finish", x, y);
-      console.log(JSON.stringify({ ...metadata, ...result, op: workload }));
+      console.log(JSON.stringify({ ...metadata, ...result, op: name, cursors }));
+    };
+    if (typed === multicursor) {
+      for (const count of [2, 16, 128]) {
+        await run("typing", "multicursor-append", count, false);
+        await run("typing", "multicursor-replace", count, true);
+      }
+    } else if (typed !== word) {
+      await run("typing", typed === identifier ? "identifier" : "expression");
+    } else {
+      for (const op of [
+        "wheel",
+        "held",
+        "drag",
+        "moving",
+        "select",
+        "edge",
+        "down",
+        "up",
+        "typing",
+      ])
+        await run(op);
     }
   } catch (error) {
     console.error(`Failed ${workload} in ${scopes[extension]} at ${rows} rows`);
@@ -500,24 +556,36 @@ async function main() {
       sofistik: { type: "boolean" },
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
+      multicursor: { type: "boolean" },
     },
   });
   const port = Number(values.port),
-    sizes = values.rows === undefined ? [480, 12000] : [Number(values.rows)];
+    sizes =
+      values.rows === undefined
+        ? values.multicursor
+          ? [2400]
+          : [480, 12000]
+        : [Number(values.rows)];
   if (
     !values.home ||
-    (values.expressions && values.identifiers) ||
+    [values.expressions, values.identifiers, values.multicursor].filter(Boolean).length > 1 ||
     !Number.isInteger(port) ||
     port < 1 ||
     port > 65535 ||
-    sizes.some((n) => !Number.isInteger(n) || n < 480 || n > 200000)
+    sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers] [--rows N]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers | --multicursor] [--rows N]",
     );
   }
   const home = path.resolve(values.home);
-  const typed = values.identifiers ? identifier : values.expressions ? expression : word;
+  const typed = values.multicursor
+    ? multicursor
+    : values.identifiers
+      ? identifier
+      : values.expressions
+        ? expression
+        : word;
   const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });

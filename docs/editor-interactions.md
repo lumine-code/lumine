@@ -26,7 +26,7 @@ try {
 
 For a bundled control omit the two lines that create and check the development links and remove `--sofistik`. Mirroring the links keeps the scratch profile's own settings. For comparisons, match the enabled packages, editor configuration, theme, zoom, window dimensions and display. Record the revisions of the editor and packages you change. After quitting, remove the scratch links and profile while preserving the original package directories.
 
-Use `--expressions` or `--identifiers` for a focused typing pass in JavaScript, Python and IPython. Combine either with `--sofistik` to include a SOFiSTiK comment. Run these passes with the automatic pairing package active and check the same workloads with the bundled packages alone.
+Choose `--expressions`, `--identifiers` or `--multicursor` for a focused typing pass in JavaScript, Python and IPython. Add `--sofistik` to include SOFiSTiK comments. Run these passes with the automatic pairing package active and check the same workloads with the bundled packages alone.
 
 The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
 
@@ -38,6 +38,7 @@ The script checks the explicit home, disabled window-state persistence and an em
 - `typing` sends 36 letters at 20 ms intervals in an indented function or a SOFiSTiK comment.
 - `expression` sends ` + config.items[0].value` at 20 ms intervals after the expression on the assignment line. An automatically inserted closing bracket can appear before its physical key. The final line must contain the typed expression exactly once, and reverting the typing checkpoint must restore the original source.
 - `identifier` appends `_długość_podpór_Δσ_αβγδεζηθι` to a name using one `Input.insertText` event per character at 20 ms intervals, independent of the keyboard layout. Try `--rows 43000` to expose queued input while a large embedded grammar is still parsing.
+- `--multicursor` sends 25 letters at 20 ms intervals with 2, 16 and 128 cursors. `multicursor-append` types after an existing name and `multicursor-replace` starts with each name selected. The default fixture has 2400 rows. The minimum is 512 to allow 128 separate functions. The benchmark times the visible primary caret and checks every final cursor position, the full text and restoration of the original selections and source. Use the [multicursor input benchmark](syntax-worker.md#multicursor-input-benchmark) for indentation and worker settlement under sustained load.
 
 ## Read the results
 
