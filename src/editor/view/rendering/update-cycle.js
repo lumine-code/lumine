@@ -377,13 +377,13 @@ module.exports = {
   },
 
   measureContentDuringUpdateSync(view, autoscroll, updateMode = UPDATE_MODE_NORMAL) {
-    // Keep the full token DOM during rapid wheel jumps. Reading computed
+    // Keep the full token DOM during rapid wheel and thumb jumps. Reading computed
     // colors to split ligatures forces layout even for rows that disappear
     // next frame. The reserve reset measures surviving rows at rest, and
     // an explicit geometry request can flush the queue sooner.
     const jumping =
       view.nativeScroll?.direct &&
-      view.nativeScroll.wheelTimer != null &&
+      (view.nativeScroll.wheelTimer != null || view.refs.verticalScrollbar?.scrollbar.drag) &&
       !autoscroll &&
       !view.longestLineToMeasure;
     const deferShaping =

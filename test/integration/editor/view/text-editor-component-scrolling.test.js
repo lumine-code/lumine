@@ -1257,9 +1257,11 @@ describe("TextEditorComponent", () => {
       // Direct thumb input takes over without waiting for a native scroll event.
       const userScrollTop = component.getScrollTop() + 1;
       component.didScrollScrollbar({ orientation: "vertical", position: userScrollTop });
-      assert.equal(updateSync.mock.callCount(), 1);
+      assert.equal(updateSync.mock.callCount(), 0);
       assert.equal(component.scrollAnimator.isAnimating(), false);
       assert.equal(component.getScrollTop(), userScrollTop);
+      assertPixels(component.refs.verticalScrollbar.props.scrollTop, userScrollTop);
+      assert.equal(component.scrollTopPending, false);
     });
 
     it("keeps fractional precision through custom thumb updates at a very large offset", async (t) => {

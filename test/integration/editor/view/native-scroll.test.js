@@ -1110,6 +1110,73 @@ describe("Native document scrolling", () => {
     assertRow(view, 5001, 20);
   });
 
+  it("uses the mounted viewport for small thumb moves and flushes unrelated editor changes", (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    editor.setText(("a".repeat(130) + "\n").repeat(400));
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const render = t.mock.method(view, "renderSync");
+    const layout = t.mock.fn();
+    const sub = element.onDidLayoutVisibleLines(layout);
+    t.after(() => sub.dispose());
+    view.didScrollScrollbar({ orientation: "vertical", position: 2005 });
+    view.didScrollScrollbar({ orientation: "horizontal", position: 15 });
+    assert.equal(render.mock.callCount(), 0);
+    assert.equal(layout.mock.callCount(), 2);
+    assert.equal(port.scrollTop, 2005);
+    assert.equal(port.scrollLeft, 15);
+    assert.equal(view.refs.verticalScrollbar.props.scrollTop, 2005);
+    assert.equal(view.refs.horizontalScrollbar.props.scrollLeft, 15);
+    assertRow(view, 101, 15);
+
+    editor.getBuffer().insert([101, 0], "fresh");
+    view.didScrollScrollbar({ orientation: "vertical", position: 2010 });
+    assert.ok(render.mock.callCount() > 0);
+    assert.ok(view.lineComponentForRow(101).element.textContent.startsWith("fresh"));
+    assertRow(view, 101, 10);
+  });
+
+  it("shapes the surviving lines when a fast vertical thumb drag ends", (t) => {
+    const { editor, element, view } = mount(t, { wheelScrollMultiplier: 1 });
+    const style = document.createElement("style");
+    style.textContent = ".line .rail-token { color: rgb(20, 170, 35) !important; }";
+    document.head.append(style);
+    t.after(() => style.remove());
+    editor.decorateMarker(
+      editor.markBufferRange([
+        [551, 0],
+        [551, 2],
+      ]),
+      {
+        type: "text",
+        class: "rail-token",
+      },
+    );
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rail = view.refs.verticalScrollbar.scrollbar;
+    rail.thumb.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        pointerId: 7,
+        clientY: rail.thumb.getBoundingClientRect().top + 2,
+      }),
+    );
+    assert.ok(rail.drag);
+    view.nativeScroll.resizeReserve(0);
+    view.didScrollScrollbar({ orientation: "vertical", position: 11000 });
+    const line = view.lineComponentForRow(551);
+    assert.equal(line.element.textContent, "Line 551");
+    assert.ok(line.element.querySelector(".rail-token"));
+    assert.ok(view.shapingUpdates.has(line));
+    rail.endDrag();
+    assert.ok(!view.shapingUpdates.has(line));
+    assert.ok(line.shapingBoundaries?.length);
+    assertRow(view, 551, 20);
+  });
+
   it("does not retake a native gesture when a stall coalesces its wheel events", async (t) => {
     const { view, port } = mount(t);
     const native = view.nativeScroll;

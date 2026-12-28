@@ -1844,7 +1844,19 @@ module.exports = class TextEditorComponent {
 
   didDragScrollbar({ dragging, orientation }) {
     this.syncScrollbarVisibility();
-    if (!dragging) return;
+    if (!dragging) {
+      // Large thumb jumps leave ligature checks queued while the temporary
+      // rows pass through. Finish the last viewport even without another move.
+      if (
+        this.visible &&
+        orientation === "vertical" &&
+        this.nativeScroll?.direct &&
+        this.shapingUpdates.size &&
+        !this.props.model.isDestroyed()
+      )
+        this.updateShapingBoundaries();
+      return;
+    }
     this.keyboardScroll.interrupt();
     this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
     this.scrollAnimator.cancel();
@@ -1863,7 +1875,11 @@ module.exports = class TextEditorComponent {
     } else if (orientation === "horizontal") {
       scrollPositionChanged = this.setScrollLeft(position);
     }
-    if (scrollPositionChanged) this.updateSync();
+    if (scrollPositionChanged)
+      this.updateScrollAnimationFrame({
+        horizontal: orientation === "horizontal",
+        vertical: orientation === "vertical",
+      });
   }
 
   didUpdateStyles() {

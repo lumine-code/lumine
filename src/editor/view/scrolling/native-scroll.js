@@ -516,7 +516,10 @@ class NativeScroll {
     // let sync() resize the track first or Blink can clip the new position.
     if (
       !view.measuredContent &&
-      (this.wheelTimer != null || view.keyboardScroll.active) &&
+      (this.wheelTimer != null ||
+        view.keyboardScroll.active ||
+        view.refs.verticalScrollbar?.scrollbar.drag ||
+        view.refs.horizontalScrollbar?.scrollbar.drag) &&
       this.maximum === view.getMaxScrollTop() &&
       this.right === view.getMaxScrollLeft()
     )
