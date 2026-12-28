@@ -234,6 +234,62 @@ describe("TextBuffer deferred file observation", () => {
     assert.equal(buffer.getFileState(), "unmodified");
   });
 
+  it("waits for a replacement read when a watch event supersedes startup", async (t) => {
+    const file = path.join(directory, "replaced.txt");
+    fs.writeFileSync(file, "before");
+    const arm = Promise.withResolvers();
+    watchReady = arm.promise;
+    buffer = await TextBuffer.load(file);
+    const load = buffer.load.bind(buffer);
+    const read = t.mock.method(buffer, "load");
+    read.mock.mockImplementationOnce(async (options) => {
+      const result = await load(options);
+      fs.writeFileSync(file, "replaced");
+      handles[0].change([{ action: "deleted", path: file }]);
+      return result;
+    });
+    arm.resolve();
+    await buffer.getFileWatchStartPromise();
+    assert.equal(buffer.getText(), "replaced");
+    assert.equal(buffer.pendingFileLoads, 0);
+    assert.equal(read.mock.callCount(), 2);
+  });
+
+  it("waits for the latest comparison before reporting a recovered empty edit reconciled", async (t) => {
+    const file = path.join(directory, "recovered.txt");
+    fs.writeFileSync(file, "original");
+    buffer = await TextBuffer.load(file);
+    await buffer.getFileWatchStartPromise();
+    buffer.setText("");
+    const snapshot = buffer.serialize({ textSnapshots: true, history: true });
+    buffer.destroy();
+    fs.unlinkSync(file);
+    buffer = await TextBuffer.deserialize(snapshot);
+    await buffer.getFileWatchStartPromise();
+    assert.equal(buffer.getFileState(), "removed");
+
+    const states = [];
+    buffer.onDidChangeFileState((state) => states.push(state));
+    const compare = buffer.compareFileWithBaseText.bind(buffer);
+    const read = t.mock.method(buffer, "compareFileWithBaseText");
+    for (const [index, text] of ["intermediate", "external revision"].entries()) {
+      read.mock.mockImplementationOnce(async (...args) => {
+        const result = await compare(...args);
+        fs.writeFileSync(file, text);
+        handles.at(-1).invalidate();
+        return result;
+      }, index);
+    }
+    fs.writeFileSync(file, "");
+    await buffer.reconcileWatchedFile();
+    assert.equal(buffer.getFileState(), "conflicted");
+    assert.deepEqual(states, ["conflicted"]);
+    assert.equal(buffer.getText(), "");
+    assert.equal(buffer.canSaveAutomatically(), false);
+    assert.equal(fs.readFileSync(file, "utf8"), "external revision");
+    assert.equal(read.mock.callCount(), 3);
+  });
+
   it("treats a successful read as evidence of a creation since the file probe", async () => {
     const file = path.join(directory, "created.txt");
     fs.writeFileSync(file, "created");
@@ -383,6 +439,27 @@ describe("TextBuffer deferred file observation", () => {
       assert.equal(buffer.undo(), false);
     });
   }
+
+  it("allows the newest watch check to finish ahead of an obsolete custom read", async () => {
+    const custom = source();
+    buffer = await TextBuffer.load(custom);
+    const reads = [];
+    custom.createReadStream = () => {
+      const stream = new PassThrough();
+      reads.push(stream);
+      return stream;
+    };
+    const older = buffer.reconcileWatchedFile();
+    const newer = buffer.reconcileWatchedFile();
+    assert.equal(reads.length, 2);
+    reads[1].end("newest");
+    await newer;
+    assert.equal(buffer.getText(), "newest");
+    reads[0].end("obsolete");
+    await older;
+    assert.equal(buffer.getText(), "newest");
+    assert.equal(buffer.pendingFileLoads, 0);
+  });
 
   it("defers watcher reconciliation until an explicit reload finishes", async () => {
     const custom = source();

@@ -24,7 +24,7 @@ function subscribeToFile(owner, applyComparison) {
   // replaces this with the new watcher's arm promise.
   owner.fileWatchStartPromise = Promise.resolve();
 
-  const reconcileChange = async (checkForRemoval = false) => {
+  const reconcileChange = async (checkForRemoval) => {
     if (disposed || owner.destroyed || owner.file !== file) return;
     if (operations.deferWatchEvent()) return;
     // Native reads report ENOENT themselves. Checking first blocks the
@@ -79,8 +79,23 @@ function subscribeToFile(owner, applyComparison) {
     });
     if (!handled) console.error(error);
   };
+  // A later notification invalidates the first read. A caller awaiting startup
+  // or an explicit check must then wait for the read that owns the file state.
+  // Publish the attempt before entering a potentially reentrant custom source.
+  let latest;
+  const reconcileWatchedFile = (checkForRemoval = true) => {
+    const attempt = {};
+    latest = attempt;
+    attempt.done = reconcileChange(checkForRemoval)
+      .catch(reportWatchError)
+      .finally(() => {
+        if (latest !== attempt) return latest?.done;
+        latest = null;
+      });
+    return attempt.done;
+  };
   const requestReconcile = debounce(() => {
-    void reconcileChange().catch(reportWatchError);
+    void reconcileWatchedFile(false);
   }, owner.fileChangeDelay);
   const onDidChange = () => {
     if (!disposed && !owner.destroyed && owner.file === file) requestReconcile();
@@ -118,7 +133,6 @@ function subscribeToFile(owner, applyComparison) {
   // Both filesystem and custom sources can defer notifications during load,
   // save or an explicit move. A single reconciliation path drains those
   // notifications when the operation finishes, including a deferred delete.
-  const reconcileWatchedFile = () => reconcileChange(true).catch(reportWatchError);
   owner.reconcileWatchedFile = reconcileWatchedFile;
 
   if (hasCustomWatch) {
