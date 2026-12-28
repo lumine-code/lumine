@@ -155,6 +155,42 @@ describe("LinesTileComponent row replacement", () => {
     }
   });
 
+  it("edits one highlighted row in place and retires only its old measurements", () => {
+    const first = line("old one");
+    const before = line("let value");
+    const last = line("old two");
+    tile = new LinesTileComponent(props([first, before, last]));
+    const edited = tile.lineComponents[1];
+    const token = edited.textNodes.at(-1);
+    const {
+      horizontalPixelPositionsByScreenLineId: positions,
+      lineComponentsByScreenLineId: lines,
+    } = tile.props;
+    positions.set(first.id, [10]);
+    positions.set(before.id, [20]);
+    const after = line("let values");
+    tile.update(props([first, after, last]));
+    assert.equal(tile.lineComponents[1], edited);
+    assert.equal(edited.textNodes.at(-1), token);
+    assert.equal(token.data, "values");
+    assert.equal(edited.element.textContent, "let values");
+    assert.equal(lines.has(before.id), false);
+    assert.equal(lines.get(after.id), edited);
+    assert.equal(positions.has(before.id), false);
+    assert.deepEqual(positions.get(first.id), [10]);
+  });
+
+  it("replaces a single edited row when a package has changed its markup", () => {
+    const first = line("old one");
+    tile = new LinesTileComponent(props([first, line("let value")]));
+    const edited = tile.lineComponents[1];
+    edited.element.firstChild.setAttribute("data-external", "");
+    tile.update(props([first, line("let values")]));
+    assert.notEqual(tile.lineComponents[1], edited);
+    assert.equal(tile.lineComponents[1].element.textContent, "let values");
+    assert.equal(tile.element.querySelector("[data-external]"), null);
+  });
+
   it("keeps existing row elements when rows overlap", () => {
     const first = line("old one"),
       retained = line("old two");

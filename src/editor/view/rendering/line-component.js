@@ -406,7 +406,8 @@ module.exports = class LineComponent {
     this.props = props;
     const className = this.buildClassName();
     if (this.element.className !== className) this.element.className = className;
-    this.element.dataset.screenRow = props.screenRow;
+    if (this.element.dataset.screenRow !== String(props.screenRow))
+      this.element.dataset.screenRow = props.screenRow;
     this.updateHorizontalPosition(props);
     if (nodes) {
       if (this.cachedTextNodes == null) this.cachedTextNodes = nodes;

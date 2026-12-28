@@ -221,14 +221,12 @@ module.exports = class LinesTileComponent {
     // then build the replacement off-document so the live tree sees two child
     // mutations instead of a remove/insert pair per row. Retain the incremental
     // path for overlapping rows, block items, focused content and extra DOM children.
-    if (
+    const canRecycle =
       !oldProps.blockDecorations?.size &&
       !newProps.blockDecorations?.size &&
       !this.element.contains(this.element.ownerDocument.activeElement) &&
-      this.element.childNodes.length === this.lineComponents.length &&
-      this.lineComponents.every((line) => line.element.parentNode === this.element) &&
-      !oldProps.screenLines.some((line) => newProps.screenLines.includes(line))
-    ) {
+      this.element.childNodes.length === this.lineComponents.length;
+    if (canRecycle && !oldProps.screenLines.some((line) => newProps.screenLines.includes(line))) {
       if (this.canRetargetRows(oldProps, newProps)) {
         for (let index = 0; index < this.lineComponents.length; index++) {
           const line = this.lineComponents[index];
@@ -377,9 +375,8 @@ module.exports = class LinesTileComponent {
             oldScreenLineIndex++;
           }
         } else {
-          const oldScreenLineComponent = this.lineComponents[lineComponentIndex];
-          // eslint-disable-next-line no-redeclare
-          var newScreenLineComponent = new LineComponent({
+          const previous = this.lineComponents[lineComponentIndex];
+          const props = {
             renderOriginLeft: this.props.renderOriginLeft,
             baseCharacterWidth: this.props.baseCharacterWidth,
             screenLine: newScreenLines[newScreenLineIndex],
@@ -392,10 +389,19 @@ module.exports = class LinesTileComponent {
             horizontalPixelPositionsByScreenLineId,
             shapingUpdates,
             geometryUpdates,
-          });
-          this.element.insertBefore(newScreenLineComponent.element, oldScreenLineComponent.element);
-          oldScreenLineComponent.destroy();
-          this.lineComponents[lineComponentIndex] = newScreenLineComponent;
+          };
+          // A keystroke usually replaces one screen line inside a retained
+          // tile. Reuse its validated token tree just as for a full tile.
+          if (
+            !canRecycle ||
+            previous.props.screenRow !== props.screenRow ||
+            !previous.retarget(props)
+          ) {
+            const replacement = new LineComponent(props);
+            this.element.insertBefore(replacement.element, previous.element);
+            previous.destroy();
+            this.lineComponents[lineComponentIndex] = replacement;
+          }
 
           oldScreenLineIndex++;
           newScreenLineIndex++;
