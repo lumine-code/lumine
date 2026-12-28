@@ -263,13 +263,14 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
   bufferDidChange(change, dirtyRanges) {
     if (!this.session) return;
     this.typingContext =
-      this.typingContextRevision === this.buffer.getTextRevision() - 1 &&
+      this.typingContextRevision != null &&
       this.typingIndentationEpoch === this.getSyntaxRequestEpoch()
         ? require("../analysis/typing-context").advance(
             this.typingContext,
             this.service.grammars,
             change,
             this.buffer,
+            this.typingContextRevision,
           )
         : null;
     this.typingContextRevision = this.buffer.getTextRevision();

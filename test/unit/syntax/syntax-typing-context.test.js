@@ -87,6 +87,86 @@ test("roots without policies do not enumerate injection ranges", () => {
   );
 });
 
+function wordMode(text) {
+  const { PieceTree } = require("../../../src/text/model/text-model");
+  const source = new PieceTree(text);
+  return {
+    buffer: { getTextSnapshot: () => source },
+    rootLanguageLayer: {
+      grammar: {
+        scopeName: "source.words",
+        queryPaths: {
+          wordIndentation: {
+            triggers: ["else"],
+            excludeCharacter: "%",
+            disabledBy: "words.strict",
+          },
+        },
+      },
+    },
+  };
+}
+
+test("checks word triggers against the full edited line and current grammar settings", () => {
+  const context = capture(wordMode("first\n    els"));
+  let strict = false;
+  const config = {
+    get(key, options) {
+      assert.equal(key, "words.strict");
+      assert.deepEqual(options.scope, ["source.words"]);
+      return strict;
+    },
+  };
+  const at = new Range([1, 7], [1, 7]);
+  const check = (text, line = "    els") => permits(context, { config }, at, text, line);
+  assert.equal(check("x"), true);
+  assert.equal(check("e"), false);
+  assert.equal(check("e", "    els value"), false);
+  assert.equal(check("}"), false);
+  assert.equal(check("x", "    </tag>"), false);
+  assert.equal(check("x", "    prefix%"), false);
+  assert.equal(permits(context, { config }, new Range([1, 4], [1, 7]), "x", "    els"), false);
+  strict = true;
+  assert.equal(check("x"), false);
+});
+
+test("limits the document proof and rejects unknown injection owners", () => {
+  const mode = wordMode("abc");
+  assert.equal(capture(wordMode("abc\n%\nxyz")), null);
+  const policy = mode.rootLanguageLayer.grammar.queryPaths.wordIndentation;
+  const valid = { ...policy };
+  for (const invalid of [{ excludeCharacter: "" }, { excludeCharacter: "%%" }, { triggers: [1] }]) {
+    Object.assign(policy, valid, invalid);
+    assert.equal(capture(mode), null);
+  }
+  Object.assign(policy, valid);
+  mode.grammarRegistry = { rootLanguageRangesByBuffer: new WeakMap([[mode.buffer, {}]]) };
+  assert.equal(capture(mode), null);
+  mode.grammarRegistry.rootLanguageRangesByBuffer.delete(mode.buffer);
+  mode.rootLanguageLayer.grammar.injectionPointsByType = {
+    expression: [{ language: () => "child" }],
+  };
+  assert.equal(capture(mode), null);
+});
+
+test("retains word rules only across a complete journal with no new delimiter", () => {
+  const context = capture(wordMode("first"));
+  const revision = 9;
+  const edit = (inserted) => ({ inserted });
+  const journal = { beforeRevision: 7, afterRevision: revision, changes: [edit("\n"), edit("  ")] };
+  const buffer = { getTextRevision: () => revision, getPendingAppliedChanges: () => journal };
+  const check = (change, previous) => advance(context, registry, change, buffer, previous);
+  assert.equal(check(edit("a"), 8), context);
+  assert.equal(check(edit("%"), 8), null);
+  assert.equal(check(edit("a".repeat(4097)), 8), null);
+  assert.equal(check(edit("\n  "), 7), context);
+  assert.equal(check(edit("a"), 6), null);
+  journal.changes[0] = edit("%");
+  assert.equal(check(edit("a"), 7), null);
+  journal.changes.pop();
+  assert.equal(check(edit("a"), 7), null);
+});
+
 test("policy exceptions and asynchronous results cannot opt an edit into the fast path", (t) => {
   require(policyFile);
   const edit = () => permits(snapshot(), registry, new Range([2, 10], [2, 10]), "a", "    value=");

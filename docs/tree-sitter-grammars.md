@@ -189,6 +189,12 @@ The [Neovim Tree-sitter indentation vocabulary](https://github.com/nvim-treesitt
 
 Regression cases should exercise Enter after an incomplete header, a completed one-line construct, nested and sibling branches, closing delimiters, comments and multiline strings. Check edits to existing code, manual indentation, relative paste adjustment and undo where the change affects those operations. Run package specs against the working checkout and include all language directories in `LUMINE_GRAMMAR_PACKAGE_ROOTS` when running `test/integration/syntax/grammar-query-validation.test.js`.
 
+### Word triggers during typing
+
+A root grammar can set `treeSitter.wordIndentation` when it can name every leading word that might change indentation in a document without a particular delimiter. JavaScript uses this for ordinary code outside documents with template literals. Its `triggers` are `["case", "default"]`, its `excludeCharacter` is a backtick and `disabledBy` names the grammar setting that enables braceless conditional indentation. That setting must resolve to `false` at the grammar scope. Keep this declaration in sync with all indentation and injection rules, including recovery cases.
+
+The worker checks for the excluded character across at most 4 Mi UTF-16 units and 2,048 text chunks. A verified document can accept ASCII letters, digits and underscores inserted on indented, word-leading rows without waiting for speculative indentation. The renderer checks the whole leading word, preserves the proof only across known edits and discards it immediately when an insertion introduces the delimiter. Unknown injection callbacks, constrained roots, selections, triggers, punctuation and long lines retain normal processing. Grammar tests should exercise both matching and nonmatching words, embedded languages and preference changes.
+
 ## Keeping grammar work local
 
 ### Optional incremental parse boundaries

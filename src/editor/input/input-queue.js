@@ -36,15 +36,56 @@ function observeTextInput(editor, input) {
   };
 }
 
+// A second Enter at the same caret can move the already indented suffix
+// down unchanged. A cursor gesture, undo or a different command starts over.
+function nextNewlineGuard(editor, version) {
+  const current = editor.captureTextMutationGuard();
+  const marker = editor.getLastSelection().marker.bufferMarker;
+  const position = marker.positionGeneration;
+  const mode = editor.getBuffer().getLanguageMode();
+  const epoch = mode.getSyntaxRequestEpoch?.();
+  const tabLength = editor.getTabLength();
+  const softTabs = editor.getSoftTabs();
+  return (next) =>
+    next === version + 1 &&
+    current() &&
+    marker.positionGeneration === position &&
+    editor.getBuffer().getLanguageMode() === mode &&
+    mode.getSyntaxRequestEpoch?.() === epoch &&
+    editor.getTabLength() === tabLength &&
+    editor.getSoftTabs() === softTabs;
+}
+
 function runTextInput(editor, input, operation) {
   const state = inputFor(editor);
   if (state.textInput) return operation();
   // Publication and queue ordering belong to the input even when no package
   // needs the change payload. Nested advice shares the outer input's identity.
   const settleEvent = observeTextInput(editor, input);
-  state.textInput = {};
+  const version = state.activeVersion;
+  const start =
+    input.kind === "insert" &&
+    input.text === "\n" &&
+    editor.getBuffer().getLanguageMode().asynchronousSyntax &&
+    editor.getCursorCount() === 1 &&
+    editor.getLastSelection().isEmpty() &&
+    editor.shouldAutoIndent()
+      ? editor.getCursorBufferPosition()
+      : null;
+  state.textInput = { repeatedNewline: start && state.nextNewline?.(version) ? start : null };
+  state.nextNewline = null;
   const finish = (result) => {
     state.textInput = null;
+    if (
+      start &&
+      result !== false &&
+      !editor.isDestroyed() &&
+      editor.getCursorCount() === 1 &&
+      editor.getLastSelection().isEmpty() &&
+      editor.getCursorBufferPosition().row === start.row + 1 &&
+      editor.getBuffer().lineLengthForRow(start.row + 1) > editor.getCursorBufferPosition().column
+    )
+      state.nextNewline = nextNewlineGuard(editor, version);
     settleEvent?.(true);
     return result;
   };

@@ -103,6 +103,50 @@ describe("Atomic input indentation", () => {
     assert.equal(editor.getText(), long + "\nhead = 1\ntail = 2");
   });
 
+  it("keeps ordinary JavaScript words synchronous across a prepared newline", async (t) => {
+    const mode = await start("function run() {\n    const value = 1;\n}", "source.js");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([1, 15]);
+    for (const character of "_suffix")
+      assert.equal(Boolean(editor.insertText(character)?.then), false);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow(1), "    const value_suffix = 1;");
+    editor.moveToEndOfLine();
+    await editor.insertNewline();
+    assert.equal(prepare.mock.callCount(), 1);
+    for (const character of "next_123")
+      assert.equal(Boolean(editor.insertText(character)?.then), false);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(2), "    next_123");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 12]);
+  });
+
+  it("retains JavaScript syntax checks for switch labels, JSX, templates and braceless if", async () => {
+    const mode = await start("switch (value) {\n        cas\n}", "source.js");
+    const check = (text) => mode.mayIndentEditedText(editor.getSelectedBufferRange(), text);
+    editor.setCursorBufferPosition([1, Infinity]);
+    assert.equal(check("t"), false);
+    assert.equal(check("e"), true);
+    await editor.insertText("e");
+    assert.equal(editor.lineTextForBufferRow(1), "    case");
+    assert.equal(check(">"), true);
+    await editor.insertText("`");
+    assert.equal(check("x"), true);
+    await editor.whenGrammarSettled();
+    assert.equal(check("x"), true);
+    editor.setText("if (ready)\n    run");
+    await editor.whenGrammarSettled();
+    editor.setCursorBufferPosition([1, Infinity]);
+    assert.equal(check("s"), false);
+    const key = "language-javascript.indentation.indentAfterBracelessIf";
+    try {
+      lumine.config.set(key, true);
+      assert.equal(check("s"), true);
+    } finally {
+      lumine.config.unset(key);
+    }
+  });
+
   it("keeps ordinary Python typing synchronous without indentation requests", async (testContext) => {
     await start("class Record:\n    field = ");
     editor.setCursorBufferPosition([1, Infinity]);
@@ -553,6 +597,57 @@ describe("Atomic input indentation", () => {
     );
     for (let i = 0; i < 20; i++) editor.undo();
     assert.equal(editor.getText(), original);
+  });
+
+  it("keeps the confirmed prefix when consecutive Enter keys move the same text down", async (t) => {
+    const original = "if ready:work()\r\nfinish()";
+    const mode = await start(original);
+    editor.setCursorBufferPosition([0, 9]);
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    const press = () =>
+      editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+    const hooks = t.mock.fn();
+    editor.onWillPublishTextInsertion(hooks);
+    await Promise.all(Array.from({ length: 5 }, press));
+    assert.equal(scan.mock.callCount(), 1);
+    assert.equal(hooks.mock.callCount(), 5);
+    assert.equal(editor.getText(), "if ready:" + "\r\n    ".repeat(5) + "work()\r\nfinish()");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 4]);
+    for (let i = 0; i < 5; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+    for (let i = 0; i < 5; i++) editor.redo();
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 4]);
+    await press();
+    assert.equal(scan.mock.callCount(), 2);
+  });
+
+  it("retains a partial space prefix on repeated Enter with whitespace cleanup", async (t) => {
+    const mode = await start("if ready: work()");
+    editor.setCursorBufferPosition([0, 9]);
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    editor.onWillPublishTextInsertion(({ editor: draft, range }) => {
+      if (draft.getBuffer().isRowBlank(range.start.row))
+        draft.setIndentationForBufferRow(range.start.row, 0);
+    });
+    for (let i = 0; i < 5; i++)
+      await editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+    assert.equal(scan.mock.callCount(), 1);
+    assert.equal(editor.getText(), "if ready:" + "\n".repeat(5) + "     work()");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [5, 4]);
+  });
+
+  it("checks syntax again after a cursor gesture between Enter keys", async (t) => {
+    const mode = await start("if ready:work()");
+    editor.setCursorBufferPosition([0, 9]);
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    const press = () =>
+      editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+    await press();
+    editor.moveLeft();
+    editor.moveRight();
+    await press();
+    assert.equal(scan.mock.callCount(), 2);
+    assert.equal(editor.lineTextForBufferRow(2), "    work()");
   });
 
   it("keeps repeated grouped Enter commands in one undo step", async () => {

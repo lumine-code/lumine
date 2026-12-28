@@ -2,7 +2,7 @@ const { mergeRanges } = require("./auto-indent");
 
 // Run the synchronous editing algorithm on a private editor. Record indentation
 // requests in moving coordinates; resolve them only after every cursor has edited.
-module.exports = function stageMutation(editor, callback, records, mode) {
+module.exports = function stageMutation(editor, callback, records, mode, repeatedNewline) {
   const requests = [];
   const request = (row, options = {}, edited = false) => {
     const buffer = editor.getBuffer();
@@ -19,16 +19,20 @@ module.exports = function stageMutation(editor, callback, records, mode) {
       // intact, including its prefix, without preparing another syntax tree.
       if (require("../../text/text-source-blank-prefix")(source, source.lineStart(row))) return;
     }
-    // Enter at the end of a whitespace-only row preserves that exact prefix.
-    // This is an editing rule, independent of syntax: repeat-key input must not
-    // wait for a fresh parse of an otherwise unchanged enclosing block.
+    // Keep the exact prefix on an empty row or on a repeated Enter just
+    // before the text moved by the previous key. A partial space prefix
+    // contributes no whole level to the resolver's whitespace adjustment.
     if (
       !edited &&
       options.preserveLeadingWhitespace &&
       options.skipBlankLines === false &&
       row > 0 &&
-      buffer.lineLengthForRow(row) === 0 &&
-      buffer.isRowBlank(row - 1)
+      buffer.isRowBlank(row - 1) &&
+      (buffer.lineLengthForRow(row) === 0 ||
+        (repeatedNewline?.row === row - 1 &&
+          repeatedNewline.column === buffer.lineLengthForRow(row - 1) &&
+          buffer.lineLengthForRow(row) <= 4096 &&
+          editor.indentationForBufferRow(row) < 1))
     ) {
       const source = buffer.getTextSnapshot(),
         start = source.lineStart(row - 1);

@@ -170,7 +170,13 @@ function stageMutation(editor, staged, mutation, request, plan) {
     if (!accepted) controller.abort(aborted());
     return accepted;
   };
-  plan.mutation = require("./prepared-mutation")(staged, mutation, records, mode);
+  plan.mutation = require("./prepared-mutation")(
+    staged,
+    mutation,
+    records,
+    mode,
+    inputFor(editor).textInput?.repeatedNewline,
+  );
   if (plan.mutation.result === false && !draft.getChangesSinceCheckpoint(checkpoint).length)
     return false;
   return true;
