@@ -58,8 +58,20 @@ function pastePrimarySelection(view, model, dragWindow) {
   }
 }
 
+// Edge scrolling and extending the selection both notify packages. A callback
+// can finish this gesture and start another one, even on the same document.
+function dragSelection(view, event, moved, extend, verticalOnly) {
+  const owner = view.stopDragging;
+  const scrolled = moved && view.autoscrollOnMouseDrag(event, verticalOnly);
+  if (view.stopDragging !== owner) return false;
+  extend(event);
+  if (view.stopDragging !== owner) return false;
+  if (scrolled || view.updateScheduled) view.updateSync();
+  return scrolled;
+}
+
 function didMouseDownOnContent(view, event) {
-  view.keyboardScroll.interrupt();
+  if (!view.interruptScrollForInput("keyboard")) return;
   const { model } = view.props;
   const dragWindow = view.window;
   const { target, button, detail, ctrlKey, shiftKey, metaKey } = event;
@@ -157,12 +169,7 @@ function didMouseDownOnContent(view, event) {
     dragWindow,
     initialEvent: event,
     extend,
-    didDrag: (event, moved = true) => {
-      const scrolled = moved && view.autoscrollOnMouseDrag(event);
-      extend(event);
-      if (scrolled || view.updateScheduled) view.updateSync();
-      return scrolled;
-    },
+    didDrag: (event, moved = true) => dragSelection(view, event, moved, extend, false),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
       model.finalizeSelections();
@@ -173,7 +180,7 @@ function didMouseDownOnContent(view, event) {
 }
 
 function didMouseDownOnLineNumberGutter(view, event) {
-  view.keyboardScroll.interrupt();
+  if (!view.interruptScrollForInput("keyboard")) return;
   const { model } = view.props;
   const dragWindow = view.window;
   const { target, button, ctrlKey, shiftKey, metaKey } = event;
@@ -237,12 +244,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
     dragWindow,
     initialEvent: event,
     extend,
-    didDrag: (event, moved = true) => {
-      const scrolled = moved && view.autoscrollOnMouseDrag(event, true);
-      extend(event);
-      if (scrolled || view.updateScheduled) view.updateSync();
-      return scrolled;
-    },
+    didDrag: (event, moved = true) => dragSelection(view, event, moved, extend, true),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
       model.mergeIntersectingSelections();
@@ -278,13 +280,13 @@ function handleMouseDragUntilMouseUp(
 
   const advance = () => {
     wheelPending = false;
-    if (!view.visible || view.window !== dragWindow || model.isDestroyed()) return stop();
+    if (!current()) return stop();
     // IntersectionObserver can lag behind a layout change. Keep the loop
     // alive but avoid hit-testing text nodes whose rects have disappeared.
     if (view.isVisible()) {
-      const current = pointer;
-      const scrolled = didDrag(current, current !== initialEvent);
-      processed = current;
+      const event = pointer;
+      const scrolled = didDrag(event, event !== initialEvent);
+      processed = event;
       // Only edge autoscroll needs another frame at the same pointer
       // position. New input or external scrolling wakes a paused drag.
       if (scrolled === false) return;
@@ -354,14 +356,7 @@ function handleMouseDragUntilMouseUp(
     // following render paints the selection and text together. Real moves
     // and edge autoscroll still own their scheduled drag frame.
     view.extendSelectionOnScroll = () => {
-      if (
-        !wheelPending ||
-        view.window !== dragWindow ||
-        !view.visible ||
-        model.isDestroyed() ||
-        !view.isVisible()
-      )
-        return;
+      if (!wheelPending || !current() || !view.isVisible()) return;
       wheelPending = false;
       frame.cancel();
       processed = pointer;
@@ -409,7 +404,9 @@ function autoscrollOnMouseDrag(view, { clientX, clientY }, verticalOnly = false)
       yDirection === 1
         ? ceilToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio)
         : floorToPhysicalPixelBoundary(scaledDelta, view.window.devicePixelRatio);
+    const owner = view.stopDragging;
     scrolled = view.setScrollTop(view.getScrollTop() + scaledDelta) || scrolled;
+    if (view.stopDragging !== owner) return scrolled;
   }
 
   if (!verticalOnly && xDelta != null) {

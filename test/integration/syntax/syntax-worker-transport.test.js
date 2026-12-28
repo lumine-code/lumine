@@ -118,6 +118,7 @@ describe("Syntax worker transport", () => {
         scrollIntentVersion: 0,
         props: {
           model: {
+            isDestroyed: () => false,
             getBuffer: () => ({ getLanguageMode: () => ({ asynchronousSyntax: true }) }),
             displayLayer: { prepareHighlightingForScreenRows: () => false },
           },
@@ -317,6 +318,7 @@ describe("Syntax worker transport", () => {
   it("does not repaint or revive motion for an unchanged scrollbar destination", (t) => {
     const Component = require("../../../src/editor/view/text-editor-component");
     const component = Object.assign(Object.create(Component.prototype), {
+      props: { model: { isDestroyed: () => false } },
       scrollAnimator: { cancel: t.mock.fn() },
       scrollIntentVersion: 0,
       setScrollTop: t.mock.fn(() => false),

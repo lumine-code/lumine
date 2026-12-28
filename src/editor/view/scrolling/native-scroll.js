@@ -660,7 +660,7 @@ class NativeScroll {
     if (this.shapingPending) view.updateShapingBoundaries();
     this.nativeTop = y;
     this.nativeLeft = x;
-    view.keyboardScroll.interrupt();
+    if (!view.interruptScrollForInput("keyboard") || view.nativeScroll !== this) return;
     view.takeOverScroll({ horizontalOnly: !vertical });
     if (vertical) {
       // The display layer may have refined a wrapped line count since the

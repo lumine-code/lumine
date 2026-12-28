@@ -1641,11 +1641,25 @@ module.exports = class TextEditorComponent {
     );
   }
 
+  // Ending motion calls scroll observers synchronously. Finish the incoming
+  // gesture only if it still targets the same document and viewport.
+  interruptScrollForInput(source) {
+    const { model } = this.props;
+    const { window: ownerWindow, visible, scrollIntentVersion } = this;
+    if (source === "keyboard") this.keyboardScroll.interrupt();
+    else this.scrollAnimator.cancel();
+    return (
+      this.window === ownerWindow &&
+      this.visible === visible &&
+      this.isCurrentScrollIntent(model, scrollIntentVersion)
+    );
+  }
+
   // Applies the configured wheel multiplier to pixel deltas, animating when
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
   applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1, jump = false) {
-    if (x || y) this.keyboardScroll.interrupt();
+    if ((x || y) && !this.interruptScrollForInput("keyboard")) return true;
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
     const smooth = !jump && model.getSmoothScrolling() && !model.isMini();
@@ -1687,7 +1701,8 @@ module.exports = class TextEditorComponent {
 
   applyScrollDelta(x, y, { smooth, page, ...animation }) {
     if (x === 0 && y === 0) return false;
-    if (page && this.scrollAnimator.isAnimating()) this.scrollAnimator.cancel();
+    if (page && this.scrollAnimator.isAnimating() && !this.interruptScrollForInput("animation"))
+      return true;
     if (y !== 0 && (this.pendingScrollAnchor || this.pendingReflowScrollAnchor)) {
       // The delta is relative to the reading position in the new geometry.
       // Settle that position before taking over from the pending anchor.
@@ -1712,9 +1727,13 @@ module.exports = class TextEditorComponent {
     const canScrollVertically = this.scrollAnimator.canScrollBy(0, y);
     if (!canScrollVertically && !this.scrollAnimator.canScrollBy(x, 0)) return false;
     this.takeOverScroll({ horizontalOnly: !canScrollVertically });
+    const { model } = this.props;
+    const intent = this.scrollIntentVersion;
     const scrollLeftChanged = x !== 0 && this.setScrollLeft(this.getScrollLeft() + x);
+    if (x !== 0 && !this.isCurrentScrollIntent(model, intent)) return true;
     const scrollTopChanged = y !== 0 && this.setScrollTop(this.getScrollTop() + y);
     if (scrollLeftChanged || scrollTopChanged) {
+      if (!this.isCurrentScrollIntent(model, intent)) return true;
       this.updateScrollAnimationFrame({
         horizontal: scrollLeftChanged,
         vertical: scrollTopChanged,
@@ -1858,15 +1877,19 @@ module.exports = class TextEditorComponent {
       }
       return;
     }
-    this.keyboardScroll.interrupt();
+    this.takeOverScrollbar(orientation);
+  }
+
+  takeOverScrollbar(orientation) {
+    if (!this.interruptScrollForInput("keyboard")) return false;
     this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
-    this.scrollAnimator.cancel();
+    return this.interruptScrollForInput("animation");
   }
 
   didScrollScrollbar({ orientation, position }) {
-    this.keyboardScroll.interrupt();
-    this.takeOverScroll({ horizontalOnly: orientation === "horizontal" });
-    this.scrollAnimator.cancel();
+    if (!this.takeOverScrollbar(orientation)) return;
+    const { model } = this.props;
+    const intent = this.scrollIntentVersion;
     let scrollPositionChanged = false;
     if (orientation === "vertical") {
       const maximum = this.refs?.verticalScrollbar?.scrollbar.maximum;
@@ -1876,7 +1899,7 @@ module.exports = class TextEditorComponent {
     } else if (orientation === "horizontal") {
       scrollPositionChanged = this.setScrollLeft(position);
     }
-    if (scrollPositionChanged)
+    if (scrollPositionChanged && this.isCurrentScrollIntent(model, intent))
       this.updateScrollAnimationFrame({
         horizontal: orientation === "horizontal",
         vertical: orientation === "vertical",
@@ -3069,12 +3092,11 @@ module.exports = class TextEditorComponent {
       // A scroll that doesn't originate from the animator's own frame means
       // something else took over the viewport; stop the glide where it is.
       if (
-        this.scrollAnimator &&
-        this.scrollAnimator.isAnimating() &&
-        !this.scrollAnimator.applyingFrame
-      ) {
-        this.scrollAnimator.cancel();
-      }
+        this.scrollAnimator?.isAnimating() &&
+        !this.scrollAnimator.applyingFrame &&
+        !this.interruptScrollForInput("animation")
+      )
+        return false;
       this.derivedDimensionsCache = {};
       this.scrollTopPending = true;
       this.scrollTop = scrollTop;
@@ -3111,12 +3133,11 @@ module.exports = class TextEditorComponent {
       // A scroll that doesn't originate from the animator's own frame means
       // something else took over the viewport; stop the glide where it is.
       if (
-        this.scrollAnimator &&
-        this.scrollAnimator.isAnimating() &&
-        !this.scrollAnimator.applyingFrame
-      ) {
-        this.scrollAnimator.cancel();
-      }
+        this.scrollAnimator?.isAnimating() &&
+        !this.scrollAnimator.applyingFrame &&
+        !this.interruptScrollForInput("animation")
+      )
+        return false;
       this.scrollLeftPending = true;
       this.scrollLeft = scrollLeft;
       this.element.emitter.emit("did-change-scroll-left", scrollLeft);

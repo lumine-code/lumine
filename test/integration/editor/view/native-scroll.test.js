@@ -751,6 +751,111 @@ describe("Native document scrolling", () => {
     });
   }
 
+  for (const surface of ["Content", "LineNumberGutter"]) {
+    it(`stops a ${surface} drag if edge scrolling replaces the document`, async (t) => {
+      const { view, editor, element } = mount(t);
+      const next = replacementEditor(t);
+      const rect = view.refs.scrollContainer.getBoundingClientRect();
+      view[`didMouseDownOn${surface}`]({
+        button: 0,
+        detail: 1,
+        clientX: rect.left + (surface === "Content" ? 65 : -10),
+        clientY: rect.top + 110,
+      });
+      t.after(() => view.stopDragging?.());
+      const initial = editor.getSelectedBufferRange();
+      const sub = element.onDidChangeScrollTop(() => {
+        sub.dispose();
+        element.setModel(next);
+      });
+      t.after(() => sub.dispose());
+      window.dispatchEvent(
+        new MouseEvent("mousemove", {
+          clientX: rect.right + 30,
+          clientY: rect.bottom + 30,
+          buttons: 1,
+        }),
+      );
+      await frame();
+      assert.ok(element.getModel() === next);
+      assert.equal(view.stopDragging, null);
+      assert.deepEqual(editor.getSelectedBufferRange(), initial);
+      assert.ok(next.getLastSelection().isEmpty());
+    });
+  }
+
+  for (const action of [
+    "Content",
+    "LineNumberGutter",
+    "wheel",
+    "page",
+    "native",
+    "top",
+    "left",
+    "rail",
+    "railAfterWheel",
+  ]) {
+    it(`does not apply a ${action} gesture to a document installed by a scroll-end observer`, (t) => {
+      const { view, editor, element, port } = mount(t);
+      editor.setText(("a".repeat(150) + "\n").repeat(400));
+      element.setScrollTop(500);
+      const next = replacementEditor(t);
+      next.setText(("b".repeat(150) + "\n").repeat(400));
+      const before = next.getCursorBufferPosition();
+      const animator = manualFrames(view);
+      if (action === "railAfterWheel") view.applyWheelScroll(0, -180, 0);
+      else view.keyboardScroll.scrollByPage(-1);
+      assert.ok(animator.isAnimating());
+      let actual;
+      const sub = element.onDidEndScrollAnimation(() => {
+        sub.dispose();
+        element.setModel(next);
+        actual = [view.getScrollTop(), view.getScrollLeft()];
+      });
+      t.after(() => {
+        sub.dispose();
+        view.stopDragging?.();
+      });
+      if (action === "native") {
+        port.scrollTop += 200;
+        port.dispatchEvent(new Event("scroll"));
+      } else if (action === "wheel") view.applyWheelScroll(0, 100, 0);
+      else if (action === "page") view.keyboardScroll.scrollByPage(1);
+      else if (action === "rail" || action === "railAfterWheel")
+        view.didScrollScrollbar({ orientation: "vertical", position: 970 });
+      else if (action === "top") view.setScrollTop(1000);
+      else if (action === "left") view.setScrollLeft(100);
+      else {
+        const rect = view.refs.scrollContainer.getBoundingClientRect();
+        view[`didMouseDownOn${action}`]({
+          button: 0,
+          detail: 1,
+          clientX: rect.left + (action === "Content" ? 65 : -10),
+          clientY: rect.top + 110,
+        });
+      }
+      assert.ok(element.getModel() === next);
+      assert.ok(!view.stopDragging);
+      assert.ok(!animator.isAnimating());
+      assert.deepEqual([view.getScrollTop(), view.getScrollLeft()], actual);
+      assert.deepEqual(next.getCursorBufferPosition(), before);
+    });
+  }
+
+  it("does not scroll the new document on the second axis of an immediate diagonal wheel", (t) => {
+    const { editor, element, view } = mount(t, { smoothScrolling: false });
+    editor.setText(("a".repeat(150) + "\n").repeat(400));
+    const next = replacementEditor(t);
+    const sub = element.onDidChangeScrollLeft(() => {
+      sub.dispose();
+      element.setModel(next);
+    });
+    t.after(() => sub.dispose());
+    assert.equal(view.applyWheelScroll(100, 200, 0), true);
+    assert.ok(element.getModel() === next);
+    assert.equal(view.getScrollTop(), 0);
+  });
+
   it("preserves a replacement chosen in a scroll-end observer", (t) => {
     const { view, element } = mount(t);
     const next = replacementEditor(t);
