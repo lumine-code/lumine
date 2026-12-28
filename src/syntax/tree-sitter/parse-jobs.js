@@ -149,7 +149,14 @@ async function parseAsync(
               : null
             : undefined,
       };
-      if (mode.preparedMove && !fromCheckpoint && !extraEdits.length)
+      // A recovered combined child can reuse the clean draft. Its capture
+      // starts at the same clean checkpoint, but changed ranges still need
+      // the intervening live tree and its separate edit journal.
+      if (
+        mode.preparedMove &&
+        !extraEdits.length &&
+        (!fromCheckpoint || (depth > 0 && options.comparison))
+      )
         options.preparedMove = preparedMove.claim(mode, parseLayer, capture, includedRanges);
       let tree =
         mode.syncTimeoutMicros > 0

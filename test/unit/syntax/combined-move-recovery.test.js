@@ -2,6 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { Parser: WasmParser } = require("web-tree-sitter");
 const Parser = require("../../../src/syntax/tree-sitter/parser");
 const {
   MAX_MOVE_RANGES,
@@ -110,17 +111,27 @@ for (const newline of ["\n", "\r\n"]) {
       seeds().some((s) => s.previous === clean && s.edits.length === 4 && s.comparison === null),
     );
     assert.ok(python().tree === broken);
+    const parse = t.mock.method(WasmParser.prototype, "parse");
     await restore();
+    assert.equal(parse.mock.callCount(), 0);
     assert.ok(
       seeds().some(
         (s) =>
           s.previous === clean &&
+          s.preparedMove &&
           s.comparison?.previous === broken &&
           s.comparison.edits.length === 2,
       ),
     );
     const final = python().tree;
     assert.equal(final.changedRangesBaseRevision, broken.revision);
+    const capture = mode.document.capture(broken);
+    const base = Parser.prepareTree(broken, capture.text, capture);
+    try {
+      assert.deepEqual(final.changedRanges, base.getChangedRanges(final));
+    } finally {
+      base.delete();
+    }
     assert.ok(buffer.getText() === text);
     assert.ok(final.input === text);
     assert.equal(final.rootNode.hasError, false);
@@ -132,7 +143,8 @@ for (const newline of ["\n", "\r\n"]) {
 }
 
 test("uses normal recovery when the next move still leaves a misplaced else", async (t) => {
-  const { apply, start, clean, broken, seeds, python } = await moveElse(t, "\n");
+  const { apply, start, clean, broken, seeds, python, prepare } = await moveElse(t, "\n");
+  await prepare();
   const line = "    if x:\n";
   const from = start + "    else:\n".length;
   const to = from + line.length + "        return 2\n".length;
@@ -141,8 +153,9 @@ test("uses normal recovery when the next move still leaves a misplaced else", as
     { startIndex: from, oldEndIndex: from + line.length, text: "" },
   ]);
   assert.ok(python().tree.rootNode.hasError);
-  assert.ok(seeds().some((s) => s.previous === clean));
+  assert.ok(seeds().some((s) => s.previous === clean && s.comparison?.previous === broken));
   assert.ok(seeds().some((s) => s.previous === broken));
+  assert.ok(seeds().every((s) => !s.preparedMove));
   assert.ok(!python().moveCheckpoint);
 });
 
