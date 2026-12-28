@@ -46,7 +46,7 @@ exports.structure = async (context) => {
       for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
       if (++count % 512 === 0) await new Promise(resolve => setImmediate(resolve));
     }
-    result.push({ scope: layer.scopeName, hash: hash.digest("hex"), count, ranges: layer.ranges });
+    result.push({ scope: layer.scopeName, depth: layer.depth, hash: hash.digest("hex"), count, ranges: layer.ranges });
   }
   return result.sort((a, b) => a.scope.localeCompare(b.scope) || a.hash.localeCompare(b.hash));
 };

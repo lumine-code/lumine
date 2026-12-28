@@ -197,6 +197,18 @@ describe("Syntax owner parity", () => {
             }
             const [inline, worker] = states;
             assert.deepEqual(worker.structure, inline.structure, `${context} structure`);
+            assert.deepEqual(
+              worker.structure.filter((layer) => layer.depth === 0).map((layer) => layer.scope),
+              [scope],
+              `${context} root grammar`,
+            );
+            if (scope === "source.python.ipy")
+              assert.ok(
+                worker.structure.some(
+                  (layer) => layer.depth === 1 && layer.scope === "source.python",
+                ),
+                `${context} direct Python injection`,
+              );
             assert.deepEqual(worker.positions, inline.positions, `${context} scope positions`);
             assert.equal(worker.scopes.length, inline.scopes.length, `${context} scope count`);
             assert.deepEqual(worker.rows, inline.rows, `${context} screen rows`);

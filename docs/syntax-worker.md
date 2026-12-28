@@ -108,6 +108,8 @@ exports.findCalls = (context, { name }) => {
 
 The read-only context provides document reads through `context.buffer`, editor-style text and coordinate helpers, the root node, node lookup, query capture groups, scope ranges, comment delimiters, fold queries and indentation hints. `context.signal` is aborted when the invocation ends. Do not retain nodes, cursors, context methods or unfinished asynchronous work beyond that lifetime. Poll the signal and yield during long JavaScript loops. DOM operations, editor mutations, package-manager access and renderer closures belong outside the analysis module.
 
+`context.getLanguageLayers()` returns read-only records with `scopeName`, `depth`, `rootNode`, `ranges` and `extent`. The document grammar has depth zero. Direct injections have depth one. Use the depth and scope together to distinguish direct and nested instances of the same language. Return only the fields needed by the renderer.
+
 Renderer methods that expose raw nodes or query captures are restricted to the inline backend and throw with worker syntax. Move that computation into an analysis module instead of requesting cloned nodes or relying on an empty result. The same pure module runs beside the inline parser in comparison tests.
 
 Return plain data, arrays, maps or typed arrays. Point and Range values become plain coordinate records. WASM nodes, functions, accessors and other class instances are rejected rather than transported as unusable handles. Convert coordinates with `Point.fromObject` or `Range.fromObject` when the renderer needs those classes.

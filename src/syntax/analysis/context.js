@@ -166,6 +166,7 @@ function contextFor(mode, signal, revision = mode.buffer.getTextRevision()) {
         (mode.getAllLanguageLayers?.() ?? []).filter(Boolean).map((layer) =>
           Object.freeze({
             scopeName: layer.grammar?.scopeName,
+            depth: layer.depth,
             rootNode: layer.tree?.rootNode ?? null,
             ranges: layer.getCurrentRanges?.() ?? [],
             extent: layer.getExtent(),
