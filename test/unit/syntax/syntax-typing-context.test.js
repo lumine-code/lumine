@@ -236,6 +236,40 @@ test("keeps a verified root word local after editing a document with delimited r
   assert.equal(capture(mode), null);
 });
 
+test("keeps a bounded same-row word check after replacing or erasing an identifier", () => {
+  const context = capture(wordMode("top\n    const scale"));
+  context.words.allowAfterWord = true;
+  context.excludedRows = [[3, 5]];
+  const edit = {
+    oldRange: new Range([1, 10], [1, 15]),
+    newRange: new Range([1, 10], [1, 11]),
+    oldTextSource: "scale",
+    newTextSource: "w",
+  };
+  let final = "    const w";
+  const buffer = { lineForRow: () => final, lineLengthForRow: () => final.length };
+  const apply = (changes) => advance(context, registry, changes, buffer);
+  const local = apply({
+    ...edit,
+    get oldText() {
+      return assert.fail("materialized a lazy old string");
+    },
+  });
+  assert.equal(local?.wordRow, 1);
+  assert.equal(local?.excludedRows, undefined);
+  assert.equal(apply({ ...edit, oldTextSource: "a[b]c" }), null);
+  assert.equal(apply({ ...edit, oldTextSource: "a" }), null);
+  assert.equal(apply({ ...edit, newTextSource: "%" }), null);
+  assert.equal(apply({ ...edit, oldRange: new Range([1, 10], [2, 15]) }), null);
+  final = "    const ";
+  assert.equal(
+    apply({ ...edit, newTextSource: "", newRange: new Range([1, 10], [1, 10]) })?.wordRow,
+    1,
+  );
+  final = "w".repeat(4097);
+  assert.equal(apply(edit), null);
+});
+
 test("limits the document proof and rejects unknown injection owners", () => {
   const mode = wordMode("abc");
   assert.equal(capture(wordMode("abc\n%\nxyz")), null);

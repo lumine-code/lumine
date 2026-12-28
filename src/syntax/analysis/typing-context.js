@@ -267,7 +267,11 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
     if (!snapshot.excludedRows && snapshot.wordRow == null) return snapshot;
     // Outside a verified template keep only the current row. A new string
     // or comment can affect the interpretation of later delimiters.
-    if (!oldRange.isEmpty()) return null;
+    if (
+      !oldRange.isEmpty() &&
+      (edits.length !== 1 || !wordIndentation.keepsWordRow(words, change, buffer))
+    )
+      return null;
     if (
       (edits.length !== 1 || newRange.end.row !== oldRange.start.row) &&
       !appendsBlankRow(change, buffer, edits)

@@ -267,6 +267,43 @@ describe("Atomic input indentation", () => {
     assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x"));
   });
 
+  for (const action of ["replace", "backspace"]) {
+    it(`retains only the edited JavaScript row after ${action} outside a template`, async (t) => {
+      const original = [
+        "const label = `Δ ${1}`;",
+        "function render() {",
+        "  const local = 1;",
+        "  return local;",
+        "}",
+        "const other = `a",
+        "  inside",
+        "b`;",
+      ].join("\r\n");
+      const mode = await start(original, "source.js");
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      const replacement = "wynik";
+      if (action === "replace") {
+        editor.setSelectedBufferRange(
+          [
+            [2, 8],
+            [2, 13],
+          ],
+          { reversed: true },
+        );
+      } else {
+        editor.setCursorBufferPosition([2, 13]);
+        for (let i = 0; i < 5; i++) editor.backspace();
+        assert.equal(editor.lineTextForBufferRow(2), "  const  = 1;");
+      }
+      for (const c of replacement) assert.equal(Boolean(editor.insertText(c)?.then), false, c);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getText(), original.replace("local", replacement));
+      for (const row of [3, 6])
+        assert.ok(mode.mayIndentEditedText(new Range([row, 7], [row, 7]), "x"));
+      assert.equal(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "`"), true);
+    });
+  }
+
   it("keeps incomplete templates and edits on delimiter rows on the syntax path", async () => {
     const mode = await start("const x = `first\n    value", "source.js");
     const check = () => mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x");

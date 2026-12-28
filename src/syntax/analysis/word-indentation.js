@@ -75,20 +75,49 @@ function covers(context, row) {
   return !context.excludedRows?.some(([first, last]) => row >= first && row <= last);
 }
 
+// A name after a complete leading word can be erased and retyped without
+// changing the leading word or introducing a delimiter.
+function editsLaterWord(words, before, oldText, newText) {
+  return (
+    words.allowAfterWord === true &&
+    /^[\t ]+\w+[\t ]/.test(before) &&
+    /^\w+$/.test(oldText) &&
+    /^\w*$/.test(newText)
+  );
+}
+
+function keepsWordRow(words, change, buffer) {
+  const { oldRange, newRange } = change;
+  const { row, column } = oldRange.start;
+  const old = change.oldTextSource ?? Object.getOwnPropertyDescriptor(change, "oldText")?.value;
+  if (
+    words.allowAfterWord !== true ||
+    oldRange.end.row !== row ||
+    !oldRange.start.isEqual(newRange.start) ||
+    newRange.end.row !== row ||
+    old?.length !== oldRange.end.column - column ||
+    old.length > 4096
+  )
+    return false;
+  const length = buffer.lineLengthForRow(row);
+  if (length > 4096 || newRange.end.column > length) return false;
+  const line = buffer.lineForRow(row);
+  return (
+    !line.includes(words.excludeCharacter) &&
+    editsLaterWord(
+      words,
+      line.slice(0, column),
+      old.slice(0, old.length),
+      line.slice(column, newRange.end.column),
+    )
+  );
+}
+
 function permits(context, registry, before, oldText, newText, nextLine) {
   const { triggers, excludeCharacter, disabledBy, allowAfterWord } = context.words;
   if (nextLine.includes(excludeCharacter)) return false;
   if (oldText) {
-    // Replacing a name after a complete leading word cannot change that
-    // word or introduce a delimiter. Keep first-word and structural edits
-    // on the normal indentation path.
-    if (
-      allowAfterWord !== true ||
-      !/^[\t ]+\w+[\t ]/.test(before) ||
-      !/^\w+$/.test(oldText) ||
-      !/^\w+$/.test(newText)
-    )
-      return false;
+    if (!newText || !editsLaterWord(context.words, before, oldText, newText)) return false;
   } else if (!/^\w+$/.test(newText) && !(allowAfterWord === true && /^[\t ]+\w/.test(before)))
     return false;
   const word = /^[\t ]+(\w+)/.exec(nextLine)?.[1];
@@ -99,4 +128,4 @@ function permits(context, registry, before, oldText, newText, nextLine) {
   );
 }
 
-module.exports = { capture, covers, permits };
+module.exports = { capture, covers, permits, keepsWordRow };
