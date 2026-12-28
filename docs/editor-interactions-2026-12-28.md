@@ -40,6 +40,12 @@ An untraced A B B A comparison switched between native and renderer wheel motion
 
 Four documents covered direct dispatch, up and down taps, holds, a reversed direction, an existing selection, consecutive taps and precise gestures. Across 80 gestures per version the median / p95 / maximum callback interval changed from 8.3 / 16.7 / 74.8 ms to 8.3 / 8.4 / 50.0 ms. At the measured cadence the estimate of missed callbacks changed from 1404 across 8467 intervals to 5 across 9820. The visible lines remained mounted and the selection range stayed unchanged.
 
+### Editing immediately after release
+
+A separate check on `b8910500c3` released the left button and immediately typed while the viewport was still moving. The 48 trials included direction changes, a last pointer movement and Alt+Page input. Another 32 trials used two views of one buffer, split horizontally or vertically. All 80 trials checked the anchor, release position, replaced text, caret visibility and a single undo restoring the exact selection and its direction. The second view retained its scroll position and reversed selection.
+
+In one SOFiSTiK split, an animation callback saw the updated logical position before the renderer published the corresponding rows. A separate geometry diagnostic reproduced this in 11 of 14 trials. The previous lines still covered the viewport during the pending update. The new rows covered it after layout and in the next frame.
+
 ## Repeating the interaction benchmark
 
 The standard command with `--sofistik` uses synthetic fixtures. A wheel, pointer or typing series contains 36 inputs. The edge gesture holds for 700 ms and each keyboard scroll lasts 1500 ms. The table gives p95 in milliseconds from one updated run. Typing measures input to layout. All other columns measure callback intervals. Use the same theme and enabled package set and compare like workloads. Large jumps with a scrollbar thumb and line moves with automatic indentation have different costs.
@@ -56,6 +62,49 @@ The standard command with `--sofistik` uses synthetic fixtures. A wheel, pointer
 The [128 synthetic measurements](../benchmark/results/editor-interactions-2026-12-28.csv) also include a focused `--expressions` pass. Each file received 24 characters at 20 ms intervals, including a subscript and a closing bracket. The final source and checkpoint restoration were checked for every sequence. Across the two sizes in JavaScript, Python, IPython and a SOFiSTiK comment, the development profile recorded p95 input-to-layout times of 8.2–10.1 ms.
 
 The bundled profile used the default One Day themes and 55 active packages. It ran the standard JavaScript and Python cases plus expression typing in JavaScript, Python and IPython. Expression p95 values were 8.5–9.8 ms. The two profiles differ in viewport, theme and available grammars. Use the paired development runs above to assess changes between revisions.
+
+## Typing after navigation
+
+A fresh project hid the cost of restoring a long list of closed files. Cursor History checked every closed path as a tracked position moved. Finishing the storage write could repeat that traversal. With 99 closed positions, a moving marker and 35 characters, the renderer could call `existsSync` 6930 times.
+
+Four trials in A B B A order used editor `c8001ea69a`, Cursor History `64912aa9e9` and `25e4ed28f1`, 252 active packages and a 120 Hz display. The test restored a position one column beyond the insertion point, then sent 35 characters at 20 ms intervals. It checked the text, saved position, entry count and history index. The second pair reversed the order of the four files and three history configurations. Each history configuration received 280 input events per version across JavaScript, Python, SOFiSTiK and IPython. Each cell below shows the pooled median / p95 / maximum in milliseconds. The last two columns measure animation callback intervals.
+
+| History                              | Earlier input to layout | Updated input to layout | Earlier frames    | Updated frames   |
+| ------------------------------------ | ----------------------- | ----------------------- | ----------------- | ---------------- |
+| One active position                  | 6.3 / 9.8 / 116.6       | 6.0 / 9.8 / 27.0        | 8.3 / 8.5 / 108.3 | 8.3 / 8.5 / 25.0 |
+| Plus 99 positions in one closed file | 13.3 / 24.9 / 41.7      | 6.4 / 10.1 / 21.8       | 8.4 / 16.8 / 50.0 | 8.3 / 8.5 / 16.7 |
+| Plus 99 different closed files       | 13.6 / 19.8 / 48.2      | 6.4 / 9.7 / 30.5        | 8.4 / 16.8 / 33.4 | 8.3 / 8.5 / 25.0 |
+
+Both versions submitted 840 history writes. Serializations fell from 1680 to 840 and synchronous validity checks of closed entries during typing fell from 110880 to zero. Across the two long histories, estimated missed callbacks fell from 394 over 902 intervals to 8 over 1308. Navigation and pruning still validate closed files. A separate test checks that a file missing on one pass can be found again later.
+
+### Persisting moving positions
+
+A second A B B A comparison used editor `b96599bf4a` with Cursor History `25e4ed28f1` and `1e5d30ea5a`. The workspace used a persistent store. This test counted committed changes and timed the synchronous part of each project storage update, including its SQLite transaction. It sent 50 characters at 20 ms intervals per trial in each of the same four documents. The second pair reversed file and workload order. Across 2400 characters the test checked the text, saved position, history index and the positions of unaffected markers.
+
+| Positions                              | Earlier commits | Updated commits | Earlier storage time (ms) | Updated storage time (ms) | Earlier typing p95 (ms) | Updated typing p95 (ms) |
+| -------------------------------------- | --------------- | --------------- | ------------------------- | ------------------------- | ----------------------- | ----------------------- |
+| One before the edit                    | 0               | 0               | 0                         | 0                         | 9.9                     | 9.7                     |
+| One moving and 99 closed files         | 400             | 40              | 652.5                     | 71.5                      | 9.9                     | 9.5                     |
+| One moving and 99 other live positions | 400             | 40              | 671.3                     | 68.8                      | 9.8                     | 9.3                     |
+
+For the two workloads with a moving marker, input-to-layout median / p95 / maximum changed from 6.4 / 9.9 / 31.5 ms to 5.9 / 9.4 / 27.0 ms. The package still submitted 800 position updates per version. The [storage option](package-storage.md#coalescing-frequent-position-updates) reduced 800 commits to 80 and cumulative storage time from 1323.8 to 140.3 ms. Each trial kept a p95 frame interval between 8.4 and 8.6 ms.
+
+Only marker movement caused by text changes opts into the 200 ms window. Navigation uses current positions immediately. Tests cover a quick switch away from a project and back, a change to the root order, clearing the history in another window, deactivation and write failures. An abrupt process exit can lose the most recent position changes before commit.
+
+### Returning to a busy workspace
+
+The final pass returned to the development profile used throughout the audit. It had accumulated navigation history. The table shows p95 times in milliseconds for 35 inputs per gesture with `b96599bf4a` and Cursor History `1e5d30ea5a`. The first four gesture columns measure intervals between animation callbacks. The final column measures trusted input to the first matching visible layout.
+
+| Document               | Wheel | Held still | Moving pointer and wheel | Visible selection | Typing |
+| ---------------------- | ----- | ---------- | ------------------------ | ----------------- | ------ |
+| JavaScript, 12000 rows | 16.7  | 8.4        | 8.4                      | 8.5               | 12.0   |
+| Python, 12461 rows     | 16.8  | 16.6       | 8.4                      | 8.5               | 10.3   |
+| SOFiSTiK, 195789 rows  | 8.4   | 8.4        | 8.4                      | 8.5               | 8.9    |
+| IPython, 43038 rows    | 16.7  | 16.7       | 16.7                     | 8.4               | 8.5    |
+
+The stationary Python gesture had ten intervals over 12 ms out of 87, with a maximum of 16.7 ms. Moving the pointer once before scrolling gave 96 intervals with a maximum of 8.5 ms. The longest interval while holding still in IPython was 41.6 ms. Across 40 keyboard scrolling gestures in four documents, 4909 callback intervals had a median of 8.3 ms, a p95 of 8.4 ms, a p99 of 8.5 ms and a maximum of 16.8 ms. The estimated missed callback count was one.
+
+Across the six standard typing trials in generated JavaScript, Python and SOFiSTiK files of 480 and 12000 rows, input-to-layout p95 ranged from 8.5 to 9.7 ms. In a separate multicursor check on the same editor revision, replacing 128 selections in JavaScript reached 23.2 ms p95. Each run checks the published source and restored text.
 
 ## Typing with a completion list
 
