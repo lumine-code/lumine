@@ -77,8 +77,19 @@ function covers(context, row) {
 
 function permits(context, registry, before, oldText, newText, nextLine) {
   const { triggers, excludeCharacter, disabledBy, allowAfterWord } = context.words;
-  if (oldText || nextLine.includes(excludeCharacter)) return false;
-  if (!/^\w+$/.test(newText) && !(allowAfterWord === true && /^[\t ]+\w/.test(before)))
+  if (nextLine.includes(excludeCharacter)) return false;
+  if (oldText) {
+    // Replacing a name after a complete leading word cannot change that
+    // word or introduce a delimiter. Keep first-word and structural edits
+    // on the normal indentation path.
+    if (
+      allowAfterWord !== true ||
+      !/^[\t ]+\w+[\t ]/.test(before) ||
+      !/^\w+$/.test(oldText) ||
+      !/^\w+$/.test(newText)
+    )
+      return false;
+  } else if (!/^\w+$/.test(newText) && !(allowAfterWord === true && /^[\t ]+\w/.test(before)))
     return false;
   const word = /^[\t ]+(\w+)/.exec(nextLine)?.[1];
   return Boolean(

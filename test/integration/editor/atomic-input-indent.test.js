@@ -152,6 +152,61 @@ describe("Atomic input indentation", () => {
     });
   }
 
+  it("replaces selected JavaScript names without queuing a full indentation draft", async (t) => {
+    const lines = Array.from({ length: 128 }, (_, i) => "  const scale" + i + " = 1;");
+    const original = ["function run() {", ...lines, "}", ""].join("\n");
+    const mode = await start(original, "source.js");
+    const prepare = t.mock.method(editor, "createIndentationDraft");
+    editor.setSelectedBufferRanges(
+      lines.map((_, i) => [
+        [i + 1, 8],
+        [i + 1, 13],
+      ]),
+    );
+    const input = "wynik";
+    for (const c of input) assert.equal(Boolean(editor.insertText(c)?.then), false, c);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.getCursorCount(), lines.length);
+    assert.equal(editor.getText(), original.replaceAll("scale", input));
+    const selected = new Range([1, 8], [1, 13]);
+    assert.equal(mode.mayIndentEditedText(selected, "`"), true);
+    for (let i = 0; i < input.length; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+    for (let i = 0; i < input.length; i++) editor.redo();
+    assert.equal(editor.getText(), original.replaceAll("scale", input));
+  });
+
+  for (const count of [16, 63, 64, 128]) {
+    it(`keeps typing synchronous after renaming ${count} leading IPython assignments`, async (t) => {
+      await lumine.packages.activatePackage("language-ipython");
+      const newline = count % 3 ? "\r\n" : "\n";
+      const lines = Array(count).fill("    scale = abs(x * 2)");
+      const original = ["def run(x):", ...lines, "    return x", ""].join(newline);
+      const mode = await start(original, "source.python.ipy");
+      editor.setSelectedBufferRanges(
+        lines.map((_, i) => [
+          [i + 1, 4],
+          [i + 1, 9],
+        ]),
+      );
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      const input = "wielkość";
+      for (const c of input) assert.equal(Boolean(editor.insertText(c)?.then), false, c);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getCursorCount(), count);
+      const updated = original.replaceAll("scale", input);
+      assert.equal(editor.getText(), updated);
+      for (const range of editor.getSelectedBufferRanges()) {
+        assert.equal(mode.mayIndentEditedText(range, "x"), false);
+        assert.equal(mode.mayIndentEditedText(range, "%"), true);
+      }
+      for (let i = 0; i < input.length; i++) editor.undo();
+      assert.equal(editor.getText(), original);
+      for (let i = 0; i < input.length; i++) editor.redo();
+      assert.equal(editor.getText(), updated);
+    });
+  }
+
   it("retains JavaScript syntax checks for switch labels, JSX, templates and braceless if", async () => {
     const mode = await start("switch (value) {\n        cas\n}", "source.js");
     const check = (text) => mode.mayIndentEditedText(editor.getSelectedBufferRange(), text);

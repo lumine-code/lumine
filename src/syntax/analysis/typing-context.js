@@ -323,19 +323,29 @@ function advanceBatch(snapshot, registry, changes, buffer, previousRevision) {
     }
     return snapshot;
   }
-  // Only a distinct row per insertion lets us reconstruct its original
-  // line from the final document independently of the other splices.
+  // Distinct rows let us reconstruct each original line from the final
+  // document and the deleted string without replaying intermediate buffers.
   if (!snapshot.contexts || changes.length > 128) return null;
   let previousRow = -1;
   for (const edit of changes) {
     const { oldRange, newRange } = edit;
     const row = oldRange.start.row;
+    const oldText = Object.getOwnPropertyDescriptor(edit, "oldText")?.value;
     if (
       row <= previousRow ||
-      !oldRange.isEmpty() ||
+      oldRange.end.row !== row ||
+      typeof oldText !== "string" ||
+      oldText.length !== oldRange.end.column - oldRange.start.column ||
+      oldText.length > 4096 ||
       !oldRange.start.isEqual(newRange.start) ||
       newRange.end.row !== row ||
-      (remaining -= buffer.lineLengthForRow(row)) < 0 ||
+      newRange.isEmpty()
+    )
+      return null;
+    const length = buffer.lineLengthForRow(row);
+    if (
+      newRange.end.column > length ||
+      (remaining -= length + oldText.length) < 0 ||
       advance(snapshot, registry, edit, buffer) !== snapshot
     )
       return null;

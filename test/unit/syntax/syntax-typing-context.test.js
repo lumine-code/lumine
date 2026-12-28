@@ -170,6 +170,25 @@ test("checks word triggers against the full edited line and current grammar sett
   assert.equal(check("x"), false);
 });
 
+test("replaces a selected identifier only after an unchanged leading word", () => {
+  const mode = wordMode("top\n    const scale = 1");
+  const policy = mode.rootLanguageLayer.grammar.queryPaths.wordIndentation;
+  const config = { get: () => false };
+  const check = (word, line = "    const scale = 1", from = 10, to = 15) =>
+    permits(capture(mode), { config }, new Range([1, from], [1, to]), word, line);
+  assert.equal(check("w"), false);
+  policy.allowAfterWord = true;
+  assert.equal(check("w"), true);
+  assert.equal(check("wynik2"), true);
+  assert.equal(check("w", "    const sca-e = 1"), false);
+  assert.equal(check("w", "    const scale = 1", 4, 9), false);
+  assert.equal(check("w", "    else  scale = 1"), false);
+  assert.equal(check("w", "    const scale = %"), false);
+  for (const word of ["", "a.b", "%", "x y", "\n", "a()"]) assert.equal(check(word), false);
+  config.get = () => true;
+  assert.equal(check("w"), false);
+});
+
 test("keeps a verified root word local after editing a document with delimited regions", () => {
   const mode = wordMode("top\n    name\n%open\n    body\nclose%\n    another");
   const policy = mode.rootLanguageLayer.grammar.queryPaths.wordIndentation;
@@ -275,7 +294,7 @@ test("validates a complete batch against every inserted fragment without reading
   assert.equal(apply(), null);
 });
 
-test("only advances injected word checks through independent insertions on distinct rows", () => {
+test("only advances injected word checks through independent edits on distinct rows", () => {
   const insert = (row) => ({
     oldRange: new Range([row, 8], [row, 8]),
     newRange: new Range([row, 8], [row, 9]),
@@ -297,6 +316,49 @@ test("only advances injected word checks through independent insertions on disti
   assert.equal(apply([{ ...insert(2), oldRange: new Range([2, 8], [2, 9]) }, insert(3)]), null);
   final = "    name%";
   assert.equal(apply(edits), null);
+});
+
+test("reconstructs injected rows from bounded replacements and rejects incomplete batches", () => {
+  const replacement = (row, oldText = "scale") => ({
+    oldRange: new Range([row, 8], [row, 8 + oldText.length]),
+    newRange: new Range([row, 8], [row, 9]),
+    oldText,
+    newText: "x",
+  });
+  const first = replacement(2);
+  const second = replacement(3);
+  const buffer = {
+    getTextRevision: () => 11,
+    lineLengthForRow: () => 9,
+    lineForRow: () => "    namex",
+  };
+  const apply = (edit, revision = 9) =>
+    advanceBatch(snapshot(), registry, [first, edit], buffer, revision);
+  assert.ok(apply(second));
+  assert.equal(apply(second, 8), null);
+  assert.equal(apply(first), null);
+  assert.equal(apply(replacement(3, "a%")), null);
+  assert.equal(apply(replacement(3, "a".repeat(4097))), null);
+  assert.equal(apply({ ...second, oldText: "s" }), null);
+  assert.equal(apply({ ...second, oldRange: new Range([3, 8], [4, 13]) }), null);
+  assert.equal(apply({ ...second, newRange: new Range([3, 8], [3, 8]) }), null);
+  assert.equal(apply({ ...second, newRange: new Range([3, 8], [3, 10]) }), null);
+  assert.equal(
+    apply({
+      ...second,
+      get oldText() {
+        return assert.fail("materialized a lazy batch deletion");
+      },
+    }),
+    null,
+  );
+  const context = snapshot();
+  context.contexts[0].ranges[0].end.row = 100;
+  const large = Array.from({ length: 64 }, (_, i) => replacement(i + 2, "a".repeat(1024)));
+  assert.equal(
+    advanceBatch(context, registry, large, { ...buffer, getTextRevision: () => 65 }, 1),
+    null,
+  );
 });
 
 test("keeps only the first word on a new interior row with one approved indentation owner", () => {
