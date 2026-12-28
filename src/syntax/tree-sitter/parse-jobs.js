@@ -20,6 +20,20 @@ function parseOptions(mode, capture, scopeName, signal, includedRanges, extraEdi
   };
 }
 
+// Explicit reads and indentation candidates require the ordinary snapshot.
+// Only a root update can discard a dense journal before asking for a parser.
+function captureInput(mode, previous, layer) {
+  if (
+    previous &&
+    mode.useAsyncParsing &&
+    !mode.indentationOnly &&
+    layer != null &&
+    layer === mode.rootLanguageLayer
+  )
+    return mode.document.captureForRoot(previous, TreeSitterParser.bulkEditLimit);
+  return mode.document.capture(previous);
+}
+
 function describeParseFailure(mode, error, { scopeName, includedRanges }) {
   const where = scopeName ? `grammar '${scopeName}'` : "an unknown grammar";
   const ranges = includedRanges?.length ? ` over ${includedRanges.length} included range(s)` : "";
@@ -63,7 +77,7 @@ async function parseAsync(
     fromCheckpoint = capture.previous === checkpoint;
     if (!fromCheckpoint) layer.errorFreeTree = null;
   }
-  if (!fromCheckpoint) capture = mode.document.capture(previous);
+  if (!fromCheckpoint) capture = captureInput(mode, previous, parseLayer);
   const comparison = fromCheckpoint ? mode.document.capture(previous) : null;
   const epoch = mode.getSyntaxRequestEpoch();
   return (async () => {
@@ -140,7 +154,7 @@ function parse(
   if (mode.destroyed) return null;
   const previous =
     oldTree?.language === language && mode.backgroundSnapshots.has(oldTree) ? oldTree : null;
-  const capture = mode.document.capture(previous);
+  const capture = captureInput(mode, previous, budgetOnly ? null : layer);
   const epoch = mode.getSyntaxRequestEpoch();
   const options = parseOptions(mode, capture, scopeName, signal, includedRanges, extraEdits, depth);
   const parser = mode.acquireParserForLanguage(language);
@@ -154,23 +168,8 @@ function parse(
     if (error.name === "AbortError" || mode.destroyed) return null;
     throw mode.describeParseFailure(error, { scopeName, includedRanges });
   };
-  // A dense diff can require a full reparse below the large-file limit.
-  // Restrict suspension to the root update for disjoint replacements in
-  // reverse order. Keep explicit reads and bulk comment edits synchronous.
-  const bulkRoot =
-    mode.useAsyncParsing &&
-    !mode.indentationOnly &&
-    !budgetOnly &&
-    layer != null &&
-    layer === mode.rootLanguageLayer &&
-    capture.edits.length >= TreeSitterParser.bulkEditLimit &&
-    capture.edits.every(
-      (edit, i, edits) =>
-        edit.oldEndIndex > edit.startIndex &&
-        edit.newEndIndex > edit.startIndex &&
-        (i === 0 || edit.oldEndIndex < edits[i - 1].startIndex),
-    );
-  const canResume = resumable || bulkRoot;
+  // A full root reparse can exceed the edit budget even in a small file.
+  const canResume = resumable || capture.bulkReplacement;
   let retained = false;
   try {
     const tree =
@@ -179,7 +178,7 @@ function parse(
         ? parser.tryParseSync(capture.text, {
             ...options,
             deadline: parserScheduler.deadline(
-              bulkRoot || mode.shouldBudgetSynchronousParse()
+              capture.bulkReplacement || mode.shouldBudgetSynchronousParse()
                 ? (mode.editTimeoutMicros ?? mode.syncTimeoutMicros)
                 : mode.syncTimeoutMicros,
             ),

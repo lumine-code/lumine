@@ -1076,7 +1076,11 @@ class LanguageLayer {
     )
       return includedRanges;
     if (this.backgroundTree.language !== this.grammar.getLanguageSync()) return includedRanges;
-    const capture = this.languageMode.document.capture(this.backgroundTree);
+    const document = this.languageMode.document;
+    const capture =
+      this.depth === 0
+        ? document.captureForRoot(this.backgroundTree, TreeSitterParser.bulkEditLimit)
+        : document.capture(this.backgroundTree);
     if (!capture.previous || TreeSitterParser.isBulkChange(capture.previous, capture.edits))
       return includedRanges;
     const tree = TreeSitterParser.prepareTree(capture.previous, capture.text, {

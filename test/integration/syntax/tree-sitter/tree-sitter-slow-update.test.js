@@ -76,6 +76,46 @@ describe("Large-buffer syntax update policy", () => {
     assert.equal(mode.tree.revision, buffer.getTextRevision());
   });
 
+  it("keeps embedded JavaScript current after a fresh HTML root parse and history replay", async (t) => {
+    await lumine.packages.activatePackage("language-javascript");
+    await lumine.packages.activatePackage("language-html");
+    const grammar = lumine.grammars.grammarForScopeName("text.html.basic");
+    const syntax = require.resolve("../../../../spec/fixtures/syntax-worker-analysis.js");
+    const source = (value) =>
+      [
+        "<script>",
+        ...Array.from({ length: 128 }, (_, i) => `const value_${i} = ${value}; // 🌍`),
+        "</script>",
+      ].join("\r\n");
+    async function open(text) {
+      const editor = await lumine.workspace.open();
+      t.after(() => editor.destroy());
+      editor.setText(text);
+      editor.setGrammar(grammar);
+      await editor.whenGrammarSettled();
+      return editor;
+    }
+    const editor = await open(source("0"));
+    const reference = await open(source("x"));
+    const before = await editor.analyzeSyntax(syntax, "coordinateForest");
+    const expected = await reference.analyzeSyntax(syntax, "coordinateForest");
+    assert.ok(expected.some(([scope]) => scope === "source.js"));
+    const buffer = editor.getBuffer();
+    const mode = buffer.getLanguageMode();
+    const capture = t.mock.method(mode.document, "captureForRoot");
+    buffer.clearUndoStack();
+    buffer.setTextViaDiff(source("x"));
+    await editor.whenGrammarSettled();
+    assert.ok(capture.mock.calls.some(({ result }) => result?.bulkReplacement));
+    assert.deepEqual(await editor.analyzeSyntax(syntax, "coordinateForest"), expected);
+    assert.ok(buffer.undo());
+    await editor.whenGrammarSettled();
+    assert.deepEqual(await editor.analyzeSyntax(syntax, "coordinateForest"), before);
+    assert.ok(buffer.redo());
+    await editor.whenGrammarSettled();
+    assert.deepEqual(await editor.analyzeSyntax(syntax, "coordinateForest"), expected);
+  });
+
   it("does not postpone queued root work on retries and bypasses it in synchronous mode", () => {
     const mode = Object.create(TreeSitterLanguageMode.prototype);
     Object.assign(mode, {

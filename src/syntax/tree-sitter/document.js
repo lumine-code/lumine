@@ -19,15 +19,16 @@ class TreeSitterDocument {
   apply(batch) {
     if (this.closed) return;
     this.editLists.clear();
-    if (batch.beforeRevision !== this.revision) this.clearHistory();
-    this.revision = batch.afterRevision;
-    this.batches.push(batch);
-    this.changeCount += batch.changes.length;
-    for (const change of batch.changes) this.textUnits += changeTextUnits(change);
+    const entry = journalEntry(batch);
+    if (entry.beforeRevision !== this.revision) this.clearHistory();
+    this.revision = entry.afterRevision;
+    this.batches.push(entry);
+    this.changeCount += entry.changes.length;
+    this.textUnits += entry.textUnits;
     while (this.changeCount > this.maxChanges || this.textUnits > this.maxTextUnits) {
       const removed = this.batches.shift();
       this.changeCount -= removed.changes.length;
-      for (const change of removed.changes) this.textUnits -= changeTextUnits(change);
+      this.textUnits -= removed.textUnits;
     }
     if (this.textSnapshot?.revision !== this.buffer.getTextRevision()) this.textSnapshot = null;
   }
@@ -37,6 +38,38 @@ class TreeSitterDocument {
     this.changeCount = 0;
     this.textUnits = 0;
     this.editLists.clear();
+  }
+
+  // Strictly separated replacements cannot merge during coalescing. A root parser that
+  // would discard its old tree can read just the text, while injection
+  // layers and range mappers retain the exact journal for their own base.
+  captureForRoot(previous, bulkEditLimit) {
+    const last = this.batches.at(-1);
+    if (
+      previous &&
+      last?.reverseReplacements &&
+      last.changes.length >= bulkEditLimit &&
+      last.beforeRevision === previous.revision &&
+      last.afterRevision === this.buffer.getTextRevision()
+    )
+      return { ...this.capture(), bulkReplacement: true };
+
+    const capture = this.capture(previous);
+    // Older bases and pending edits need the normal bounded replay. Classify
+    // the resulting edits only after consecutive changes have coalesced.
+    if (
+      capture.edits.length >= bulkEditLimit &&
+      capture.edits.every(({ startIndex, oldEndIndex, newEndIndex }, i, edits) =>
+        isReverseReplacement(
+          startIndex,
+          oldEndIndex,
+          newEndIndex,
+          i ? edits[i - 1].startIndex : Infinity,
+        ),
+      )
+    )
+      capture.bulkReplacement = true;
+    return capture;
   }
 
   capture(previous = null) {
@@ -55,25 +88,22 @@ class TreeSitterDocument {
     let next = previous?.revision;
     let textUnits = 0;
     const append = (batch) => {
+      textUnits += batch.textUnits;
       for (const change of batch.changes) {
         const { startIndex, oldEndIndex, oldRange, newRange } = change;
         const newText = change.newTextSource ?? change.inserted ?? change.newText;
-        textUnits += changeTextUnits(change);
-        edits.push(
-          Object.freeze({
-            startIndex,
-            oldEndIndex,
-            newEndIndex: change.newEndIndex ?? startIndex + newText.length,
-            newText,
-            ...(oldRange && newRange
-              ? {
-                  startPosition: oldRange.start,
-                  oldEndPosition: oldRange.end,
-                  newEndPosition: newRange.end,
-                }
-              : {}),
-          }),
-        );
+        const edit = {
+          startIndex,
+          oldEndIndex,
+          newEndIndex: change.newEndIndex ?? startIndex + newText.length,
+          newText,
+        };
+        if (oldRange && newRange) {
+          edit.startPosition = oldRange.start;
+          edit.oldEndPosition = oldRange.end;
+          edit.newEndPosition = newRange.end;
+        }
+        edits.push(Object.freeze(edit));
       }
       next = batch.afterRevision;
     };
@@ -85,7 +115,8 @@ class TreeSitterDocument {
       }
       if (next !== revision) {
         const pending = this.buffer.getPendingAppliedChanges?.();
-        if (pending?.beforeRevision === next && pending.afterRevision === revision) append(pending);
+        if (pending?.beforeRevision === next && pending.afterRevision === revision)
+          append(journalEntry(pending));
       }
     }
     // Never bridge a gap by guessing offsets. Pending edits have the same
@@ -112,6 +143,36 @@ class TreeSitterDocument {
 }
 
 module.exports = TreeSitterDocument;
+
+// Count immutable source lengths once, including when a batch is evicted.
+// Keep only the fields needed to connect revisions and replay their edits.
+function journalEntry({ beforeRevision, afterRevision, changes }) {
+  let textUnits = 0;
+  let reverseReplacements = changes.length > 1;
+  let previousStart = Infinity;
+  for (const change of changes) {
+    const { startIndex, oldEndIndex, newEndIndex } = change;
+    // The applied journal records physical UTF-16 offsets, including CRLF.
+    // Older entries without the new end still carry the text sources.
+    if (newEndIndex != null && oldEndIndex != null && startIndex != null) {
+      textUnits += oldEndIndex - startIndex + (newEndIndex - startIndex);
+    } else {
+      textUnits += changeTextUnits(change);
+    }
+    reverseReplacements &&= isReverseReplacement(
+      startIndex,
+      oldEndIndex,
+      newEndIndex,
+      previousStart,
+    );
+    previousStart = startIndex;
+  }
+  return { beforeRevision, afterRevision, changes, textUnits, reverseReplacements };
+}
+
+function isReverseReplacement(start, oldEnd, newEnd, previousStart) {
+  return oldEnd > start && newEnd > start && oldEnd < previousStart;
+}
 
 function changeTextUnits(change) {
   return (
@@ -166,9 +227,11 @@ function coalesceEdits(edits, text) {
     ) {
       flush(i);
       first = i;
-      current = { ...edit };
+      current = edit;
       continue;
     }
+    // Copy only when a second edit actually joins the group.
+    if (current === edits[first]) current = { ...current };
     if (edit.oldEndIndex > end) {
       current.oldEndIndex += edit.oldEndIndex - end;
       current.oldEndPosition = shift(

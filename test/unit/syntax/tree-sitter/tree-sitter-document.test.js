@@ -368,3 +368,138 @@ test("coalesced journals replay random multiline edits, disjoint changes and und
     reader.close();
   }
 });
+
+test("a full root replacement leaves the exact journal available for embedded languages", (t) => {
+  const format = (v) =>
+    Array.from({ length: 128 }, (_, i) => `// row ${i}\r\nconst item_${i} = ${v};`).join("\r\n");
+  const buffer = new TextBuffer({ text: format(0) });
+  const doc = new TreeSitterDocument(buffer);
+  t.after(() => {
+    doc.close();
+    buffer.destroy();
+  });
+  const original = doc.capture();
+  buffer.setTextViaDiff(format(1));
+  const root = doc.captureForRoot(original, 128);
+  assert.equal(root.bulkReplacement, true);
+  assert.equal(root.previous, null);
+  assert.equal(root.edits.length, 0);
+  assert.equal(doc.editLists.size, 0);
+  assert.equal(root.revision, buffer.getTextRevision());
+  assert.equal(root.text.toString(), format(1));
+
+  const partial = doc.capture(original);
+  assert.equal(partial.previous, original);
+  assert.equal(partial.text, root.text);
+  assert.equal(partial.edits.length, 128);
+  let replay = original.text;
+  for (const edit of partial.edits) {
+    assert.ok(Object.isFrozen(edit));
+    replay = replay.replace(edit.startIndex, edit.oldEndIndex, edit.newText);
+  }
+  assert.ok(replay.equals(root.text));
+  assert.equal(doc.captureForRoot(original, 129).edits, partial.edits);
+  assert.equal(doc.captureForRoot(original, 128).bulkReplacement, true);
+  assert.equal(doc.capture(original).edits, partial.edits);
+});
+
+test("root replacement detection requires a complete current batch of separate replacements", () => {
+  for (const [label, changes] of [
+    [
+      "forward",
+      [
+        [0, 1, "X"],
+        [3, 4, "Y"],
+      ],
+    ],
+    [
+      "touching",
+      [
+        [2, 3, "X"],
+        [1, 2, "Y"],
+      ],
+    ],
+    [
+      "insertion",
+      [
+        [3, 3, "X"],
+        [0, 1, "Y"],
+      ],
+    ],
+    [
+      "deletion",
+      [
+        [3, 4, ""],
+        [0, 1, "Y"],
+      ],
+    ],
+  ]) {
+    const buffer = source("abcd");
+    const doc = new TreeSitterDocument(buffer);
+    const previous = doc.capture();
+    const edits = changes.map(([start, end, value]) => ({
+      ...buffer.edit(start, end, value, false).changes[0],
+      newEndIndex: start + value.length,
+    }));
+    buffer.emit({ beforeRevision: 0, afterRevision: 2, changes: edits });
+    const capture = doc.captureForRoot(previous, 2);
+    assert.equal(capture.bulkReplacement, undefined, label);
+    assert.equal(capture.previous, previous, label);
+    assert.equal(capture.edits.length, 2, label);
+    doc.close();
+  }
+});
+
+test("a later pending change prevents reuse of an earlier bulk decision", () => {
+  const buffer = source("abcd");
+  const doc = new TreeSitterDocument(buffer);
+  const initial = doc.capture();
+  const edits = [3, 0].map((start) => ({
+    ...buffer.edit(start, start + 1, "XY", false).changes[0],
+    newEndIndex: start + 2,
+  }));
+  buffer.emit({ beforeRevision: 0, afterRevision: 2, changes: edits });
+  assert.equal(doc.captureForRoot(initial, 2).bulkReplacement, true);
+  const pending = buffer.edit(0, 0, "!", false);
+  buffer.getPendingAppliedChanges = () => pending;
+  const capture = doc.captureForRoot(initial, 2);
+  assert.equal(capture.bulkReplacement, undefined);
+  assert.equal(capture.previous, initial);
+  assert.equal(capture.edits.length, 3);
+  assert.equal(capture.text.toString(), "!XYbcXY");
+  doc.close();
+});
+
+test("bulk root classification counts physical UTF-16 units without reading text", () => {
+  const buffer = source("0\r\n1");
+  const doc = new TreeSitterDocument(buffer, { maxTextUnits: 6 });
+  const first = doc.capture();
+  let reads = 0;
+  const changes = [3, 0].map((startIndex) => {
+    const {
+      changes: [change],
+    } = buffer.edit(startIndex, startIndex + 1, "🚲", false);
+    return Object.freeze({
+      ...change,
+      newEndIndex: startIndex + 2,
+      get oldText() {
+        return assert.fail("unexpected old text read");
+      },
+      get newText() {
+        reads++;
+        return change.newText;
+      },
+    });
+  });
+  buffer.emit({ beforeRevision: 0, afterRevision: 2, changes });
+  const capture = doc.captureForRoot(first, 2);
+  assert.equal(capture.bulkReplacement, true);
+  assert.equal(capture.text.toString(), "🚲\r\n🚲");
+  assert.equal(doc.textUnits, 6);
+  assert.equal(reads, 0);
+  buffer.edit(0, 0, "x");
+  assert.equal(doc.textUnits, 1);
+  assert.equal(doc.capture(first).previous, null);
+  assert.equal(reads, 0);
+  doc.close();
+});
