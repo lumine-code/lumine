@@ -268,20 +268,28 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return requests.getHighlightingStatus(this);
   }
 
-  bufferDidChange(change, dirtyRanges) {
-    if (!this.session) return;
-    this.typingContext =
+  advanceTypingContext(change, batch = false) {
+    if (
+      this.typingContext &&
       this.typingContextRevision != null &&
       this.typingIndentationEpoch === this.getSyntaxRequestEpoch()
-        ? require("../analysis/typing-context").advance(
-            this.typingContext,
-            this.service.grammars,
-            change,
-            this.buffer,
-            this.typingContextRevision,
-          )
-        : null;
+    ) {
+      const context = require("../analysis/typing-context");
+      const advance = batch ? context.advanceBatch : context.advance;
+      this.typingContext = advance(
+        this.typingContext,
+        this.service.grammars,
+        change,
+        this.buffer,
+        this.typingContextRevision,
+      );
+    } else this.typingContext = null;
     this.typingContextRevision = this.buffer.getTextRevision();
+  }
+
+  bufferDidChange(change, dirtyRanges) {
+    if (!this.session) return;
+    if (!dirtyRanges) this.advanceTypingContext(change);
     this.warmupPaused = false;
     this.presentationVersion++;
     this.paintRetries.clear();
@@ -410,6 +418,9 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
 
   bufferDidChangeBatch(change, count, changes) {
     if (!changes) return this.bufferDidChange(change);
+    if (!this.session) return;
+    if (count !== changes.length) this.typingContext = null;
+    this.advanceTypingContext(changes, true);
     const dirtyRanges = [];
     try {
       for (const edit of changes) this.bufferDidChange(edit, dirtyRanges);

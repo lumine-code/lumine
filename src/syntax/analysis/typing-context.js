@@ -156,8 +156,17 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
   return matched && (!indentation || controlled || !filters.mayMatch(snapshot.rootRules, nextLine));
 }
 
-function keepsDelimiterAbsent(change, character) {
-  const source = change.newTextSource ?? change.inserted;
+function insertionSource(change) {
+  // Independent edits carry a string value. Other journal entries may
+  // expose an unbounded getter, so use their immutable source instead.
+  return (
+    change.newTextSource ??
+    change.inserted ??
+    Object.getOwnPropertyDescriptor(change, "newText")?.value
+  );
+}
+
+function keepsDelimiterAbsent(source, character) {
   return (
     source != null && source.length <= 4096 && !source.slice(0, source.length).includes(character)
   );
@@ -253,7 +262,8 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
     // Deletion cannot introduce a single-character delimiter. Check inserted
     // text, including newlines, without flattening a paste or a large row.
     const { words, rootOwner } = snapshot;
-    if (!edits.every((edit) => keepsDelimiterAbsent(edit, words.excludeCharacter))) return null;
+    if (!edits.every((edit) => keepsDelimiterAbsent(insertionSource(edit), words.excludeCharacter)))
+      return null;
     if (!snapshot.excludedRows && snapshot.wordRow == null) return snapshot;
     // Outside a verified template keep only the current row. A new string
     // or comment can affect the interpretation of later delimiters.
@@ -288,4 +298,50 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
   return snapshot;
 }
 
-module.exports = { capture, permits, advance };
+// A batch callback receives the full physical journal against the final
+// buffer. Advancing once per edit with that same revision loses ownership
+// on the second cursor. Never bridge missing revisions or scan a large paste.
+function advanceBatch(snapshot, registry, changes, buffer, previousRevision) {
+  if (
+    !snapshot ||
+    previousRevision == null ||
+    !changes.length ||
+    changes.length > 2048 ||
+    buffer.getTextRevision() - previousRevision !== changes.length
+  )
+    return null;
+  let remaining = 64 * 1024;
+  if (snapshot.words) {
+    if (snapshot.excludedRows || snapshot.wordRow != null) return null;
+    for (const edit of changes) {
+      const source = insertionSource(edit);
+      if (
+        !keepsDelimiterAbsent(source, snapshot.words.excludeCharacter) ||
+        (remaining -= source.length) < 0
+      )
+        return null;
+    }
+    return snapshot;
+  }
+  // Only a distinct row per insertion lets us reconstruct its original
+  // line from the final document independently of the other splices.
+  if (!snapshot.contexts || changes.length > 128) return null;
+  let previousRow = -1;
+  for (const edit of changes) {
+    const { oldRange, newRange } = edit;
+    const row = oldRange.start.row;
+    if (
+      row <= previousRow ||
+      !oldRange.isEmpty() ||
+      !oldRange.start.isEqual(newRange.start) ||
+      newRange.end.row !== row ||
+      (remaining -= buffer.lineLengthForRow(row)) < 0 ||
+      advance(snapshot, registry, edit, buffer) !== snapshot
+    )
+      return null;
+    previousRow = row;
+  }
+  return snapshot;
+}
+
+module.exports = { capture, permits, advance, advanceBatch };

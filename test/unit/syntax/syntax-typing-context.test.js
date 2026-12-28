@@ -1,6 +1,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { permits, advance, capture } = require("../../../src/syntax/analysis/typing-context");
+const {
+  permits,
+  advance,
+  advanceBatch,
+  capture,
+} = require("../../../src/syntax/analysis/typing-context");
 const Range = require("../../../src/text/range");
 const policyFile = require.resolve("../../../spec/fixtures/syntax-content-edit-policy");
 const grammar = { contentEditPolicies: new Map([["words", policyFile]]) };
@@ -247,6 +252,51 @@ test("retains word rules only across a complete journal with no new delimiter", 
   assert.equal(check(edit("a"), 7), null);
   journal.changes.pop();
   assert.equal(check(edit("a"), 7), null);
+});
+
+test("validates a complete batch against every inserted fragment without reading a lazy string", () => {
+  const context = capture(wordMode("first"));
+  const buffer = { getTextRevision: () => 132 };
+  const edits = Array.from({ length: 128 }, () => ({ newText: "a" }));
+  const apply = (previous = 4) => advanceBatch(context, registry, edits, buffer, previous);
+  assert.equal(apply(), context);
+  assert.equal(apply(3), null);
+  edits[120] = { newText: "%" };
+  assert.equal(apply(), null);
+  edits[120] = {
+    get newText() {
+      return assert.fail("materialized a lazy batch insertion");
+    },
+  };
+  assert.equal(apply(), null);
+  edits[120] = { newTextSource: "a".repeat(4097) };
+  assert.equal(apply(), null);
+  edits.fill({ newText: "a".repeat(1024) });
+  assert.equal(apply(), null);
+});
+
+test("only advances injected word checks through independent insertions on distinct rows", () => {
+  const insert = (row) => ({
+    oldRange: new Range([row, 8], [row, 8]),
+    newRange: new Range([row, 8], [row, 9]),
+    oldText: "",
+    newText: "x",
+  });
+  const edits = [insert(2), insert(3)];
+  let final = "    namex";
+  const buffer = {
+    getTextRevision: () => 9,
+    lineLengthForRow: () => final.length,
+    lineForRow: () => final,
+  };
+  const apply = (batch) => advanceBatch(snapshot(), registry, batch, buffer, 7);
+  assert.ok(apply(edits));
+  assert.equal(apply([insert(2), insert(2)]), null);
+  assert.equal(apply([insert(2), insert(5)]), null);
+  assert.equal(apply([{ ...insert(2), newRange: new Range([2, 8], [3, 0]) }, insert(3)]), null);
+  assert.equal(apply([{ ...insert(2), oldRange: new Range([2, 8], [2, 9]) }, insert(3)]), null);
+  final = "    name%";
+  assert.equal(apply(edits), null);
 });
 
 test("keeps only the first word on a new interior row with one approved indentation owner", () => {

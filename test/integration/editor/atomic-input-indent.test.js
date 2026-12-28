@@ -122,6 +122,36 @@ describe("Atomic input indentation", () => {
     assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 12]);
   });
 
+  for (const scope of ["source.js", "source.python.ipy"]) {
+    it(`keeps 128 independent ${scope} word edits synchronous between syntax results`, async (t) => {
+      const js = scope === "source.js";
+      if (!js) await lumine.packages.activatePackage("language-ipython");
+      const prefix = js ? "    const item" : "    item";
+      const suffix = js ? " = 1;" : " = 1";
+      const first = js ? "function run() {" : "def run():";
+      const last = js ? "}" : "    return 0";
+      const lines = Array.from({ length: 128 }, (_, i) => prefix + i + suffix);
+      const original = [first, ...lines, last, ""].join("\r\n");
+      const mode = await start(original, scope);
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      editor.setSelectedBufferRanges(
+        lines.map((_, i) => {
+          const point = [i + 1, prefix.length];
+          return [point, point];
+        }),
+      );
+      const input = "_next";
+      for (const c of input) assert.equal(Boolean(editor.insertText(c)?.then), false, c);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getCursorCount(), lines.length);
+      assert.equal(editor.getText(), original.replaceAll(prefix, prefix + input));
+      for (const range of editor.getSelectedBufferRanges())
+        assert.equal(mode.mayIndentEditedText(range, "x"), false);
+      for (let i = 0; i < input.length; i++) editor.undo();
+      assert.equal(editor.getText(), original);
+    });
+  }
+
   it("retains JavaScript syntax checks for switch labels, JSX, templates and braceless if", async () => {
     const mode = await start("switch (value) {\n        cas\n}", "source.js");
     const check = (text) => mode.mayIndentEditedText(editor.getSelectedBufferRange(), text);
