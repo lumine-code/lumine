@@ -14,6 +14,7 @@ function scaleMouseDragAutoscrollDelta(delta) {
 function didMouseDownOnContent(view, event) {
   view.keyboardScroll.interrupt();
   const { model } = view.props;
+  const dragWindow = view.window;
   const { target, button, detail, ctrlKey, shiftKey, metaKey } = event;
   const platform = view.getPlatform();
 
@@ -109,6 +110,8 @@ function didMouseDownOnContent(view, event) {
     });
   };
   view.handleMouseDragUntilMouseUp({
+    model,
+    dragWindow,
     initialEvent: event,
     extend,
     didDrag: (event, moved = true) => {
@@ -129,6 +132,7 @@ function didMouseDownOnContent(view, event) {
 function didMouseDownOnLineNumberGutter(view, event) {
   view.keyboardScroll.interrupt();
   const { model } = view.props;
+  const dragWindow = view.window;
   const { target, button, ctrlKey, shiftKey, metaKey } = event;
 
   // Only handle mousedown events for left mouse button
@@ -174,6 +178,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
     }
   }
 
+  if (model.isDestroyed()) return;
   const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
   const extend = (event) => {
     const dragRow = view.screenPositionForMouseEvent(event).row;
@@ -185,6 +190,8 @@ function didMouseDownOnLineNumberGutter(view, event) {
     });
   };
   view.handleMouseDragUntilMouseUp({
+    model,
+    dragWindow,
     initialEvent: event,
     extend,
     didDrag: (event, moved = true) => {
@@ -201,10 +208,27 @@ function didMouseDownOnLineNumberGutter(view, event) {
   });
 }
 
-function handleMouseDragUntilMouseUp(view, { initialEvent, extend, didDrag, didStopDragging }) {
+function handleMouseDragUntilMouseUp(
+  view,
+  {
+    initialEvent,
+    extend,
+    didDrag,
+    didStopDragging,
+    model = view.props.model,
+    dragWindow = view.window,
+  },
+) {
+  // A click can synchronously switch documents or move an editor to another
+  // window. Its old listeners must never take over the replacement surface.
+  const current = () =>
+    view.visible &&
+    view.props.model === model &&
+    view.window === dragWindow &&
+    !model.isDestroyed();
+  if (!current()) return;
   view.stopDragging?.();
-  const dragWindow = view.window;
-  const { model } = view.props;
+  if (!current() || view.stopDragging) return;
   const frame = new AnimationFrame();
   let pointer, processed;
   let wheelPending = false;
@@ -255,6 +279,7 @@ function handleMouseDragUntilMouseUp(view, { initialEvent, extend, didDrag, didS
 
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
+    if (event?.type === "mouseup" && event.button !== 0 && event.buttons & 1) return;
     view.stopDragging = null;
     if (extend) {
       view.extendSelectionOnScroll = null;

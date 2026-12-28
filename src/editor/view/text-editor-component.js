@@ -296,11 +296,19 @@ module.exports = class TextEditorComponent {
       const previousProps = this.props;
       this.stopDragging?.();
       if (this.props.model !== previousProps.model) return;
+      this.endScrollbarDrags();
+      this.keyboardScroll.blur();
+      if (this.props.model !== previousProps.model) return;
+      // Scroll-end observers can replace the editor themselves. Retire
+      // motion in the old coordinate space before transferring ownership.
+      this.scrollAnimator.cancel();
+      if (this.props.model !== previousProps.model) return;
+      this.disableNativeScroll(true);
+      if (this.props.model !== previousProps.model) return;
       this.destroyBlockDecorations();
       // A nested same-model update is a no-op. Only a real replacement with
       // fresh ownership supersedes the model change currently being applied.
       if (this.props.model !== previousProps.model || this.blockDecorationOwner) return;
-      this.keyboardScroll.blur();
       this.takeOverScroll();
       this.pendingScrollLeftColumn = null;
       updateCycle.cancelOffscreenSyntax(this);
@@ -1446,8 +1454,7 @@ module.exports = class TextEditorComponent {
     this.disposeScrollbarActivity();
     if (this.attached) {
       this.scrollAnimator.cancel();
-      this.refs.verticalScrollbar?.scrollbar.endDrag();
-      this.refs.horizontalScrollbar?.scrollbar.endDrag();
+      this.endScrollbarDrags();
       this.highlightsComponent?.cancelFlashes();
       this.stopDragging?.();
       this.focused = false;
@@ -1524,6 +1531,7 @@ module.exports = class TextEditorComponent {
     const wasVisible = this.visible;
     this.visible = false;
     this.disableNativeScroll(retainFrame);
+    this.endScrollbarDrags();
     this.stopDragging?.();
     this.keyboardScroll.blur();
     if (wasVisible && !this.visible) {
@@ -1823,6 +1831,11 @@ module.exports = class TextEditorComponent {
             observer.observe(this.refs.gutterContainer.element);
         });
     }
+  }
+
+  endScrollbarDrags() {
+    this.refs.verticalScrollbar?.scrollbar.endDrag();
+    this.refs.horizontalScrollbar?.scrollbar.endDrag();
   }
 
   didDragScrollbar({ dragging, orientation }) {

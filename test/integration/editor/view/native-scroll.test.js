@@ -40,6 +40,13 @@ function manualFrames({ scrollAnimator: animator }) {
   return animator;
 }
 
+function replacementEditor(t) {
+  const editor = new TextEditor({ autoHeight: false, autoWidth: false, softWrapped: false });
+  editor.setText("Next\n".repeat(1600));
+  t.after(() => editor.destroy());
+  return editor;
+}
+
 // Make the first few hundred rows unrepresentative of the wrapping in
 // the rest of the document. No background task runs during this resize.
 function narrowDocument(t, longFirst = false) {
@@ -675,6 +682,109 @@ describe("Native document scrolling", () => {
     assert.equal(view.nativeScroll.wheel.blocking, false);
     assert.equal(view.stopDragging, null);
   });
+
+  for (const surface of ["Content", "LineNumberGutter"]) {
+    it(`does not start a ${surface} drag after a click observer replaces the editor`, (t) => {
+      const { view, editor, element } = mount(t);
+      const next = replacementEditor(t);
+      const sub = editor.onDidChangeCursorPosition(() => element.setModel(next));
+      t.after(() => sub.dispose());
+      const rect = view.refs.scrollContainer.getBoundingClientRect();
+      view[`didMouseDownOn${surface}`]({
+        button: 0,
+        detail: 1,
+        clientX: rect.left + (surface === "Content" ? 65 : -10),
+        clientY: rect.top + 110,
+      });
+      assert.ok(element.getModel() === next);
+      assert.ok(!view.stopDragging);
+      assert.ok(!view.extendSelectionOnScroll);
+      view.updateSync();
+      assert.equal(view.nativeScroll.wheel.blocking, false);
+    });
+
+    it(`keeps a held ${surface} selection when a second button is released`, async (t) => {
+      const { editor, view, element } = mount(t, { wheelScrollMultiplier: 1 });
+      const rect = view.refs.scrollContainer.getBoundingClientRect();
+      const point = {
+        clientX: rect.left + (surface === "Content" ? 65 : -10),
+        clientY: rect.top + 110,
+      };
+      view[`didMouseDownOn${surface}`]({ ...point, button: 0, detail: 1 });
+      t.after(() => view.stopDragging?.());
+      const anchor = editor.getLastSelection().getTailBufferPosition();
+      const head = editor.getCursorBufferPosition();
+      window.dispatchEvent(new MouseEvent("mouseup", { ...point, button: 2, buttons: 1 }));
+      assert.equal(view.nativeScroll.wheel.blocking, true);
+      element.setScrollTop(200);
+      await frame();
+      assert.equal(editor.getCursorBufferPosition().row, head.row + 10);
+      assert.deepEqual(editor.getLastSelection().getTailBufferPosition(), anchor);
+      window.dispatchEvent(new MouseEvent("mouseup", { ...point, button: 0 }));
+      assert.equal(view.nativeScroll.wheel.blocking, false);
+      assert.equal(view.stopDragging, null);
+    });
+  }
+
+  for (const source of ["animator", "native"]) {
+    it(`ends the old ${source} gesture before binding a replacement editor`, (t) => {
+      const { view, element, port } = mount(t, { wheelScrollMultiplier: 1 });
+      const next = replacementEditor(t);
+      const animator = manualFrames(view);
+      if (source === "animator") {
+        assert.ok(view.applyWheelScroll(0, 200, 0));
+        assert.ok(animator.isAnimating());
+      } else {
+        port.scrollTop = 100;
+        port.dispatchEvent(new Event("scroll"));
+        assert.ok(view.nativeScroll.active);
+      }
+      const ended = t.mock.fn();
+      const sub = element.onDidEndScrollAnimation(ended);
+      t.after(() => sub.dispose());
+      element.setModel(next);
+      view.updateSync();
+      assert.equal(ended.mock.callCount(), 1);
+      assert.equal(animator.isAnimating(), false);
+      assert.ok(!view.nativeScroll?.active);
+      assert.ok(element.getModel() === next);
+    });
+  }
+
+  it("preserves a replacement chosen in a scroll-end observer", (t) => {
+    const { view, element } = mount(t);
+    const next = replacementEditor(t);
+    const chosen = replacementEditor(t);
+    manualFrames(view);
+    assert.ok(view.applyWheelScroll(0, 200, 0));
+    const sub = element.onDidEndScrollAnimation(() => element.setModel(chosen));
+    t.after(() => sub.dispose());
+    element.setModel(next);
+    view.updateSync();
+    assert.ok(element.getModel() === chosen);
+    assert.ok(view.blockDecorationOwner.model === chosen);
+  });
+
+  for (const change of ["replace", "hide"]) {
+    it(`ends a thumb drag when the editor changes visibility or model (${change})`, (t) => {
+      const { view, element } = mount(t);
+      const rail = view.refs.verticalScrollbar.scrollbar;
+      const point = rail.thumb.getBoundingClientRect();
+      rail.thumb.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 7,
+          clientY: point.top + 2,
+        }),
+      );
+      assert.ok(rail.drag);
+      if (change === "hide") view.didHide();
+      else element.setModel(replacementEditor(t));
+      assert.equal(rail.drag, null);
+      assert.equal(rail.element.classList.contains("is-dragging"), false);
+    });
+  }
 
   it("keeps a stationary edge click still through duplicate moves and retires it when hidden", async (t) => {
     const { editor, element, view } = mount(t);
