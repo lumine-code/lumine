@@ -474,16 +474,16 @@ module.exports = class TextEditorComponent {
   // normal update path must refresh every retained tile as well.
   canUpdateForScrollOnly(horizontal, vertical) {
     if (
-      originForOffset(this.nativeScroll?.base ?? this.getScrollTop()) !==
-        (this.renderOriginTop || 0) ||
-      originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
-      (horizontal && this.renderedScreenLines.some((line) => line.startScreenColumn != null)) ||
       !this.attached ||
       !this.visible ||
       this.suppressUpdates ||
       this.props.model.isDestroyed() ||
       !this.hasInitialMeasurements ||
       !this.measuredContent ||
+      originForOffset(this.nativeScroll?.base ?? this.getScrollTop()) !==
+        (this.renderOriginTop || 0) ||
+      originForOffset(this.getScrollLeft()) !== (this.renderOriginLeft || 0) ||
+      (horizontal && this.renderedScreenLines.some((line) => line.startScreenColumn != null)) ||
       this.updateScheduled ||
       this.pendingAutoscroll ||
       this.pendingScrollAnchor ||
@@ -1868,7 +1868,7 @@ module.exports = class TextEditorComponent {
     this.scrollAnimator.cancel();
     let scrollPositionChanged = false;
     if (orientation === "vertical") {
-      const maximum = this.refs.verticalScrollbar?.scrollbar.maximum;
+      const maximum = this.refs?.verticalScrollbar?.scrollbar.maximum;
       scrollPositionChanged = this.setScrollTop(
         position > 0 && position >= maximum ? Infinity : position,
       );
