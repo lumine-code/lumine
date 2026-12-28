@@ -77,6 +77,40 @@ JavaScript's `\w` test excluded those letters from the previous IPython content 
 
 The table gives p95 input-to-layout time. At 43000 rows in the development profile, p95 was 10.0 ms for JavaScript, 9.6 ms for Python, 9.4 ms for IPython and 10.6 ms inside a SOFiSTiK comment.
 
+## Repeated typing and replacement at multiple cursors
+
+A separate run used editor `c264406eb4`, the installed IPython grammar `5ef1f24eb7` and the same grammar with updated tests at `e64d5b1f96` in the development fleet. The [84 multicursor measurements](../benchmark/results/multicursor-interactions-2026-12-28.csv) cover 512 and 2400 rows. Run `--multicursor` for 2400 rows and add `--rows 512` for the smaller file. Each sequence sends 25 letters at 20 ms intervals, either appending to a name or replacing the selected names. The timer stops at a matching visible layout for the primary caret. Each sequence checks the entire text, all final cursor positions and the original source and selections after reverting.
+
+The table gives p95 input-to-layout time in milliseconds for the 2400-row fixtures with 252 packages active. Each cell shows append / replace.
+
+| Grammar    | 2 cursors  | 16 cursors  | 128 cursors |
+| ---------- | ---------- | ----------- | ----------- |
+| JavaScript | 10.1 / 9.1 | 12.9 / 13.5 | 21.9 / 31.2 |
+| Python     | 8.9 / 8.2  | 10.2 / 10.8 | 20.7 / 14.1 |
+| IPython    | 8.4 / 9.2  | 11.4 / 10.9 | 16.2 / 15.5 |
+| SOFiSTiK   | 9.2 / 9.2  | 9.4 / 9.8   | 16.3 / 20.3 |
+
+An independent edit batch reaches the syntax observer with the final buffer revision. Checking that revision once per cursor had discarded the typing context after the first cursor. The editor now validates the complete batch and retains unaffected scope checkpoints. In a separate buffer test, a single tracked marker before 128 edited rows used to turn one display update into 128. The batch path now verifies the bounds of every tracked layer before committing the change. A marker touching an edit still requires the conservative path.
+
+In the first bundled run at the same revision, replacing 128 names in the 2400-row IPython file took 34.8 ms at the median and 93.4 ms at p95. The CSV retains that result. Two further runs without extra profiling reproduced the delay.
+
+Reverting the preceding burst cleared the editor's record of which grammar controlled indentation. In one diagnostic the worker finished parsing after 145 ms, but the renderer only received the new metadata after 753 ms. A second burst starting after 600 ms could therefore trigger a private indentation draft for each of the 25 letters. Other packages can request syntax settlement earlier, which explains why this problem was easy to miss in a larger configuration.
+
+At `e819229ed2` the editor can verify independent word deletions during undo. Once visible tiles are ready for a reconciled revision, it also accepts the new metadata before resuming offscreen painting. In a second diagnostic the worker finished after 147 ms and the metadata arrived after 157 ms. Both instrumented repetitions recorded zero indentation drafts for this burst.
+
+The two uninstrumented repetitions at each revision used `--multicursor` in the same order with 55 packages. Each cell gives median / p95 / maximum in milliseconds for the last workload, replacing 128 IPython names.
+
+| Editor       | First run            | Second run         |
+| ------------ | -------------------- | ------------------ |
+| `c264406eb4` | 33.8 / 111.2 / 158.6 | 33.3 / 51.8 / 60.1 |
+| `e819229ed2` | 12.2 / 17.3 / 18.8   | 12.1 / 15.9 / 23.3 |
+
+## Returning to a scrolled tab
+
+The [panel benchmark](../benchmark/panel-navigation.test.js) switches among 18 JavaScript documents, an open notebook, project search and docked tools. A restored document can start with a smaller scroll reserve. Reporting the new tile size during the first render pass caused the second pass to reuse bounds from the previous frame. Regression tests reproduced a mismatch of 6 or 30 rows, enough to hide visible text or replace all the token elements on the next update.
+
+Before the fix at `e215bb2af3`, three runs had a median of 55.3 ms to reach the first verified layout. Three subsequent runs at `b2858bb119` took 42.1–47.0 ms, with a median of 44.0 ms. A final repetition at `c264406eb4` took 42.0–42.8 ms across three runs, with a median of 42.2 ms. This measurement includes the synchronous layout checks and the first animation callback. The target for this combined operation was 50 ms.
+
 ## Dense rows and many language layers
 
 A wide JavaScript file with wrapping disabled exposed a separate cost. The viewport and its reserve contained over 56000 spans. Toggling a selection can require new ligature boundaries if a stylesheet changes token colors. Across 24 toggles the median / p95 synchronous update fell from 53.1 / 58.5 ms to 9.6 / 10.4 ms with the live selector check. The comparison started at `3efc331a2f`. Ordinary views keep the existing token checks. Test CSSOM changes, nested styles and shadow hosts when changing this optimization.
