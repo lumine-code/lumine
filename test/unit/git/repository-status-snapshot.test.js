@@ -167,6 +167,68 @@ describe("Repository status snapshots", () => {
     assert.equal(runner.run.mock.calls[1].arguments[2].signal, "signal");
   });
 
+  const mmapFailure = {
+    exitCode: 128,
+    stdout: "",
+    stderr: "fatal: mmap failed: Invalid argument\n",
+  };
+
+  it("retries a stale file mapping with the filesystem cache off for one status only", async (t) => {
+    const success = { exitCode: 0, stdout: "? new.txt\0", stderr: "" };
+    const execute = t.mock.fn(mockResults.resolves(success));
+    execute.mock.mockImplementationOnce(mockResults.resolves(mmapFailure));
+    const provider = new GitRepositoryStatusProvider({ execute });
+    const options = { includeIgnored: true, config: { "status.renames": "true" } };
+
+    assert.equal(await provider.getStatus("repo", options), success.stdout);
+    assert.equal(await provider.getStatus("repo", options), success.stdout);
+
+    const [first, retry, next] = execute.mock.calls.map((call) => call.arguments[0]);
+    assert.equal(execute.mock.callCount(), 3);
+    assert.ok(first.includes("--ignored=matching"));
+    assert.ok(first.includes("status.renames=true"));
+    assert.ok(!first.includes("core.fscache=false"));
+    const status = first.indexOf("status");
+    assert.deepEqual(retry, [
+      ...first.slice(0, status),
+      "-c",
+      "core.fscache=false",
+      ...first.slice(status),
+    ]);
+    assert.deepEqual(next, first);
+  });
+
+  it("reports a persistent mapping failure after one retry", async (t) => {
+    const execute = t.mock.fn(mockResults.resolves(mmapFailure));
+    const provider = new GitRepositoryStatusProvider({ execute });
+    await assert.rejects(provider.getStatus("repo"), {
+      code: "ERR_GIT_COMMAND_FAILED",
+      stderr: mmapFailure.stderr,
+    });
+    assert.equal(execute.mock.callCount(), 2);
+  });
+
+  it("does not retry unrelated status failures", async (t) => {
+    const stderr = "fatal: mmap failed: Cannot allocate memory\n";
+    const execute = t.mock.fn(mockResults.resolves({ ...mmapFailure, stderr }));
+    const provider = new GitRepositoryStatusProvider({ execute });
+    await assert.rejects(provider.getStatus("repo"), { stderr });
+    assert.equal(execute.mock.callCount(), 1);
+  });
+
+  it("honors cancellation before retrying a failed mapping", async (t) => {
+    const controller = new AbortController();
+    const execute = t.mock.fn(async () => {
+      controller.abort();
+      return mmapFailure;
+    });
+    const provider = new GitRepositoryStatusProvider({ execute });
+    await assert.rejects(provider.getStatus("repo", { signal: controller.signal }), {
+      name: "AbortError",
+    });
+    assert.equal(execute.mock.callCount(), 1);
+  });
+
   it("flags a gone upstream only when a committed HEAD has no ahead/behind header", () => {
     const head = "# branch.oid abc123\0# branch.head main\0# branch.upstream origin/main\0";
     assert.deepEqual(parseStatusSnapshot(head).upstream, {

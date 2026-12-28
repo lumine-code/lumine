@@ -150,7 +150,6 @@ module.exports = class GitRepositoryStatusProvider {
       options.repositoryDescriptor?.gitDirectory || path.join(workingDirectory, ".git"),
       "index",
     );
-    const before = await fileSignature(indexPath);
     const args = [
       "status",
       "--porcelain=v2",
@@ -162,7 +161,26 @@ module.exports = class GitRepositoryStatusProvider {
       "--renames",
     ];
     if (options.includeIgnored) args.push("--ignored=matching");
-    const output = await this.runner.run(args, workingDirectory, options);
+    let before = await fileSignature(indexPath);
+    let output;
+    try {
+      output = await this.runner.run(args, workingDirectory, options);
+    } catch (error) {
+      // Git for Windows can try to map a cached file size after a writer
+      // truncates the file. Retry this read once with fresh filesystem data.
+      if (
+        error?.code !== "ERR_GIT_COMMAND_FAILED" ||
+        error.exitCode !== 128 ||
+        String(error.stderr).trim() !== "fatal: mmap failed: Invalid argument"
+      )
+        throw error;
+      throwIfAborted(options.signal);
+      before = await fileSignature(indexPath);
+      output = await this.runner.run(args, workingDirectory, {
+        ...options,
+        config: { ...options.config, "core.fscache": false },
+      });
+    }
     throwIfAborted(options.signal);
     return normalizeWorktreeStatus(
       output,
