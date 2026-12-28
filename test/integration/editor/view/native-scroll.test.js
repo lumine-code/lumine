@@ -53,6 +53,48 @@ function assertThumb(view, top) {
 }
 
 describe("Native document scrolling", () => {
+  for (const trigger of ["next scroll", "geometry read", "scrollend"]) {
+    it(`finishes shaping new reserve rows on the ${trigger}`, (t) => {
+      const { view, element, editor, port } = mount(t, { wheelScrollMultiplier: 1 });
+      element.setScrollTop(8000);
+      const row = view.mountedTileEndRow + 3;
+      const style = document.createElement("style");
+      style.textContent = ".line .spec-scroll-token { color: rgb(20, 170, 35) !important; }";
+      document.head.append(style);
+      t.after(() => style.remove());
+      editor.decorateMarker(
+        editor.markBufferRange([
+          [row, 0],
+          [row, 2],
+        ]),
+        {
+          type: "text",
+          class: "spec-scroll-token",
+        },
+      );
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      assert.equal(view.lineComponentForRow(row), undefined);
+      port.scrollTop = 8360;
+      port.dispatchEvent(new Event("scroll"));
+      assert.ok(row > view.getLastVisibleRow());
+      const line = view.lineComponentForRow(row);
+      assert.ok(line.element.querySelector(".spec-scroll-token"));
+      assert.ok(view.shapingUpdates.has(line));
+      if (trigger === "next scroll") {
+        port.scrollTop += 20;
+        port.dispatchEvent(new Event("scroll"));
+      } else if (trigger === "geometry read") {
+        view.pixelPositionForScreenPosition({ row, column: 3 });
+      } else {
+        port.dispatchEvent(new Event("scrollend"));
+      }
+      assert.ok(!view.shapingUpdates.has(line));
+      assert.ok(line.shapingBoundaries?.length);
+      assert.equal(line.element.textContent, "Line " + row);
+    });
+  }
+
   it("reuses a detached tile on reversal without exposing it to hit tests or retaining it at rest", async (t) => {
     const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
     element.setScrollTop(5000);
@@ -451,6 +493,35 @@ describe("Native document scrolling", () => {
     view.didResize();
     assert.ok(!view.nativeScroll);
     assert.equal(element.querySelector(".editor-scroll-band"), null);
+  });
+
+  it("retains the first short return trip but ignores a distant turning point", (t) => {
+    const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(8000);
+    const native = view.nativeScroll;
+    native.resizeReserve(8);
+    view.updateSync();
+    const move = (top) => {
+      port.scrollTop = top;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollTop(), top);
+      assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
+      assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+    };
+    move(8720);
+    move(8000);
+    assert.equal(native.gesture.center, 8360);
+    const first = view.mountedTileStartRow;
+    const last = view.mountedTileEndRow;
+    move(8720);
+    assert.equal(view.mountedTileStartRow, first);
+    assert.equal(view.mountedTileEndRow, last);
+    move(14000);
+    move(13800);
+    assert.equal(native.gesture.center, null);
+    port.dispatchEvent(new Event("scrollend"));
+    move(13200);
+    assert.equal(native.gesture.turn, 13800);
   });
 
   it("does not grow a warm reserve for fast pulses that repeatedly cancel each other", (t) => {

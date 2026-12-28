@@ -1,6 +1,6 @@
 "use strict";
 
-const { UPDATE_MODE_NORMAL } = require("../component-helpers");
+const { UPDATE_MODE_NORMAL, UPDATE_MODE_SCROLL_TILES } = require("../component-helpers");
 const { originForOffset } = require("../scrolling/scroll-coordinate-space");
 const AnimationFrame = require("../../../ui/animation-frame");
 
@@ -244,7 +244,7 @@ module.exports = {
         }
       });
     } else {
-      const restartFrame = view.measureContentDuringUpdateSync(autoscroll);
+      const restartFrame = view.measureContentDuringUpdateSync(autoscroll, updateMode);
       if (restartFrame) {
         view.updateSync({ updateMode });
       } else {
@@ -371,7 +371,7 @@ module.exports = {
     return autoscroll;
   },
 
-  measureContentDuringUpdateSync(view, autoscroll) {
+  measureContentDuringUpdateSync(view, autoscroll, updateMode = UPDATE_MODE_NORMAL) {
     // Keep the full token DOM during rapid wheel jumps. Reading computed
     // colors to split ligatures forces layout even for rows that disappear
     // next frame. The reserve reset measures surviving rows at rest, and
@@ -386,6 +386,10 @@ module.exports = {
       !view.horizontalPositionsToMeasure.size &&
       !view.decorationsToMeasure.highlights.length &&
       (jumping ||
+        (updateMode === UPDATE_MODE_SCROLL_TILES &&
+          !autoscroll &&
+          !view.longestLineToMeasure &&
+          view.nativeScroll?.deferOffscreenShaping()) ||
         (view.preparingOffscreenLines &&
           !view.focused &&
           !view.props.model.isKeyboardInputEnabled() &&
@@ -472,6 +476,7 @@ module.exports = {
   },
 
   updateShapingBoundaries(view) {
+    if (view.nativeScroll) view.nativeScroll.shapingPending = false;
     if (view.shapingUpdates.size === 0) return;
     const colors = new Map();
     const updates = [];

@@ -371,7 +371,12 @@ module.exports = class TextEditorComponent {
   }
 
   pixelPositionForScreenPosition({ row, column }) {
-    if (this.preparingOffscreenLines || this.nativeScroll?.direct) this.updateShapingBoundaries();
+    if (
+      this.preparingOffscreenLines ||
+      this.nativeScroll?.direct ||
+      this.nativeScroll?.shapingPending
+    )
+      this.updateShapingBoundaries();
     this.flushBlockProjection();
     const top = this.pixelPositionAfterBlocksForRow(row);
     let left = this.pixelLeftForRowAndColumn(row, column);
@@ -515,8 +520,8 @@ module.exports = class TextEditorComponent {
     return updateCycle.updateSyncBeforeMeasuringContent(this, updateMode);
   }
 
-  measureContentDuringUpdateSync(autoscroll) {
-    return updateCycle.measureContentDuringUpdateSync(this, autoscroll);
+  measureContentDuringUpdateSync(autoscroll, updateMode) {
+    return updateCycle.measureContentDuringUpdateSync(this, autoscroll, updateMode);
   }
 
   queueMountedShapingUpdates() {
@@ -2328,7 +2333,12 @@ module.exports = class TextEditorComponent {
   }
 
   screenPositionForPixelPosition(position, options) {
-    if (this.preparingOffscreenLines || this.nativeScroll?.direct) this.updateShapingBoundaries();
+    if (
+      this.preparingOffscreenLines ||
+      this.nativeScroll?.direct ||
+      this.nativeScroll?.shapingPending
+    )
+      this.updateShapingBoundaries();
     return screenPositionForPixelPosition(this, position, options);
   }
 

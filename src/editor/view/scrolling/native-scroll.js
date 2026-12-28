@@ -158,6 +158,26 @@ class NativeScroll {
     this.recentTiles.clear();
   }
 
+  // Reading token colors immediately after inserting rows forces Blink
+  // to recalculate styles inline. When only the reserve changed, let the
+  // frame paint first and read those colors before the next scroll write.
+  deferOffscreenShaping() {
+    const { view } = this;
+    if (!this.verticalActive || !view.shapingUpdates.size) return false;
+    const first = view.getFirstVisibleRow();
+    const last = view.getLastVisibleRow();
+    for (const { props } of view.shapingUpdates) {
+      if (
+        (props.screenRow >= first && props.screenRow <= last) ||
+        props.screenLine === view.previousLongestLine ||
+        props.offScreen
+      )
+        return false;
+    }
+    this.shapingPending = true;
+    return true;
+  }
+
   // An individual input larger than a screen is already a jump. Chromium
   // can cap the first animated wheel step at the height of its scrollport.
   // Let the editor accumulate these bursts, keeping the native offset for
@@ -317,10 +337,16 @@ class NativeScroll {
 
     if (this.extra === JUMP_TILES) this.resizeReserve(DEFAULT_TILES);
     const direction = Math.sign(to - from);
-    if (!this.gesture || elapsed >= GESTURE_GAP) this.gesture = { time, top: to, direction };
+    if (!this.gesture || elapsed >= GESTURE_GAP)
+      this.gesture = { time, top: to, direction, turn: from };
     const gesture = this.gesture;
     if (direction !== gesture.direction) {
-      if (gesture.turn != null) gesture.center = (gesture.turn + from) / 2;
+      // The starting viewport is the first end of a scan. A long pass
+      // cannot fit in the reserve, so don't bias a later refill towards
+      // an unrelated midpoint as we cross it on the way back.
+      const tileHeight = this.view.getRowsPerTile() * this.view.getLineHeight();
+      const span = Math.abs(gesture.turn - from);
+      gesture.center = span <= (this.extra - 2) * tileHeight ? (gesture.turn + from) / 2 : null;
       gesture.turn = from;
       gesture.direction = direction;
     }
@@ -392,8 +418,7 @@ class NativeScroll {
     const tileHeight = rows * view.getLineHeight();
     const margin = this.extra * tileHeight * 0.5;
     let candidate = Math.max(0, first - this.extra * rows);
-    // After two turns the middle of the scanned passage is known. Keep
-    // that passage mounted only when both sides retain their safety margin.
+    // Keep a short scan mounted only while both sides retain their margin.
     if (this.gesture?.center != null && candidate > 0) {
       const shift = Math.round((this.gesture.center - top) / tileHeight);
       if (Math.abs(shift) + 1 <= this.extra / 2) candidate = Math.max(0, candidate + shift * rows);
@@ -546,6 +571,7 @@ class NativeScroll {
     const horizontal =
       x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === this.left;
     if (!vertical && !horizontal) return;
+    if (this.shapingPending) view.updateShapingBoundaries();
     this.nativeTop = y;
     this.nativeLeft = x;
     view.keyboardScroll.interrupt();
@@ -582,6 +608,7 @@ class NativeScroll {
   onEnd() {
     if (!this.active) return;
     this.active = false;
+    if (this.shapingPending && this.view.nativeScroll === this) this.view.updateShapingBoundaries();
     this.clearRecentTiles();
     this.verticalActive = false;
     this.gesture = null;
