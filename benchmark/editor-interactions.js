@@ -278,7 +278,7 @@ function install(home, typed) {
       const selection = editor.getLastSelection();
       if (page) check(command && delta * (op === "down" ? 1 : -1) > 0, "page command or direction");
       if (type === "wheel") check(high > top && high > view.getScrollTop(), "wheel reversal");
-      if (op === "drag" || op === "held")
+      if (type === "wheel" && op !== "wheel")
         check(extendedWhileScrolling, "selection froze during scroll");
       if (op === "edge") check(delta > 0, "edge autoscroll");
       if (op === "typing") {
@@ -386,7 +386,8 @@ async function play(client, op, { x, y, height, edge }) {
         await mouse("mouseMoved", { button: "left", buttons: 1 });
       }
     }
-    const initialY = y;
+    const initialX = x,
+      initialY = y;
     const pending = Array.from({ length: pulses }, async (_, i) => {
       await delay(i * spacingMs);
       if (op === "typing") {
@@ -403,10 +404,20 @@ async function play(client, op, { x, y, height, edge }) {
         y = initialY + Math.floor(height * 0.2 * Math.sin(i / 9));
         return mouse("mouseMoved", { button: "left", buttons: 1 });
       }
-      return mouse("mouseWheel", { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 });
+      const wheel = { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 };
+      if (op === "moving") {
+        x = initialX + 35 + Math.round(25 * Math.sin(i / 5));
+        y = initialY + Math.round(height * 0.1 * Math.sin(i / 9));
+        return Promise.all([
+          mouse("mouseMoved", { button: "left", buttons: 1 }),
+          mouse("mouseWheel", wheel),
+        ]);
+      }
+      return mouse("mouseWheel", wheel);
     });
     await acknowledge(pending);
-    if (op === "drag" || op === "held") await client.evaluate("window.editorInteractions.settle()");
+    if (op === "drag" || op === "held" || op === "moving")
+      await client.evaluate("window.editorInteractions.settle()");
   } finally {
     if (drag) await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
   }
@@ -423,7 +434,17 @@ async function exercise(client, home, rows, extension) {
   fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
   try {
     const metadata = await call("open", file, scopes[extension], rows);
-    for (const op of ["wheel", "held", "drag", "select", "edge", "down", "up", "typing"]) {
+    for (const op of [
+      "wheel",
+      "held",
+      "drag",
+      "moving",
+      "select",
+      "edge",
+      "down",
+      "up",
+      "typing",
+    ]) {
       workload = op;
       const { x, y } = await play(client, op, await call("begin", op));
       const result = await call("finish", x, y);

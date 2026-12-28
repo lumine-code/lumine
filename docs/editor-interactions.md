@@ -30,7 +30,7 @@ The script checks the explicit home, disabled window-state persistence and an em
 
 ## Workloads
 
-- `wheel` sends 24 wheel pulses down and 12 up, 100 pixels each, at 20 ms intervals. `held` keeps the left button down at a fixed point. `drag` moves once after pressing and before the first pulse.
+- `wheel` sends 24 wheel pulses down and 12 up, 100 pixels each, at 20 ms intervals. `held` keeps the left button down at a fixed point. `drag` moves once after pressing and before the first pulse. `moving` moves the held pointer on both axes with every pulse, including during the reversal.
 - `select` drags across visible lines. After release it replaces the selection and checks that one undo restores the exact text, range and direction. `edge` holds the pointer near the lower edge for 700 ms.
 - `down` and `up` hold Alt+PageDown and Alt+PageUp for 1500 ms with a reversed selection. Each command must scroll in the requested direction and preserve the selection.
 - `typing` sends 36 letters at 20 ms intervals in an indented function or a SOFiSTiK comment.
