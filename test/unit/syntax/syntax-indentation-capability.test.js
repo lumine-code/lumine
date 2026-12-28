@@ -41,7 +41,7 @@ test("plain indentation requires proof across all possible injection grammars", 
 
 test("missing or obsolete indentation metadata cannot bypass syntax", () => {
   const mode = { getSyntaxRequestEpoch: () => "new", typingIndentationEpoch: "new" };
-  const canSkip = () => WorkerMode.prototype.canIndentNewlineWithoutSyntax.call(mode);
+  const canSkip = () => WorkerMode.prototype.canIndentWithoutSyntax.call(mode);
   assert.equal(canSkip(), false);
   mode.usesSyntaxIndentation = false;
   assert.equal(canSkip(), true);

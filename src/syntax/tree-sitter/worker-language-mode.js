@@ -477,7 +477,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return this.softTabsHint;
   }
 
-  canIndentNewlineWithoutSyntax() {
+  canIndentWithoutSyntax() {
     return (
       this.usesSyntaxIndentation === false &&
       this.typingIndentationEpoch === this.getSyntaxRequestEpoch()

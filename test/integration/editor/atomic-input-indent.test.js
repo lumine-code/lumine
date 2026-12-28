@@ -784,7 +784,7 @@ describe("Atomic input indentation", () => {
     await lumine.packages.activatePackage("language-text");
     const original = "first line\n" + "    next line\n".repeat(10000);
     const mode = await start(original, "text.plain");
-    assert.equal(mode.canIndentNewlineWithoutSyntax(), true);
+    assert.equal(mode.canIndentWithoutSyntax(), true);
     editor.setCursorBufferPosition([0, 0]);
     const scan = testContext.mock.method(mode, "prepareInputIndentation");
     for (let i = 0; i < 20; i++) await dispatchInput(editor, () => editor.insertNewline());
@@ -880,7 +880,7 @@ describe("Atomic input indentation", () => {
         const results = [];
         for (const useLocal of [false, true]) {
           const mode = await start(original, "text.plain");
-          if (!useLocal) mode.canIndentNewlineWithoutSyntax = () => false;
+          if (!useLocal) mode.canIndentWithoutSyntax = () => false;
           editor.setSelectedBufferRanges(ranges);
           const before = editor.getSelectedBufferRanges();
           try {

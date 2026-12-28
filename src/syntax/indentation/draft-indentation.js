@@ -31,7 +31,7 @@ module.exports = function draftIndentation(
   // no indent query the resolver keeps the relative paste whitespace and
   // moved lines inherit the comparison level. Preserve the same draft,
   // cooperative scan and publication for selections and undo.
-  if (!interactive && mode.canIndentNewlineWithoutSyntax?.()) {
+  if (!interactive && mode.canIndentWithoutSyntax?.()) {
     if (options.isPastedText) return null;
     if (!options.preserveLeadingWhitespace) {
       const scan = require("./plain-indentation");

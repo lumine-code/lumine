@@ -45,7 +45,7 @@ module.exports = function stageMutation(editor, callback, records, mode, repeate
       options.preserveLeadingWhitespace &&
       options.skipBlankLines === false &&
       row > 0 &&
-      mode.canIndentNewlineWithoutSyntax?.() &&
+      mode.canIndentWithoutSyntax?.() &&
       editor.getCursorCount() === 1 &&
       buffer.lineLengthForRow(row - 1) <= 4096 &&
       buffer.lineLengthForRow(row) <= 4096

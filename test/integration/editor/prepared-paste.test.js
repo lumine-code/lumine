@@ -488,7 +488,7 @@ describe("Prepared paste publication", () => {
         "last",
       ].join("\r\n");
       const mode = await start(original, "text.plain");
-      assert.equal(mode.canIndentNewlineWithoutSyntax(), true);
+      assert.equal(mode.canIndentWithoutSyntax(), true);
       editor.setTabLength(3);
       const requests = t.mock.method(mode, "scanPreparedIndentation");
       const run = async () => {
@@ -518,7 +518,7 @@ describe("Prepared paste publication", () => {
       };
       const actual = await run();
       assert.equal(requests.mock.callCount(), 0);
-      t.mock.method(mode, "canIndentNewlineWithoutSyntax", () => false);
+      t.mock.method(mode, "canIndentWithoutSyntax", () => false);
       assert.deepEqual(actual, await run());
       assert.equal(requests.mock.callCount(), 1);
     });
