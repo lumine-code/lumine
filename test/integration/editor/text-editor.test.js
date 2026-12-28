@@ -50,7 +50,18 @@ describe("TextEditor", () => {
     it("follows global animation settings for unmanaged editors until explicitly overridden", (t) => {
       const embedded = new TextEditor();
       t.after(() => embedded.destroy());
-      assert.equal(embedded.getWheelScrollMultiplier(), 0.5);
+      for (const key of [
+        "core.wheelScrollMultiplier",
+        "editor.wheelScrollDuration",
+        "editor.commandScrollDuration",
+        "editor.smoothScrolling",
+      ]) {
+        const { overrideValue } = lumine.config.inspect(key);
+        t.after(() => lumine.config.set(key, overrideValue));
+      }
+      assert.equal(embedded.getWheelScrollMultiplier(), 1);
+      lumine.config.set("core.wheelScrollMultiplier", 1.5);
+      assert.equal(embedded.getWheelScrollMultiplier(), 1.5);
       assert.equal(embedded.getAltWheelScrollMultiplier(), 8);
       assert.equal(lumine.config.get("editor.commandScrollDistance"), 0.25);
       assert.equal(embedded.getCommandScrollDistance(), 0.25);
@@ -61,12 +72,15 @@ describe("TextEditor", () => {
       assert.equal(embedded.getCommandScrollDuration(), 260);
       assert.equal(embedded.getSmoothScrolling(), false);
       embedded.update({
+        wheelScrollMultiplier: 0.5,
         wheelScrollDuration: 0,
         commandScrollDuration: 110,
         smoothScrolling: true,
       });
+      lumine.config.set("core.wheelScrollMultiplier", 2);
       lumine.config.set("editor.wheelScrollDuration", 180);
       lumine.config.set("editor.commandScrollDuration", 320);
+      assert.equal(embedded.getWheelScrollMultiplier(), 0.5);
       assert.equal(embedded.getWheelScrollDuration(), 0);
       assert.equal(embedded.getCommandScrollDuration(), 110);
       assert.equal(embedded.getSmoothScrolling(), true);
