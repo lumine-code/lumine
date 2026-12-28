@@ -91,6 +91,20 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
   pointer-events: none;
   contain: layout style;
 }
+/* Blink can send a full-size transparent overlay to the main thread for
+   wheel hit testing even with pointer-events: none. Keep only the rails
+   visible. Inline gutters must inherit visibility from their popup. */
+.lumine-scrollbar-overlay:not(.is-gutter) {
+  visibility: hidden;
+}
+.lumine-scrollbar-overlay:not(.is-gutter) > .lumine-scrollbar {
+  visibility: visible;
+}
+/* Give scrollable gutters separate hit regions without overriding
+   inherited visibility while a popup is being measured. */
+.lumine-scrollbar-overlay.is-gutter > .lumine-scrollbar.is-scrollable {
+  will-change: transform;
+}
 .lumine-scrollbar {
   position: absolute;
   box-sizing: border-box;

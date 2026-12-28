@@ -207,6 +207,24 @@ module.exports = class ScrollbarManager {
     return new DOMPageScroll(this, element, options);
   }
 
+  /**
+   * @public
+   * @status experimental
+   *
+   * Observe wheel input on a native scrollport with custom modifier gestures.
+   * Ordinary input stays passive. Rebind when the element moves to another window.
+   * @param {HTMLElement} element - Native scrollport.
+   * @param {Function} listener - Receives the wheel event and a boolean indicating whether this listener can cancel it.
+   * @returns {Disposable} Removes the listener and releases its window subscription.
+   * @category DOM Surfaces
+   */
+  bindWheelInput(element, listener) {
+    const binding = bindModifiedWheel(element, (event, blocking = true) =>
+      listener(event, blocking && event.cancelable),
+    );
+    return new Disposable(() => binding.dispose());
+  }
+
   // Canvas grids use a compressed physical scrollbar for very large datasets.
   // Keep the conversion and the frame handoff identical in every host.
   bindGrid(grid) {

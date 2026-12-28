@@ -45,9 +45,6 @@ module.exports = function createController({
       this.layer.dataset.scrollbarChrome = "";
       this.layer.setAttribute("aria-hidden", "true");
       this.wheel = (event) => this.routeWheel(event);
-      // This non-passive listener belongs only to the interactive chrome.
-      // Ordinary content scrolling keeps the browser's compositor fast path.
-      this.layer.addEventListener("wheel", this.wheel, { passive: false });
       this.syncWheelBinding();
       this.panelBinding = manager.bindPanel?.(this);
       this.previousScrollbarWidth = element.style.scrollbarWidth;
@@ -81,6 +78,10 @@ module.exports = function createController({
         });
       this.vertical = create("vertical");
       this.horizontal = create("horizontal");
+      // Blink includes the whole overlay in its blocking wheel region
+      // even when the transparent parent has pointer-events: none.
+      this.vertical.element.addEventListener("wheel", this.wheel, { passive: false });
+      this.horizontal.element.addEventListener("wheel", this.wheel, { passive: false });
       this.layer.append(this.vertical.element, this.horizontal.element);
       this.observer = new element.ownerDocument.defaultView.ResizeObserver((entries) => {
         let stylesChanged = false;
@@ -865,7 +866,8 @@ module.exports = function createController({
       this.manager.removeRouting(this);
       if (this.manager.hoverPort === this.element) this.manager.releaseScrollHover();
       this.observer.disconnect();
-      this.layer.removeEventListener("wheel", this.wheel);
+      this.vertical.element.removeEventListener("wheel", this.wheel);
+      this.horizontal.element.removeEventListener("wheel", this.wheel);
       this.panelBinding?.dispose();
       this.wheelBinding?.dispose();
       this.wheelBinding = null;

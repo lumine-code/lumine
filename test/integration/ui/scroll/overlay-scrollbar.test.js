@@ -478,6 +478,27 @@ describe("Shared overlay scrollbars", () => {
     return event;
   }
 
+  it("keeps the overlay out of wheel hit testing while both rails stay interactive", () => {
+    const { element, controller } = scrollport({ kind: "document", policy: "always" });
+    const { layer, vertical, horizontal } = controller;
+    assert.equal(getComputedStyle(layer).visibility, "hidden");
+    assert.equal(wheel(layer).defaultPrevented, false);
+    const bounds = element.getBoundingClientRect();
+    assert.ok(element.contains(document.elementFromPoint(bounds.left + 50, bounds.top + 50)));
+    for (const { thumb } of [vertical, horizontal]) {
+      assert.equal(getComputedStyle(thumb).visibility, "visible");
+      const rect = thumb.getBoundingClientRect();
+      assert.equal(
+        document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+        thumb,
+      );
+    }
+    assert.equal(wheel(vertical.thumb).defaultPrevented, true);
+    assert.equal(wheel(horizontal.thumb, { deltaX: 20, deltaY: 0 }).defaultPrevented, true);
+    assert.equal(element.scrollTop, 40);
+    assert.equal(element.scrollLeft, 20);
+  });
+
   it("routes rail wheels through authored scrollport handlers and preserves cancellation", (t) => {
     const { fixture, element, controller } = scrollport();
     const owner = t.mock.fn((event) => {

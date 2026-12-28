@@ -68,6 +68,36 @@ describe("DOM scrollbar navigation", () => {
     );
   }
 
+  it("reports cancellation only for an armed custom wheel listener and releases it", () => {
+    // Keep synthetic events inside the shadow root so window capture
+    // cannot pre-arm the listener as it does for forwarded wheel input.
+    const port = document.createElement("div");
+    content.attachShadow({ mode: "open" }).append(port);
+    const seen = [];
+    const input = lumine.scrollbars.bindWheelInput(port, (event, canCancel) => {
+      seen.push(canCancel);
+      if (canCancel) event.preventDefault();
+    });
+    const wheel = (options = {}) => {
+      const event = new WheelEvent("wheel", { cancelable: true, deltaY: 40, ...options });
+      port.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    try {
+      assert.equal(wheel(), false);
+      sendKey(window, "keydown", "Alt");
+      assert.equal(wheel({ altKey: true }), true);
+      assert.equal(wheel({ altKey: true, cancelable: false }), false);
+      sendKey(window, "keyup", "Alt", { altKey: false });
+      assert.equal(wheel(), false);
+    } finally {
+      input.dispose();
+      sendKey(window, "keyup", "Alt", { altKey: false });
+    }
+    wheel();
+    assert.deepEqual(seen, [false, true, false, false]);
+  });
+
   describe("owned wheel gestures", () => {
     let paint;
     beforeEach((t) => {
@@ -425,7 +455,7 @@ describe("DOM scrollbar navigation", () => {
     assert.ok(Math.abs(element.scrollTop - 10) <= 1);
     manager.scan(element);
     assert.equal(controller.wheelBinding, wheel);
-    assert.equal(send(controller.layer), false);
+    assert.equal(send(controller.vertical.thumb), false);
     await wheel.finished;
     assert.ok(Math.abs(element.scrollTop - 20) <= 1);
     send(content);

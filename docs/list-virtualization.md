@@ -4,6 +4,8 @@ A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data
 
 Lists and panels read `core.smoothScrolling`, `core.wheelScrollDuration`, `core.wheelScrollMultiplier` and `core.altWheelScrollMultiplier`. With smooth scrolling enabled, the default duration of 120 ms and multiplier of 1 let Chromium handle ordinary wheel input including Shift+wheel. The horizontal and vertical thumbs follow the scrollport timelines. Custom timing, custom distance, Alt acceleration and forwarded events use the shared animator. Scroll commands use `core.commandScrollDistance` and `core.commandScrollDuration`. Editors inherit these six settings. Editor and language overrides apply only to text editors.
 
+For a native document viewport with custom zoom or acceleration, use `lumine.scrollbars.bindWheelInput(viewport, (event, canCancel) => { … })`. Leave ordinary input to Chromium. Check `canCancel` before taking over a modified gesture or calling `preventDefault()`. A cancelable event may still be delivered to a passive listener. Dispose the binding on teardown and rebind it when moving the view to another window.
+
 ## Rendering a large collection
 
 `ListViewport` owns the children of a dedicated body. The scrolling element can also be the body. Constrain its height in layout. Give the controller a flat sequence in visual order, excluding filtered entries and descendants of collapsed branches. Keep commands, selection, search, hierarchy, drag payloads and accessibility state in the owning view.
