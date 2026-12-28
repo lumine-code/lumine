@@ -30,7 +30,10 @@ async function setup(t, { streamed = false } = {}) {
     return {
       revision: data.revision,
       generation: 0,
-      value: operation === "input-indent" ? { count: 1, levels: [[1, 0]] } : operation,
+      value:
+        operation === "input-indent" || operation === "prepared-indent"
+          ? { count: 1, levels: [[1, 0]] }
+          : operation,
     };
   };
   buffer.append(streamed ? "q".repeat(65537) : "b");
@@ -53,6 +56,80 @@ async function setup(t, { streamed = false } = {}) {
     });
   };
   return { service, buffer, session, sent, gate, input };
+}
+
+function move({ service, session }, onChunk, options = {}, ranges = [[1, 1]]) {
+  return service.prepareIndentation(
+    session,
+    [
+      {
+        startIndex: 0,
+        oldEndIndex: 6,
+        oldRange: new TextBuffer.Range([0, 0], [1, 0]),
+        newText: "",
+      },
+      {
+        startIndex: 4,
+        oldEndIndex: 4,
+        oldRange: new TextBuffer.Range([0, 4], [0, 4]),
+        newText: "\nfirst",
+      },
+    ],
+    ranges,
+    2,
+    { isPastedText: false, ...options },
+    onChunk,
+  );
+}
+
+test("sends a bounded move ahead of paint without publishing before its edit", async (t) => {
+  const context = await setup(t);
+  const { service, session, sent, gate } = context;
+  const paint = service.request(session, "view");
+  const chunks = [];
+  const result = move(context, (levels) => chunks.push(levels));
+  await nextTurn();
+  const early = sent.slice();
+  assert.deepEqual(chunks, []);
+  gate.resolve();
+  await Promise.all([result, paint]);
+  assert.deepEqual(early, ["edit", "prepared-indent"]);
+  assert.deepEqual(sent, ["edit", "prepared-indent", "view"]);
+  assert.deepEqual(chunks, [[[1, 0]]]);
+});
+
+for (const reason of ["abort", "close", "another edit", "failed edit"]) {
+  test(`discards early move levels after ${reason} before acknowledgement`, async (t) => {
+    const context = await setup(t);
+    const { service, session, sent, gate, buffer } = context;
+    const controller = new AbortController();
+    const chunks = [];
+    const task = move(context, (levels) => chunks.push(levels), { signal: controller.signal });
+    const obsolete = assert.rejects(task, { name: "AbortError" });
+    await nextTurn();
+    const early = sent.slice();
+    if (reason === "abort") controller.abort();
+    if (reason === "close") service.release(session);
+    if (reason === "another edit") buffer.append("new");
+    if (reason === "failed edit") gate.reject(new Error("Edit rejected"));
+    gate.resolve();
+    await obsolete;
+    assert.deepEqual(early, ["edit", "prepared-indent"]);
+    assert.deepEqual(chunks, []);
+  });
+}
+
+for (const reason of ["paste", "streamed ranges", "streamed edit"]) {
+  test(`keeps the normal edit barrier for a ${reason} request`, async (t) => {
+    const context = await setup(t, { streamed: reason === "streamed edit" });
+    const ranges = reason === "streamed ranges" ? [[0, 128]] : [[1, 1]];
+    const task = move(context, () => {}, { isPastedText: reason === "paste" }, ranges);
+    await nextTurn();
+    assert.equal(context.sent.includes("prepared-indent"), false);
+    context.gate.resolve();
+    await task;
+    assert.equal(context.sent.at(-1), "prepared-indent");
+  });
 }
 
 test("input follows a posted edit before paint but waits for confirmation to publish", async (t) => {

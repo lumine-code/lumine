@@ -12,6 +12,16 @@ const insertedSource = (change) => change.newTextSource ?? change.inserted ?? ch
 const MAX_EDIT_PACKET_CHANGES = 128;
 const MAX_EDIT_PACKET_TEXT_UNITS = 64 * 1024;
 
+// A line transfer has two splices. Like typing, a bounded move can return
+// all levels in the reply without publishing a chunk during preparation.
+function canPostAfterEdit(operation, { options, changes, inline }) {
+  return (
+    inline &&
+    (operation === "input-indent" ||
+      (operation === "prepared-indent" && options?.isPastedText === false && changes?.length === 2))
+  );
+}
+
 // Readiness belongs to the shared service/document. Cancel only this waiter,
 // and observe late failures even after its caller has stopped waiting.
 function waitForReadiness(promise, signal) {
@@ -674,6 +684,7 @@ class SyntaxWorkerService {
           : Infinity;
       if (units <= 64 * 1024) {
         const { signal: _signal, isCurrent: _isCurrent, ...parameters } = options;
+        const inline = canInlineIndentation(ranges);
         const result = await this.request(
           session,
           operation,
@@ -681,7 +692,7 @@ class SyntaxWorkerService {
             target: id,
             ranges,
             tabLength,
-            inline: canInlineIndentation(ranges),
+            inline,
             options: parameters,
             changes: changes.map((change) => {
               const source = insertedSource(change);
@@ -696,7 +707,9 @@ class SyntaxWorkerService {
           {
             signal,
             revision,
-            onChunk: operation === "input-indent" ? undefined : deliver,
+            onChunk: canPostAfterEdit(operation, { options, changes, inline })
+              ? undefined
+              : deliver,
           },
         );
         check();
@@ -790,8 +803,7 @@ class SyntaxWorkerService {
     const edit = session.postedEdit;
     const predecessor =
       edit &&
-      operation === "input-indent" &&
-      data.inline &&
+      canPostAfterEdit(operation, data) &&
       data.target != null &&
       !onChunk &&
       edit.chain === session.chain &&
