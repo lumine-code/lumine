@@ -33,32 +33,19 @@ function renderTextDecorations(view, target) {
   // Sort all boundaries in ascending order of position
   boundaries.sort((a, b) => a.position.compare(b.position));
 
-  // Combine adjacent boundaries with the same position
-  for (let i = 0; i < boundaries.length;) {
-    const boundary = boundaries[i];
-    const nextBoundary = boundaries[i + 1];
-    if (nextBoundary && nextBoundary.position.isEqual(boundary.position)) {
-      if (nextBoundary.starting) {
-        if (boundary.starting) {
-          boundary.starting.push(...nextBoundary.starting);
-        } else {
-          boundary.starting = nextBoundary.starting;
-        }
-      }
-
-      if (nextBoundary.ending) {
-        if (boundary.ending) {
-          boundary.ending.push(...nextBoundary.ending);
-        } else {
-          boundary.ending = nextBoundary.ending;
-        }
-      }
-
-      boundaries.splice(i + 1, 1);
+  // Compact shared boundaries in place. Adjacent spans can share every
+  // boundary, so removing each duplicate would keep moving the entire tail.
+  let count = 0;
+  for (const boundary of boundaries) {
+    const previous = boundaries[count - 1];
+    if (previous && previous.position.isEqual(boundary.position)) {
+      if (boundary.starting) (previous.starting ??= []).push(...boundary.starting);
+      if (boundary.ending) (previous.ending ??= []).push(...boundary.ending);
     } else {
-      i++;
+      boundaries[count++] = boundary;
     }
   }
+  boundaries.length = count;
 
   const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
   const renderedEndRow = target?.endRow ?? view.getRenderedEndRow();
@@ -123,8 +110,11 @@ function renderTextDecorations(view, target) {
         target,
       );
     }
+    // Undecorated rows start in the default style already. An empty reset
+    // on every row between two markers would rebuild all their token nodes
+    // whenever either marker crosses the mounted edge during a scroll.
     const nextBoundary = boundaries[i + 1];
-    if (nextBoundary) {
+    if (nextBoundary && (className || style)) {
       let row = Math.max(boundary.position.row + 1, renderedStartRow);
       const endRow = Math.min(nextBoundary.position.row, renderedEndRow);
       for (; row < endRow; row++) {
@@ -145,11 +135,8 @@ function renderTextDecorations(view, target) {
 function addTextDecorationStart(view, row, column, className, style, target) {
   const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
   const text = target?.text ?? view.decorationsToRender.text;
-  let decorationStarts = text[row - renderedStartRow];
-  if (!decorationStarts) {
-    decorationStarts = [];
-    text[row - renderedStartRow] = decorationStarts;
-  }
+  const index = row - renderedStartRow;
+  const decorationStarts = text[index];
   const { cursorAnchors } = target ?? view.textDecorationState;
   let cursorAnchor = cursorAnchors.get(row)?.get(column);
   const line = view.renderedScreenLineForRow(row);
@@ -158,11 +145,17 @@ function addTextDecorationStart(view, row, column, className, style, target) {
     if (column > line.lineText.length) return;
     if (column < 0 || (column === 0 && cursorAnchor === "end")) cursorAnchor = undefined;
     column = Math.max(0, column);
-    if (decorationStarts.at(-1)?.column === column) decorationStarts.pop();
+    if (decorationStarts?.at(-1)?.column === column) decorationStarts.pop();
+  }
+  // A range ending at column zero, including a clipped horizontal window,
+  // needs no reset. Keep explicit caret anchors and mid-line style changes.
+  if (column === 0 && !className && !style && !cursorAnchor) {
+    if (decorationStarts) text[index] = undefined;
+    return;
   }
   const start = { column, className, style };
   if (cursorAnchor) start.cursorAnchor = cursorAnchor;
-  decorationStarts.push(start);
+  (text[index] ??= []).push(start);
 }
 
 module.exports = { collectTextDecoration, renderTextDecorations };

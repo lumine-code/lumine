@@ -1205,6 +1205,74 @@ describe("TextEditorComponent", () => {
   });
 
   describe("text decorations", () => {
+    it("keeps the token nodes between distant decorations when one enters or leaves the view", async () => {
+      const { component, editor } = buildComponent({ text: "example\n".repeat(12) });
+      const decorate = (range, name) =>
+        editor.decorateMarker(editor.markBufferRange(range), { type: "text", class: name });
+      decorate(
+        [
+          [1, 2],
+          [2, 0],
+        ],
+        "first",
+      );
+      await component.getNextUpdatePromise();
+      const rows = [2, 3, 4, 5];
+      const spans = rows.map((row) => lineNodeForScreenRow(component, row).firstChild);
+      const checkGap = () => {
+        for (const [i, row] of rows.entries()) {
+          assert.ok(lineNodeForScreenRow(component, row).firstChild === spans[i], "row " + row);
+          assert.equal(component.lineComponentForRow(row).props.textDecorations, undefined);
+        }
+      };
+      const distant = decorate(
+        [
+          [6, 2],
+          [6, 5],
+        ],
+        "second",
+      );
+      await component.getNextUpdatePromise();
+      assert.equal(textContentOnRowMatchingSelector(component, 1, ".first"), "ample");
+      assert.equal(textContentOnRowMatchingSelector(component, 6, ".second"), "amp");
+      checkGap();
+      distant.destroy();
+      await component.getNextUpdatePromise();
+      checkGap();
+    });
+
+    it("keeps adjacent and nested spans in order when they share boundaries", async () => {
+      const { component, editor } = buildComponent({ text: "abcdefghij" });
+      for (const [from, to, name] of [
+        [0, 4, "left"],
+        [1, 4, "inner-left"],
+        [4, 9, "right"],
+        [4, 6, "inner-right"],
+        [2, 6, "across"],
+        [6, 9, "last"],
+      ]) {
+        const marker = editor.markBufferRange([
+          [0, from],
+          [0, to],
+        ]);
+        editor.decorateMarker(marker, { type: "text", class: name });
+      }
+      await component.getNextUpdatePromise();
+      const spans = Array.from(
+        lineNodeForScreenRow(component, 0).querySelectorAll(".left, .right"),
+      );
+      assert.deepEqual(
+        spans.map((span) => [span.textContent, span.className]),
+        [
+          ["a", "left"],
+          ["b", "left inner-left"],
+          ["cd", "left inner-left across"],
+          ["ef", "across right inner-right"],
+          ["ghi", "right last"],
+        ],
+      );
+    });
+
     it("injects spans with custom class names and inline styles based on text decorations", async () => {
       const { component, element, editor } = buildComponent({ rowsPerTile: 2 });
 
