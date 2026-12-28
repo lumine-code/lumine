@@ -100,6 +100,7 @@ function beginPreparation(editor, options, queue) {
   );
   return {
     controller,
+    textInput: lifecycle.textInput,
     signal,
     buffer,
     mode,
@@ -175,7 +176,7 @@ function stageMutation(editor, staged, mutation, request, plan) {
     mutation,
     records,
     mode,
-    inputFor(editor).textInput?.repeatedNewline,
+    request.textInput?.repeatedNewline,
   );
   if (plan.mutation.result === false && !draft.getChangesSinceCheckpoint(checkpoint).length)
     return false;
@@ -266,6 +267,8 @@ async function prepare(editor, data, options, queue) {
         finalize() {
           restoreSelections();
           committedRevision = buffer.getTextRevision();
+          if (data.mutation && events.length === 1 && events[0].text === "\n")
+            request.textInput?.didPublishNewline?.();
         },
         groupingInterval: options.groupUndo ? editor.getUndoGroupingInterval() : 0,
         withPublication(callback) {

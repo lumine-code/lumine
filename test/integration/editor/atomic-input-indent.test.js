@@ -669,6 +669,51 @@ describe("Atomic input indentation", () => {
     assert.equal(editor.lineTextForBufferRow(2), "    work()");
   });
 
+  it("checks the new suffix when an insertion observer changes it and queues Enter", async (t) => {
+    const mode = await start("function abc() {execute()\n}", "source.js");
+    editor.setCursorBufferPosition([0, 16]);
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    const press = () =>
+      editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+    let queued;
+    const listener = editor.onDidInsertText(() => {
+      listener.dispose();
+      editor.getBuffer().setTextInRange(
+        [
+          [1, 4],
+          [2, 1],
+        ],
+        "}",
+      );
+      editor.setCursorBufferPosition([1, 4]);
+      queued = press();
+    });
+    await press();
+    await queued;
+    assert.equal(editor.getText(), "function abc() {\n    \n}");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [2, 0]);
+    assert.equal(scan.mock.callCount(), 2);
+    editor.undo();
+    assert.equal(editor.getText(), "function abc() {\n    }");
+  });
+
+  it("checks syntax after an observer moves the caret away and back during publication", async (t) => {
+    const mode = await start("if ready:work()");
+    editor.setCursorBufferPosition([0, 9]);
+    const scan = t.mock.method(mode, "prepareInputIndentation");
+    const press = () =>
+      editor.dispatchTextInput({ kind: "insert", text: "\n" }, () => editor.insertNewline());
+    const listener = editor.onDidInsertText(() => {
+      listener.dispose();
+      editor.moveLeft();
+      editor.moveRight();
+    });
+    await press();
+    await press();
+    assert.equal(scan.mock.callCount(), 2);
+    assert.equal(editor.lineTextForBufferRow(2), "    work()");
+  });
+
   it("keeps repeated grouped Enter commands in one undo step", async () => {
     await start("class Record:");
     editor.moveToEndOfLine();

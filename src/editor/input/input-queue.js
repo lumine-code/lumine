@@ -42,18 +42,41 @@ function nextNewlineGuard(editor, version) {
   const current = editor.captureTextMutationGuard();
   const marker = editor.getLastSelection().marker.bufferMarker;
   const position = marker.positionGeneration;
-  const mode = editor.getBuffer().getLanguageMode();
-  const epoch = mode.getSyntaxRequestEpoch?.();
+  // This guard can outlive a grammar switch while the editor is idle.
+  const mode = new WeakRef(editor.getBuffer().getLanguageMode());
+  const epoch = mode.deref().getSyntaxRequestEpoch?.();
   const tabLength = editor.getTabLength();
   const softTabs = editor.getSoftTabs();
   return (next) =>
     next === version + 1 &&
     current() &&
     marker.positionGeneration === position &&
-    editor.getBuffer().getLanguageMode() === mode &&
-    mode.getSyntaxRequestEpoch?.() === epoch &&
+    editor.getBuffer().getLanguageMode() === mode.deref() &&
+    mode.deref().getSyntaxRequestEpoch?.() === epoch &&
     editor.getTabLength() === tabLength &&
     editor.getSoftTabs() === softTabs;
+}
+
+function newlineInput(editor, { activeVersion, nextNewline }) {
+  const start = editor.getCursorBufferPosition();
+  return {
+    get repeatedNewline() {
+      return nextNewline?.(activeVersion) ? start : null;
+    },
+    // Capture the prepared result before insertion observers can change
+    // the suffix or move the caret, even if they move it straight back.
+    didPublishNewline() {
+      if (
+        editor.isDestroyed() ||
+        editor.getCursorCount() !== 1 ||
+        !editor.getLastSelection().isEmpty()
+      )
+        return;
+      const { row, column } = editor.getCursorBufferPosition();
+      if (row === start.row + 1 && editor.getBuffer().lineLengthForRow(row) > column)
+        this.nextNewline = nextNewlineGuard(editor, activeVersion);
+    },
+  };
 }
 
 function runTextInput(editor, input, operation) {
@@ -62,30 +85,20 @@ function runTextInput(editor, input, operation) {
   // Publication and queue ordering belong to the input even when no package
   // needs the change payload. Nested advice shares the outer input's identity.
   const settleEvent = observeTextInput(editor, input);
-  const version = state.activeVersion;
-  const start =
+  const pending =
     input.kind === "insert" &&
     input.text === "\n" &&
     editor.getBuffer().getLanguageMode().asynchronousSyntax &&
     editor.getCursorCount() === 1 &&
     editor.getLastSelection().isEmpty() &&
     editor.shouldAutoIndent()
-      ? editor.getCursorBufferPosition()
-      : null;
-  state.textInput = { repeatedNewline: start && state.nextNewline?.(version) ? start : null };
+      ? newlineInput(editor, state)
+      : {};
+  state.textInput = pending;
   state.nextNewline = null;
   const finish = (result) => {
     state.textInput = null;
-    if (
-      start &&
-      result !== false &&
-      !editor.isDestroyed() &&
-      editor.getCursorCount() === 1 &&
-      editor.getLastSelection().isEmpty() &&
-      editor.getCursorBufferPosition().row === start.row + 1 &&
-      editor.getBuffer().lineLengthForRow(start.row + 1) > editor.getCursorBufferPosition().column
-    )
-      state.nextNewline = nextNewlineGuard(editor, version);
+    if (result !== false) state.nextNewline = pending.nextNewline;
     settleEvent?.(true);
     return result;
   };
