@@ -147,6 +147,51 @@ describe("Atomic input indentation", () => {
     }
   });
 
+  it("types an expression outside verified template rows without preparing every key", async (t) => {
+    const original = [
+      "const label = `Δ ${1}`;",
+      "function apply(input) {",
+      "    const value = input",
+      "    return value;",
+      "}",
+      "const text = `first",
+      "    inside",
+      "last`;",
+    ].join("\r\n");
+    const mode = await start(original, "source.js");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    const at = (row, column) => editor.setCursorBufferPosition([row, column]);
+    at(6, Infinity);
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x"));
+    at(2, Infinity);
+    const input = ".items[0] + call('ok');";
+    for (const character of input) await editor.insertText(character);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow(2), "    const value = input" + input);
+    await editor.whenGrammarSettled();
+    at(6, Infinity);
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x"));
+    at(2, Infinity);
+    await editor.insertNewline();
+    for (const character of "const other = value + 1;") await editor.insertText(character);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(3), "    const other = value + 1;");
+    await editor.whenGrammarSettled();
+    at(7, Infinity);
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x"));
+  });
+
+  it("keeps incomplete templates and edits on delimiter rows on the syntax path", async () => {
+    const mode = await start("const x = `first\n    value", "source.js");
+    const check = () => mode.mayIndentEditedText(editor.getSelectedBufferRange(), "x");
+    editor.setCursorBufferPosition([1, Infinity]);
+    assert.ok(check());
+    editor.setText("const x = 1;\n    const y = `second`;");
+    await editor.whenGrammarSettled();
+    editor.setCursorBufferPosition([1, 10]);
+    assert.ok(check());
+  });
+
   it("starts an ordinary word immediately after Enter in an interior IPython row", async (t) => {
     await lumine.packages.activatePackage("language-ipython");
     const original =
@@ -163,6 +208,51 @@ describe("Atomic input indentation", () => {
     await close;
     assert.equal(prepare.mock.callCount(), 2);
     for (let i = 0; i < 5; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("uses the parent content policy for operators after the first IPython word", async (t) => {
+    await lumine.packages.activatePackage("language-ipython");
+    const original = "# %%\ndef run():\n    value = 1\n    return value\n\n# %%\nnext = 2";
+    const mode = await start(original, "source.python.ipy");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([2, Infinity]);
+    await editor.insertNewline();
+    const line = "count = data.size + 1";
+    for (const character of line) await editor.insertText(character);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(editor.lineTextForBufferRow(3), "    " + line);
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "?"));
+    assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "["));
+    for (let i = 0; i <= line.length; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("dedents in a newly exposed shell cell immediately after splitting a Python string", async () => {
+    await lumine.packages.activatePackage("language-shellscript");
+    await lumine.packages.activatePackage("language-ipython");
+    const original = [
+      "# %% One",
+      "def run():",
+      '    x = """value',
+      "# %% Two",
+      "%%bash",
+      "if true; then",
+      "    echo ok",
+      "    f",
+      '"""',
+      "",
+    ].join("\n");
+    await start(original, "source.python.ipy");
+    editor.setCursorBufferPosition([2, 9]);
+    await editor.insertText("()");
+    // Type again before waiting for a background syntax refresh.
+    editor.setCursorBufferPosition([7, 5]);
+    await editor.insertText("i");
+    assert.equal(editor.lineTextForBufferRow(7), "fi");
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [7, 2]);
+    editor.undo();
+    editor.undo();
     assert.equal(editor.getText(), original);
   });
 

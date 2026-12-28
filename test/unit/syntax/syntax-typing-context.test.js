@@ -130,6 +130,53 @@ test("checks word triggers against the full edited line and current grammar sett
   assert.equal(check("x"), false);
 });
 
+test("keeps a verified root word local after editing a document with delimited regions", () => {
+  const mode = wordMode("top\n    name\n%open\n    body\nclose%\n    another");
+  const policy = mode.rootLanguageLayer.grammar.queryPaths.wordIndentation;
+  policy.excludeNodeType = "quoted";
+  policy.allowAfterWord = true;
+  const close = { type: "%", startIndex: 33, endIndex: 34 };
+  const parent = {
+    type: "quoted",
+    startIndex: 13,
+    startPosition: { row: 2 },
+    endIndex: close.endIndex,
+    endPosition: { row: 4 },
+    lastChild: close,
+  };
+  mode.rootLanguageLayer.tree = {
+    rootNode: {
+      hasError: false,
+      descendantForIndex(index) {
+        assert.equal(index, parent.startIndex);
+        return { type: "%", parent };
+      },
+    },
+  };
+  const context = capture(mode);
+  const config = { get: () => false };
+  const at = (row) => new Range([row, 8], [row, 8]);
+  const check = (state, row, text) => permits(state, { config }, at(row), text, "    name");
+  assert.ok(check(context, 1, "."));
+  assert.ok(check(context, 5, "x"));
+  for (const row of [2, 3, 4]) assert.equal(check(context, row, "x"), false);
+  const change = { oldRange: at(1), newRange: new Range([1, 8], [1, 9]), inserted: "." };
+  const local = advance(context, registry, change, {});
+  assert.ok(check(local, 1, "x"));
+  assert.equal(check(local, 5, "x"), false);
+  assert.equal(advance(local, registry, { ...change, inserted: "%" }, {}), null);
+  assert.equal(
+    advance(local, registry, { ...change, oldRange: new Range([1, 7], [1, 8]) }, {}),
+    null,
+  );
+  close.isMissing = true;
+  mode.rootLanguageLayer.tree = { ...mode.rootLanguageLayer.tree };
+  assert.equal(capture(mode), null);
+  close.isMissing = false;
+  mode.rootLanguageLayer.tree = { rootNode: { hasError: true } };
+  assert.equal(capture(mode), null);
+});
+
 test("limits the document proof and rejects unknown injection owners", () => {
   const mode = wordMode("abc");
   assert.equal(capture(wordMode("abc\n%\nxyz")), null);

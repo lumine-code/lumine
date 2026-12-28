@@ -1,36 +1,8 @@
 const filters = require("../indentation/typing-rules");
+const wordIndentation = require("./word-indentation");
 const compare = (a, b) => a.row - b.row || a.column - b.column;
 const contains = (range, point) =>
   compare(range.start, point) <= 0 && compare(point, range.end) < 0;
-
-// A grammar can give an exhaustive list of word triggers outside documents
-// containing a particular delimiter. Check the immutable source in the worker
-// once per revision. Large or heavily fragmented sources use normal planning.
-const wordChecks = new WeakMap();
-function permitsWords(mode, policy) {
-  const { excludeCharacter, triggers, disabledBy } = policy;
-  if (
-    typeof excludeCharacter !== "string" ||
-    excludeCharacter.length !== 1 ||
-    !Array.isArray(triggers) ||
-    !triggers.every((word) => typeof word === "string" && /^\w+$/.test(word)) ||
-    typeof disabledBy !== "string" ||
-    !disabledBy ||
-    mode.grammarRegistry?.rootLanguageRangesByBuffer?.has(mode.buffer)
-  )
-    return false;
-  const source = mode.buffer.getTextSnapshot();
-  if (source.length > 4 * 1024 * 1024) return false;
-  const previous = wordChecks.get(source);
-  if (previous?.excludeCharacter === excludeCharacter) return previous.safe;
-  const result = { excludeCharacter, safe: false };
-  wordChecks.set(source, result);
-  let count = 0;
-  for (const chunk of source.chunks())
-    if (++count > 2048 || chunk.includes(excludeCharacter)) return false;
-  result.safe = true;
-  return true;
-}
 
 // The worker supplies ownership; a grammar-owned synchronous policy proves
 // that an edit preserves it. Never infer a stable language from stale colors.
@@ -59,12 +31,12 @@ function capture(mode) {
       rootPolicies.add(point.contentEditPolicy);
     }
   }
-  if (words && !rootPolicies.size && permitsWords(mode, words))
-    return { rootOwner: root.grammar.scopeName, words };
+  const rootWords = words && !rootPolicies.size ? wordIndentation.capture(mode, words) : null;
+  if (rootWords && !rootWords.excludedRows) return rootWords;
   // Recovery can choose a different owner even when delimiter characters are
   // unchanged. Range-based policies need a complete parent tree.
   if (!root.grammar.contentEditPolicies?.size || root.tree?.rootNode.hasError !== false)
-    return null;
+    return rootWords;
   const rootRules = filters.forGrammar(root.grammar);
   const contexts = [];
   let count = 0;
@@ -93,8 +65,14 @@ function capture(mode) {
     });
   }
   return contexts.length
-    ? { rootRules, rootOwner: root.grammar.scopeName, rootPolicies: [...rootPolicies], contexts }
-    : null;
+    ? {
+        ...rootWords,
+        rootRules,
+        rootOwner: root.grammar.scopeName,
+        rootPolicies: [...rootPolicies],
+        contexts,
+      }
+    : rootWords;
 }
 
 function policyAccepts(registry, owner, name, edit, method) {
@@ -119,27 +97,21 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
   const oldText = oldLine.slice(range.start.column, range.end.column);
   const after = oldLine.slice(range.end.column);
   const nextLine = before + newText + after;
+  const edit = Object.freeze({ before, oldText, newText, after });
   if (snapshot.wordLine) {
+    const { row, rules, owner, policy } = snapshot.wordLine;
     return (
-      range.start.row === snapshot.wordLine.row &&
+      range.start.row === row &&
       !oldText &&
       !after &&
-      /^\w+$/.test(newText) &&
-      /^[\t ]*\w+$/.test(nextLine) &&
-      !filters.mayMatch(snapshot.wordLine.rules, nextLine)
+      !filters.mayMatch(rules, nextLine) &&
+      ((/^\w+$/.test(newText) && /^[\t ]*\w+$/.test(nextLine)) ||
+        (/^[\t ]*\w/.test(before) && policyAccepts(registry, owner, policy, edit)))
     );
   }
-  if (snapshot.words) {
-    const { triggers, excludeCharacter, disabledBy } = snapshot.words;
-    if (oldText || !/^\w+$/.test(newText) || nextLine.includes(excludeCharacter)) return false;
-    const word = /^[\t ]+(\w+)/.exec(nextLine)?.[1];
-    return Boolean(
-      word &&
-      !triggers.includes(word) &&
-      registry.config.get(disabledBy, { scope: [snapshot.rootOwner] }) === false,
-    );
-  }
-  const edit = Object.freeze({ before, oldText, newText, after });
+  if (wordIndentation.covers(snapshot, range.start.row))
+    return wordIndentation.permits(snapshot, registry, before, oldText, newText, nextLine);
+  if (!snapshot.contexts) return false;
   for (const name of snapshot.rootPolicies ?? [])
     if (!policyAccepts(registry, snapshot.rootOwner, name, edit)) return false;
   const first = oldLine.search(/\S/);
@@ -184,15 +156,10 @@ function keepsDelimiterAbsent(change, character) {
   );
 }
 
-// Do not project the injection forest through Enter. A parent policy may
-// instead vouch for the first word on just the newly inserted blank row,
-// strictly inside a single controlling language. Its own dedent rules apply.
-function wordAfterNewline(snapshot, registry, change, buffer, edits) {
+function appendsBlankRow(change, buffer, edits) {
   const { oldRange, newRange } = change;
   const { row, column } = oldRange.start;
   if (
-    !snapshot.contexts ||
-    snapshot.rootPolicies?.length ||
     !oldRange.isEmpty() ||
     !oldRange.start.isEqual(newRange.start) ||
     newRange.end.row !== row + 1 ||
@@ -201,13 +168,26 @@ function wordAfterNewline(snapshot, registry, change, buffer, edits) {
     buffer.lineLengthForRow(row) !== column ||
     buffer.lineLengthForRow(row + 1) !== newRange.end.column
   )
-    return null;
+    return false;
   let point = oldRange.start;
   for (const edit of edits) {
-    if (!edit.oldRange.isEmpty() || !edit.oldRange.start.isEqual(point)) return null;
+    if (!edit.oldRange.isEmpty() || !edit.oldRange.start.isEqual(point)) return false;
     point = edit.newRange.end;
   }
-  if (!point.isEqual(newRange.end) || !/^[\t ]*$/.test(buffer.lineForRow(row + 1))) return null;
+  return point.isEqual(newRange.end) && /^[\t ]*$/.test(buffer.lineForRow(row + 1));
+}
+
+// Do not project the injection forest through Enter. A parent policy may
+// instead vouch for the first word on just the newly inserted blank row,
+// strictly inside a single controlling language. Its own dedent rules apply.
+function wordAfterNewline(snapshot, registry, change, buffer, edits) {
+  if (
+    !snapshot.contexts ||
+    snapshot.rootPolicies?.length ||
+    !appendsBlankRow(change, buffer, edits)
+  )
+    return null;
+  const { row } = change.oldRange.start;
   let owner;
   for (const context of snapshot.contexts) {
     for (const part of context.ranges) {
@@ -220,12 +200,15 @@ function wordAfterNewline(snapshot, registry, change, buffer, edits) {
   const edit = Object.freeze({ scopeName: owner.scopeName, before: buffer.lineForRow(row) });
   if (!policyAccepts(registry, owner.owner, owner.policy, edit, "canStartWordOnNewLine"))
     return null;
-  return { wordLine: { row: row + 1, rules: owner.rules } };
+  return {
+    wordLine: { row: row + 1, rules: owner.rules, owner: owner.owner, policy: owner.policy },
+  };
 }
 
 function advance(snapshot, registry, change, buffer, previousRevision) {
   if (!snapshot) return null;
   const revision = previousRevision == null ? null : buffer.getTextRevision();
+  let edits = [change];
   if (revision != null && previousRevision !== revision - 1) {
     // Enter and its indentation can publish as one display change over
     // several revisions. Only a complete, bounded journal proves the
@@ -238,23 +221,28 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
       journal.changes.length !== revision - previousRevision
     )
       return null;
-    if (!snapshot.words)
-      return wordAfterNewline(snapshot, registry, change, buffer, journal.changes);
-    return journal.changes.every((edit) =>
-      keepsDelimiterAbsent(edit, snapshot.words.excludeCharacter),
-    )
-      ? snapshot
-      : null;
-  }
-  if (snapshot.words) {
-    // Deletion cannot introduce a single-character delimiter. Check inserted
-    // text, including newlines, without flattening a paste or a large row.
-    return keepsDelimiterAbsent(change, snapshot.words.excludeCharacter) ? snapshot : null;
+    edits = journal.changes;
   }
   const { oldRange, newRange } = change;
+  if (wordIndentation.covers(snapshot, oldRange?.start.row)) {
+    // Deletion cannot introduce a single-character delimiter. Check inserted
+    // text, including newlines, without flattening a paste or a large row.
+    const { words, rootOwner } = snapshot;
+    if (!edits.every((edit) => keepsDelimiterAbsent(edit, words.excludeCharacter))) return null;
+    if (!snapshot.excludedRows && snapshot.wordRow == null) return snapshot;
+    // Outside a verified template keep only the current row. A new string
+    // or comment can affect the interpretation of later delimiters.
+    if (!oldRange.isEmpty()) return null;
+    if (
+      (edits.length !== 1 || newRange.end.row !== oldRange.start.row) &&
+      !appendsBlankRow(change, buffer, edits)
+    )
+      return null;
+    return { words, rootOwner, wordRow: newRange.end.row };
+  }
   if (oldRange.start.row !== oldRange.end.row) return null;
-  if (newRange.start.row !== newRange.end.row)
-    return wordAfterNewline(snapshot, registry, change, buffer, [change]);
+  if (edits.length !== 1 || newRange.start.row !== newRange.end.row)
+    return wordAfterNewline(snapshot, registry, change, buffer, edits);
   const row = oldRange.start.row;
   if (buffer.lineLengthForRow(row) > 4096 || oldRange.end.column - oldRange.start.column > 4096)
     return null;
