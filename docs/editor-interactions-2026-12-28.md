@@ -28,6 +28,12 @@ The [mouse handler](../src/editor/view/input/mouse-selection.js) remembers the p
 
 The [typing context](../src/syntax/analysis/typing-context.js) lets a grammar certify simple input between syntax publications. A delimiter can change which language owns a later row. In that case the editor can keep a proof for one row and discard the remaining ranges. Dedent triggers, uncertain syntax and changes made by insertion observers still need validation.
 
+## Native wheel and presentation
+
+A follow-up on `5fc99ad7fd` collected Chromium `Display::FrameDisplayed` events across ordinary and held-button wheel gestures. It used the 480-row JavaScript, Python and SOFiSTiK fixtures, the 12000-row JavaScript and Python fixtures and a 43038-row IPython file. Each sequence sent 26 downward and 10 upward pulses at 20 ms intervals. Across these twelve gestures the p95 interval between reported presentations was 8.37–16.68 ms. No pipeline report flagged missing content. Some reports did record dropped frames. For ordinary scrolling in the small JavaScript file the longest callback gap was 25.1 ms and the longest presentation gap was 16.72 ms. These events describe Chromium's compositor, with no direct measurement of the physical panel.
+
+An untraced A B B A comparison switched between native and renderer wheel motion in the same window. In the 480-row JavaScript document, native scrolling used 283 ms of renderer task time in each trial. Renderer-driven scrolling used 456 and 394 ms. The p95 time from scheduled input to protocol acknowledgement was 26.3–26.5 ms with native scrolling and 35.0–39.9 ms with renderer scrolling. Renderer callbacks were more regular on the latter path, but the reversal also cut short part of the unfinished motion. The editor keeps native scrolling for eligible ordinary gestures and takes over when selection hit testing needs the same frame.
+
 ## Keyboard scrolling
 
 `editor:scroll-up` and `editor:scroll-down` use the shared [page motion](../src/ui/scroll/page-scroll.js) through the [editor keyboard controller](../src/ui/scroll/keyboard-scroll.js). They use the logical editor position, including on documents too tall for the native track. The measured normal step was 318 px over 150 ms, a quarter of the editor height. The precise step was 79.5 px. Seven quick taps in the same direction travelled 2226 px.
