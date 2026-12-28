@@ -519,6 +519,11 @@ class TreeSitterLanguageMode {
         this.pendingInitialInjectionUpdates = visible.concat(rest);
       }
       const startedAt = performance.now();
+      // Starting a layer can queue its parser for a later task. The time
+      // limit alone would admit thousands of tiny layers before any of
+      // their parsers can run or return to the pool. Let the scheduler
+      // drain a batch without waiting for parents that depend on children.
+      let remaining = parserScheduler.maxCallbacksPerTurn;
       do {
         const job = this.pendingInitialInjectionUpdates.shift();
         if (!job) break;
@@ -533,6 +538,7 @@ class TreeSitterLanguageMode {
         Promise.resolve(result).then(job.resolve, job.reject);
       } while (
         !startNow &&
+        --remaining > 0 &&
         !this.destroyed &&
         this.pendingInitialInjectionUpdates.length > 0 &&
         performance.now() - startedAt < this.initialInjectionUpdateBudgetMs
@@ -976,18 +982,16 @@ class TreeSitterLanguageMode {
   publishCurrentLayers() {
     if (this.destroyed) return false;
     const revision = this.buffer.getTextRevision();
-    if (
-      this.getAllLanguageLayers().some(
-        (layer) =>
-          layer &&
-          !layer.destroyed &&
-          (layer.tree?.revision !== revision ||
-            layer.updating ||
-            layer.injectionPopulationDrainPromise ||
-            layer.queryReloadPromise),
-      )
-    )
-      return false;
+    const pending = (layer) =>
+      layer &&
+      !layer.destroyed &&
+      (layer.tree?.revision !== revision ||
+        layer.updating ||
+        layer.injectionPopulationDrainPromise ||
+        layer.queryReloadPromise);
+    // Every injected parser can finish separately while the root waits for
+    // its children. Only enumerate the forest once the root could publish.
+    if (pending(this.rootLanguageLayer) || this.getAllInjectionLayers().some(pending)) return false;
     this.publicationPending = false;
     this.publishedSyntaxEpoch = this.syntaxRequestEpoch;
     this.synchronousUpdates = true;

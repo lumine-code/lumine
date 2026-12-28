@@ -34,6 +34,27 @@ async function setup(t, text) {
   return { host, data, buffer, mode, layers, edit };
 }
 
+test("a pending root prevents a full layer walk for every completed injection", async (t) => {
+  const { mode, layers } = await setup(t, block.repeat(20));
+  const root = mode.rootLanguageLayer;
+  const child = layers("source.css").at(-1);
+  const walk = t.mock.method(mode, "getAllInjectionLayers");
+  root.updating = true;
+  try {
+    for (let i = 0; i < 20; i++) assert.equal(mode.publishCurrentLayers(), false);
+    assert.equal(walk.mock.callCount(), 0);
+  } finally {
+    root.updating = false;
+  }
+  child.updating = true;
+  try {
+    assert.equal(mode.publishCurrentLayers(), false);
+  } finally {
+    child.updating = false;
+  }
+  assert.equal(mode.publishCurrentLayers(), true);
+});
+
 test("typing after nested scripts advances each tree without rediscovering its children", async (t) => {
   const text = block.repeat(20) + "<div>suffix</div>";
   const { layers, edit, buffer } = await setup(t, text);

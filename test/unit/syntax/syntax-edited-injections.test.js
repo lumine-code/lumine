@@ -87,6 +87,21 @@ test("a single edited-row owner can start in the remaining parser budget", async
   assert.deepEqual(budget.mock.calls[0].arguments, [4000]);
 });
 
+test("pending initial injections yield between bounded batches of parser starts", async () => {
+  const { schedule, events } = queuedLayer({ edited: false, budget: Infinity });
+  const count = scheduler.maxCallbacksPerTurn;
+  const jobs = Array.from({ length: 2 * count + 1 }, (_, index) => index);
+  assert.deepEqual(await Promise.all(jobs.map(schedule)), jobs);
+  assert.deepEqual(events, [
+    "turn",
+    ...jobs.slice(0, count),
+    "turn",
+    ...jobs.slice(count, 2 * count),
+    "turn",
+    jobs.at(-1),
+  ]);
+});
+
 test("sibling owners, ordinary updates and exhausted budgets retain their task boundary", async (t) => {
   t.mock.method(scheduler, "hasBudget", () => true);
   const siblings = queuedLayer();
