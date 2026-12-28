@@ -549,8 +549,13 @@ class NativeScroll {
             this.base,
             Math.min(maximum, roundToPhysicalPixelBoundary(bottom - height, scale)),
           );
-    if (view.measuredContent) this.refill = false;
-    this.previousRows = view.getRowsPerTile();
+    // The first pass has queried the new tiles but the mounted bounds still
+    // belong to the previous frame. A restored tab can have a smaller reserve.
+    // Only let startRow reuse those bounds once both passes have finished.
+    if (view.measuredContent) {
+      this.refill = false;
+      this.previousRows = view.getRowsPerTile();
+    }
     // For gain 0.5 Chromium traverses two native pixels per editor pixel.
     // Enter and soft wraps usually preserve that ratio. Keep the last write
     // in that case to avoid forcing scrollTo and a layout readback mid-render.

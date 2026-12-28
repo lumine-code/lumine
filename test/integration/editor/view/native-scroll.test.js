@@ -1095,6 +1095,49 @@ describe("Native document scrolling", () => {
     assert.equal(view.getScrollTop(), port.scrollTop);
   });
 
+  for (const extra of [4, 8]) {
+    it(`keeps both render passes on the same rows when restoring a tab with ${extra} reserve tiles`, (t) => {
+      const { view, element } = mount(t);
+      element.setScrollTop(12000);
+      view.nativeScroll.resizeReserve(extra);
+      view.updateSync();
+      const first = view.getFirstVisibleRow();
+      const last = view.getLastVisibleRow();
+      const lines = () =>
+        Array.from({ length: last - first + 1 }, (_, i) => view.lineComponentForRow(first + i));
+      const retained = lines();
+      assert.ok(retained.every(Boolean));
+
+      element.style.display = "none";
+      view.didHide();
+      element.style.height = "300px";
+      element.style.display = "";
+      view.didShow();
+      const check = () => {
+        assert.equal(view.getScrollTop(), 12000);
+        assert.equal(view.mountedTileStartRow, view.renderedScreenLinesStartRow);
+        assert.equal(
+          view.mountedTileEndRow,
+          view.mountedTileStartRow + view.renderedScreenLines.length,
+        );
+        assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+        for (const tile of view.lineTileComponentsById.values()) {
+          assert.equal(tile.lineComponents.length, tile.props.screenLines.length);
+          for (const [i, line] of tile.lineComponents.entries()) {
+            assert.ok(line.props.screenLine === tile.props.screenLines[i]);
+            assert.equal(line.props.screenRow, tile.props.tileStartRow + i);
+          }
+        }
+        for (let row = first; row <= view.getLastVisibleRow(); row++)
+          assert.ok(view.lineComponentForRow(row) === retained[row - first], "retained row " + row);
+        assertRow(view, first, 0);
+      };
+      check();
+      view.updateSync();
+      check();
+    });
+  }
+
   it("uses a small render window for rapid rail jumps and restores its reserve at rest", async (t) => {
     const { view, element } = mount(t, {}, 6500);
     const span = () => view.mountedTileEndRow - view.mountedTileStartRow;
