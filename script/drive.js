@@ -552,8 +552,35 @@ async function readStartupSnapshot(client, signal, probe) {
   };
 }
 
+// Host load includes Electron and concurrent work. Keep it outside the timing
+// metrics so a busy launch is still reported and checked against the baseline.
+function hostCpuTimes() {
+  try {
+    return os.cpus().map((cpu) => cpu.times);
+  } catch {
+    return null;
+  }
+}
+
+function hostCpuPercent(before, after) {
+  if (!before?.length || before.length !== after?.length) return null;
+  let busy = 0;
+  let total = 0;
+  for (const [index, times] of before.entries()) {
+    if (!Number.isFinite(times?.idle) || !after[index]) return null;
+    for (const [key, start] of Object.entries(times)) {
+      const elapsed = after[index][key] - start;
+      if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+      if (key !== "idle") busy += elapsed;
+      total += elapsed;
+    }
+  }
+  return total > 0 ? (100 * busy) / total : null;
+}
+
 async function sampleStartup(executable, argv, env, logPath, port, fixture, run) {
   const log = fs.openSync(logPath, "a");
+  const cpuBefore = hostCpuTimes();
   const started = performance.now();
   let child;
   try {
@@ -596,7 +623,11 @@ async function sampleStartup(executable, argv, env, logPath, port, fixture, run)
       : null;
     const snapshot = await Promise.race([readStartupSnapshot(client, signal, probe), aborted]);
     signal.throwIfAborted();
-    const sample = { wall: performance.now() - started, ...snapshot };
+    const sample = {
+      wall: performance.now() - started,
+      hostCpuPercent: hostCpuPercent(cpuBefore, hostCpuTimes()),
+      ...snapshot,
+    };
 
     clearTimeout(timeout);
     void client
@@ -852,7 +883,8 @@ async function benchmark({ positional, options }) {
         `activate ${formatTime(sample.packageActivation)}  restore ${formatTime(sample.restore)} ms` +
         (sample.firstEditWall == null
           ? ""
-          : `  first edit ${formatTime(sample.firstEditWall)} ms  input ${formatTime(sample.firstEditLatency)} ms  buffer ${formatTime(sample.firstEditBuffer)} ms`),
+          : `  first edit ${formatTime(sample.firstEditWall)} ms  input ${formatTime(sample.firstEditLatency)} ms  buffer ${formatTime(sample.firstEditBuffer)} ms`) +
+        `  host CPU ${sample.hostCpuPercent == null ? "n/a" : sample.hostCpuPercent.toFixed(1) + "%"}`,
     );
     if (sample.moduleCache) {
       const { analysisHits, analysisMisses, v8Enabled } = sample.moduleCache;
@@ -1266,6 +1298,7 @@ if (require.main === module) {
 
 module.exports = {
   connect,
+  hostCpuPercent,
   prepareIsolatedHome,
   readStartupSnapshot,
   summarizeStartup,

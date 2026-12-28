@@ -7,12 +7,44 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
+  hostCpuPercent,
   readStartupSnapshot,
   summarizeStartup,
   summarizePackages,
   summarizePackageLimit,
   linkDevelopmentPackages,
 } = require("./drive");
+
+test("host utilization weights all CPU time deltas and preserves idle and saturated runs", () => {
+  const before = [
+    { user: 100, sys: 50, idle: 20 },
+    { user: 10, sys: 20, idle: 100 },
+  ];
+  assert.equal(
+    hostCpuPercent(before, [
+      { user: 120, sys: 60, idle: 40 },
+      { user: 20, sys: 30, idle: 230 },
+    ]),
+    25,
+  );
+  assert.equal(hostCpuPercent([{ idle: 1 }], [{ idle: 5 }]), 0);
+  assert.equal(hostCpuPercent([{ idle: 1, user: 2 }], [{ idle: 1, user: 3 }]), 100);
+});
+
+test("missing, reset or incompatible CPU counters leave the startup sample unclassified", () => {
+  const ticks = [{ idle: 10, user: 3 }];
+  for (const after of [
+    null,
+    [],
+    ticks,
+    [...ticks, ...ticks],
+    [{ idle: 9, user: 6 }],
+    [{ idle: 12 }],
+  ]) {
+    assert.equal(hostCpuPercent(ticks, after), null);
+  }
+  assert.equal(hostCpuPercent(null, ticks), null);
+});
 
 test("the benchmark mirrors development links individually without touching their targets", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "startup-links-"));
