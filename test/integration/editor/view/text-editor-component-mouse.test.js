@@ -1190,6 +1190,91 @@ describe("TextEditorComponent", () => {
         assert.equal(editor.lineTextForBufferRow(10), "var");
       });
 
+      function pendingMiddleClick(t) {
+        lumine.config.set("editor.selectionClipboard", true);
+        const { component, editor } = buildComponent({ platform: "linux" });
+        const read = Promise.withResolvers();
+        const request = t.mock.method(
+          TextEditor.clipboard,
+          "readSelectionText",
+          () => read.promise,
+        );
+        const settled = [];
+        editor.onDidSettleTextInput(({ kind }) => settled.push(kind));
+        const pasted = component.didMouseDownOnContent({
+          button: 1,
+          ...clientPositionForCharacter(component, 10, 0),
+        });
+        assert.equal(request.mock.callCount(), 1);
+        assert.deepEqual(editor.getCursorBufferPosition().serialize(), [10, 0]);
+        return { editor, component, read, pasted, settled };
+      }
+
+      it("queues a Linux PRIMARY paste before later typing and preserves both input events", async (t) => {
+        const { editor, read, pasted, settled } = pendingMiddleClick(t);
+        const typed = editor.dispatchTextInput({ kind: "insert", text: "!" }, () =>
+          editor.insertText("!"),
+        );
+        read.resolve("before");
+        await Promise.all([pasted, typed]);
+        assert.equal(editor.lineTextForBufferRow(10), "before!");
+        assert.deepEqual(settled, ["paste", "insert"]);
+      });
+
+      it("does not paste at a new caret or hold up its input while PRIMARY is pending", async (t) => {
+        const { editor, read, pasted } = pendingMiddleClick(t);
+        editor.setCursorBufferPosition([0, 0]);
+        const original = editor.getText();
+        const typed = editor.dispatchTextInput({ kind: "insert", text: "x" }, () =>
+          editor.insertText("x"),
+        );
+        await typed;
+        read.resolve("late");
+        await pasted;
+        assert.equal(editor.getText(), "x" + original);
+      });
+
+      it("releases a pending PRIMARY read when the editor closes", async (t) => {
+        const { editor, read, pasted } = pendingMiddleClick(t);
+        const insert = t.mock.method(editor, "insertText");
+        editor.destroy();
+        await pasted;
+        read.reject(new Error("late clipboard failure"));
+        await new Promise(setImmediate);
+        assert.equal(insert.mock.callCount(), 0);
+      });
+
+      for (const reason of [
+        "editing",
+        "returning to the caret",
+        "read-only",
+        "hiding",
+        "read failure",
+      ]) {
+        it(`discards a pending Linux PRIMARY paste after ${reason}`, async (t) => {
+          const { editor, component, read, pasted } = pendingMiddleClick(t);
+          if (reason === "editing") editor.getBuffer().insert([0, 0], "prefix");
+          if (reason === "returning to the caret") {
+            editor.setCursorBufferPosition([0, 0]);
+            editor.setCursorBufferPosition([10, 0]);
+          }
+          if (reason === "read-only") {
+            editor.update({ readOnly: true });
+            editor.update({ readOnly: false });
+          }
+          if (reason === "hiding") {
+            component.didHide();
+            component.didShow();
+          }
+          const before = editor.getText();
+          if (reason === "read failure") read.reject(new Error("PRIMARY unavailable"));
+          else read.resolve("wrong target");
+          await pasted;
+          await editor.whenPendingTextInputSettled();
+          assert.equal(editor.getText(), before);
+        });
+      }
+
       it("does not paste into a read only editor when clicking the middle mouse button on Linux", async (t) => {
         t.mock.method(electron.ipcRenderer, "send", function (eventName, selectedText) {
           if (eventName === "write-text-to-selection-clipboard") {

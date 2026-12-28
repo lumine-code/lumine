@@ -11,6 +11,53 @@ function scaleMouseDragAutoscrollDelta(delta) {
   return Math.pow(delta / 3, 3) / 280;
 }
 
+function pastePrimarySelection(view, model, dragWindow) {
+  const isCurrent = model.captureTextMutationGuard();
+  const current = () =>
+    isCurrent() &&
+    view.props.model === model &&
+    view.window === dragWindow &&
+    view.visible &&
+    view.isInputEnabled();
+  const result = model.constructor.clipboard.readSelectionText();
+  if (!result?.then)
+    return model.dispatchTextInput({ kind: "paste" }, () => {
+      if (current()) return model.insertText(result);
+    });
+
+  // Reserve the input's place immediately. A later key must follow the
+  // paste, but a new gesture must not wait on the old PRIMARY request.
+  const { CompositeDisposable } = require("@lumine-code/event-kit");
+  const SourceRequest = require("../../../ui/source-request");
+  const owner = new CompositeDisposable();
+  const request = new SourceRequest(model, owner);
+  const cancel = () => request.dispose();
+  owner.add(
+    model.onDidChangeSelectionSet(cancel),
+    model.onDidChangeSelectionPreview(cancel),
+    model.onDidChangeReadOnly(cancel),
+    view.element.onDidDetach(cancel),
+    view.element.onDidChangeVisibility(cancel),
+  );
+  const ready = request.wait(result).catch(() => null);
+  const release = () => owner.dispose();
+  try {
+    const task = model.dispatchTextInput({ kind: "paste" }, () => {
+      const publish = model.captureTextInputPublication();
+      return ready.then((text) => {
+        if (text != null && request.current() && current())
+          return publish(() => model.insertText(text));
+      });
+    });
+    if (task?.then) task.then(release, release);
+    else release();
+    return task;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
 function didMouseDownOnContent(view, event) {
   view.keyboardScroll.interrupt();
   const { model } = view.props;
@@ -35,19 +82,15 @@ function didMouseDownOnContent(view, event) {
   if (button === 1) {
     model.setCursorScreenPosition(screenPosition, { autoscroll: false });
 
-    // On Linux, pasting happens on middle click. Electron 44 exposes the
-    // primary selection asynchronously, so insert it when the main-process
-    // read finishes.
     if (
       platform === "linux" &&
+      view.props.model === model &&
+      view.window === dragWindow &&
+      !model.isDestroyed() &&
       view.isInputEnabled() &&
       lumine.config.get("editor.selectionClipboard")
     ) {
-      const didRead = model.constructor.clipboard.readSelectionText();
-      const paste = (text) =>
-        model.dispatchTextInput({ kind: "paste" }, () => model.insertText(text));
-      if (typeof didRead?.then === "function") didRead.then(paste).catch(() => {});
-      else paste(didRead);
+      return pastePrimarySelection(view, model, dragWindow);
     }
     return;
   }
