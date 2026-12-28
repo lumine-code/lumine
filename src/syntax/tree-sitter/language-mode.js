@@ -217,8 +217,20 @@ class TreeSitterLanguageMode {
       publish: (range) => this.emitter.emit("did-change-highlighting", range),
     });
     this.subscriptions.add(
-      buffer.onDidApplyChanges(() => {
+      buffer.onDidApplyChanges((batch) => {
         if (this.destroyed) return;
+        // A dense worker journal forces a fresh root parse even on a small
+        // document. Give the first batch a cancellable slice immediately.
+        // Only a second batch overtaking it needs the quiet-period wait.
+        // Count physical splices here, before undo or redo compacts them.
+        if (
+          scopedPresentation &&
+          batch.origin === "syntax-sync" &&
+          batch.changes.length >= TreeSitterParser.bulkEditLimit
+        ) {
+          if (!this.synchronousUpdates) this.lastBulkEditAt = performance.now();
+          this.synchronousUpdates = false;
+        }
         this.wakeLayerReuse?.();
         for (const layer of this.getAllLanguageLayers()) {
           layer?.parseAbort?.abort();

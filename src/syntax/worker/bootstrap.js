@@ -4,8 +4,13 @@ const Point = require("../../text/point");
 const Range = require("../../text/range");
 const SyntaxWorkerEndpoint = require("./endpoint");
 const SyntaxWorkerHost = require("./host");
+const { idleDisposals } = require("../../base/idle-disposal-queue");
 
 exports.connect = function (port) {
+  // This isolate never paints editor frames. Consecutive edits can keep
+  // the renderer's quiet period open long enough to exhaust WASM memory
+  // with unreachable trees. Keep disposal asynchronous and time-sliced.
+  idleDisposals.quietMs = 0;
   // Syntax-only package modules share the public coordinate types. Renderer
   // objects deliberately have no counterpart in this execution environment.
   const load = Module._load;

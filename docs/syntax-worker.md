@@ -46,6 +46,10 @@ Interactive whitespace input captures an already-current forest immediately when
 
 ## Scheduling and resource budgets
 
+The live worker counts physical splices before transaction compaction. A synchronized batch of 128 or more splices can require a full root parse even below the large document threshold. The first such batch starts on the cancellable parser path. Further batches that overtake it share the existing quiet period. Input that requires the current syntax can still wake the parser immediately. The buffer publishes every edit in order, including undo and redo. Private indentation drafts and synchronous editor history keep their ordinary scheduling.
+
+The renderer waits for a pause in editing before releasing collected syntax trees. The dedicated worker can release them between jobs during continuous input. It uses the same asynchronous disposal queue and two millisecond allowance per turn. A single native destructor can take longer. A tree still referenced by a node or cursor stays alive.
+
 The worker also yields between batches of unchanged embedded trees after a 1 ms allowance. It advances parents before children and checks the document revision before resuming. A newer edit or document closure wakes a suspended walk so the next input can borrow the latest available root. Visible layers can advance early while the complete document still awaits settlement. A contiguous embedded tree can retain child ownership after a disjoint edit when its text, ranges, grammar and registrations are verified. A callback that can inspect surrounding text still runs unless a complete scan excluded all its candidate nodes. Combined and externally sourced inputs keep their ordinary ownership checks.
 
 An edited-row indentation plan can start one newly discovered child with the remaining shared parser budget. A microtask gives sibling requests and cancellation a chance to arrive first. Groups of children and exhausted budgets wait for the next task.
