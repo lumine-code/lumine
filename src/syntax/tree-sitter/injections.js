@@ -107,20 +107,31 @@ function collectInjectionMatches(
     const patternIndex = match.patternIndex;
     const injectionPoint = descriptors.get(patternIndex);
     if (!injectionPoint) throw new Error(`Unknown injection pattern ${patternIndex}`);
-    const owners = match.captures.filter(({ name }) => name === "injection.owner");
-    const contents = match.captures.filter(({ name }) => name === "injection.content");
-    const languages = match.captures.filter(({ name }) => name === "injection.language");
-    if (owners.length !== 1 || contents.length === 0 || languages.length > 1)
+    let node, languageNode;
+    let ownerCount = 0,
+      languageCount = 0;
+    const contents = [];
+    for (const capture of match.captures) {
+      if (capture.name === "injection.content") contents.push(capture.node);
+      else if (capture.name === "injection.owner") {
+        node = capture.node;
+        ownerCount++;
+      } else if (capture.name === "injection.language") {
+        languageNode = capture.node;
+        languageCount++;
+      }
+    }
+    if (ownerCount !== 1 || !contents.length || languageCount > 1)
       throw new Error(`Invalid captures for injection pattern ${patternIndex + 1}`);
-    const node = owners[0].node;
-    if (
-      match.captures.some(
-        ({ node: capture }) =>
-          capture.startIndex < node.startIndex || capture.endIndex > node.endIndex,
-      )
-    )
-      throw new Error(`Injection pattern ${patternIndex + 1} has a capture outside its owner`);
-    const languageName = injectionPoint.languageName ?? languages[0]?.node.text;
+    // Comment and string annotations usually capture the same node twice.
+    // Each endIndex read crosses into WASM, even on a second JS wrapper.
+    let end;
+    for (const { node: capture } of match.captures) {
+      if (capture === node || node.equals?.(capture)) continue;
+      if (capture.startIndex < node.startIndex || capture.endIndex > (end ??= node.endIndex))
+        throw new Error(`Injection pattern ${patternIndex + 1} has a capture outside its owner`);
+    }
+    const languageName = injectionPoint.languageName ?? languageNode?.text;
     if (!languageName) continue;
     let ownersById = state.patterns.get(patternIndex);
     if (!ownersById) state.patterns.set(patternIndex, (ownersById = new Map()));
@@ -133,7 +144,7 @@ function collectInjectionMatches(
       byLanguage.set(languageName, entry);
       state.records.push(record);
     }
-    for (const { node: content } of contents) {
+    for (const content of contents) {
       if (entry.contentIds.has(content.id)) continue;
       entry.contentIds.add(content.id);
       entry.record.contentNodes.push(content);

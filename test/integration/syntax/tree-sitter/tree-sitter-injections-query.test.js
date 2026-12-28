@@ -1,5 +1,6 @@
 const { describe, before, after, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { Parser } = require("web-tree-sitter");
 const CSON = require("@lumine-code/season");
 const TreeSitterGrammar = require("../../../../src/syntax/tree-sitter/grammar");
 const {
@@ -178,6 +179,55 @@ describe("Static Tree-sitter injection query contract", () => {
   const node = (id, startIndex, endIndex, text = "") => ({ id, startIndex, endIndex, text });
   const capture = (name, value) => ({ name, node: value });
   const owner = () => node(1, 0, 100);
+
+  it("avoids native range reads for repeated captures of the same comment", (t) => {
+    const source =
+      '((comment) @injection.owner @injection.content (#set! injection.language "todo"))';
+    const query = grammar.createQuerySync(source);
+    const descriptors = compileInjectionQuery(query, source);
+    const parser = new Parser().setLanguage(grammar.getLanguageSync());
+    const tree = parser.parse("// TODO one\n// TODO two");
+    t.after(() => {
+      tree.delete();
+      parser.delete();
+    });
+    const matches = query.matches(tree.rootNode);
+    assert.equal(matches.length, 2);
+    const [{ node: first }, { node: second }] = matches[0].captures;
+    assert.ok(first.equals(second));
+    const read = t.mock.getter(Object.getPrototypeOf(first), "endIndex");
+    const { records } = collectInjectionMatches(matches, descriptors);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(records.length, 2);
+    for (const record of records) {
+      assert.equal(record.languageName, "todo");
+      assert.equal(record.contentNodes.length, 1);
+      assert.ok(record.contentNodes[0].equals(record.node));
+    }
+  });
+
+  it("checks all distinct captures against a single read of the owner's end", (t) => {
+    const host = owner();
+    const read = t.mock.fn(() => 100);
+    Object.defineProperty(host, "endIndex", { get: read });
+    const descriptors = compile(regex());
+    const captures = [
+      capture("injection.content", node(2, 0, 30)),
+      capture("injection.owner", host),
+      capture("_helper", node(3, 10, 20)),
+      capture("injection.content", node(4, 80, 100)),
+    ];
+    const { records } = collectInjectionMatches([{ patternIndex: 0, captures }], descriptors);
+    assert.equal(read.mock.callCount(), 1);
+    assert.deepEqual(
+      records[0].contentNodes.map((n) => n.id),
+      [2, 4],
+    );
+    captures.push(capture("_helper", node(5, 0, 101)));
+    assert.throws(() => collectInjectionMatches([{ patternIndex: 0, captures }], descriptors), {
+      message: /outside its owner/,
+    });
+  });
 
   it("aggregates fragments and deduplicates repeated windows", () => {
     const descriptors = compile(regex());
