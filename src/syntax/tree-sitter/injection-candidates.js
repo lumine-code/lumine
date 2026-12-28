@@ -17,6 +17,8 @@ const SYNCHRONOUS_INJECTION_QUERY_UNITS = 64 * 1024;
 // identifier. Permit ordinary large comments while retaining a hard text cap;
 // extracted language names and custom scope predicates keep their 64 Ki limit.
 const INJECTION_PREDICATE_TEXT_UNITS = 1024 * 1024;
+const DRAFT_SCAN_SLICE_MS = 1.5;
+const DRAFT_SCAN_MAX_WINDOWS = 12;
 
 function collectInjectionCandidateNodes(layer, tree, types, range, injectionPointVersion) {
   if (types.length === 0) {
@@ -256,6 +258,13 @@ async function collectStaticInjectionCandidatesInChunks(
 ) {
   let records = [];
   const source = layer.languageMode.document.capture().text;
+  // A combined injection can span the whole document even when the private
+  // indentation request covers just a few rows. Share a short worker turn
+  // across cheap queries, keeping each window's limits and revision check.
+  const mode = layer.languageMode;
+  const draft = layer.depth === 0 && mode.indentationOnly && mode.indentationRanges?.length > 0;
+  let deadline = draft ? performance.now() + DRAFT_SCAN_SLICE_MS : 0;
+  let windows = 0;
   let chunkStart = start;
   let chunkStartIndex = startIndex;
   let windowCodeUnits = chunkCodeUnits;
@@ -302,7 +311,11 @@ async function collectStaticInjectionCandidatesInChunks(
     if (result === null) return null;
     ({ records, state } = result);
     if (chunkEndIndex >= endIndex) break;
-    await layer.languageMode._yieldForInjectionCandidateScan();
+    if (!draft || ++windows >= DRAFT_SCAN_MAX_WINDOWS || performance.now() >= deadline) {
+      await mode._yieldForInjectionCandidateScan();
+      windows = 0;
+      if (draft) deadline = performance.now() + DRAFT_SCAN_SLICE_MS;
+    }
     if (!layer._injectionCandidateScanIsCurrent(tree, injectionPointVersion)) return null;
     chunkStart = chunkEnd;
     chunkStartIndex = chunkEndIndex;

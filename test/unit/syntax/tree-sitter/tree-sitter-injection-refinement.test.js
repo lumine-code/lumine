@@ -47,7 +47,7 @@ const sigil = (rows = 6000, extra = "") =>
 // Exercise the actual collectors, retry policy and UTF-16 range limiter.
 // Only query outcomes and the cooperative yield are controlled; no time or
 // query budget is raised to make these deterministic operation counts pass.
-async function collect(kind, text, outcome = () => {}, cancelAfterYield = false) {
+async function collect(kind, text, outcome = () => {}, cancelAfterYield = false, draftDepth) {
   const starts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === "\n") starts.push(i + 1);
   const position = (index) => {
@@ -66,7 +66,10 @@ async function collect(kind, text, outcome = () => {}, cancelAfterYield = false)
   let current = true,
     yields = 0;
   layer.buffer = { characterIndexForPosition: index, positionForCharacterIndex: position };
+  layer.depth = draftDepth ?? 0;
   layer.languageMode = {
+    indentationOnly: draftDepth != null,
+    indentationRanges: draftDepth != null ? [[2, 3]] : null,
     document: { capture: () => ({ text }) },
     _yieldForInjectionCandidateScan: async () => {
       yields++;
@@ -128,6 +131,43 @@ function exactCoverage(kind, text, observed) {
     assert.equal(observed.result.filter((node) => node.id === "shared-owner").length, 1);
   return successes;
 }
+
+test("private root scans share short slices while live and child scans yield per window", async (t) => {
+  t.mock.method(performance, "now", () => 0);
+  const text = sigil(6000, "😀");
+  const live = await collect("static", text);
+  const child = await collect("static", text, undefined, false, 1);
+  const draft = await collect("static", text, undefined, false, 0);
+  exactCoverage("static", text, draft);
+  assert.deepEqual(draft.calls, live.calls);
+  assert.deepEqual(draft.result, live.result);
+  assert.equal(live.yields, live.calls.length - 1);
+  assert.equal(child.yields, live.yields);
+  assert.equal(draft.yields, Math.floor((draft.calls.length - 1) / 12));
+  const cancelled = await collect("static", text, undefined, true, 0);
+  assert.equal(cancelled.calls.length, 12);
+  assert.equal(cancelled.result, null);
+});
+
+test("a private scan yields after a slow window or timeout before more work", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  for (const timeout of [false, true]) {
+    const observed = await collect(
+      "static",
+      sigil(),
+      () => {
+        if (timeout) throw new QueryBudgetExceeded("timeout");
+        now += 2;
+      },
+      true,
+      0,
+    );
+    assert.equal(observed.result, null);
+    assert.equal(observed.calls.length, 1);
+    assert.equal(observed.yields, 1);
+  }
+});
 
 for (const kind of ["static", "dynamic"]) {
   test(`${kind} injection scan keeps ordinary exact windows and results`, async () => {
