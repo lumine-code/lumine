@@ -93,7 +93,13 @@ module.exports = {
     view.longestWindowLength = null;
     view.longestWindowEstimate = null;
     const longestLine = model.screenLineForScreenRow(longestLineRow);
-    if (longestLine !== view.previousLongestLine || view.remeasureCharacterDimensions) {
+    // A deferred width can be requested while the row is outside the
+    // current tiles. Keep the measurement row mounted across refills.
+    if (
+      longestLine !== view.previousLongestLine ||
+      view.remeasureCharacterDimensions ||
+      longestLine === view.deferredWidthLine
+    ) {
       view.requestLineToMeasure(longestLineRow, longestLine);
       view.longestLineToMeasure = longestLine;
       view.previousLongestLine = longestLine;

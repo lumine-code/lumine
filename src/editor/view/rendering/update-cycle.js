@@ -388,9 +388,17 @@ module.exports = {
     // colors to split ligatures forces layout even for rows that disappear
     // next frame. The reserve reset measures surviving rows at rest, and
     // an explicit geometry request can flush the queue sooner.
+    const dragging = view.refs.verticalScrollbar?.scrollbar.drag;
+    const wrappedDrag =
+      dragging &&
+      view.nativeScroll &&
+      !autoscroll &&
+      !view.remeasureGutterDimensions &&
+      !view.props.model.getAutoWidth() &&
+      view.softWrapFitsViewport();
     const jumping =
       view.nativeScroll?.direct &&
-      (view.nativeScroll.wheelTimer != null || view.refs.verticalScrollbar?.scrollbar.drag) &&
+      (view.nativeScroll.wheelTimer != null || dragging) &&
       !autoscroll &&
       !view.longestLineToMeasure;
     const deferShaping =
@@ -398,6 +406,7 @@ module.exports = {
       !view.horizontalPositionsToMeasure.size &&
       !view.decorationsToMeasure.highlights.length &&
       (jumping ||
+        wrappedDrag ||
         (updateMode === UPDATE_MODE_SCROLL_TILES &&
           !autoscroll &&
           !view.longestLineToMeasure &&
@@ -423,11 +432,11 @@ module.exports = {
       view.canScrollHorizontally() && view.getHorizontalScrollbarHeight() > 0;
 
     view.stabilizeHorizontalWindows();
-    // A wrapping example takes its scroll width from the viewport. Measuring
-    // freshly highlighted text here forces a second style/layout pass after
-    // applying shaping markers. Keep the line available for an explicit read
-    // or a later update that enables horizontal overflow.
-    if (canDeferLineWidth(view)) {
+    // Wrapped examples and vertical thumb drags can take their scroll
+    // width from the viewport. Measuring a changing longest line would
+    // force layout for transient rows on every jump. An explicit width
+    // read, horizontal overflow or releasing the thumb flushes the work.
+    if ((wrappedDrag && deferShaping) || canDeferLineWidth(view)) {
       view.deferredWidthLine = view.longestLineToMeasure;
     } else {
       view.measureLongestLineWidth();

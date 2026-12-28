@@ -1137,6 +1137,57 @@ describe("Native document scrolling", () => {
     assertRow(view, 101, 10);
   });
 
+  for (const trigger of ["release", "explicit width read", "horizontal overflow"]) {
+    it(`keeps the wrapped width measurable during a thumb drag until ${trigger}`, (t) => {
+      const { editor, element, view } = mount(t, {
+        softWrapped: true,
+        softWrapMinColumn: 0,
+        softWrapMaxColumn: 0,
+        wheelScrollMultiplier: 1,
+      });
+      editor.setText("longest ".repeat(5) + "\n" + "short\n".repeat(1600));
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      assert.equal(view.softWrapFitsViewport(), true);
+      const width = view.getLongestLineWidth();
+      assert.ok(width > 0);
+      const rail = view.refs.verticalScrollbar.scrollbar;
+      rail.thumb.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 7,
+          clientY: rail.thumb.getBoundingClientRect().top + 2,
+        }),
+      );
+      assert.ok(rail.drag);
+      const measured = t.mock.method(view, "measureLongestLineWidth");
+      view.previousLongestLine = null;
+      view.didScrollScrollbar({ orientation: "vertical", position: 11000 });
+      assert.ok(view.deferredWidthLine);
+      assert.equal(measured.mock.callCount(), 0);
+      view.didScrollScrollbar({ orientation: "vertical", position: 18000 });
+      assert.equal(measured.mock.callCount(), 0);
+      assert.ok(
+        view.lineComponentsByScreenLineId.get(view.deferredWidthLine.id)?.element.isConnected,
+      );
+      if (trigger === "release") rail.endDrag();
+      if (trigger === "explicit width read") assert.equal(view.getLongestLineWidth(), width);
+      if (trigger === "horizontal overflow") {
+        editor.setSoftWrapped(false);
+        editor.getBuffer().insert([0, 0], "extra".repeat(30));
+        view.updateSync();
+        assert.ok(view.canScrollHorizontally());
+        assert.ok(view.getLongestLineWidth() > width);
+      }
+      assert.equal(view.deferredWidthLine, null);
+      assert.ok(measured.mock.callCount() > 0);
+      if (trigger !== "horizontal overflow") assert.equal(view.getLongestLineWidth(), width);
+      rail.endDrag();
+      assert.ok(!rail.drag);
+    });
+  }
+
   it("shapes the surviving lines when a fast vertical thumb drag ends", (t) => {
     const { editor, element, view } = mount(t, { wheelScrollMultiplier: 1 });
     const style = document.createElement("style");

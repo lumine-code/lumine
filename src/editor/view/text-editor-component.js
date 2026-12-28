@@ -1850,11 +1850,12 @@ module.exports = class TextEditorComponent {
       if (
         this.visible &&
         orientation === "vertical" &&
-        this.nativeScroll?.direct &&
-        this.shapingUpdates.size &&
+        this.nativeScroll &&
         !this.props.model.isDestroyed()
-      )
-        this.updateShapingBoundaries();
+      ) {
+        if (this.deferredWidthLine) this.measureLongestLineWidth();
+        else if (this.shapingUpdates.size) this.updateShapingBoundaries();
+      }
       return;
     }
     this.keyboardScroll.interrupt();
@@ -2250,7 +2251,7 @@ module.exports = class TextEditorComponent {
   }
 
   measureLongestLineWidth() {
-    if (this.preparingOffscreenLines) this.updateShapingBoundaries();
+    if (this.preparingOffscreenLines || this.deferredWidthLine) this.updateShapingBoundaries();
     this.deferredWidthLine = null;
     return dimensions.measureLongestLineWidth(this);
   }
