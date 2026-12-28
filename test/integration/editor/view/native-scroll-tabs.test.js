@@ -45,6 +45,41 @@ function pulse(scroll, altKey = false) {
 }
 
 describe("Native scroll state in background tabs", () => {
+  it("resumes a tab restored before the visibility observers see it leave", async (t) => {
+    const { editor, other, view, element } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const button = document.createElement("button");
+    globalThis.attachToDOM(button);
+    t.after(() => button.remove());
+    const frame = () => new Promise(requestAnimationFrame);
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    button.focus();
+    for (let i = 0; i < 4; i++) await frame();
+    assert.ok(document.activeElement === button);
+    const row = view.getFirstVisibleRow() + 1;
+    editor.getBuffer().setTextInRange(
+      [
+        [row, 0],
+        [row, 4],
+      ],
+      "Edit",
+    );
+    pane.activateItem(other, { activatePane: false });
+    view.updateSync({ useScheduler: true });
+    assert.equal(view.visible, false);
+    pane.activateItem(editor, { activatePane: false });
+    for (let i = 0; i < 3; i++) await frame();
+    assert.ok(document.activeElement === button);
+    assert.equal(view.visible, true);
+    assert.ok(view.nativeScroll);
+    assert.equal(element.getScrollTop(), 2000);
+    assert.equal(
+      view.lineComponentForRow(row).element.textContent,
+      editor.lineTextForBufferRow(row),
+    );
+  });
+
   it("retires a hidden tab before a queued update measures its token styles", async (t) => {
     const { editor, element, view, switchAway, show } = documents();
     element.setScrollTop(2000);
