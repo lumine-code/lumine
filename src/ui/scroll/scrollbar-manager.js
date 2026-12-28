@@ -54,7 +54,7 @@ module.exports = class ScrollbarManager {
           const port = controller.element;
           const binding = bindModifiedWheel(
             port,
-            (event) => {
+            (event, blocking = true) => {
               if (
                 !event.isTrusted ||
                 event.defaultPrevented ||
@@ -68,7 +68,8 @@ module.exports = class ScrollbarManager {
                 return;
               // A wheel handler installed by the view gets first refusal. Only
               // replace the browser default while another scroller is latched.
-              if (!binding.claim() && event.cancelable) controller.scrollWheelChain(event);
+              if (!binding.claim() && blocking && event.cancelable)
+                controller.scrollWheelChain(event);
             },
             { panel: true },
           );

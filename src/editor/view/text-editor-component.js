@@ -1565,9 +1565,10 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  didMouseWheel(event) {
+  didMouseWheel(event, blocking = true) {
     if (event.defaultPrevented) return;
     const mode = this.nativeScroll?.wheelMode(event);
+    if (!blocking && mode === "editor") return;
     if (mode === "native") {
       if (event.deltaX || event.deltaY) {
         this.keyboardScroll.interrupt();
@@ -1591,7 +1592,7 @@ module.exports = class TextEditorComponent {
       )
     ) {
       idleDisposals.didInteract();
-      if (event.cancelable !== false) event.preventDefault();
+      if (blocking && event.cancelable !== false) event.preventDefault();
     }
   }
 

@@ -92,6 +92,48 @@ describe("DOM scrollbar navigation", () => {
       return event.defaultPrevented;
     }
 
+    it("never cancels or replays a cancelable pulse delivered to a passive listener", (t) => {
+      enableMotion();
+      const shadow = content.attachShadow({ mode: "open" });
+      const port = document.createElement("div");
+      port.style.cssText = "width:120px;height:60px;overflow:auto";
+      const rows = document.createElement("div");
+      rows.style.height = "600px";
+      port.append(rows);
+      shadow.append(port);
+      const nav = lumine.scrollbars.createPageScroller(port, { wheel: true });
+      t.after(() => nav.dispose());
+      assert.equal(nav.wheel.binding.blocking, false);
+      // The window capture listener cannot arm a non-composed event.
+      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 80 });
+      const cancel = t.mock.method(event, "preventDefault");
+      rows.dispatchEvent(event);
+      assert.equal(cancel.mock.callCount(), 0);
+      assert.equal(nav.active, false);
+      assert.equal(port.scrollTop, 0);
+    });
+
+    it("arms a parent only after the pointer leaves its active child", (t) => {
+      enableMotion();
+      binding.dispose();
+      const child = document.createElement("div");
+      content.append(child);
+      const parentNav = lumine.scrollbars.createPageScroller(element, { wheel: true });
+      const childNav = lumine.scrollbars.createPageScroller(child, { wheel: true });
+      t.after(() => {
+        childNav.dispose();
+        parentNav.dispose();
+      });
+      const over = (target, relatedTarget) =>
+        target.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget }));
+      assert.equal(childNav.wheel.binding.claim(), true);
+      assert.equal(parentNav.wheel.binding.blocking, false);
+      over(content, child);
+      assert.equal(parentNav.wheel.binding.blocking, true);
+      over(child, content);
+      assert.equal(parentNav.wheel.binding.blocking, false);
+    });
+
     it("lets a real wheel drive the port and thumb and restores explicit timing on change", async () => {
       enableMotion();
       element.style.left = "40px";

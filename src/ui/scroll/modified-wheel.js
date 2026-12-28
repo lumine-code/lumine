@@ -12,11 +12,16 @@ function watch(window) {
   const options = { capture: true, passive: true, signal: controller.signal };
   let modified = false;
   let owner = null;
+  let outsideOwner = false;
   let deadline = 0;
   let timer = null;
 
   function update(binding) {
-    const competing = owner && !binding.capture && !binding.element.contains(owner.element);
+    const competing =
+      owner &&
+      !binding.capture &&
+      binding.element !== owner.element &&
+      (outsideOwner || !binding.element.contains(owner.element));
     binding.update(!!competing || (modified && !binding.panel));
   }
   function refresh() {
@@ -27,6 +32,7 @@ function watch(window) {
     if (timer != null) window.clearTimeout(timer);
     timer = null;
     owner = null;
+    outsideOwner = false;
     refresh();
   }
 
@@ -61,11 +67,22 @@ function watch(window) {
     change(event.ctrlKey || event.altKey || event.metaKey);
   }
 
+  // An ancestor must stay passive while its child scrolls. When the
+  // pointer leaves that child, the ancestor can be the next wheel target.
+  function trackOwner(event) {
+    if (!owner || !event.target?.nodeType) return;
+    const outside = !owner.element.contains(event.target);
+    if (outside === outsideOwner) return;
+    outsideOwner = outside;
+    refresh();
+  }
+
   window.addEventListener("keydown", modifiers, options);
   window.addEventListener("keyup", modifiers, options);
   window.addEventListener(
     "pointerover",
     (event) => {
+      trackOwner(event);
       // Movement of the document under a stationary pointer also produces
       // pointerover events. Those may not reflect the held modifiers.
       if (!event.relatedTarget) modifiers(event);
@@ -83,7 +100,10 @@ function watch(window) {
   window.addEventListener(
     "wheel",
     (event) => {
-      if (event.isTrusted) return modifiers(event);
+      if (event.isTrusted) {
+        trackOwner(event);
+        return modifiers(event);
+      }
       if (!modified) {
         change(true);
         queueMicrotask(() => change(false));
@@ -121,18 +141,25 @@ module.exports = function bindModifiedWheel(
 ) {
   const window = element.ownerDocument.defaultView;
   if (!windows.has(window)) windows.set(window, watch(window));
+  // cancelable describes the event, not the current listener. Preserve
+  // the registration mode even if handling this pulse rebinds the wheel.
+  const passive = (event) => listener.call(element, event, false);
   return windows.get(window).add({
     element,
     capture,
     panel,
     remove() {
-      element.removeEventListener("wheel", listener, capture);
+      element.removeEventListener("wheel", this.blocking === false ? passive : listener, capture);
     },
     update(blocking) {
       if (this.blocking === blocking) return;
-      this.blocking = blocking;
       this.remove();
-      element.addEventListener("wheel", listener, { capture, passive: !blocking });
+      this.blocking = blocking;
+      if (capture && !blocking) return;
+      element.addEventListener("wheel", blocking ? listener : passive, {
+        capture,
+        passive: !blocking,
+      });
     },
   });
 };

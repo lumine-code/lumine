@@ -27,7 +27,7 @@ module.exports = class DOMWheelScroll {
       },
     });
     const port = this.element;
-    const handle = (event) => this.handle(event);
+    const handle = (event, blocking) => this.handle(event, blocking);
     const target = options.target ?? port;
     // A compressed canvas or a catch-all ancestor needs explicit conversion.
     // A sibling header can forward its own wheel without blocking the list.
@@ -181,7 +181,7 @@ module.exports = class DOMWheelScroll {
     this.navigation.options.onScroll?.(top, left);
   }
 
-  handle(event) {
+  handle(event, blocking = true) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || nativePulses.has(event)) return;
     if (!event.deltaX && !event.deltaY) return;
     // A managed child has already had the first chance to cancel the event.
@@ -240,7 +240,9 @@ module.exports = class DOMWheelScroll {
       this.endTimer = this.owner.setTimeout(() => this.endNative(), 240);
       return;
     }
-    if (!event.cancelable) return;
+    // A passive pulse still belongs to Chromium. Starting the fallback
+    // here would scroll twice, even if preventDefault were omitted.
+    if (!blocking || !event.cancelable) return;
     this.endNative();
     if (!this.prepareScrollFrame()) {
       this.cancel();
