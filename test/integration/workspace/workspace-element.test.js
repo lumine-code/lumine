@@ -533,36 +533,43 @@ describe("WorkspaceElement", () => {
     });
 
     for (const location of ["left", "right", "bottom"]) {
-      it(`reveals the open ${location} dock toggle only near its position on the divider`, async () => {
+      it(`scales the ${location} toggle reveal area with the open dock's divider`, async () => {
+        const axis = location === "bottom" ? "width" : "height";
+        workspaceElement.style[axis] = "400px";
         const dock = lumine.workspace.paneContainers[location];
         dock.setState({ visible: true, size: 150 });
-        const bounds = dock.refs.toggleButton.element.getBoundingClientRect();
         const icon = `icon-chevron-${location === "bottom" ? "down" : location}`;
         // Measure from the fixed mask, even while the button slides in or out.
         const move = (depth, along) => {
+          const bounds = dock.refs.toggleButton.element.getBoundingClientRect();
+          const x = bounds.left + bounds.width / 2;
+          const y = bounds.top + bounds.height / 2;
           const point = {
-            left: { clientX: bounds.left - depth, clientY: bounds.bottom + along },
-            right: { clientX: bounds.right + depth, clientY: bounds.bottom + along },
-            bottom: { clientX: bounds.right + along, clientY: bounds.bottom + depth },
+            left: { clientX: bounds.left - depth, clientY: y + along },
+            right: { clientX: bounds.right + depth, clientY: y + along },
+            bottom: { clientX: x + along, clientY: bounds.bottom + depth },
           }[location];
           return moveMouseInViewport(point);
         };
 
         await move(21, 0);
         expectToggleButtonHidden(dock);
-        await move(10, 76);
+        await move(10, -121);
         expectToggleButtonHidden(dock);
-        await move(20, 75);
+        await move(20, -120);
         expectToggleButtonVisible(dock, icon);
-        await move(30, 85);
+        await move(30, -130);
         expectToggleButtonVisible(dock, icon);
         await move(31, 0);
         expectToggleButtonHidden(dock);
 
         workspaceElement.handleCenterEnter();
-        await move(-10, -25);
+        await move(-10, 150);
+        expectToggleButtonHidden(dock);
+        workspaceElement.style[axis] = "500px";
+        await move(-10, 150);
         expectToggleButtonVisible(dock, icon);
-        await move(-10, 86);
+        await move(-10, 161);
         expectToggleButtonHidden(dock);
       });
 

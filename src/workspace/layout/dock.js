@@ -588,18 +588,21 @@ module.exports = class Dock {
 
     // Make the toggle easy to find along the divider, with a little extra
     // room to leave in either direction without flickering at the boundary.
-    const extra = detectingExit ? 10 : 0;
-    const along = 75 + extra;
-    const across = 20 + extra;
     const horizontal = this.location === "bottom";
-    const marginX = horizontal ? along : across;
-    const marginY = horizontal ? across : along;
-    return (
-      point.x >= bounds.left - marginX &&
-      point.x <= bounds.right + marginX &&
-      point.y >= bounds.top - marginY &&
-      point.y <= bounds.bottom + marginY
-    );
+    const extra = detectingExit ? 10 : 0;
+    const across = horizontal
+      ? Math.max(bounds.top - point.y, point.y - bounds.bottom)
+      : Math.max(bounds.left - point.x, point.x - bounds.right);
+    if (across > 20 + extra) return false;
+
+    // Cover 30% of the dock on each side of the button's center. Keep the
+    // entire button reachable even when the dock is very short.
+    const dock = this.refs.innerElement.getBoundingClientRect();
+    const length = horizontal ? dock.width : dock.height;
+    const radius = (horizontal ? bounds.width : bounds.height) / 2;
+    const center = (horizontal ? bounds.left : bounds.top) + radius;
+    const along = (horizontal ? point.x : point.y) - center;
+    return Math.abs(along) <= Math.max(length * 0.3, radius) + extra;
   }
 
   // Closed docks and drag targets use the whole dock and the window edge,
