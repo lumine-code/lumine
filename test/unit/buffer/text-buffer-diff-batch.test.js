@@ -16,6 +16,55 @@ function createBuffer(t, text) {
 }
 
 describe("TextBuffer.setTextViaDiff batches", () => {
+  it("keeps context markers in a wrapped 2400-pair diff across undo and redo", (t) => {
+    const padding = ".".repeat(550);
+    const patch = (version) =>
+      Array.from(
+        { length: 2400 },
+        (_, i) =>
+          `// context ${i}${padding}\nconst item_${i} = old_${i};\nconst item_${i} = new_${i}_${version};`,
+      ).join("\n");
+    const original = patch(1);
+    const updated = patch(22);
+    const buffer = createBuffer(t, original);
+    const range = [
+      [3600, 1],
+      [3600, 7],
+    ];
+    const anchor = buffer.markRange(range, { invalidate: "touch" });
+    const journal = [];
+    buffer.onDidApplyChanges((event) => journal.push(event));
+    buffer.setTextViaDiff(TextBuffer.createTextSnapshot(updated));
+    assert.equal(journal.length, 1);
+    assert.equal(journal[0].changes.length, 2400);
+    function check(expected) {
+      assert.ok(buffer.getText() === expected);
+      assert.ok(anchor.isValid());
+      assert.deepEqual(anchor.getRange().serialize(), range);
+    }
+    check(updated);
+    assert.ok(buffer.undo());
+    check(original);
+    assert.ok(buffer.redo());
+    check(updated);
+  });
+
+  it("preserves CRLF changes at both trimmed edges around a large unchanged body", (t) => {
+    const body = ("context " + ".".repeat(2200) + "\r\n").repeat(520);
+    const original = "first\r\n" + body + "last\r\n";
+    const updated = "first\n" + body + "last\n";
+    const buffer = createBuffer(t, original);
+    const anchor = buffer.markPosition([250, 4], { invalidate: "touch" });
+    buffer.setTextViaDiff(updated);
+    assert.ok(buffer.getText() === updated);
+    assert.ok(anchor.isValid());
+    assert.ok(buffer.undo());
+    assert.ok(buffer.getText() === original);
+    assert.ok(buffer.redo());
+    assert.ok(buffer.getText() === updated);
+    assert.ok(anchor.isValid());
+  });
+
   for (const count of [63, 64, 65]) {
     it(`preserves right-to-left offsets, markers and history across ${count} changed rows`, (t) => {
       const before = document(count, "x");

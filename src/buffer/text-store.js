@@ -18,6 +18,9 @@ const asText = (text) => (text instanceof PieceTree ? text : new PieceTree(text)
 const extent = (text) => text.positionAt(text.length);
 const livePatch = () => new Patch({ discardIdentityChanges: true });
 const SOURCE_CHUNK_SIZE = 64 * 1024;
+const DIFF_TEXT_LIMIT = 2 * 1024 * 1024;
+const MAX_DIFF_LINE = 8192;
+const LINE_DIFF_TIMEOUT_MS = 1000;
 const REPLACEMENT_CHARACTER = "\uFFFD";
 
 function encodingName(value) {
@@ -407,6 +410,68 @@ function alignedSubstitutions(before, offset, left, right) {
   return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
 }
 
+// Visit complete LF-delimited tokens, retaining the CR in CRLF. Each
+// snapshot is the trimmed middle, so the first and last tokens may be partial.
+function* lineTokens(text) {
+  let start = 0;
+  for (let row = 1; row < text.lineCount; row++) {
+    const end = text.lineStart(row);
+    yield text.slice(start, end);
+    start = end;
+  }
+  if (start < text.length) yield text.slice(start);
+}
+
+// A long context row can push a small change set beyond the string budget.
+// Keep only changed tokens, then verify none occurs on the opposite side.
+function alignedSnapshotPatch(before, after, offset, left, right) {
+  // Bound both passes independently of the amount of text retained.
+  if (
+    left.length + right.length > 4 * DIFF_TEXT_LIMIT ||
+    left.lineCount < 512 ||
+    left.lineCount > 32768 ||
+    left.lineCount !== right.lineCount ||
+    left.maxLineSpan >= MAX_DIFF_LINE ||
+    right.maxLineSpan >= MAX_DIFF_LINE
+  )
+    return null;
+  const deadline = performance.now() + LINE_DIFF_TIMEOUT_MS;
+  const oldLines = new Set(),
+    newLines = new Set(),
+    changes = [];
+  const incoming = lineTokens(right);
+  let oldOffset = offset,
+    newOffset = offset,
+    units = 0;
+  for (const oldText of lineTokens(left)) {
+    const next = incoming.next();
+    if (next.done || performance.now() >= deadline) return null;
+    const newText = next.value;
+    if (oldText !== newText) {
+      units += oldText.length + newText.length;
+      if (units > DIFF_TEXT_LIMIT || changes.length >= 4096) return null;
+      oldLines.add(oldText);
+      newLines.add(newText);
+      changes.push({
+        oldStart: before.positionAt(oldOffset),
+        oldEnd: before.positionAt(oldOffset + oldText.length),
+        newStart: after.positionAt(newOffset),
+        newEnd: after.positionAt(newOffset + newText.length),
+        oldText,
+        newText,
+      });
+    }
+    oldOffset += oldText.length;
+    newOffset += newText.length;
+  }
+  if (!incoming.next().done) return null;
+  for (const line of lineTokens(left))
+    if (newLines.has(line) || performance.now() >= deadline) return null;
+  for (const line of lineTokens(right))
+    if (oldLines.has(line) || performance.now() >= deadline) return null;
+  return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
+}
+
 function diff(before, after) {
   const patch = livePatch();
   if (before === after) return patch;
@@ -419,7 +484,11 @@ function diff(before, after) {
   let parts = null;
   // Check before constructing either string. A timeout inside diff cannot
   // protect allocations already performed by its caller.
-  if (oldMiddle.length && newMiddle.length && oldMiddle.length + newMiddle.length <= 2097152) {
+  if (
+    oldMiddle.length &&
+    newMiddle.length &&
+    oldMiddle.length + newMiddle.length <= DIFF_TEXT_LIMIT
+  ) {
     const oldValue = oldMiddle.toString(),
       newValue = newMiddle.toString();
     if (oldMiddle.length + newMiddle.length < 262144) {
@@ -434,7 +503,10 @@ function diff(before, after) {
       const aligned = alignedLinePatch(before, after, start, oldValue, newValue);
       if (aligned) return aligned;
     }
-    parts ??= diffLines(oldValue, newValue, { timeout: 1000 });
+    parts ??= diffLines(oldValue, newValue, { timeout: LINE_DIFF_TIMEOUT_MS });
+  } else if (oldMiddle.length && newMiddle.length) {
+    const aligned = alignedSnapshotPatch(before, after, start, oldMiddle, newMiddle);
+    if (aligned) return aligned;
   }
   if (!parts) {
     // Keep timeout degradation explicit: common prefix/suffix trimming means

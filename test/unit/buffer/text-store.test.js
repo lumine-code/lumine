@@ -783,3 +783,73 @@ test("one unrelated unsaved edit does not force a splice per cursor", (t) => {
   restored.deserializeChanges(store.serializeChanges());
   assert.equal(restored.getText(), store.getText());
 });
+
+test("wide aligned diffs keep physical line endings and partial edge rows without flattening", (t) => {
+  const PieceTree = require("../../../src/text/model/piece-tree");
+  const padding = "c".repeat(2200);
+  const make = (value) =>
+    "begin-" +
+    value +
+    "\r\n" +
+    Array.from(
+      { length: 530 },
+      (_, i) => padding + (i % 2 ? "\r\n" : "\n") + "row 🐟 " + i + " " + value + "\r\n",
+    ).join("") +
+    "last " +
+    value +
+    "-suffix";
+  const a = make("x"),
+    b = make("longer");
+  const store = new TextStore(a);
+  const source = store.getTextSnapshot();
+  const target = new PieceTree(b);
+  let largest = 0;
+  const slice = PieceTree.prototype.slice;
+  t.mock.method(PieceTree.prototype, "slice", function (start = 0, end = this.length) {
+    largest = Math.max(largest, end - start);
+    return slice.call(this, start, end);
+  });
+  const patch = store.diff(target);
+  assert.notEqual(patch.isCoarse, true);
+  assert.ok(largest <= 8192);
+  const changes = patch.getChanges();
+  assert.equal(changes[0].oldStart.column, 6);
+  assert.equal(changes.at(-1).newEnd.column, "last longer".length);
+  assert.ok(changes.some((c) => c.oldText.endsWith("\r\n")));
+  const replay = source.replaceAll(
+    changes.map((c) => ({
+      start: source.offsetAt(c.oldStart),
+      end: source.offsetAt(c.oldEnd),
+      text: c.newTextSource,
+    })),
+  );
+  assert.ok(replay.equals(target));
+});
+
+test("large diffs fall back for ambiguous, very long or over-budget rows", () => {
+  const padding = "context".repeat(360) + "\r\n";
+  const middle = padding.repeat(520);
+  function coarse(a, b) {
+    assert.equal(new TextStore(a).diff(b).isCoarse, true);
+  }
+  coarse("first X\nrepeat\n" + middle + "repeat\nold", "first Y\nother\n" + middle + "repeat\nnew");
+  coarse("first X\nx\ny\n" + middle + "old", "first Y\ny\nx\n" + middle + "new");
+  coarse(
+    "first X\n" + "t".repeat(9000) + "\n" + middle + "old",
+    "first Y\n" + "t".repeat(9000) + "\n" + middle + "new",
+  );
+  coarse(("a".repeat(2300) + "\n").repeat(600), ("b".repeat(2300) + "\n").repeat(600));
+  const tooLarge = padding.repeat(1800);
+  coarse("old\n" + tooLarge + "old", "new\n" + tooLarge + "new");
+  const tooManyChanges = (".".repeat(270) + "\n").repeat(4097);
+  coarse(tooManyChanges, tooManyChanges.replaceAll(".", "a"));
+});
+
+test("a wide snapshot scan stops at its deadline", (t) => {
+  const block = "c".repeat(2200) + "\n";
+  const store = new TextStore(("before\n" + block).repeat(540));
+  const target = ("after\n" + block).repeat(540);
+  let time = 0;
+  t.mock.method(performance, "now", () => (time += 100));
+  assert.equal(store.diff(target).isCoarse, true);
+});
