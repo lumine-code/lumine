@@ -63,9 +63,11 @@ describe("DOM scrollbar navigation", () => {
   function enableMotion() {
     lumine.config.set("core.smoothScrolling", true);
     const media = window.matchMedia.bind(window);
+    const preference = Object.assign(new EventTarget(), { matches: false });
     testMocks.method(window, "matchMedia", (query) =>
-      query === "(prefers-reduced-motion: reduce)" ? { matches: false } : media(query),
+      query === "(prefers-reduced-motion: reduce)" ? preference : media(query),
     );
+    return preference;
   }
 
   it("reports cancellation only for an armed custom wheel listener and releases it", () => {
@@ -99,9 +101,12 @@ describe("DOM scrollbar navigation", () => {
   });
 
   describe("owned wheel gestures", () => {
-    let paint;
+    let paint, preference;
     beforeEach((t) => {
       binding.dispose();
+      // The wheel controller subscribes to the media query at construction.
+      // Configure the fixture before it sees the host's motion preference.
+      preference = enableMotion();
       paint = t.mock.fn();
       binding = lumine.scrollbars.bindNavigation(element, {
         wheel: { getLineHeight: () => 20 },
@@ -123,7 +128,6 @@ describe("DOM scrollbar navigation", () => {
     }
 
     it("never cancels or replays a cancelable pulse delivered to a passive listener", (t) => {
-      enableMotion();
       const shadow = content.attachShadow({ mode: "open" });
       const port = document.createElement("div");
       port.style.cssText = "width:120px;height:60px;overflow:auto";
@@ -144,7 +148,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("arms a parent only after the pointer leaves its active child", (t) => {
-      enableMotion();
       binding.dispose();
       const child = document.createElement("div");
       content.append(child);
@@ -165,7 +168,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("lets a real wheel drive the port and thumb and restores explicit timing on change", async () => {
-      enableMotion();
       lumine.config.set("editor.smoothScrolling", false);
       lumine.config.set("editor.wheelScrollDuration", 0);
       element.style.left = "40px";
@@ -257,7 +259,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("keeps one animated gesture over a label, checkboxes and radio buttons", async () => {
-      enableMotion();
       const label = document.createElement("label");
       content.append(label);
       for (const type of ["checkbox", "radio"]) {
@@ -278,7 +279,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("carries an active vertical gesture across unfocused single-line fields only", async () => {
-      enableMotion();
       const field = document.createElement("input");
       content.append(field);
       const send = (options = {}) => {
@@ -325,7 +325,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("keeps the original wheel distance when the text editor multiplier changes", async () => {
-      enableMotion();
       for (const multiplier of [0.1, 0.5, 3]) {
         lumine.config.set("editor.wheelScrollMultiplier", multiplier);
         const start = element.scrollTop;
@@ -349,9 +348,25 @@ describe("DOM scrollbar navigation", () => {
       assert.equal(element.scrollTop, 130);
     });
 
+    it("switches native scrolling when reduced motion changes on a bound port", () => {
+      binding.dispose();
+      preference.matches = true;
+      const scroller = lumine.scrollbars.createPageScroller(element, { wheel: true });
+      try {
+        assert.equal(scroller.wheel.useNative, false);
+        preference.matches = false;
+        preference.dispatchEvent(new Event("change"));
+        assert.equal(scroller.wheel.useNative, true);
+        preference.matches = true;
+        preference.dispatchEvent(new Event("change"));
+        assert.equal(scroller.wheel.useNative, false);
+      } finally {
+        scroller.dispose();
+      }
+    });
+
     it("keeps list steps independent of editor settings and responds to live Core changes", () => {
       binding.dispose();
-      enableMotion();
       const scroller = lumine.scrollbars.createPageScroller(element, {
         getHeight: () => 400,
         wheel: true,
@@ -394,7 +409,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("retains fractional deltas across frames and paints both axes together", async () => {
-      enableMotion();
       for (let frame = 0; frame < 4; frame++) {
         assert.equal(wheel(1.25, { deltaX: 2 }), true);
         const finished = binding.finished;
@@ -419,7 +433,6 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("yields to external movement, pointer input and disposal before the next frame", async () => {
-      enableMotion();
       wheel(100);
       element.scrollTop = 350;
       await binding.finished;
