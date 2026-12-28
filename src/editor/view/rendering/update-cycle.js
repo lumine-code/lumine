@@ -389,7 +389,7 @@ module.exports = {
         (updateMode === UPDATE_MODE_SCROLL_TILES &&
           !autoscroll &&
           !view.longestLineToMeasure &&
-          view.nativeScroll?.deferOffscreenShaping()) ||
+          view.nativeScroll?.deferScrollShaping()) ||
         (view.preparingOffscreenLines &&
           !view.focused &&
           !view.props.model.isKeyboardInputEnabled() &&

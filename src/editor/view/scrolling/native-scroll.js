@@ -159,20 +159,30 @@ class NativeScroll {
   }
 
   // Reading token colors immediately after inserting rows forces Blink
-  // to recalculate styles inline. When only the reserve changed, let the
-  // frame paint first and read those colors before the next scroll write.
-  deferOffscreenShaping() {
+  // to recalculate styles inline. Newly exposed rows in a large jump can
+  // finish their ligature checks in the next task, even if input stops.
+  deferScrollShaping() {
     const { view } = this;
     if (!this.verticalActive || !view.shapingUpdates.size) return false;
     const first = view.getFirstVisibleRow();
     const last = view.getLastVisibleRow();
+    let exposed = false;
     for (const { props } of view.shapingUpdates) {
+      if (props.screenLine === view.previousLongestLine || props.offScreen) return false;
+      const row = props.screenRow;
+      if (row < first || row > last) continue;
       if (
-        (props.screenRow >= first && props.screenRow <= last) ||
-        props.screenLine === view.previousLongestLine ||
-        props.offScreen
+        !this.gesture?.largeStep ||
+        (row >= view.mountedTileStartRow && row < view.mountedTileEndRow)
       )
         return false;
+      exposed = true;
+    }
+    if (exposed && this.shapingTimer == null) {
+      this.shapingTimer = this.window.setTimeout(() => {
+        this.shapingTimer = null;
+        if (view.nativeScroll === this && this.shapingPending) view.updateShapingBoundaries();
+      }, 0);
     }
     this.shapingPending = true;
     return true;
@@ -211,15 +221,15 @@ class NativeScroll {
     // The compositor may already have advanced the first step before its
     // passive event reaches us. Easing from the old position would rewind it.
     if (first && !modified) return "jump";
-    // Merge further whole-screen samples once per frame. Starting a new
-    // glide for each of them leaves a long tail and loses unfinished
-    // distance when the next sample reverses direction.
+    // Blink may combine the first few pulses into a screen-sized jump,
+    // then deliver smaller pulses separately. Keep the whole burst direct
+    // so reversing it cannot discard the unfinished part of a glide.
     if (
       !modified &&
       !event.shiftKey &&
       !event.deltaMode &&
       this.extra === JUMP_TILES &&
-      Math.abs(event.deltaY) > this.height
+      event.deltaY
     )
       return "direct";
     return "editor";
@@ -340,6 +350,7 @@ class NativeScroll {
     if (!this.gesture || elapsed >= GESTURE_GAP)
       this.gesture = { time, top: to, direction, turn: from };
     const gesture = this.gesture;
+    gesture.largeStep = delta >= this.height / 2;
     if (direction !== gesture.direction) {
       // The starting viewport is the first end of a scan. A long pass
       // cannot fit in the reserve, so don't bias a later refill towards
@@ -606,6 +617,10 @@ class NativeScroll {
   }
 
   onEnd() {
+    if (this.shapingTimer != null) {
+      this.window.clearTimeout(this.shapingTimer);
+      this.shapingTimer = null;
+    }
     if (!this.active) return;
     this.active = false;
     if (this.shapingPending && this.view.nativeScroll === this) this.view.updateShapingBoundaries();

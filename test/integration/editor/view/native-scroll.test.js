@@ -125,6 +125,41 @@ describe("Native document scrolling", () => {
     });
   }
 
+  it("finishes shaping newly exposed text after a large step without another pulse", async (t) => {
+    const { view, element, editor, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const row = 491;
+    const style = document.createElement("style");
+    style.textContent = ".line .spec-entering-token { color: rgb(40, 130, 45) !important; }";
+    document.head.append(style);
+    t.after(() => style.remove());
+    editor.decorateMarker(
+      editor.markBufferRange([
+        [row, 0],
+        [row, 2],
+      ]),
+      {
+        type: "text",
+        class: "spec-entering-token",
+      },
+    );
+    element.setScrollTop(8000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    assert.ok(row >= view.mountedTileEndRow);
+    port.scrollTop = 9800;
+    port.dispatchEvent(new Event("scroll"));
+    const line = view.lineComponentForRow(row);
+    assert.equal(view.getFirstVisibleRow(), row - 1);
+    assert.equal(line.element.textContent, "Line " + row);
+    assert.ok(line.element.querySelector(".spec-entering-token"));
+    assert.ok(view.shapingUpdates.has(line));
+    await conditionPromise(() => !view.shapingUpdates.has(line), "shape exposed text");
+    assert.ok(line.shapingBoundaries?.length);
+    assert.equal(view.nativeScroll.shapingPending, false);
+    await frame();
+    assertRow(view, row, 20);
+  });
+
   it("reuses a detached tile on reversal without exposing it to hit tests or retaining it at rest", async (t) => {
     const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
     element.setScrollTop(5000);
@@ -643,16 +678,16 @@ describe("Native document scrolling", () => {
     assert.equal(wheel(2000, 600), "jump");
     assert.equal(port.style.overflow, "hidden");
     assert.equal(wheel(2000, 620), "direct");
-    assert.equal(wheel(80, 650), "editor");
+    assert.equal(wheel(80, 650), "direct");
     await conditionPromise(() => port.style.overflow === "auto", "resume native input");
     assert.equal(wheel(80, 900), "native");
   });
 
-  it("keeps all whole-screen deltas through a reversal in the same frame", (t) => {
+  it("keeps large and small deltas through a reversal after a coalesced jump", (t) => {
     const { view, port, element } = mount(t);
     element.setScrollTop(8000);
     const start = performance.now();
-    for (const [i, deltaY] of [1800, 1800, -1800, -1800].entries()) {
+    for (const [i, deltaY] of [1800, 1800, 240, -240, -1800, -1800].entries()) {
       view.didMouseWheel({
         isTrusted: true,
         target: port,
