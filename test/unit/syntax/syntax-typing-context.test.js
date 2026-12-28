@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   permits,
+  permitsBatch,
   advance,
   advanceBatch,
   capture,
@@ -119,6 +120,41 @@ test("a local suffix proof discards the rest of the injection forest", () => {
   assert.equal(permits(context, registry, target, "[", line), false);
 });
 
+test("one-row proofs cannot authorize changes at other cursors", () => {
+  const context = snapshot();
+  const owner = context.contexts[0];
+  owner.scopeName = "source.child";
+  owner.controlsIndentation = true;
+  const line = "    name";
+  const buffer = { lineForRow: () => line, lineLengthForRow: () => line.length };
+  const at = (row) => new Range([row, line.length], [row, line.length]);
+  const ranges = [at(3), at(2)];
+  for (const range of ranges) assert.ok(permits(context, registry, range, "[", line));
+  assert.equal(permitsBatch(context, registry, ranges, "[", buffer, null, true), false);
+  assert.ok(permitsBatch(context, registry, ranges, "x", buffer, null, true));
+  const outside = [at(3), at(0)];
+  assert.equal(permitsBatch(context, registry, outside, "x", buffer, null, true), false);
+  // When the complete rule set already excludes a match, no ownership is needed.
+  assert.ok(permitsBatch(context, registry, outside, "x", buffer, owner.rules, true));
+});
+
+test("checks shared rows in buffer order and bounds their combined text", () => {
+  const line = "    ls";
+  const buffer = { lineForRow: () => line, lineLengthForRow: () => line.length };
+  const check = (ranges, text) =>
+    permitsBatch(null, registry, ranges, text, buffer, snapshot().contexts[0].rules);
+  const ranges = [new Range([1, 6], [1, 6]), new Range([1, 4], [1, 4])];
+  assert.equal(check(ranges, "e"), false);
+  assert.equal(check(ranges, "x"), true);
+  assert.equal(ranges[0].start.column, 6);
+  assert.equal(check(ranges, "x".repeat(2048)), false);
+  assert.equal(check(ranges, "\r\n"), false);
+  assert.equal(check([...ranges, new Range([1, 5], [2, 0])], "x"), false);
+  buffer.lineLengthForRow = () => 4097;
+  buffer.lineForRow = () => assert.fail("long line read");
+  assert.equal(check(ranges, "x"), false);
+});
+
 test("roots without policies do not enumerate injection ranges", () => {
   assert.equal(capture({ publicationPending: true }), null);
   assert.equal(
@@ -168,6 +204,33 @@ test("checks word triggers against the full edited line and current grammar sett
   assert.equal(permits(context, { config }, new Range([1, 4], [1, 7]), "x", "    els"), false);
   strict = true;
   assert.equal(check("x"), false);
+});
+
+test("keeps independent words in a single gap between verified template rows", () => {
+  const context = capture(wordMode("top\n    name"));
+  context.excludedRows = [
+    [3, 5],
+    [9, 10],
+  ];
+  const config = { get: () => false };
+  const buffer = { lineForRow: () => "    name", lineLengthForRow: () => 8 };
+  const check = (rows, text = "x") =>
+    permitsBatch(
+      context,
+      { config },
+      rows.map((row) => new Range([row, 8], [row, 8])),
+      text,
+      buffer,
+      null,
+      true,
+    );
+  assert.ok(check([8, 6, 7]));
+  assert.equal(check([1, 7]), false);
+  assert.equal(check([2, 3]), false);
+  assert.equal(check([6, 8], "%"), false);
+  assert.equal(check([11, 6, 7]), false);
+  context.wordRow = 6;
+  assert.equal(check([6, 7]), false);
 });
 
 test("replaces a selected identifier only after an unchanged leading word", () => {

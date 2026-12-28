@@ -86,6 +86,21 @@ function covers(context, row) {
   return !context.excludedRows?.some(([first, last]) => row >= first && row <= last);
 }
 
+// Keep a group of edits within one delimiter-free interval. A change before
+// a template can alter how its delimiters are read by a later cursor.
+function coversBatch(context, ranges, text) {
+  if (text.includes(context.words.excludeCharacter)) return false;
+  if (context.wordRow != null) return ranges.every(({ start }) => start.row === context.wordRow);
+  if (!context.excludedRows) return true;
+  let first = Infinity,
+    last = -1;
+  for (const { start } of ranges) {
+    first = Math.min(first, start.row);
+    last = Math.max(last, start.row);
+  }
+  return !context.excludedRows.some(([from, to]) => first <= to && last >= from);
+}
+
 // A name after a complete leading word can be erased and retyped without
 // changing the leading word or introducing a delimiter.
 function editsLaterWord(words, before, oldText, newText) {
@@ -139,4 +154,4 @@ function permits(context, registry, before, oldText, newText, nextLine) {
   );
 }
 
-module.exports = { capture, covers, permits, keepsWordRow };
+module.exports = { capture, covers, coversBatch, permits, keepsWordRow };

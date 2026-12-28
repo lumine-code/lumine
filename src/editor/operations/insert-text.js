@@ -13,9 +13,16 @@ function directOptions(editor, text, options, pendingInput) {
   let editedCanChange =
     !newline && /\S/.test(text) && (options.autoDecreaseIndent ?? editor.shouldAutoIndent());
   if (editedCanChange && !pendingInput && mode.mayIndentEditedText) {
-    editedCanChange = editor
-      .getSelections()
-      .some((selection) => mode.mayIndentEditedText(selection.getBufferRange(), text));
+    editedCanChange =
+      editor.hasMultipleCursors() && mode.mayIndentEditedRanges
+        ? mode.mayIndentEditedRanges(
+            editor.getSelectedBufferRanges(),
+            text,
+            editor.hasDistinctPointSelections(),
+          )
+        : editor
+            .getSelections()
+            .some((selection) => mode.mayIndentEditedText(selection.getBufferRange(), text));
     if (!editedCanChange) options = { ...options, autoDecreaseIndent: false };
   }
   if (

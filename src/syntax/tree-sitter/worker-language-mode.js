@@ -508,6 +508,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (!/^[\t ]/.test(candidate)) return false;
     if (this.typingIndentationEpoch !== this.getSyntaxRequestEpoch()) return true;
     if (
+      range.start.row === range.end.row &&
       this.typingContextRevision === this.buffer.getTextRevision() &&
       require("../analysis/typing-context").permits(
         this.typingContext,
@@ -519,6 +520,21 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     )
       return false;
     return require("../indentation/typing-rules").mayMatch(this.typingIndentationRules, candidate);
+  }
+
+  mayIndentEditedRanges(ranges, text, distinctRows) {
+    if (this.typingIndentationEpoch !== this.getSyntaxRequestEpoch()) return true;
+    const snapshot =
+      this.typingContextRevision === this.buffer.getTextRevision() ? this.typingContext : null;
+    return !require("../analysis/typing-context").permitsBatch(
+      snapshot,
+      this.service.grammars,
+      ranges,
+      text,
+      this.buffer,
+      this.typingIndentationRules,
+      distinctRows,
+    );
   }
 
   mayIndentEditedRow(source, row) {

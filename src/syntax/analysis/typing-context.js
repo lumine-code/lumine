@@ -90,7 +90,14 @@ function policyAccepts(registry, owner, name, edit, method) {
   }
 }
 
-function permits(snapshot, registry, range, newText, oldLine, { indentation = true } = {}) {
+function permits(
+  snapshot,
+  registry,
+  range,
+  newText,
+  oldLine,
+  { indentation = true, multiple = false } = {},
+) {
   if (!snapshot || range.start.row !== range.end.row || /[\r\n]/.test(newText)) return false;
   if (oldLine.length > 4096 || oldLine.length + newText.length > 4096) return false;
   const before = oldLine.slice(0, range.start.column);
@@ -146,6 +153,7 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
     if (!policyAccepts(registry, context.owner, context.policy, edit))
       return Boolean(
         indentation &&
+        !multiple &&
         !oldText &&
         !after &&
         wordAfterSuffix(snapshot, registry, range.start.row, before, newText),
@@ -154,6 +162,57 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
     controlled ||= context.controlsIndentation;
   }
   return matched && (!indentation || controlled || !filters.mayMatch(snapshot.rootRules, nextLine));
+}
+
+// Global rules can rule out a dedent independently of the language at the
+// cursor. Otherwise every splice must preserve ownership for the other rows,
+// even on row zero or at the left margin where that splice cannot dedent.
+function permitsBatch(snapshot, registry, ranges, text, buffer, rules, distinctRows) {
+  if (text.length > 4096 || /[\r\n]/.test(text)) return false;
+  if (rules?.length === 0) return true;
+  // Point columns already have one insertion per row. Only sort a possible
+  // shared row, since selection creation order need not match buffer order.
+  if (!distinctRows) ranges = ranges.toSorted((a, b) => compare(a.start, b.start));
+  const words = snapshot?.words;
+  let preservesOwnership = words
+    ? wordIndentation.coversBatch(snapshot, ranges, text)
+    : Boolean(snapshot?.contexts);
+  let dependsOnOwnership = false;
+  for (let i = 0; i < ranges.length; i++) {
+    let range = ranges[i];
+    const { row, column } = range.start;
+    if (range.end.row !== row) return false;
+    const length = buffer.lineLengthForRow(row);
+    if (length > 4096) return false;
+    const line = buffer.lineForRow(row);
+    let replacement = text;
+    // Two edits may together complete a keyword such as "else". Inspect
+    // their combined replacement, including unchanged text between them.
+    while (!distinctRows && ranges[i + 1]?.start.row === row) {
+      const next = ranges[++i];
+      if (next.end.row !== row || next.start.column <= range.end.column) return false;
+      replacement += line.slice(range.end.column, next.start.column) + text;
+      if (replacement.length > 4096) return false;
+      range = { start: range.start, end: next.end };
+    }
+    if (length + replacement.length - (range.end.column - column) > 4096) return false;
+    const needsOwner =
+      row !== 0 &&
+      /^[\t ]/.test(column ? line : replacement) &&
+      (!rules ||
+        filters.mayMatch(
+          rules,
+          line.slice(0, column) + replacement + line.slice(range.end.column),
+        ));
+    if (needsOwner) dependsOnOwnership = true;
+    if (preservesOwnership && (!words || needsOwner))
+      preservesOwnership = permits(snapshot, registry, range, replacement, line, {
+        indentation: needsOwner,
+        multiple: true,
+      });
+    if (dependsOnOwnership && !preservesOwnership) return false;
+  }
+  return true;
 }
 
 function insertionSource(change) {
@@ -360,4 +419,4 @@ function advanceBatch(snapshot, registry, changes, buffer, previousRevision) {
   return snapshot;
 }
 
-module.exports = { capture, permits, advance, advanceBatch };
+module.exports = { capture, permits, permitsBatch, advance, advanceBatch };
