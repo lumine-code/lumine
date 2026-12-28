@@ -24,8 +24,6 @@ lumine-text-editor {
   .editor-scroll-track {
     position: relative;
     background-color: inherit;
-    height: calc(100% + var(--editor-scroll-y));
-    width: calc(100% + var(--editor-scroll-x));
   }
 
   .editor-scroll-frame {
@@ -36,8 +34,6 @@ lumine-text-editor {
     contain: strict;
     overflow: clip;
     background-color: inherit;
-    height: calc(100% - var(--editor-scroll-y));
-    width: calc(100% - var(--editor-scroll-x));
   }
 
   .editor-scroll-band {

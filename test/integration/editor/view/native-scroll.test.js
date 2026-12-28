@@ -361,6 +361,25 @@ describe("Native document scrolling", () => {
     assert.equal(port.scrollTop, 2480);
   });
 
+  it("resizes the native range without rewriting an unchanged scroll position on edit", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(2000);
+    const height = port.scrollHeight;
+    const write = t.mock.method(port, "scrollTo");
+    editor.getBuffer().append("\nmore");
+    view.updateSync();
+    assert.equal(port.scrollHeight, height + view.getLineHeight());
+    assert.equal(write.mock.callCount(), 0);
+    assert.equal(port.scrollTop, 2000);
+    assertRow(view, 101, 20);
+    editor.update({ wheelScrollMultiplier: 0.5 });
+    view.updateSync();
+    await frame();
+    assert.equal(port.scrollTop, 4000);
+    assert.equal(element.getScrollTop(), 2000);
+    assertRow(view, 101, 20);
+  });
+
   it("tracks a held pointer across native scrolls on both axes and stops on release", async (t) => {
     const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));

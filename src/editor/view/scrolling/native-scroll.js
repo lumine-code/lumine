@@ -469,6 +469,13 @@ class NativeScroll {
     if (this.wheelTimer != null && !view.measuredContent) this.syncPosition();
   }
 
+  // Keep the variable extent on the two boxes that need it. An inherited
+  // custom property makes Blink restyle every token when a line is added.
+  resizeTrack(dimension, range) {
+    this.track.style[dimension] = `calc(100% + ${range}px)`;
+    this.clip.style[dimension] = `calc(100% - ${range}px)`;
+  }
+
   sync() {
     const view = this.view;
     const gain = view.props.model.getWheelScrollMultiplier();
@@ -487,18 +494,24 @@ class NativeScroll {
           );
     if (view.measuredContent) this.refill = false;
     this.previousRows = view.getRowsPerTile();
-    // Change the physical range instead of consuming wheel events. For
-    // gain 0.5 Chromium traverses two native pixels per editor pixel.
-    if (this.maximum !== maximum || this.gain !== gain || this.scale !== scale) {
-      this.rangeY = physicalRange(maximum, gain, scale);
-      this.track.style.setProperty("--editor-scroll-y", this.rangeY + "px");
-      this.top = this.nativeTop === 0 ? 0 : null;
+    // For gain 0.5 Chromium traverses two native pixels per editor pixel.
+    // Enter and soft wraps usually preserve that ratio. Keep the last write
+    // in that case to avoid forcing scrollTo and a layout readback mid-render.
+    const rescale = this.scale !== scale || this.gain !== gain;
+    if (this.maximum !== maximum || rescale) {
+      const range = physicalRange(maximum, gain, scale);
+      if (rescale || !maximum || this.rangeY / this.maximum !== range / maximum)
+        this.top = this.nativeTop === 0 ? 0 : null;
+      this.rangeY = range;
+      this.resizeTrack("height", range);
     }
-    if (this.right !== right || this.gain !== gain || this.scale !== scale) {
+    if (this.right !== right || rescale) {
+      const range = physicalRange(right, gain, scale);
+      if (rescale || !right || this.rangeX / this.right !== range / right)
+        this.left = this.nativeLeft === 0 ? 0 : null;
       this.right = right;
-      this.rangeX = physicalRange(right, gain, scale);
-      this.track.style.setProperty("--editor-scroll-x", this.rangeX + "px");
-      this.left = this.nativeLeft === 0 ? 0 : null;
+      this.rangeX = range;
+      this.resizeTrack("width", range);
     }
     this.gain = gain;
     if (
