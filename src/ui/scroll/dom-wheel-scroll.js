@@ -38,7 +38,8 @@ module.exports = class DOMWheelScroll {
       const native =
         !options.getVerticalScale &&
         navigation.smoothScrolling &&
-        navigation.setting("wheelScrollDuration") === 120;
+        navigation.setting("wheelScrollDuration") === 120 &&
+        navigation.setting("wheelScrollMultiplier") === 1;
       if (navigation.reducedMotion !== this.motionQuery) {
         this.motionQuery?.removeEventListener?.("change", configure);
         this.motionQuery = navigation.reducedMotion;
@@ -56,8 +57,9 @@ module.exports = class DOMWheelScroll {
     configure();
     const config = navigation.manager.environment.config.onDidChangeConfiguration((event) => {
       if (
-        event.affectsConfiguration("editor.smoothScrolling") ||
-        event.affectsConfiguration("editor.wheelScrollDuration")
+        event.affectsConfiguration("core.smoothScrolling") ||
+        event.affectsConfiguration("core.wheelScrollDuration") ||
+        event.affectsConfiguration("core.wheelScrollMultiplier")
       )
         configure();
     });
@@ -258,13 +260,14 @@ module.exports = class DOMWheelScroll {
     // Huge canvas tables compress logical rows into a smaller DOM extent.
     // Convert the input distance once, before accumulating subpixel deltas.
     const verticalScale = this.options.getVerticalScale?.() ?? 1;
+    const multiplier = nav.setting("wheelScrollMultiplier");
     const duration = nav.smoothScrolling
       ? WheelInput.durationFor(nav.setting("wheelScrollDuration"), x, y, distanceScale)
       : 0;
     if (
       this.animator.scrollBy({
-        x: x * this.sign,
-        y: y * verticalScale,
+        x: x * this.sign * multiplier,
+        y: y * verticalScale * multiplier,
         timestamp: event.timeStamp,
         direct: direct || !duration,
         duration,

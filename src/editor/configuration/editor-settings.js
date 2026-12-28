@@ -29,15 +29,15 @@ const settings = {
   autoIndentOnPaste: { config: "editor.autoIndentOnPaste", default: true },
   scrollPastEnd: { config: "editor.scrollPastEnd", default: false, persist: true },
   undoGroupingInterval: { config: "editor.undoGroupingInterval", default: 300 },
-  wheelScrollMultiplier: { config: "editor.wheelScrollMultiplier", default: 0.5 },
-  // Null keeps an embedded editor subscribed to the global animation defaults.
+  // Embedded editors without a managed scope follow global Editor settings.
+  wheelScrollMultiplier: { config: "editor.wheelScrollMultiplier", default: null },
   smoothScrolling: { config: "editor.smoothScrolling", default: null },
   // Paired views may need one shared vertical position for both editors.
   nativeScrolling: { default: true },
   wheelScrollDuration: { config: "editor.wheelScrollDuration", default: null },
   commandScrollDuration: { config: "editor.commandScrollDuration", default: null },
-  altWheelScrollMultiplier: { config: "editor.altWheelScrollMultiplier", default: 8 },
-  commandScrollDistance: { config: "editor.commandScrollDistance", default: 0.25 },
+  altWheelScrollMultiplier: { config: "editor.altWheelScrollMultiplier", default: null },
+  commandScrollDistance: { config: "editor.commandScrollDistance", default: null },
   softTabs: { default: true, persist: true },
   mini: { default: false, persist: true },
   readOnly: { default: false, persist: "readOnly2" },

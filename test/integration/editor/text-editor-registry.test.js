@@ -770,6 +770,28 @@ describe("TextEditorRegistry", function () {
       assert.equal(editor.getUndoGroupingInterval(), 300);
     });
 
+    it("updates inherited scroll settings in an open editor and respects overrides", async function () {
+      factory.maintainConfig(editor);
+      await initialPackageActivation;
+      for (const [name, getter, initial, changed] of [
+        ["smoothScrolling", "getSmoothScrolling", true, false],
+        ["wheelScrollMultiplier", "getWheelScrollMultiplier", 1, 1.5],
+        ["wheelScrollDuration", "getWheelScrollDuration", 120, 0],
+        ["altWheelScrollMultiplier", "getAltWheelScrollMultiplier", 8, 3],
+        ["commandScrollDuration", "getCommandScrollDuration", 150, 0],
+        ["commandScrollDistance", "getCommandScrollDistance", 0.25, 0.75],
+      ]) {
+        assert.equal(editor[getter](), initial, name);
+        lumine.config.set(`core.${name}`, changed);
+        assert.equal(editor[getter](), changed, name);
+        lumine.config.set(`editor.${name}`, changed);
+        lumine.config.set(`core.${name}`, initial);
+        assert.equal(editor[getter](), changed, name);
+        lumine.config.set(`editor.${name}`, undefined);
+        assert.equal(editor[getter](), initial, name);
+      }
+    });
+
     it("sets the wheel distance multiplier based on the config", async function () {
       editor.update({ wheelScrollMultiplier: 0.5 });
       assert.equal(editor.getWheelScrollMultiplier(), 0.5);

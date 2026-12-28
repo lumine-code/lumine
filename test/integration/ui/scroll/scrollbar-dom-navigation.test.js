@@ -61,7 +61,7 @@ describe("DOM scrollbar navigation", () => {
   }
 
   function enableMotion() {
-    lumine.config.set("editor.smoothScrolling", true);
+    lumine.config.set("core.smoothScrolling", true);
     const media = window.matchMedia.bind(window);
     testMocks.method(window, "matchMedia", (query) =>
       query === "(prefers-reduced-motion: reduce)" ? { matches: false } : media(query),
@@ -78,7 +78,7 @@ describe("DOM scrollbar navigation", () => {
         onScroll: paint,
       });
       lumine.config.set("editor.wheelScrollMultiplier", 0.5);
-      lumine.config.set("editor.altWheelScrollMultiplier", 4);
+      lumine.config.set("core.altWheelScrollMultiplier", 4);
     });
 
     function wheel(deltaY, options = {}) {
@@ -136,11 +136,13 @@ describe("DOM scrollbar navigation", () => {
 
     it("lets a real wheel drive the port and thumb and restores explicit timing on change", async () => {
       enableMotion();
+      lumine.config.set("editor.smoothScrolling", false);
+      lumine.config.set("editor.wheelScrollDuration", 0);
       element.style.left = "40px";
       element.style.top = "40px";
       element.style.zIndex = "10000";
       element.focus({ preventScroll: true });
-      lumine.config.set("editor.wheelScrollDuration", 120);
+      lumine.config.set("core.wheelScrollDuration", 120);
       const inputs = [];
       let timeline;
       element.addEventListener("scroll", () => {
@@ -188,7 +190,7 @@ describe("DOM scrollbar navigation", () => {
       assert.ok(Math.abs(element.scrollTop - 80) <= 1);
       assert.ok(paint.mock.callCount() > 0);
       assert.equal(controller.vertical.motion, null);
-      lumine.config.set("editor.wheelScrollDuration", 50);
+      lumine.config.set("core.wheelScrollDuration", 50);
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
       await send();
@@ -303,6 +305,51 @@ describe("DOM scrollbar navigation", () => {
       }
     });
 
+    it("scales both list axes with Core and combines the Alt boost exactly once", async () => {
+      lumine.config.set("editor.altWheelScrollMultiplier", 9);
+      lumine.config.set("core.smoothScrolling", false);
+      lumine.config.set("core.wheelScrollMultiplier", 1.5);
+      assert.equal(wheel(20, { deltaX: 10, altKey: true }), true);
+      await binding.finished;
+      assert.equal(element.scrollTop, 120);
+      assert.equal(element.scrollLeft, 60);
+      lumine.config.set("core.wheelScrollMultiplier", 0.5);
+      assert.equal(wheel(20), true);
+      await binding.finished;
+      assert.equal(element.scrollTop, 130);
+    });
+
+    it("keeps list steps independent of editor settings and responds to live Core changes", () => {
+      binding.dispose();
+      enableMotion();
+      const scroller = lumine.scrollbars.createPageScroller(element, {
+        getHeight: () => 400,
+        wheel: true,
+      });
+      try {
+        lumine.config.set("editor.smoothScrolling", false);
+        lumine.config.set("editor.commandScrollDistance", 0.5);
+        lumine.config.set("editor.commandScrollDuration", 0);
+        assert.equal(scroller.smoothScrolling, true);
+        assert.equal(scroller.stepDuration, 150);
+        assert.equal(scroller.stepDistance, 100);
+        assert.equal(scroller.wheel.useNative, true);
+        lumine.config.set("core.wheelScrollMultiplier", 2);
+        assert.equal(scroller.wheel.useNative, false);
+        lumine.config.set("core.wheelScrollMultiplier", 1);
+        assert.equal(scroller.wheel.useNative, true);
+        lumine.config.set("core.smoothScrolling", false);
+        lumine.config.set("core.commandScrollDuration", 250);
+        lumine.config.set("core.commandScrollDistance", 0.75);
+        assert.equal(scroller.wheel.useNative, false);
+        assert.equal(scroller.stepDuration, 250);
+        scroller.scroll(null, 1);
+        assert.equal(element.scrollTop, 300);
+      } finally {
+        scroller.dispose();
+      }
+    });
+
     it("respects popup direction and leaves clipped axes alone", async () => {
       element.style.direction = "rtl";
       assert.equal(wheel(0, { deltaX: -12 }), true);
@@ -334,7 +381,7 @@ describe("DOM scrollbar navigation", () => {
     });
 
     it("applies line units and Alt speed exactly once with motion disabled", async () => {
-      lumine.config.set("editor.smoothScrolling", false);
+      lumine.config.set("core.smoothScrolling", false);
       assert.equal(wheel(2, { deltaMode: 1, altKey: true }), true);
       await binding.finished;
       assert.ok(Math.abs(element.scrollTop - 160) <= 1);
@@ -503,7 +550,7 @@ describe("DOM scrollbar navigation", () => {
 
   it("starts a fresh step if another command moved the port between frames", async (t) => {
     enableMotion();
-    lumine.config.set("editor.commandScrollDuration", 50);
+    lumine.config.set("core.commandScrollDuration", 50);
     const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 120 });
     const frames = [];
     t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
@@ -552,7 +599,7 @@ describe("DOM scrollbar navigation", () => {
     it(`binds normal and precise steps locally with stepsOnly=${stepsOnly}`, async () => {
       binding.dispose();
       binding = lumine.scrollbars.bindNavigation(element, { stepsOnly });
-      lumine.config.set("editor.smoothScrolling", false);
+      lumine.config.set("core.smoothScrolling", false);
       element.focus();
       const height = element.clientHeight - lumine.scrollbars.getGeometry(element).scrollEndInset;
       assert.equal(lumine.commands.canDispatch(element, "core:page-down"), !stepsOnly);
@@ -579,9 +626,9 @@ describe("DOM scrollbar navigation", () => {
 
   for (const smooth of [false, true]) {
     it(`carries fractional scroll steps between taps with smooth scrolling ${smooth}`, (t) => {
-      lumine.config.set("editor.smoothScrolling", smooth);
-      lumine.config.set("editor.commandScrollDistance", 1 / 64);
-      lumine.config.set("editor.commandScrollDuration", 50);
+      lumine.config.set("core.smoothScrolling", smooth);
+      lumine.config.set("core.commandScrollDistance", 1 / 64);
+      lumine.config.set("core.commandScrollDuration", 50);
       const scroller = lumine.scrollbars.createPageScroller(element, { getHeight: () => 64 });
       const frames = [];
       t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
@@ -780,7 +827,7 @@ describe("DOM scrollbar navigation", () => {
   });
 
   async function checkNavigationAfterAdoption(command) {
-    lumine.config.set("editor.smoothScrolling", false);
+    lumine.config.set("core.smoothScrolling", false);
     content.style.width = "100px";
     for (let pass = 0; pass < 3; pass++) controller.write(controller.read());
     const inner = document.createElement("div");

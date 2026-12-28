@@ -71,7 +71,7 @@ module.exports = class DOMPageScroll extends PageScroll {
   }
 
   setting(name) {
-    return this.manager.environment.config.get("editor." + name, this.options.getScope?.() ?? {});
+    return this.manager.environment.config.get("core." + name);
   }
 
   get smoothScrolling() {

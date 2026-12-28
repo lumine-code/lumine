@@ -7,6 +7,64 @@ beforeEach((t) => {
   config = createConfig(t);
 });
 
+describe("editor scrolling defaults", () => {
+  const key = "editor.wheelScrollMultiplier";
+  const core = "core.wheelScrollMultiplier";
+  beforeEach(() => {
+    config.setSchema(null, { type: "object", properties: require("../../../src/config/schema") });
+  });
+
+  it("uses the same Core layer for direct, namespace, whole-tree and settings panel reads", () => {
+    config.set(core, 1.5);
+    config.set(core, 2, { local: true });
+    config.resetProjectSettings({ core: { wheelScrollMultiplier: 3 } }, "project.json");
+    assert.equal(config.get(key), 3);
+    assert.equal(config.get("editor").wheelScrollMultiplier, 3);
+    assert.equal(config.get().editor.wheelScrollMultiplier, 3);
+    assert.equal(config.inspect(key).editableInheritedValue, 1.5);
+    assert.equal(config.inspect(key, { local: true }).editableInheritedValue, 2);
+    assert.equal(config.inspect(key).hasOverride, false);
+    assert.equal(config.get(key, { sources: ["user.json"] }), undefined);
+    config.clearProjectSettings();
+    assert.equal(config.get(key), 2);
+    config.set(core, undefined, { local: true });
+    assert.equal(config.get(key), 1.5);
+  });
+
+  it("keeps an explicit half-speed setting and language overrides across Core changes", () => {
+    const js = { scope: ["source.js"] };
+    config.resetUserSettings({
+      "*": { editor: { wheelScrollMultiplier: 0.5 } },
+      ".source.js": { editor: { wheelScrollMultiplier: 0.75 } },
+    });
+    const values = [];
+    config.observe(key, js, (value) => values.push(value));
+    config.set(core, 2);
+    assert.equal(config.get(key), 0.5);
+    config.set(key, undefined);
+    assert.equal(config.get(key), 2);
+    assert.equal(config.get(key, js), 0.75);
+    config.unset(key, { scopeSelector: ".source.js" });
+    config.set("core", { wheelScrollMultiplier: 3 });
+    assert.deepEqual(values, [0.75, 2, 3]);
+  });
+
+  it("resolves changes inside transactions and notifies once without writing Editor values", () => {
+    const changes = [];
+    config.onDidChangeConfiguration((event) => changes.push(event));
+    config.transact(() => {
+      config.set(core, 1.25);
+      assert.equal(config.get(key), 1.25);
+      config.set(core, 1.75);
+    });
+    assert.equal(changes.length, 1);
+    assert.ok(changes[0].affectsConfiguration(key));
+    assert.ok(!changes[0].affectsConfiguration("editor.fontSize"));
+    assert.equal(config.inspect(key).hasOverride, false);
+    assert.equal(config.get(key), 1.75);
+  });
+});
+
 describe("inspecting a selector across sources", () => {
   it("uses one exact query and keeps each returned setting independent", (t) => {
     const scopeSelector = ".source.js";

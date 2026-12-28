@@ -53,6 +53,36 @@ function assertThumb(view, top) {
 }
 
 describe("Native document scrolling", () => {
+  it("inherits Core scrolling in embedded editors unless explicitly overridden", (t) => {
+    lumine.config.set("core.smoothScrolling", false);
+    lumine.config.set("core.wheelScrollDuration", 0);
+    lumine.config.set("core.commandScrollDuration", 0);
+    lumine.config.set("core.commandScrollDistance", 0.75);
+    lumine.config.set("core.wheelScrollMultiplier", 1.5);
+    lumine.config.set("core.altWheelScrollMultiplier", 3);
+    const { editor, view } = mount(t, { wheelScrollMultiplier: undefined });
+    assert.ok(!view.nativeScroll);
+    assert.equal(editor.getSmoothScrolling(), false);
+    assert.equal(editor.getWheelScrollDuration(), 0);
+    assert.equal(editor.getCommandScrollDuration(), 0);
+    assert.equal(editor.getCommandScrollDistance(), 0.75);
+    assert.equal(editor.getWheelScrollMultiplier(), 1.5);
+    assert.equal(editor.getAltWheelScrollMultiplier(), 3);
+    lumine.config.set("editor.smoothScrolling", true);
+    lumine.config.set("editor.wheelScrollDuration", 120);
+    lumine.config.set("editor.commandScrollDuration", 150);
+    lumine.config.set("editor.commandScrollDistance", 0.25);
+    view.updateSync();
+    assert.ok(view.nativeScroll);
+    assert.equal(editor.getSmoothScrolling(), true);
+    assert.equal(editor.getWheelScrollDuration(), 120);
+    assert.equal(editor.getCommandScrollDuration(), 150);
+    assert.equal(editor.getCommandScrollDistance(), 0.25);
+    lumine.config.set("core.smoothScrolling", true);
+    editor.update({ smoothScrolling: false });
+    assert.ok(!view.nativeScroll);
+  });
+
   for (const trigger of ["next scroll", "geometry read", "scrollend"]) {
     it(`finishes shaping new reserve rows on the ${trigger}`, (t) => {
       const { view, element, editor, port } = mount(t, { wheelScrollMultiplier: 1 });

@@ -1,3 +1,74 @@
+// Build separate descriptors so grammar overrides can only affect text editors.
+function scrollSettings(editor) {
+  const settings = {
+    smoothScrolling: {
+      title: "Smooth Scrolling",
+      description: editor
+        ? "Animate wheel and scroll commands in text editors. Hold Up or Down at a scroll margin to move the text under the cursor. Hold Alt+Page Up or Alt+Page Down to scroll without moving the cursor."
+        : "Animate wheel and scroll commands in lists and panels. Precision gestures and system momentum move directly.",
+      type: "boolean",
+      default: true,
+    },
+    wheelScrollMultiplier: {
+      title: "Wheel Scroll Multiplier",
+      description: editor
+        ? "Scale wheel distance in text editors. 1 keeps the supplied distance and 0.5 halves it."
+        : "Scale wheel distance in lists and panels. 1 keeps native scrolling with the default wheel duration. Other values use the list animator.",
+      type: "number",
+      minimum: 0.1,
+      maximum: 10,
+      default: 1,
+    },
+    wheelScrollDuration: {
+      title: "Wheel Scroll Duration (ms)",
+      description:
+        "Maximum duration of a new wheel animation, in milliseconds. Large movements finish sooner. Set 0 to skip interpolation. System momentum is not reanimated.",
+      type: "integer",
+      minimum: 0,
+      maximum: 1000,
+      default: 120,
+    },
+    altWheelScrollMultiplier: {
+      title: "Alt Wheel Scroll Multiplier",
+      description:
+        "Multiply wheel scroll distance while holding Alt. 1 disables the boost. Animation timing follows the ordinary wheel profile.",
+      type: "number",
+      minimum: 1,
+      maximum: 100,
+      default: 8,
+    },
+    commandScrollDuration: {
+      title: "Scroll Step Duration (ms)",
+      description:
+        "Time for one normal or precise step. Hold the shortcut to continue at the same speed. Set 0 for immediate steps with system key repeat.",
+      type: "integer",
+      minimum: 0,
+      maximum: 5000,
+      default: 150,
+    },
+    commandScrollDistance: {
+      title: editor
+        ? "Scroll Step Distance (Editor Heights)"
+        : "Scroll Step Distance (View Heights)",
+      description: editor
+        ? "Alt+Page Up or Alt+Page Down scrolls this fraction of the editor height. Add Shift for a precise step with one quarter of the distance and speed."
+        : "Alt+Page Up or Alt+Page Down scrolls this fraction of the visible view height. Add Shift for a precise step with one quarter of the distance and speed.",
+      type: "number",
+      minimum: 0.015625,
+      maximum: 64,
+      default: 0.25,
+    },
+  };
+  if (editor) {
+    for (const setting of Object.values(settings)) {
+      setting.scopeResolution = "grammar";
+      setting.description += " Inherits the Core setting until overridden.";
+    }
+  }
+  return settings;
+}
+
+const editorScrollSettings = scrollSettings(true);
 const configSchema = {
   core: {
     type: "object",
@@ -211,6 +282,7 @@ const configSchema = {
         ],
         default: "default",
       },
+      ...scrollSettings(false),
       allowWindowTransparency: {
         title: "Allow Window Transparency",
         description: "Allow transparent native windows when the application creates them.",
@@ -268,6 +340,7 @@ const configSchema = {
   },
   editor: {
     type: "object",
+    coreDefaults: Object.keys(editorScrollSettings),
     properties: {
       fileEncoding: {
         scopeResolution: "grammar",
@@ -597,64 +670,7 @@ const configSchema = {
         type: "boolean",
         default: true,
       },
-      smoothScrolling: {
-        title: "Smooth Scrolling",
-        description:
-          "Animate wheel steps in editors, lists and panels. Precision gestures and system momentum move directly. Also animate scroll commands. Hold Up or Down at a scroll margin to move the text under the cursor. Hold Alt+Page Up or Alt+Page Down to scroll the view without moving the cursor in the document.",
-        type: "boolean",
-        scopeResolution: "grammar",
-        default: true,
-      },
-      wheelScrollMultiplier: {
-        title: "Wheel Scroll Multiplier",
-        description:
-          "Scale wheel distance in text editors only. 1 keeps the supplied distance and 0.5 halves it. Lists and panels keep the original distance.",
-        type: "number",
-        scopeResolution: "grammar",
-        minimum: 0.1,
-        maximum: 10,
-        default: 0.5,
-      },
-      wheelScrollDuration: {
-        title: "Wheel Scroll Duration (ms)",
-        description:
-          "Maximum duration of a new wheel animation, in milliseconds. Large movements finish sooner. Set 0 to skip interpolation; system momentum is not reanimated.",
-        type: "integer",
-        scopeResolution: "grammar",
-        minimum: 0,
-        maximum: 1000,
-        default: 120,
-      },
-      altWheelScrollMultiplier: {
-        title: "Alt Wheel Scroll Multiplier",
-        description:
-          "Multiply wheel scroll distance while holding Alt. 1 disables the boost. Animation timing follows the ordinary wheel profile.",
-        type: "number",
-        scopeResolution: "grammar",
-        minimum: 1,
-        maximum: 100,
-        default: 8,
-      },
-      commandScrollDuration: {
-        title: "Scroll Step Duration (ms)",
-        description:
-          "Time for one normal or precise step. Hold the shortcut to continue at the same speed. Set 0 for immediate steps with system key repeat.",
-        type: "integer",
-        scopeResolution: "grammar",
-        minimum: 0,
-        maximum: 5000,
-        default: 150,
-      },
-      commandScrollDistance: {
-        title: "Scroll Step Distance (Editor Heights)",
-        description:
-          "Alt+Page Up or Alt+Page Down scrolls this fraction of the editor height. Add Shift for a precise step with one quarter of the distance and speed.",
-        type: "number",
-        scopeResolution: "grammar",
-        minimum: 0.015625,
-        maximum: 64,
-        default: 0.25,
-      },
+      ...editorScrollSettings,
       ctrlWheelScrollsAllPanes: {
         title: "Ctrl Wheel Scrolls All Panes",
         description:

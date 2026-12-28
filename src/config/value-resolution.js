@@ -27,6 +27,28 @@ function overlay(config, inherited, override) {
   return override;
 }
 
+// Resolve Core in the same window and project as the requested editor value.
+// Copying the effective value into defaultSettings would leak local settings
+// into the user settings panel and would lose the distinction on reset.
+function resolveDefault(config, keyPath, options) {
+  if (options.sources?.length) return undefined;
+  const fallback = getValueAtKeyPath(config.defaultSettings, keyPath);
+  const names = config.schema.properties?.editor?.coreDefaults;
+  if (!names) return fallback;
+  if (keyPath?.startsWith("editor.")) {
+    const name = keyPath.slice(7);
+    if (names.includes(name)) return resolveGlobal(config, "core." + name, options) ?? fallback;
+  } else if ((!keyPath || keyPath === "editor") && fallback) {
+    // Namespace and whole-config reads must agree with individual reads.
+    const editor = { ...config.defaultSettings.editor };
+    for (const name of names) {
+      editor[name] = resolveGlobal(config, "core." + name, options) ?? editor[name];
+    }
+    return keyPath ? editor : { ...fallback, editor };
+  }
+  return fallback;
+}
+
 function resolveGlobal(config, keyPath, options) {
   const { excludeSources, sources, withoutOverride } = options;
   let value;
@@ -60,12 +82,11 @@ function resolveGlobal(config, keyPath, options) {
       value = overlay(config, value, override);
     }
   }
-  const fallback = sources?.length ? undefined : getValueAtKeyPath(config.defaultSettings, keyPath);
+  if (value != null && !isPlainObject(value)) return config.deepClone(value);
+  const fallback = resolveDefault(config, keyPath, options);
   if (value == null) return config.deepClone(fallback);
   const copy = config.deepClone(value);
-  return isPlainObject(copy) && isPlainObject(fallback)
-    ? config.deepDefaults(copy, fallback)
-    : copy;
+  return isPlainObject(fallback) ? config.deepDefaults(copy, fallback) : copy;
 }
 
 function resolveValue(config, keyPath, options) {

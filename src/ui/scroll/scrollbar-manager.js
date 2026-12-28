@@ -92,7 +92,7 @@ module.exports = class ScrollbarManager {
    * @status public
    *
    * Attach shared scrollbar chrome without wrapping or reparenting the scrollport.
-   * A list with the data-scroll-wheel attribute also uses editor wheel input.
+   * A list with the data-scroll-wheel attribute uses the Core wheel settings.
    * Lists that bind navigation directly can supply the wheel option instead.
    * @param {HTMLElement} element - Existing DOM scrollport.
    * @param {Object} [options] - kind (document, panel or inline), layout (overlay or gutter), policy (auto, always or hover), edge (left or right), focusOwner, zIndex and horizontal/vertical axis overrides. Kind selects semantic defaults: persistent document overlays with a separator, transient panel overlays, or reserved always-visible inline gutters. Location supplies the default kind; explicit options or data-scrollbar-kind can select a utility panel even in the center.
@@ -164,7 +164,7 @@ module.exports = class ScrollbarManager {
    * @param {Boolean} [options.stepsOnly] - Bind only Alt+Page Up/Down and their precise Shift variants.
    * @param {HTMLElement} [options.viewport] - Child scrollport when focus stays on the containing view.
    * @param {Function} [options.onStart] - Cancel view-specific automatic scrolling before a scroll step.
-   * @param {Boolean|Object} [options.wheel] - Opt into editor wheel settings and frame scheduling on this scrollport.
+   * @param {Boolean|Object} [options.wheel] - Opt into Core wheel settings and frame scheduling on this scrollport.
    * @param {HTMLElement} [options.wheel.target] - An additional sibling header, or a common event boundary that handles wheel input for the viewport.
    * @param {Function} [options.wheel.getLineHeight] - Return the line step in CSS pixels.
    * @param {Function} [options.wheel.getVerticalScale] - Return the physical-to-logical height ratio of a compressed scrollport.
@@ -188,6 +188,7 @@ module.exports = class ScrollbarManager {
    * @status experimental
    *
    * Create a scroll step controller for a view with its own commands and keymaps.
+   * Wheel and scroll step preferences come from the Core settings.
    * Call scroll(event, direction, { precise }) from a command with direction -1 or 1.
    * Use scrollTo(options) for native reveals so a step can supersede them before their first frame.
    * Call interrupt() before other navigation and dispose() when the view is destroyed.
@@ -195,7 +196,6 @@ module.exports = class ScrollbarManager {
    * @param {Object} [options] - View-specific scrolling hooks.
    * @param {HTMLElement} [options.viewport] - Native scrollport, defaulting to the focus owner.
    * @param {Function} [options.getHeight] - Return the visible height in pixels.
-   * @param {Function} [options.getScope] - Return the scope options for editor settings.
    * @param {Function} [options.onStart] - Prepare the view for a new movement.
    * @param {Boolean|Object} [options.wheel] - Enable the same wheel options as bindNavigation.
    * @param {Function} [options.onScroll] - Update the view after each scroll with its top and left offsets.

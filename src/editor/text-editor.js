@@ -6923,7 +6923,7 @@ module.exports = class TextEditor {
    * @returns {Number} positive distance multiplier.
    */
   getWheelScrollMultiplier() {
-    return this.wheelScrollMultiplier;
+    return this.wheelScrollMultiplier ?? lumine.config.get("editor.wheelScrollMultiplier");
   }
 
   /**
@@ -6979,7 +6979,7 @@ module.exports = class TextEditor {
    * @returns {Number} positive distance multiplier.
    */
   getAltWheelScrollMultiplier() {
-    return this.altWheelScrollMultiplier;
+    return this.altWheelScrollMultiplier ?? lumine.config.get("editor.altWheelScrollMultiplier");
   }
 
   /**
@@ -6993,7 +6993,7 @@ module.exports = class TextEditor {
    * @returns {Number} positive distance in editor heights.
    */
   getCommandScrollDistance() {
-    return this.commandScrollDistance;
+    return this.commandScrollDistance ?? lumine.config.get("editor.commandScrollDistance");
   }
 
   /**

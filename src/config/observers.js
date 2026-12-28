@@ -70,6 +70,26 @@ module.exports = class ConfigObservers {
   }
 
   #notify(changes) {
+    // Report inherited defaults in the original transaction. Value observers
+    // still compare the resolved values, so explicit overrides stay quiet.
+    const names = this.#config.schema.properties?.editor?.coreDefaults;
+    if (names) {
+      for (const name of names) {
+        const key = "core." + name;
+        if (
+          changes.some(
+            ({ keyPath, scopeSelector }) =>
+              scopeSelector == null && (keyPath === key || keyPath === "core"),
+          )
+        ) {
+          changes.push({
+            keyPath: "editor." + name,
+            scopeSelector: null,
+            source: "schema-default",
+          });
+        }
+      }
+    }
     const event = changeEventForRecords(changes);
     const nested = this.#notifying;
     let mayAffect;

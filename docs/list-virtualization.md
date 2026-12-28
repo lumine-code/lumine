@@ -1,6 +1,8 @@
 # Scrolling and virtual lists
 
-A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. With default timing, Chromium handles wheel input including Shift+wheel. The horizontal and vertical thumbs follow the scrollport timelines. Custom timing, Alt acceleration and forwarded events use the shared animator. A sibling header can be supplied as `wheel.target` to handle its wheel separately. Use `bindGrid` for CanvasGrid. Lists and panels use the normalized input distance directly. Only text editors apply `editor.wheelScrollMultiplier`.
+A scrollport has one wheel owner. For an ordinary scrollable DOM list, set `data-scroll-wheel` on the element with `overflow: auto`. The document scrollbar manager attaches and retires the controller. A view that already binds navigation passes `wheel: true` to `bindNavigation` or `createPageScroller` instead. A sibling header can be supplied as `wheel.target` to handle its wheel separately. Use `bindGrid` for CanvasGrid.
+
+Lists and panels read `core.smoothScrolling`, `core.wheelScrollDuration`, `core.wheelScrollMultiplier` and `core.altWheelScrollMultiplier`. With smooth scrolling enabled, the default duration of 120 ms and multiplier of 1 let Chromium handle ordinary wheel input including Shift+wheel. The horizontal and vertical thumbs follow the scrollport timelines. Custom timing, custom distance, Alt acceleration and forwarded events use the shared animator. Scroll commands use `core.commandScrollDistance` and `core.commandScrollDuration`. Editors inherit these six settings. Editor and language overrides apply only to text editors.
 
 ## Rendering a large collection
 
