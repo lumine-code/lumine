@@ -85,7 +85,7 @@ function forkSession(host, session, data, { mode, revision, generation }) {
   }
 }
 
-async function settleInputBaseline(host, session, signal) {
+async function settleInputBaseline(host, session, signal, warmRow) {
   const parent = host.sessions.get(session.parent);
   const { source, draftRevision, mode, revision, generation, epoch } = session.forkBase;
   const current = () => {
@@ -116,7 +116,14 @@ async function settleInputBaseline(host, session, signal) {
   const release =
     session.purpose === "input" ? mode.acquireInputParsePriority(INPUT_PARSE_PRIORITY) : null;
   try {
-    const transaction = await waitFor(mode.atGrammarSettlement(), combined);
+    // Whitespace projection needs the complete forest. For a fresh draft
+    // parse only warm the root and the layers near the edit. The row is a
+    // scheduling hint; claim() still validates every owner and exact edit.
+    const ready =
+      warmRow == null
+        ? mode.atGrammarSettlement()
+        : mode.waitForHighlightRange(mode.buffer.rangeForRow(warmRow), combined);
+    const transaction = await waitFor(ready, combined);
     combined.throwIfAborted();
     current();
     if (transaction.parseError || mode.lastTransactionParseError)
@@ -140,20 +147,37 @@ async function initializeSession(host, session, data, signal) {
     session.parent && data.indentationOptions?.isPastedText === false
       ? session.initialSyntaxChanges.flatMap((batch) => batch.changes)
       : null;
+  // A repeated move or replacement can catch the previous edit between
+  // publication of the text and its incremental parse. Without a current
+  // baseline the private request would parse the whole document afresh.
+  // Only wait on an existing input dependency, never on a cold open or a
+  // plain fork. The speculative edit still gets its own, fully parsed tree.
+  const project = changes && isWhitespaceInsertion(changes);
+  const parentMode = session.forkBase?.mode;
+  const warmRow = data.indentationRanges?.[0]?.[0];
+  const refreshBaseline =
+    session.purpose === "input" &&
+    Number.isSafeInteger(warmRow) &&
+    !session.inputBaseline?.complete &&
+    parentMode.rootLanguageLayer?.backgroundTree &&
+    !parentMode.hasExternalInjectionContent &&
+    (parentMode.transactionChangeCount > 0 || !parentMode.publicationPending);
   let snapshot;
-  if (changes && isWhitespaceInsertion(changes)) {
-    const mode = await settleInputBaseline(host, session, signal);
+  if (project || refreshBaseline) {
+    const mode = await settleInputBaseline(host, session, signal, project ? undefined : warmRow);
     signal?.throwIfAborted();
     if (
       host.sessions.get(session.id) !== session ||
       mode.getSyntaxRequestEpoch() !== session.forkBase.epoch
     )
       throw aborted();
-    session.inputChanges = changes;
-    snapshot = createInputSnapshot(mode, buffer, changes, {
-      signal,
-      snapshot: session.inputBaseline,
-    });
+    if (project) {
+      session.inputChanges = changes;
+      snapshot = createInputSnapshot(mode, buffer, changes, {
+        signal,
+        snapshot: session.inputBaseline,
+      });
+    }
   }
   session.forkBase = null;
   if (snapshot) {

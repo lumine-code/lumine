@@ -171,6 +171,56 @@ async function planInput(host, data, request, transport) {
 
 for (const transport of ["bounded", "streamed"]) {
   test(
+    `${transport} token edits use the pending parent revision as their incremental parse base`,
+    async (t) => {
+      const source = "class Record:\n    field = 1\n";
+      const { host, data, session } = await setup(source);
+      const { mode, buffer } = session;
+      const stale = mode.rootLanguageLayer.backgroundTree;
+      const copies = t.mock.method(Parser, "copySnapshot");
+      const gate = Promise.withResolvers();
+      try {
+        // Hold one live edit before its parse. The next command must
+        // obtain that revision before parsing the private draft.
+        t.mock.method(mode, "waitForRootUpdate", () => gate.promise);
+        const acquire = mode.acquireInputParsePriority.bind(mode);
+        t.mock.method(mode, "acquireInputParsePriority", (priority) => {
+          const release = acquire(priority);
+          gate.resolve();
+          return release;
+        });
+        const index = source.indexOf("1");
+        await host.dispatch("edit", {
+          session: session.id,
+          beforeRevision: data.revision,
+          revision: 1,
+          changes: [{ startIndex: index, oldEndIndex: index + 1, text: "2" }],
+        });
+        mode.waitForRootUpdate.mock.restore();
+        assert.notEqual(stale.revision, buffer.getTextRevision());
+        const current = { ...data, revision: 1 };
+        const request = input(current, 2);
+        request.changes = [{ startIndex: index, oldEndIndex: index + 1, text: "next" }];
+        request.options = { isPastedText: false };
+        const result = await planInput(host, current, request, transport);
+        assert.deepEqual(result.value.levels, [[1, 1]]);
+        assert.equal(copies.mock.callCount(), 1);
+        const base = copies.mock.calls[0].arguments[0];
+        assert.notEqual(base, stale);
+        assert.equal(base.revision, buffer.getTextRevision());
+        assert.equal(base, mode.rootLanguageLayer.backgroundTree);
+        assert.equal(mode.inputParseDemand, null);
+        assert.equal(buffer.lineForRow(1), "    field = 2");
+        assert.equal(host.sessions.size, 1);
+      } finally {
+        gate.resolve();
+        host.close();
+      }
+    },
+    { timeout: 10000 },
+  );
+
+  test(
     `${transport} Enter wakes and prioritizes the parent parse it needs`,
     async (t) => {
       const source = "class Record:\n    field = 1\n#" + "x".repeat(525000) + "\n";
@@ -247,6 +297,43 @@ for (const transport of ["bounded", "streamed"]) {
     { timeout: 10000 },
   );
 }
+
+test("cancelling a token edit releases its scoped parse waiter and parent priority", async (t) => {
+  const { host, session, data } = await setup();
+  const { mode } = session;
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const pending = mode.waitForHighlightRange.bind(mode);
+  t.mock.method(mode, "waitForRootUpdate", () => gate.promise);
+  t.mock.method(mode, "waitForHighlightRange", (...args) => {
+    const result = pending(...args);
+    entered.resolve();
+    return result;
+  });
+  try {
+    await host.dispatch("edit", {
+      session: session.id,
+      beforeRevision: data.revision,
+      revision: 1,
+      changes: [{ startIndex: 6, oldEndIndex: 12, text: "Sample" }],
+    });
+    const request = input({ ...data, revision: 1 }, 2);
+    request.changes[0].text = "\n    a";
+    const controller = new AbortController();
+    const reply = host.dispatch("input-indent", request, { signal: controller.signal });
+    const rejected = assert.rejects(reply, { name: "AbortError" });
+    await entered.promise;
+    assert.equal(mode.highlightRangeWaiters.size, 1);
+    controller.abort();
+    await rejected;
+    assert.equal(mode.highlightRangeWaiters.size, 0);
+    assert.equal(mode.inputParseDemand, null);
+    assert.equal(host.sessions.size, 1);
+  } finally {
+    gate.resolve();
+    host.close();
+  }
+});
 
 test(
   "a pending input plan postpones view queries until its complete result is available",
