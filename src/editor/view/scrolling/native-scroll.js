@@ -135,10 +135,12 @@ class NativeScroll {
     this.extra = DEFAULT_TILES;
     this.base = 0;
     this.origin = 0;
-    // Only the first mount has a known zero offset. Blink can restore an
-    // old position after display:none, even when the frame was unwrapped
-    // (null). Republish both axes, including a reset while hidden.
-    this.nativeTop = this.nativeLeft = view.nativeScrollFrame === undefined ? 0 : null;
+    // Blink can reveal the focused input when we wrap it in a scrollport,
+    // or restore old offsets after display:none even if the frame was
+    // unwrapped. Only a fresh, unfocused port has a known zero position.
+    const atOrigin =
+      view.nativeScrollFrame === undefined && !port.contains(port.ownerDocument.activeElement);
+    this.nativeTop = this.nativeLeft = atOrigin ? 0 : null;
     const frame = (view.nativeScrollFrame ??= mountFrame(view.refs));
     this.track = frame.track;
     this.clip = frame.clip;

@@ -1034,13 +1034,72 @@ describe("Native document scrolling", () => {
     assert.equal(native.wheel.blocking, false);
   });
 
+  for (const wheelScrollMultiplier of [1, 0.5]) {
+    it(`keeps both offsets when a focused editor first overflows at gain ${wheelScrollMultiplier}`, async (t) => {
+      const { editor, element, view, port } = mount(t, { wheelScrollMultiplier }, 2);
+      editor.setText(Array(12).fill("x".repeat(38)).join("\n"));
+      editor.setCursorBufferPosition([6, 20], { autoscroll: false });
+      element.focus();
+      assert.equal(document.activeElement, view.getHiddenInput());
+      assert.ok(!view.nativeScroll);
+      const moved = t.mock.fn();
+      const subscriptions = [
+        element.onDidChangeScrollLeft(moved),
+        element.onDidChangeScrollTop(moved),
+      ];
+      t.after(() => subscriptions.forEach((subscription) => subscription.dispose()));
+      element.style.width = "110px";
+      element.style.height = "80px";
+      view.didResize();
+      await frame();
+      await frame();
+      assert.ok(view.nativeScroll);
+      assert.ok(view.getMaxScrollLeft() > 50 && view.getMaxScrollTop() > 50);
+      assert.deepEqual([element.getScrollLeft(), element.getScrollTop()], [0, 0]);
+      assert.deepEqual([port.scrollLeft, port.scrollTop], [0, 0]);
+      assert.equal(moved.mock.callCount(), 0);
+      assert.equal(document.activeElement, view.getHiddenInput());
+      assertRow(view, 1, 20);
+    });
+  }
+
+  it("preserves explicit fractional offsets on first mount and accepts the next native scroll", async (t) => {
+    const { editor, element, view, port } = mount(t, { nativeScrolling: false }, 2);
+    editor.setText(Array(12).fill("x".repeat(38)).join("\n"));
+    editor.setCursorBufferPosition([6, 20], { autoscroll: false });
+    element.focus();
+    element.style.width = "110px";
+    element.style.height = "80px";
+    view.didResize();
+    element.setScrollTop(31.125);
+    element.setScrollLeft(24.125);
+    const write = t.mock.method(port, "scrollTo");
+    editor.update({ nativeScrolling: true });
+    await frame();
+    await frame();
+    assert.ok(view.nativeScroll);
+    assert.equal(element.getScrollTop(), 31.125);
+    assert.equal(element.getScrollLeft(), 24.125);
+    assert.ok(Math.abs(port.scrollTop - 62.25) <= 1);
+    assert.ok(Math.abs(port.scrollLeft - 48.25) <= 1);
+    write.mock.resetCalls();
+    view.updateSync();
+    assert.equal(write.mock.callCount(), 0);
+    port.scrollTo({ left: 80, top: 100, behavior: "instant" });
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(element.getScrollLeft(), 40);
+    assert.equal(element.getScrollTop(), 50);
+  });
+
   it("uses a native scrollport for wide documents that fit vertically", (t) => {
     const { editor, view, port } = mount(t, {}, 2);
+    const write = t.mock.method(port, "scrollTo");
     editor.setText("wide ".repeat(70));
     view.updateSync();
     assert.equal(view.getMaxScrollTop(), 0);
     assert.ok(view.getMaxScrollLeft() > 100);
     assert.ok(view.nativeScroll);
+    assert.equal(write.mock.callCount(), 0, "an unfocused first mount needs no scroll readback");
     port.scrollLeft = 80;
     port.dispatchEvent(new Event("scroll"));
     assert.equal(view.getScrollLeft(), 40);
