@@ -1,0 +1,243 @@
+{
+  "date": "2026-12-28",
+  "platform": "Windows x64",
+  "electron": "45.8.2",
+  "sources": {
+    "baselineCore": "4ee5796739",
+    "baselineMatcher": "ad47e97cccbf5c891ccca1249c3beab6b81d7216",
+    "core": "386f457cd5d06b4bfbda21587656497cfe462365",
+    "matcher": "aa9ba935cb8d7232d4513df45d616086bc3ce883",
+    "files": "c6a3027"
+  },
+  "method": [
+    "Each case used six fresh Electron renderers and the real fuzzy-files picker with synthetic absolute paths across 2500 folders. The old variant loads the original SelectList matching module. The core variant uses the revised cache with the installed matcher. The both variant also loads the revised JavaScript matcher through a test worker without replacing the editor dependency.",
+    "First query is se. Each reopen ran a 14-query sequence including empty strings, refinements and backtracking. Opening and query timers include forced layout. Directory scanning and package activation are excluded.",
+    "Scan timings include worker transport and exclude score callbacks and ranking. scan3plus covers requests of at least three characters that reached the worker. Scan and cache-hit counts total the 66 nonempty queries across both runs. Each sequence duration is the average across three sequences in one process. Values are medians in milliseconds unless marked as counts.",
+    "The result count and SHA-256 prefix of the ordered JSON array of relative paths matched for every validation query. Results can vary with CPU load."
+  ],
+  "querySequence": [
+    "s",
+    "se",
+    "sea",
+    "sear",
+    "s",
+    "",
+    "r",
+    "rb",
+    "rbuf",
+    "r",
+    "",
+    "fi",
+    "filei",
+    ""
+  ],
+  "checks": ["s", "se", "sea", "sear", "rb", "rbuf", "fi", "filei", ""],
+  "cases": {
+    "100000": {
+      "order": ["old", "core", "both", "both", "core", "old"],
+      "checks": [
+        [100000, "5322383beeedeb87"],
+        [100000, "d8bfd5eccdba57c4"],
+        [20000, "39fbacad24a66051"],
+        [10000, "76815b8d4dc34d45"],
+        [10000, "323c0cbb40ca7a70"],
+        [10000, "323c0cbb40ca7a70"],
+        [10000, "aa2532c3e928099a"],
+        [10000, "aa2532c3e928099a"],
+        [100000, "fb64d09752e264eb"]
+      ],
+      "old": {
+        "open": 364.55,
+        "first": 196.8,
+        "total": 561.35,
+        "warm": 24.15,
+        "seq": 386.22,
+        "scan3plus": 0.4,
+        "scanCount": 44,
+        "cacheHitCount": 22,
+        "seqSamples": [379.27, 393.17]
+      },
+      "core": {
+        "open": 365,
+        "first": 204.3,
+        "total": 569.3,
+        "warm": 19.3,
+        "seq": 373.5,
+        "scan3plus": 0.4,
+        "scanCount": 40,
+        "cacheHitCount": 26,
+        "seqSamples": [378.87, 368.13]
+      },
+      "both": {
+        "open": 354.2,
+        "first": 193.4,
+        "total": 547.6,
+        "warm": 18.85,
+        "seq": 351.7,
+        "scan3plus": 0.4,
+        "scanCount": 40,
+        "cacheHitCount": 26,
+        "seqSamples": [357.87, 345.53]
+      }
+    },
+    "500000": {
+      "order": ["old", "core", "both", "both", "core", "old"],
+      "checks": [
+        [500000, "97dc0b1b4c97611f"],
+        [500000, "9cb3e3ee0384d4cd"],
+        [100000, "2962add679d62c8c"],
+        [50000, "bb909148e5b3e1d3"],
+        [50000, "9b75a369c517fcaa"],
+        [50000, "9b75a369c517fcaa"],
+        [50000, "9a263360e81c9529"],
+        [50000, "9a263360e81c9529"],
+        [500000, "c3054f42c85b641e"]
+      ],
+      "old": {
+        "open": 2023.5,
+        "first": 835.35,
+        "total": 2858.85,
+        "warm": 60.35,
+        "seq": 1257.03,
+        "scan3plus": 76.85,
+        "scanCount": 44,
+        "cacheHitCount": 22,
+        "seqSamples": [1233.5, 1280.57]
+      },
+      "core": {
+        "open": 2010.4,
+        "first": 787.2,
+        "total": 2797.6,
+        "warm": 42.85,
+        "seq": 1112.5,
+        "scan3plus": 82.3,
+        "scanCount": 40,
+        "cacheHitCount": 26,
+        "seqSamples": [1164.53, 1060.47]
+      },
+      "both": {
+        "open": 2065.6,
+        "first": 770.65,
+        "total": 2836.25,
+        "warm": 53.45,
+        "seq": 1050.2,
+        "scan3plus": 67.1,
+        "scanCount": 40,
+        "cacheHitCount": 26,
+        "seqSamples": [1124.43, 975.97]
+      }
+    }
+  },
+  "scanOnly100k": {
+    "method": "Separate Node.js scan-only trials on 100000 synthetic paths. Median of three measurements per variant and query in the same process, before ranking. Each sequence starts with an empty query cache.",
+    "queries": {
+      "s": {
+        "before": 21.11,
+        "after": 21.62
+      },
+      "se": {
+        "before": 37.93,
+        "after": 35.01
+      },
+      "sea": {
+        "before": 34.06,
+        "after": 26.34
+      },
+      "sear": {
+        "before": 22.44,
+        "after": 17.2
+      },
+      "search": {
+        "before": 18.95,
+        "after": 13.9
+      },
+      "r": {
+        "before": 21.44,
+        "after": 14.47
+      },
+      "rb": {
+        "before": 6.83,
+        "after": 6.95
+      },
+      "rbuf": {
+        "before": 11.56,
+        "after": 10.34
+      },
+      "rbuf0": {
+        "before": 16.78,
+        "after": 12.1
+      },
+      "fi": {
+        "before": 5.24,
+        "after": 3.95
+      },
+      "filei": {
+        "before": 15.48,
+        "after": 8.85
+      },
+      "filein": {
+        "before": 12.75,
+        "after": 9.71
+      },
+      "fileindex": {
+        "before": 13.86,
+        "after": 12.68
+      },
+      "src": {
+        "before": 83.46,
+        "after": 65.09
+      },
+      "unti": {
+        "before": 43.65,
+        "after": 39.21
+      },
+      "unit": {
+        "before": 83.48,
+        "after": 55.77
+      },
+      "pks": {
+        "before": 72.23,
+        "after": 60.29
+      },
+      "pkg": {
+        "before": 72.15,
+        "after": 49.61
+      },
+      "pack": {
+        "before": 79.7,
+        "after": 53.73
+      },
+      "packages": {
+        "before": 112.25,
+        "after": 87.58
+      },
+      "sre": {
+        "before": 110.12,
+        "after": 72.84
+      },
+      "srb": {
+        "before": 12.45,
+        "after": 11.59
+      },
+      "js": {
+        "before": 16.17,
+        "after": 14.87
+      },
+      "jsx": {
+        "before": 3.71,
+        "after": 3.12
+      },
+      "packagessrc": {
+        "before": 180.55,
+        "after": 115.59
+      }
+    }
+  },
+  "differential": {
+    "comparedCandidates": 4000,
+    "queries": 38,
+    "optionSets": 8,
+    "comparisons": 1216000,
+    "differences": 0
+  }
+}
