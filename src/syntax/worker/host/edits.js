@@ -3,7 +3,13 @@
 const Point = require("../../../text/point");
 const Range = require("../../../text/range");
 const { PieceTree } = require("../../../text/model/text-model");
+const {
+  MAX_EDIT_COMPARISON_STRING_UNITS,
+  textExtent,
+} = require("../../../buffer/edits/independent-edits");
 const { aborted } = require("./request");
+
+const MIN_BATCH_CHANGES = 128;
 
 // Invalidate old readers before the first packet. Readers arriving during
 // the transfer wait for the whole revision or for the session to close.
@@ -150,18 +156,62 @@ function appendDocument(session, data) {
   applyChanges(buffer, [{ startIndex: end, oldEndIndex: end, text: data.text }]);
 }
 
-function applyChanges(buffer, changes) {
+// A diff arrives from the end of the document. For independent rows with
+// stable row counts its original offsets remain valid until each splice.
+// Prepare storage in ascending order, preserving the descending journal.
+function reverseReplacements(source, changes) {
+  const edits = new Array(changes.length);
+  let nextRow = Infinity;
+  for (let i = 0; i < changes.length; i++) {
+    const { startIndex, oldEndIndex, text } = changes[i];
+    if (
+      !Number.isSafeInteger(startIndex) ||
+      !Number.isSafeInteger(oldEndIndex) ||
+      startIndex < 0 ||
+      oldEndIndex <= startIndex ||
+      oldEndIndex > source.length ||
+      oldEndIndex - startIndex > MAX_EDIT_COMPARISON_STRING_UNITS ||
+      typeof text !== "string" ||
+      !text.length ||
+      text.length > MAX_EDIT_COMPARISON_STRING_UNITS
+    )
+      return null;
+    const start = source.positionAt(startIndex);
+    const end = source.positionAt(oldEndIndex);
+    if (end.row >= nextRow || end.row - start.row !== textExtent(text).row) return null;
+    nextRow = start.row;
+    edits[changes.length - 1 - i] = {
+      range: new Range(start, end),
+      text,
+      oldTextSource: source.subtext(startIndex, oldEndIndex),
+      newTextSource: new PieceTree(text),
+    };
+  }
+  return edits;
+}
+
+function tryApplyBatch(buffer, changes) {
+  if (changes.length < MIN_BATCH_CHANGES) return false;
   const source = buffer.getTextSnapshot();
+  if (changes[0].startIndex > changes[1].startIndex) {
+    const edits = reverseReplacements(source, changes);
+    return (
+      edits !== null &&
+      buffer.tryApplyIndependentEdits(edits, false, "syntax-sync", { reverseDiff: edits })
+    );
+  }
+
   let delta = 0,
     previousEnd = -1,
     previousStart = -1;
   const independent = [];
   for (const change of changes) {
     if (!Number.isSafeInteger(change.startIndex) || !Number.isSafeInteger(change.oldEndIndex))
-      break;
+      return false;
     const start = change.startIndex - delta,
       end = change.oldEndIndex - delta;
-    if (start < previousEnd || start <= previousStart || end < start || end > source.length) break;
+    if (start < previousEnd || start <= previousStart || end < start || end > source.length)
+      return false;
     independent.push({
       range: new Range(source.positionAt(start), source.positionAt(end)),
       text: change.text,
@@ -170,13 +220,12 @@ function applyChanges(buffer, changes) {
     previousEnd = end;
     delta += change.text.length - (end - start);
   }
+  return buffer.tryApplyIndependentEdits(independent, false, "syntax-sync");
+}
+
+function applyChanges(buffer, changes) {
   buffer.transact(() => {
-    if (
-      independent.length === changes.length &&
-      changes.length >= 128 &&
-      buffer.tryApplyIndependentEdits(independent, false, "syntax-sync")
-    )
-      return;
+    if (tryApplyBatch(buffer, changes)) return;
     for (const change of changes) {
       const text = buffer.getTextSnapshot();
       const start = change.startIndex ?? text.offsetAt(Point.fromObject(change.range[0]));

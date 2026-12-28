@@ -151,9 +151,25 @@ exports.compactPatchChanges = function compactPatchChanges(changes) {
 };
 
 // Recover original coordinates from ordered disjoint splices using the old
-// and new end of the previous change, including row shifts. Overlapping or
-// reordered edits retain the general composer.
+// and new end of the previous change, including row shifts. Overlaps and mixed
+// ordering retain the general composer.
 function compactIndependentSplices(changes) {
+  // Reverse diffs already carry original coordinates. A replacement can
+  // change its end column without moving a later edit on a separate row.
+  if (changes.length > 1 && changes[0].oldStart.row > changes[1].oldStart.row) {
+    let nextRow = Infinity;
+    for (const { oldStart, oldEnd, newStart, newEnd } of changes) {
+      if (
+        oldStart.row !== newStart.row ||
+        oldStart.column !== newStart.column ||
+        oldEnd.row !== newEnd.row ||
+        oldEnd.row >= nextRow
+      )
+        return null;
+      nextRow = oldStart.row;
+    }
+    return Patch.fromIndependentChanges(changes.toReversed())?.getChanges() ?? null;
+  }
   let previousOldEnd = { row: 0, column: 0 },
     previousNewEnd = previousOldEnd;
   const canonical = [];

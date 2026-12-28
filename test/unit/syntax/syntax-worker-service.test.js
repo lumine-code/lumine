@@ -746,7 +746,7 @@ function withoutLazyText(batch) {
   };
 }
 
-async function mirrorSourceEdits(initial, edit) {
+async function mirrorSourceEdits(initial, edit, observeMirror) {
   const Host = require("../../../src/syntax/worker/host");
   const host = new Host();
   const buffer = new TextBuffer({ text: initial });
@@ -774,6 +774,7 @@ async function mirrorSourceEdits(initial, edit) {
       scopeName: "source.js",
     });
     await host.dispatch("append", { session: 1, text: initial });
+    observeMirror?.(host.sessions.get(1).buffer);
     edit(buffer);
     for (const batch of batches)
       await Service.prototype.sendEdits.call(
@@ -859,6 +860,155 @@ for (const [count, packetSizes] of [
     assert.equal(requests.at(-1).operation, "edit-commit");
   });
 }
+
+function appliedEdits(batch) {
+  return batch.changes.map((edit) => [
+    edit.startIndex,
+    edit.oldEndIndex,
+    edit.newEndIndex,
+    edit.oldRange.serialize(),
+    edit.newRange.serialize(),
+    edit.oldTextSource.toString(),
+    edit.newTextSource.toString(),
+  ]);
+}
+
+for (const count of [127, 128, 129, 2400]) {
+  test(`replays ${count} descending diff replacements with their original offsets`, async (t) => {
+    const lines = (version) =>
+      Array.from({ length: count }, (_, i) => {
+        const ending = i % 2 ? "\r\n" : "\n";
+        const token = version ? "X".repeat(count === 2400 ? 1 + (i % 11) : 1) : "0";
+        return `// 🦉 ${i} ${".".repeat(count === 2400 ? 170 : 1)}${ending}const result_${i} = ${token};${ending}`;
+      }).join("");
+    const expected = lines(1);
+    let primary, mirrored, prepare, revision;
+    const requests = await mirrorSourceEdits(
+      lines(0),
+      (buffer) => {
+        buffer.onDidApplyChanges((batch) => {
+          primary = batch;
+        });
+        buffer.setTextViaDiff(expected);
+        assert.equal(buffer.getText(), expected);
+      },
+      (mirror) => {
+        revision = mirror.getTextRevision();
+        prepare = t.mock.method(mirror.buffer, "prepareEdits");
+        mirror.onDidApplyChanges((batch) => {
+          mirrored = batch;
+        });
+      },
+    );
+    assert.equal(primary.changes.length, count);
+    assert.equal(prepare.mock.callCount(), count >= 128 ? 1 : 0);
+    assert.equal(mirrored.beforeRevision, revision);
+    assert.equal(mirrored.afterRevision, revision + count);
+    assert.equal(mirrored.origin, "syntax-sync");
+    assert.deepEqual(appliedEdits(mirrored), appliedEdits(primary));
+    if (count <= 128)
+      assert.deepEqual(
+        requests.map((r) => r.operation),
+        ["edit"],
+      );
+    else {
+      assert.equal(requests[0].operation, "edit-begin");
+      assert.equal(requests.at(-1).operation, "edit-commit");
+      assert.ok(requests.filter((r) => r.operation === "edit-chunk").length > 1);
+    }
+  });
+}
+
+test("a late overlap leaves descending edits on the sequential path", async (t) => {
+  let prepare, primary, mirrored;
+  await mirrorSourceEdits(
+    "old\r\n".repeat(128),
+    (buffer) => {
+      buffer.onDidApplyChanges((batch) => {
+        primary = batch;
+      });
+      buffer.transact(() => {
+        for (let row = 127; row >= 1; row--)
+          buffer.setTextInRange(
+            [
+              [row, 0],
+              [row, 3],
+            ],
+            "next",
+          );
+        buffer.setTextInRange(
+          [
+            [1, 1],
+            [1, 3],
+          ],
+          "🦉",
+        );
+      });
+    },
+    (mirror) => {
+      prepare = t.mock.method(mirror.buffer, "prepareEdits");
+      mirror.onDidApplyChanges((batch) => {
+        mirrored = batch;
+      });
+    },
+  );
+  assert.equal(prepare.mock.callCount(), 0);
+  assert.deepEqual(appliedEdits(mirrored), appliedEdits(primary));
+});
+
+test("a descending row shift or direction reversal keeps the original edit sequence", async (t) => {
+  for (const kind of ["line-shift", "reverse-direction", "insertion", "deletion"]) {
+    let prepare, primary, mirrored;
+    await mirrorSourceEdits(
+      "old\r\n".repeat(132),
+      (buffer) => {
+        buffer.onDidApplyChanges((batch) => {
+          primary = batch;
+        });
+        buffer.transact(() => {
+          for (let row = 127; row >= 1; row--)
+            buffer.setTextInRange(
+              [
+                [row, 0],
+                [row, 3],
+              ],
+              "XX",
+            );
+          if (kind === "line-shift")
+            buffer.setTextInRange(
+              [
+                [0, 0],
+                [0, 3],
+              ],
+              "line\nshift",
+            );
+          if (kind === "reverse-direction")
+            buffer.setTextInRange(
+              [
+                [131, 0],
+                [131, 3],
+              ],
+              "YYY",
+            );
+          if (kind === "insertion") buffer.insert([0, 1], "🎯");
+          if (kind === "deletion")
+            buffer.delete([
+              [0, 0],
+              [0, 2],
+            ]);
+        });
+      },
+      (mirror) => {
+        prepare = t.mock.method(mirror.buffer, "prepareEdits");
+        mirror.onDidApplyChanges((batch) => {
+          mirrored = batch;
+        });
+      },
+    );
+    assert.equal(prepare.mock.callCount(), 0, kind);
+    assert.deepEqual(appliedEdits(mirrored), appliedEdits(primary), kind);
+  }
+});
 
 test("a cancelled batch at the compact change limit sends no worker request", async () => {
   const session = { id: 1, controller: new AbortController() };

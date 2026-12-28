@@ -275,3 +275,64 @@ describe("single-change compaction", () => {
     }
   });
 });
+
+describe("reverse multiline compaction", () => {
+  function replacement(row, column, oldText, newText) {
+    const start = { row, column };
+    return {
+      oldStart: start,
+      newStart: start,
+      oldEnd: traverse(start, extentForText(oldText)),
+      newEnd: traverse(start, extentForText(newText)),
+      oldText,
+      newText,
+    };
+  }
+
+  it("preserves original and final coordinates for separate rows and variable widths", (t) => {
+    const { TextPatch, PieceTree } = require("../../../src/text/model/text-model");
+    const make = t.mock.method(TextPatch, "fromIndependentChanges");
+    for (const ending of ["\n", "\r\n"]) {
+      const changes = Array.from({ length: 129 }, (_, i) => {
+        const change = replacement(
+          3 * i,
+          i % 4,
+          "before" + ending + "α",
+          "🚲" + ending + "result" + i,
+        );
+        return {
+          ...change,
+          oldTextSource: new PieceTree(change.oldText),
+          newTextSource: new PieceTree(change.newText),
+        };
+      }).reverse();
+      const expected = plain(patchFromChanges(changes).getChanges());
+      make.mock.resetCalls();
+      const compact = compactPatchChanges(changes);
+      assert.equal(make.mock.callCount(), 1);
+      assert.deepEqual(plain(compact), expected);
+      assert.equal(compact[0].newTextSource.toString(), changes.at(-1).newText);
+      const retained = compact.at(-1);
+      changes[0].oldStart.column++;
+      changes[0].oldEnd.row++;
+      assert.equal(retained.oldStart.column, expected.at(-1).oldStart[1]);
+      assert.equal(retained.oldEnd.row, expected.at(-1).oldEnd[0]);
+    }
+  });
+
+  it("retains sequential composition at a shared row, a row shift or a change of direction", () => {
+    const at = (row) => replacement(row, 0, "old\r\n", "new text\r\n");
+    for (const changes of [
+      [at(2), at(1)],
+      [at(2), replacement(1, 0, "a\nb", "new\nlonger")],
+      [at(5), replacement(1, 2, "old", "new\n")],
+      [at(8), at(3), at(5)],
+      [at(4), { ...at(0), oldStart: { row: 0, column: 1 }, oldEnd: { row: 1, column: 0 } }],
+    ]) {
+      assert.deepEqual(
+        plain(compactPatchChanges(changes)),
+        plain(patchFromChanges(changes).getChanges()),
+      );
+    }
+  });
+});

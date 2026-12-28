@@ -2,6 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const textChanges = require("../../../src/buffer/text-changes");
+const { TextPatch } = require("../../../src/text/model/text-model");
 const finalizers = require("../../../src/buffer/markers/marker-finalizers");
 
 describe("TextBuffer multiline diff publication", () => {
@@ -23,12 +24,26 @@ describe("TextBuffer multiline diff publication", () => {
   it("reuses the ordered diff while publishing the applied edits in reverse", (t) => {
     const buffer = create(t);
     const compose = t.mock.method(textChanges, "patchFromChanges");
+    const history = buffer.historyProvider;
+    const group = history.groupChangesSinceCheckpoint.bind(history);
+    let recompose;
+    t.mock.method(
+      history,
+      "groupChangesSinceCheckpoint",
+      (...args) => {
+        const result = group(...args);
+        recompose = t.mock.method(TextPatch, "fromIndependentChanges");
+        return result;
+      },
+      { times: 1 },
+    );
     const applied = [],
       published = [];
     buffer.onDidApplyChanges((event) => applied.push(event));
     buffer.onDidChange((event) => published.push(event));
     buffer.setTextViaDiff(after);
     assert.equal(compose.mock.callCount(), 0);
+    assert.equal(recompose.mock.callCount(), 0);
     assert.equal(applied.length, 1);
     assert.equal(published.length, 1);
     assert.equal(applied[0].changes.length, 64);
@@ -129,7 +144,6 @@ describe("TextBuffer multiline diff publication", () => {
     const buffer = create(t);
     const history = buffer.historyProvider;
     const group = history.groupChangesSinceCheckpoint.bind(history);
-    const compose = t.mock.method(textChanges, "patchFromChanges");
     t.mock.method(
       history,
       "groupChangesSinceCheckpoint",
@@ -144,10 +158,22 @@ describe("TextBuffer multiline diff publication", () => {
     assert.throws(() => buffer.setTextViaDiff(after), /history failed/);
     assert.equal(events.length, 0);
     // The failed provider left the journal intact, even its revision and length.
+    const compose = t.mock.method(TextPatch, "fromIndependentChanges");
     buffer.transact(() => {});
     assert.equal(compose.mock.callCount(), 1);
     assert.equal(events.length, 1);
     assert.equal(events[0].changes.length, 64);
+    const expected = new TextBuffer(before);
+    t.after(() => expected.destroy());
+    assert.equal(events[0].oldText, expected.getTextInRange(events[0].oldRange));
+    assert.equal(events[0].newText, buffer.getTextInRange(events[0].newRange));
+    const changes = expected.getChangesToText(after);
+    for (const [i, change] of events[0].changes.entries()) {
+      assert.deepEqual(change.oldRange, changes[i].oldRange);
+      assert.deepEqual(change.newRange, changes[i].newRange);
+      assert.equal(change.oldText, changes[i].oldText);
+      assert.equal(change.newText, changes[i].newText);
+    }
     assert.equal(buffer.undo(), true);
     assert.equal(buffer.getText(), before);
   });
