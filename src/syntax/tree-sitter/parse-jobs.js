@@ -1,6 +1,7 @@
 "use strict";
 
 const runtime = require("./runtime");
+const TreeSitterParser = require("./parser");
 const parserScheduler = require("./scheduler");
 const waitWithSignal = require("../../base/wait-with-signal");
 
@@ -153,15 +154,32 @@ function parse(
     if (error.name === "AbortError" || mode.destroyed) return null;
     throw mode.describeParseFailure(error, { scopeName, includedRanges });
   };
+  // A dense diff can require a full reparse below the large-file limit.
+  // Restrict suspension to the root update for disjoint replacements in
+  // reverse order. Keep explicit reads and bulk comment edits synchronous.
+  const bulkRoot =
+    mode.useAsyncParsing &&
+    !mode.indentationOnly &&
+    !budgetOnly &&
+    layer != null &&
+    layer === mode.rootLanguageLayer &&
+    capture.edits.length >= TreeSitterParser.bulkEditLimit &&
+    capture.edits.every(
+      (edit, i, edits) =>
+        edit.oldEndIndex > edit.startIndex &&
+        edit.newEndIndex > edit.startIndex &&
+        (i === 0 || edit.oldEndIndex < edits[i - 1].startIndex),
+    );
+  const canResume = resumable || bulkRoot;
   let retained = false;
   try {
     const tree =
-      resumable ||
+      canResume ||
       (budgetOnly && (!mode.shouldParseSynchronously() || mode.shouldBudgetSynchronousParse()))
         ? parser.tryParseSync(capture.text, {
             ...options,
             deadline: parserScheduler.deadline(
-              mode.shouldBudgetSynchronousParse()
+              bulkRoot || mode.shouldBudgetSynchronousParse()
                 ? (mode.editTimeoutMicros ?? mode.syncTimeoutMicros)
                 : mode.syncTimeoutMicros,
             ),
@@ -176,7 +194,7 @@ function parse(
       parser.reset();
       return null;
     }
-    if (resumable) {
+    if (canResume) {
       retained = true;
       return Promise.resolve()
         .then(() => {

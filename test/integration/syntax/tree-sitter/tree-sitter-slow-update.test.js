@@ -27,6 +27,55 @@ function expectSameTree(actual, expected, phase) {
 }
 
 describe("Large-buffer syntax update policy", () => {
+  it("resumes a dense root diff without delaying ordinary edits or publishing an obsolete tree", async (t) => {
+    const Parser = require("../../../../src/syntax/tree-sitter/parser");
+    await lumine.packages.activatePackage("language-javascript");
+    const editor = await lumine.workspace.open();
+    t.after(() => editor.destroy());
+    const buffer = editor.getBuffer();
+    const count = Parser.bulkEditLimit;
+    const source = (n, value) =>
+      Array.from(
+        { length: count },
+        (_, i) => `// context ${i}\r\nconst item_${i} = ${i < n ? value : 0};`,
+      ).join("\r\n");
+    const initial = source(0, 0);
+    editor.setText(initial);
+    editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
+    await editor.whenGrammarSettled();
+    const mode = buffer.getLanguageMode();
+    assert.equal(mode.isLargeBuffer(), false);
+    mode.editTimeoutMicros = 0;
+    buffer.setTextViaDiff(source(count - 1, 1));
+    assert.equal(mode.tree.revision, buffer.getTextRevision());
+    buffer.setTextViaDiff(initial);
+    buffer.clearUndoStack();
+
+    const first = source(count, 1);
+    const latest = source(count, 2);
+    buffer.setTextViaDiff(first);
+    assert.ok(mode.publicationPending);
+    assert.equal(mode.tree, null);
+    // Explicit reads may still request a synchronous tree while the update waits.
+    const forced = mode.rootLanguageLayer.getOrParseTree();
+    assert.equal(forced.input, first);
+    buffer.setTextViaDiff(latest);
+    await editor.whenGrammarSettled();
+    assert.equal(mode.tree.revision, buffer.getTextRevision());
+    assert.equal(mode.tree.input, latest);
+    assert.equal(mode.tree.rootNode.hasError, false);
+    assert.notEqual(mode.deferLargeBufferUpdates, true);
+    assert.ok(buffer.undo());
+    await editor.whenGrammarSettled();
+    assert.equal(mode.tree.input, first);
+    expectSameTree(mode.tree, forced, "undo after a superseded bulk diff");
+    assert.ok(buffer.redo());
+    await editor.whenGrammarSettled();
+    assert.equal(mode.tree.input, latest);
+    buffer.append("\n");
+    assert.equal(mode.tree.revision, buffer.getTextRevision());
+  });
+
   it("does not postpone queued root work on retries and bypasses it in synchronous mode", () => {
     const mode = Object.create(TreeSitterLanguageMode.prototype);
     Object.assign(mode, {
