@@ -4,6 +4,7 @@
 //   node script/install-spec-packages.js --package <dir> --home <dir>
 //                       [--ref master | --sha <name>=<full-sha> ... | --lock <json>]
 //                       [--github-env <path>]
+//   node script/install-spec-packages.js --package <dir> --lock <json> --refresh <name>
 //
 // A package names its spec-time neighbours in a top-level `specPackages` array
 // in its manifest — packages its specs activate by name that are installed on
@@ -45,6 +46,7 @@ const FLAGS = {
   "--home": "home",
   "--ref": "ref",
   "--lock": "lock",
+  "--refresh": "refresh",
   "--github-env": "envFile",
 };
 
@@ -64,13 +66,22 @@ function parseArguments(argv) {
       if (options.shas.has(name)) throw new Error(`duplicate --sha for ${name}`);
       options.shas.set(name, sha.toLowerCase());
     } else if (Object.hasOwn(FLAGS, flag)) {
-      if (flag === "--lock" && options.lock !== undefined) throw new Error("duplicate --lock");
+      if ((flag === "--lock" || flag === "--refresh") && options[FLAGS[flag]] !== undefined)
+        throw new Error(`duplicate ${flag}`);
       options[FLAGS[flag]] = value;
     } else {
       throw new Error(`unknown argument ${flag}`);
     }
   }
-  if (!options.package || !options.home) {
+  if (options.refresh !== undefined) {
+    if (
+      !options.package ||
+      !options.lock ||
+      options.home !== undefined ||
+      options.envFile !== undefined
+    )
+      throw new Error("--refresh requires --package and --lock without --home or --github-env");
+  } else if (!options.package || !options.home) {
     throw new Error("--package and --home are required");
   }
   if (options.lock !== undefined && (options.ref !== undefined || options.shas.size)) {
@@ -131,6 +142,38 @@ function withAttempts(label, action) {
 
 function packageUrl(name) {
   return `https://github.com/lumine-code/${name}.git`;
+}
+
+// A local suite can pass against a newer sibling while CI provisions an old
+// peer. Resolve only the requested published head. The lock also serves
+// other suites, whose entries must survive a targeted refresh.
+function refreshLock(lockFile, names, name) {
+  if (!names.includes(name)) throw new Error(`undeclared spec package ${name}`);
+  const file = path.resolve(lockFile);
+  const pins = readLock(file, names);
+  const ref = "refs/heads/master";
+  const remote = git(
+    path.dirname(file),
+    "ls-remote",
+    "--refs",
+    "--exit-code",
+    packageUrl(name),
+    ref,
+  );
+  const [sha, branch] = remote.split("\t");
+  if (!SHA.test(sha) || branch !== ref) throw new Error(`invalid published head for ${name}`);
+  if (pins.get(name) === sha) return;
+  pins.set(name, sha);
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(Object.fromEntries(pins), null, 2) + "\n", {
+    flag: "wx",
+  });
+  try {
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+  console.log(`spec package ${name} pinned at ${sha}`);
 }
 
 function clone(name, ref, target) {
@@ -282,7 +325,6 @@ function provisionByRef(names, ref, packagesDirectory) {
 function main() {
   const options = parseArguments(process.argv.slice(2));
   const packageDirectory = path.resolve(options.package);
-  const home = path.resolve(options.home);
   if (!fs.existsSync(path.join(packageDirectory, "package.json"))) {
     throw new Error(`no package.json in ${packageDirectory}`);
   }
@@ -295,6 +337,7 @@ function main() {
     }
   }
   const uniqueNames = [...new Set(names)];
+  if (options.refresh !== undefined) return refreshLock(options.lock, uniqueNames, options.refresh);
   if (options.shas.size) validateShas(uniqueNames, options.shas);
   if (uniqueNames.length === 0) {
     console.log("no spec packages declared");
@@ -302,6 +345,7 @@ function main() {
   }
 
   const shas = options.lock === undefined ? options.shas : readLock(options.lock, uniqueNames);
+  const home = path.resolve(options.home);
   const packagesDirectory = path.join(home, "packages");
   fs.mkdirSync(packagesDirectory, { recursive: true });
   if (shas.size) {

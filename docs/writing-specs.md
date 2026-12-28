@@ -15,6 +15,8 @@ In the editor checkout, group unit and integration tests by the [source subsyste
 
 Name files `*.test.js`. Include the integration directory and all its fixtures in your package's `files` list. Declare peer packages used by the suite in `specPackages`. The test environment resolves the checkout being tested and provides the editor API.
 
+Core CI installs exact peer revisions from `script/spec-packages.lock.json`. A local checkout may already contain a fix missing from those revisions. After verifying the provider's published `master`, run `node script/install-spec-packages.js --package . --lock script/spec-packages.lock.json --refresh <name>` from the editor repository. This updates one declared peer and preserves the other suites' pins. Review the diff, provision a fresh profile with `--home <directory>` in place of `--refresh <name>` and run the affected tests with `LUMINE_HOME` pointing to that directory.
+
 Run a candidate with `node --test path/to/file.test.js` before moving it into `test/unit`. Check what it actually exercises. A browser timer, editor service, native watcher or window needs its original runtime even when an isolated import happens to work. A standalone suite must also pass in a clean checkout without the editor on its module search path. Include the unit command in `npm test` and the package checks.
 
 Group cases by behavior. Keep the setup for each group small. Open a file or activate a grammar only in cases that need it. A helper can accept the test context and register `t.after` as soon as it acquires a resource. Use a suite's `afterEach` when cleanup must precede the outer editor reset. Keep helpers free of test declarations and include them in the package payload when integration tests import them.

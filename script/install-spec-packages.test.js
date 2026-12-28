@@ -74,8 +74,62 @@ function fixture(t, specPackages) {
     return lockFile;
   }
 
-  return { home, envFile, makeRemote, git, provision, writeLock };
+  function refresh(lock, name, ...extra) {
+    return spawnSync(
+      process.execPath,
+      [
+        path.join(__dirname, "install-spec-packages.js"),
+        "--package",
+        subject,
+        "--lock",
+        lock,
+        "--refresh",
+        name,
+        ...extra,
+      ],
+      { env, encoding: "utf8" },
+    );
+  }
+
+  return { home, envFile, makeRemote, git, provision, writeLock, refresh };
 }
+
+test("refreshes only the requested published package in a shared spec lock", (t) => {
+  const { home, envFile, makeRemote, git, refresh, provision, writeLock } = fixture(t, ["peer"]);
+  const remote = makeRemote("peer");
+  const previous = git(remote, "rev-parse", "HEAD");
+  const lock = writeLock({ other: previous, peer: previous });
+  git(remote, "commit", "--quiet", "--allow-empty", "-m", "New worker API");
+  const published = git(remote, "rev-parse", "HEAD");
+  const update = refresh(lock, "peer");
+  assert.equal(update.status, 0, update.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(lock, "utf8")), { other: previous, peer: published });
+  assert.equal(fs.existsSync(home), false);
+  assert.equal(fs.existsSync(envFile), false);
+  const installed = provision(["--lock", lock]);
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(git(path.join(home, "packages", "peer"), "rev-parse", "HEAD"), published);
+});
+
+test("rejects undeclared, ambiguous or unavailable refresh targets without rewriting the lock", (t) => {
+  const { home, envFile, refresh, writeLock } = fixture(t, ["peer"]);
+  const lock = writeLock({ peer: "a".repeat(40), other: "b".repeat(40) });
+  const original = fs.readFileSync(lock, "utf8");
+  for (const [name, ...extra] of [
+    ["other"],
+    ["../unknown"],
+    ["peer", "--refresh", "other"],
+    ["peer", "--home", home],
+    ["peer", "--github-env", envFile],
+    ["peer"],
+  ]) {
+    const result = refresh(lock, name, ...extra);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(fs.readFileSync(lock, "utf8"), original);
+    assert.equal(fs.existsSync(envFile), false);
+    assert.equal(fs.existsSync(home), false);
+  }
+});
 
 test("exact provisioning checks out each requested commit independently of the default branch", (t) => {
   const exact = fixture(t, ["peer", "other"]);
