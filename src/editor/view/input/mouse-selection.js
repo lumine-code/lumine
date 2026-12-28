@@ -102,17 +102,21 @@ function didMouseDownOnContent(view, event) {
       break;
   }
 
+  const extend = (event) => {
+    model.selectToScreenPosition(view.screenPositionForMouseEvent(event), {
+      suppressSelectionMerge: true,
+      autoscroll: false,
+    });
+  };
   view.handleMouseDragUntilMouseUp({
     didDrag: (event) => {
-      view.autoscrollOnMouseDrag(event);
-      const screenPosition = view.screenPositionForMouseEvent(event);
-      model.selectToScreenPosition(screenPosition, {
-        suppressSelectionMerge: true,
-        autoscroll: false,
-      });
-      view.updateSync();
+      const scrolled = view.autoscrollOnMouseDrag(event);
+      extend(event);
+      if (scrolled || view.updateScheduled) view.updateSync();
+      return scrolled;
     },
-    didStopDragging: () => {
+    didStopDragging: (pending) => {
+      if (pending) extend(pending);
       model.finalizeSelections();
       model.mergeIntersectingSelections();
       view.updateSync();
@@ -169,19 +173,24 @@ function didMouseDownOnLineNumberGutter(view, event) {
   }
 
   const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
+  const extend = (event) => {
+    const dragRow = view.screenPositionForMouseEvent(event).row;
+    const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
+    model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
+      reversed: dragRow < initialScreenRange.start.row,
+      autoscroll: false,
+      preserveFolds: true,
+    });
+  };
   view.handleMouseDragUntilMouseUp({
     didDrag: (event) => {
-      view.autoscrollOnMouseDrag(event, true);
-      const dragRow = view.screenPositionForMouseEvent(event).row;
-      const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
-      model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
-        reversed: dragRow < initialScreenRange.start.row,
-        autoscroll: false,
-        preserveFolds: true,
-      });
-      view.updateSync();
+      const scrolled = view.autoscrollOnMouseDrag(event, true);
+      extend(event);
+      if (scrolled || view.updateScheduled) view.updateSync();
+      return scrolled;
     },
-    didStopDragging: () => {
+    didStopDragging: (pending) => {
+      if (pending) extend(pending);
       model.mergeIntersectingSelections();
       view.updateSync();
     },
@@ -193,29 +202,51 @@ function handleMouseDragUntilMouseUp(view, { didDrag, didStopDragging }) {
   const dragWindow = view.window;
   const { model } = view.props;
   const frame = new AnimationFrame();
-  let lastMousemoveEvent;
+  let lastMousemoveEvent, processed;
 
   const advance = () => {
     if (!view.visible || view.window !== dragWindow || model.isDestroyed()) return stop();
     // IntersectionObserver can lag behind a layout change. Keep the loop
     // alive but avoid hit-testing text nodes whose rects have disappeared.
-    if (view.isVisible()) didDrag(lastMousemoveEvent);
+    if (view.isVisible()) {
+      processed = lastMousemoveEvent;
+      // Only edge autoscroll needs another frame at the same pointer
+      // position. New input or external scrolling wakes a paused drag.
+      if (didDrag(processed) === false) return;
+    }
     frame.schedule(dragWindow, advance);
   };
 
+  const requestFrame = () => {
+    if (lastMousemoveEvent && !frame.pending) frame.schedule(dragWindow, advance);
+  };
   const didMouseMove = (event) => {
     lastMousemoveEvent = event;
-    if (!frame.pending) frame.schedule(dragWindow, advance);
+    requestFrame();
   };
+  const vertical = view.element.onDidChangeScrollTop?.(requestFrame);
+  const horizontal = view.element.onDidChangeScrollLeft?.(requestFrame);
 
-  const stop = () => {
+  const stop = (event) => {
     if (view.stopDragging !== stop) return;
     view.stopDragging = null;
     frame.dispose();
+    vertical?.dispose();
+    horizontal?.dispose();
     dragWindow.removeEventListener("mousemove", didMouseMove);
     dragWindow.removeEventListener("mouseup", stop, { capture: true });
     dragWindow.removeEventListener("blur", stop);
-    if (lastMousemoveEvent && !model.isDestroyed()) didStopDragging();
+    if (lastMousemoveEvent && !model.isDestroyed()) {
+      // Mouseup can precede the frame for the final move. Apply that
+      // endpoint without advancing autoscroll or replaying a cancelled drag.
+      const pending =
+        event?.type === "mouseup" &&
+        processed !== lastMousemoveEvent &&
+        view.window === dragWindow &&
+        view.visible &&
+        view.isVisible();
+      didStopDragging(pending ? lastMousemoveEvent : undefined);
+    }
   };
 
   view.stopDragging = stop;

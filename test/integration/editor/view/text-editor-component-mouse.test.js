@@ -1681,6 +1681,59 @@ describe("TextEditorComponent", () => {
   });
 
   describe("handleMouseDragUntilMouseUp", () => {
+    it("pauses hit tests inside the viewport and wakes on scrolling or new input", async (t) => {
+      const { component } = buildComponent({
+        height: 300,
+        text: ("0123456789".repeat(8) + "\n").repeat(80),
+      });
+      const rect = component.refs.scrollContainer.getBoundingClientRect();
+      const at = { clientX: rect.left + 90, clientY: rect.top + 90 };
+      component.didMouseDownOnContent({ ...at, detail: 1, button: 0 });
+      t.after(() => component.stopDragging?.());
+      const hit = t.mock.method(component, "screenPositionForMouseEvent");
+      window.dispatchEvent(new MouseEvent("mousemove", { ...at, clientY: at.clientY + 50 }));
+      await getNextAnimationFramePromise();
+      await getNextAnimationFramePromise();
+      assert.equal(hit.mock.callCount(), 1);
+      assert.equal(component.setScrollTop(component.getLineHeight()), true);
+      await getNextAnimationFramePromise();
+      assert.equal(hit.mock.callCount(), 2);
+      window.dispatchEvent(new MouseEvent("mousemove", at));
+      await getNextAnimationFramePromise();
+      assert.equal(hit.mock.callCount(), 3);
+      window.dispatchEvent(new MouseEvent("mouseup", at));
+      component.setScrollTop(0);
+      await getNextAnimationFramePromise();
+      assert.equal(hit.mock.callCount(), 3);
+    });
+
+    for (const gutter of [false, true]) {
+      it(`applies the last queued ${gutter ? "gutter" : "text"} move on release without an extra scroll`, () => {
+        const { component, editor } = buildComponent({
+          text: ("abcdefgh ".repeat(16) + "\n").repeat(30),
+          width: 320,
+          height: 300,
+          softWrapped: true,
+        });
+        const rect = component.refs.scrollContainer.getBoundingClientRect();
+        const start = { clientX: rect.left + 100, clientY: rect.top + 130, detail: 1, button: 0 };
+        const end = new MouseEvent("mousemove", { clientX: rect.left + 70, clientY: rect.top + 4 });
+        const expected = component.screenPositionForMouseEvent(end);
+        assert.ok(editor.getScreenLineCount() > editor.getLineCount());
+        if (gutter) component.didMouseDownOnLineNumberGutter(start);
+        else component.didMouseDownOnContent(start);
+        window.dispatchEvent(end);
+        window.dispatchEvent(new MouseEvent("mouseup"));
+        assert.equal(component.stopDragging, null);
+        assert.equal(component.getScrollTop(), 0);
+        assert.ok(editor.getLastSelection().isReversed());
+        assert.deepEqual(
+          editor.getCursorScreenPosition().serialize(),
+          gutter ? [0, 0] : expected.serialize(),
+        );
+      });
+    }
+
     it("does not process drag frames while the editor has no visible layout", async (t) => {
       const { component, element } = buildComponent();
       t.mock.method(console, "error", () => {});
