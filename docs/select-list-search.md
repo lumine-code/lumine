@@ -15,6 +15,23 @@ The opt-out prepares candidates on demand and matches synchronously, reusing pre
 
 Leave the default enabled for lists that can grow with a project, document, installed packages or user data. The file finders, bibliography entries and similar collections use it automatically. Clearing the query stops unfinished preparation unless the list requests idle preparation. For worker lists, `search.prepareOnIdle: true` can prepare candidates for the current source before a query when `getFilterText` is pure. Synchronous lists prepare when queried.
 
+## Scoring profiles and primary labels
+
+`search.scoringProfile` defaults to `"default"`. Use `"path"` for filenames and structured document numbers or `"command"` for action names. The path profile preserves fuzzy matches and gives complete identifiers priority over partial numbers. The command profile prefers the action after a namespace, recognizes action initials and accepts up to twelve distinct word positions in any order for space-separated prefixes. Include a colon to keep the ordered search. The `algorithm` option still selects the underlying matcher.
+
+```js
+const list = lumine.workspace.buildSelectList({
+  items: [{ label: "Editor: Fold All", detail: "Collapse every fold." }],
+  search: {
+    scoringProfile: "command",
+    getPrimaryText: (item) => item.label,
+    getFilterText: (item) => item.label + " " + item.detail,
+  },
+});
+```
+
+Use a pure `getPrimaryText(item)` callback to prefer label matches over matches in metadata. Its result must be a prefix of the filter text. Return an empty string to leave a row unweighted. Full-text highlighting keeps the original UTF-16 offsets. The list evaluates the callback in the renderer and sends just the text to the worker. Lists with primary fields keep a private candidate snapshot even when using a shared projection. Changing primary text requires publishing new items or calling `refresh()`. Score modifiers run after profile scoring. Custom filters, matchers and query sources still control their own search.
+
 ## Completion and presentation
 
 `await list.setQuery(text)` waits for the current request's results to render. `await list.update({ items })` and the corresponding source setters wait for any filtering they initiate. `await host.show({ query })` waits for source publication and opening-query filtering. Directly changing the mini editor starts filtering but does not return a completion promise; observing one render frame does not imply that matching has finished.

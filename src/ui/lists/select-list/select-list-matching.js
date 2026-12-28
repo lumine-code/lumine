@@ -136,7 +136,11 @@ module.exports = class SelectListMatching {
       const ignoreDiacritics = !!options.ignoreDiacritics;
       local = this.#local;
       let matcher = local?.matcher;
-      if (matcher && local.ignoreDiacritics === ignoreDiacritics) matcher.setCandidates(texts);
+      if (options.getPrimaryText) {
+        const primaryTexts = candidates.map(({ item }) => options.getPrimaryText(item));
+        matcher = fuzzyMatcher.setCandidates(texts, { ignoreDiacritics, primaryTexts });
+      } else if (matcher && local.ignoreDiacritics === ignoreDiacritics)
+        matcher.setCandidates(texts);
       else matcher = fuzzyMatcher.setCandidates(texts, { ignoreDiacritics });
       local = this.#local = {
         matcher,
@@ -153,20 +157,32 @@ module.exports = class SelectListMatching {
     return local.matcher
       .matchIds(query, {
         algorithm: options.algorithm,
+        scoringProfile: options.scoringProfile,
         scoreModifier: local.modifyScore,
         scoreModifierVersion: this.#scoreModifierVersion,
       })
       .map((id) => candidates[id]);
   }
 
-  getMatchIndexes(itemId, filterKey, query, options, generation, getFilterKey) {
+  getMatchIndexes(
+    itemId,
+    filterKey,
+    query,
+    options,
+    generation,
+    getFilterKey,
+    getPrimaryText,
+    item,
+  ) {
     const local = this.#local;
     const id = local?.ids.get(itemId);
     if (id !== undefined && local.generation === generation && filterKey === getFilterKey())
       return local.matcher.getMatchIndexes(id, query, options);
 
+    const primaryText =
+      getPrimaryText && filterKey === getFilterKey() ? getPrimaryText(item) : undefined;
     return (
-      fuzzyMatcher.match(filterKey, query, { ...options, recordMatchIndexes: true })
+      fuzzyMatcher.match(filterKey, query, { ...options, primaryText, recordMatchIndexes: true })
         ?.matchIndexes ?? null
     );
   }
@@ -202,7 +218,14 @@ module.exports = class SelectListMatching {
   }
 
   async #addCandidateBatch(preparation, values, signal) {
-    await preparation.client.request("add", { offset: preparation.next, values }, { signal });
+    const offset = preparation.next;
+    const data = { offset, values };
+    if (preparation.getPrimaryText) {
+      data.primaryTexts = values.map((_, i) =>
+        preparation.getPrimaryText(preparation.records[offset + i].item),
+      );
+    }
+    await preparation.client.request("add", data, { signal });
     signal.throwIfAborted();
     preparation.next += values.length;
   }
@@ -222,13 +245,16 @@ module.exports = class SelectListMatching {
       const WorkerClient = require("../../../tools/fuzzy-search-worker-client");
       const ignoreDiacritics = !!options.ignoreDiacritics;
       const compareCandidateBatches =
-        records.length > WORKER_BATCH_SIZE && records.length <= MAX_COMPARED_CANDIDATES;
+        !options.getPrimaryText &&
+        records.length > WORKER_BATCH_SIZE &&
+        records.length <= MAX_COMPARED_CANDIDATES;
       preparation = this.#worker = {
         generation,
         records,
         ignoreDiacritics,
         next: 0,
         controller: new AbortController(),
+        getPrimaryText: options.getPrimaryText,
         client: new WorkerClient({ ignoreDiacritics, compareCandidateBatches }),
         rankings: new Map(),
         rankingBytes: 0,
@@ -242,6 +268,7 @@ module.exports = class SelectListMatching {
           await this.#addCandidateBatch(preparation, values, controller.signal);
           // Retain at most one small, fully uploaded candidate snapshot.
           if (
+            !options.getPrimaryText &&
             values.length === records.length &&
             values.reduce((length, text) => length + text.length, 0) <= MAX_REUSABLE_TEXT_LENGTH
           ) {
@@ -295,6 +322,7 @@ module.exports = class SelectListMatching {
     if (
       !preparation ||
       preparation.records !== null ||
+      options.getPrimaryText ||
       preparation.client.closed ||
       preparation.ignoreDiacritics !== !!options.ignoreDiacritics ||
       !(preparation.reusableTexts || preparation.canCompareBatches) ||
@@ -372,6 +400,7 @@ module.exports = class SelectListMatching {
       };
     }
     const matchingOptions = { algorithm: options.algorithm || "fuzzaldrin" };
+    if (options.scoringProfile) matchingOptions.scoringProfile = options.scoringProfile;
     const dense = records.length >= DENSE_RANK_THRESHOLD;
     let scores, rawScores;
     const transfer = [];

@@ -9,6 +9,8 @@ function workerSource() {
   const directory = path.dirname(require.resolve("@lumine-code/fuzzy-search"));
   const definitions = [
     "main.js",
+    // The editor can run with the previous matcher during a staged upgrade.
+    ...(fs.existsSync(path.join(directory, "profiles.js")) ? ["profiles.js"] : []),
     "text.js",
     "command-t.js",
     "fuzzaldrin.js",

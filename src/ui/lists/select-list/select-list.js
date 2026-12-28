@@ -714,11 +714,20 @@ class SelectList extends InputDialog {
     if (sharedCandidateProjection !== null && typeof sharedCandidateProjection !== "function") {
       throw new TypeError("search.sharedCandidateProjection must be a function.");
     }
+    if (search.getPrimaryText != null && typeof search.getPrimaryText !== "function")
+      throw new TypeError("search.getPrimaryText must be a function.");
+    if (
+      search.scoringProfile != null &&
+      !["default", "path", "command"].includes(search.scoringProfile)
+    )
+      throw new TypeError("Unknown search.scoringProfile.");
     let { matcher = null } = search;
 
     if (!filter && !matcher) {
       const options = {
         algorithm: search.algorithm,
+        scoringProfile: search.scoringProfile,
+        getPrimaryText: search.getPrimaryText,
         ignoreDiacritics: search.ignoreDiacritics,
         scoreModifier: search.scoreModifier,
       };
@@ -729,7 +738,9 @@ class SelectList extends InputDialog {
 
     return {
       getFilterText: sharedCandidateProjection ?? getFilterText,
-      sharedCandidateProjection,
+      // Only a single projected string can be shared across windows. Keep
+      // projections with extra primary fields private to the owning list.
+      sharedCandidateProjection: search.getPrimaryText ? null : sharedCandidateProjection,
       filter: filter ?? null,
       sort: sort ?? null,
       matcher,
@@ -1569,7 +1580,11 @@ class SelectList extends InputDialog {
     const query = this.getParsedQuery().text;
     const generation = this.model.getGeneration();
     const text = this.model._captureFilterText();
-    const options = { algorithm: search?.algorithm, ignoreDiacritics: !!search?.ignoreDiacritics };
+    const options = {
+      algorithm: search?.algorithm,
+      scoringProfile: search?.scoringProfile,
+      ignoreDiacritics: !!search?.ignoreDiacritics,
+    };
     const cache = this.matchIndicesMap;
     return {
       items,
@@ -1584,7 +1599,16 @@ class SelectList extends InputDialog {
         const cached = cache.get(record.id);
         return cached?.text === key
           ? cached.indexes
-          : this.matching.getMatchIndexes(record.id, key, query, options, generation, () => key);
+          : this.matching.getMatchIndexes(
+              record.id,
+              key,
+              query,
+              options,
+              generation,
+              () => key,
+              search?.getPrimaryText,
+              record.item,
+            );
       },
     };
   }
@@ -1892,7 +1916,11 @@ class SelectList extends InputDialog {
 
     // Match the original display text so expanding folds preserve its offsets.
     const ignoreDiacritics = !!this.props.search?.ignoreDiacritics;
-    const options = { algorithm: this.props.search?.algorithm, ignoreDiacritics };
+    const options = {
+      algorithm: this.props.search?.algorithm,
+      scoringProfile: this.props.search?.scoringProfile,
+      ignoreDiacritics,
+    };
     const indexes = this.matching.getMatchIndexes(
       itemId,
       filterKey,
@@ -1900,6 +1928,8 @@ class SelectList extends InputDialog {
       options,
       this.model.getGeneration(),
       () => this.getFilterKey(item),
+      this.props.search?.getPrimaryText,
+      item,
     );
     this.matchIndicesMap?.set(itemId, { text: filterKey, indexes });
     return indexes;

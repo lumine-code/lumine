@@ -83,6 +83,7 @@ self.onmessage = async ({ data }) => {
       matcher.addCandidates(
         data.values.map((_, i) => data.offset + i),
         data.values,
+        data.primaryTexts,
       );
       const end = data.offset + data.values.length;
       if (end > lengths.length) {

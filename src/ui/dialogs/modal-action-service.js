@@ -258,6 +258,8 @@ module.exports = class ModalActionService {
         ],
         getItemId: (action) => action.command,
         search: {
+          scoringProfile: "command",
+          getPrimaryText: (action) => action.name,
           getFilterText: (action) => `${action.name} ${action.description ?? ""}`,
         },
         renderItem: (action, { highlight }) => ({
