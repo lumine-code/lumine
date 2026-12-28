@@ -236,6 +236,46 @@ test("keeps a verified root word local after editing a document with delimited r
   assert.equal(capture(mode), null);
 });
 
+test("requires complete known nodes for every delimiter including template types", () => {
+  const text = "top\n%value%\n%type%\ntail";
+  const mode = wordMode(text);
+  const policy = mode.rootLanguageLayer.grammar.queryPaths.wordIndentation;
+  const types = ["string", "literal_type"];
+  const nodes = new Map(
+    ["%value%", "%type%"].map((item, index) => {
+      const startIndex = text.indexOf(item);
+      const endIndex = startIndex + item.length;
+      const parent = {
+        type: types[index],
+        startIndex,
+        endIndex,
+        startPosition: { row: index + 1 },
+        endPosition: { row: index + 1 },
+        lastChild: { type: "%", startIndex: endIndex - 1, endIndex },
+      };
+      return [startIndex, { type: "%", parent }];
+    }),
+  );
+  mode.rootLanguageLayer.tree = {
+    rootNode: { hasError: false, descendantForIndex: (i) => nodes.get(i) },
+  };
+  policy.excludeNodeType = "string";
+  assert.equal(capture(mode), null);
+  policy.excludeNodeType = types;
+  assert.deepEqual(capture(mode)?.excludedRows, [
+    [1, 1],
+    [2, 2],
+  ]);
+  types.pop();
+  assert.equal(capture(mode), null);
+  types.push("literal_type", null);
+  assert.equal(capture(mode), null);
+  types.pop();
+  nodes.get(text.indexOf("%type%")).parent.lastChild.isMissing = true;
+  mode.rootLanguageLayer.tree = { ...mode.rootLanguageLayer.tree };
+  assert.equal(capture(mode), null);
+});
+
 test("keeps a bounded same-row word check after replacing or erasing an identifier", () => {
   const context = capture(wordMode("top\n    const scale"));
   context.words.allowAfterWord = true;

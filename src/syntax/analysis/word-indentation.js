@@ -7,14 +7,24 @@ const checks = new WeakMap();
 
 function excludedRows(mode, policy) {
   const { excludeCharacter, excludeNodeType } = policy;
+  const types = Array.isArray(excludeNodeType)
+    ? excludeNodeType
+    : excludeNodeType == null
+      ? []
+      : [excludeNodeType];
+  if (types.some((type) => typeof type !== "string" || !type)) return null;
   const source = mode.buffer.getTextSnapshot();
   if (source.length > 4 * 1024 * 1024) return null;
   const tree = mode.rootLanguageLayer.tree;
   const key = tree ?? source;
   const cached = checks.get(key);
-  if (cached?.excludeCharacter === excludeCharacter && cached.excludeNodeType === excludeNodeType)
+  if (
+    cached?.excludeCharacter === excludeCharacter &&
+    cached.types.length === types.length &&
+    cached.types.every((type, i) => type === types[i])
+  )
     return cached.rows;
-  const result = { excludeCharacter, excludeNodeType, rows: null };
+  const result = { excludeCharacter, types: types.slice(), rows: null };
   checks.set(key, result);
   const rows = [];
   let count = 0,
@@ -25,14 +35,15 @@ function excludedRows(mode, policy) {
     for (let at = Math.max(0, skip - start); at < chunk.length;) {
       const index = chunk.indexOf(excludeCharacter, at);
       if (index < 0) break;
-      if (!excludeNodeType || rows.length === 64 || tree?.rootNode.hasError !== false) return null;
+      if (!types.length || rows.length === 64 || tree?.rootNode.hasError !== false) return null;
       const offset = start + index;
       const open = tree.rootNode.descendantForIndex(offset, offset + 1);
       const node = open?.parent;
       const close = node?.lastChild;
       if (
         open?.type !== excludeCharacter ||
-        node?.type !== excludeNodeType ||
+        !node ||
+        !types.includes(node.type) ||
         node.startIndex !== offset ||
         close?.type !== excludeCharacter ||
         close.isMissing ||
