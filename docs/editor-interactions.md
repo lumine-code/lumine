@@ -1,0 +1,42 @@
+# Editor interaction benchmark
+
+[editor-interactions.js](../benchmark/editor-interactions.js) sends mouse and keyboard events through the Chrome DevTools Protocol to an isolated Lumine window. Use it alongside [editor performance diagnostics](editor-performance.md) to compare the bundled editor with an active development fleet.
+
+## Run
+
+From the editor repository with dependencies installed, use a fresh scratch profile and an unused local port. Keep the window visible and focused. Leave the mouse and keyboard idle, and run other benchmarks separately.
+
+```powershell
+Remove-Item Env:CI -ErrorAction SilentlyContinue
+$env:LUMINE_DEV_MODE = '1'
+$env:LUMINE_RESOURCE_PATH = (Get-Location).Path
+$scratch = Join-Path (Split-Path (Get-Location).Path) ('.dev\interactions-' + [guid]::NewGuid().ToString('N'))
+$port = 39434
+node -e "const drive = require('./script/drive'); drive.prepareIsolatedHome(process.argv[1]); drive.linkDevelopmentPackages(process.argv[1], process.argv[2])" $scratch "$env:USERPROFILE\.lumine\packages-dev"
+if ($LASTEXITCODE) { throw 'Development links failed' }
+node script/drive.js launch --fresh --home $scratch --port $port
+if ($LASTEXITCODE) { throw 'Isolated launch failed' }
+try {
+  node benchmark/editor-interactions.js --home $scratch --port $port --sofistik
+  if ($LASTEXITCODE) { throw 'Editor interactions failed' }
+} finally {
+  node script/drive.js quit --port $port --home $scratch
+}
+```
+
+For a bundled control omit the two lines that create and check the development links and remove `--sofistik`. Mirroring the links keeps the scratch profile's own settings. For comparisons, match the enabled packages, editor configuration, theme, zoom, window dimensions and display. Record the revisions of the editor and packages you change. After quitting, remove the scratch links and profile while preserving the original package directories.
+
+The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
+
+## Workloads
+
+- `wheel` sends 24 wheel pulses down and 12 up, 100 pixels each, at 20 ms intervals. `held` keeps the left button down at a fixed point. `drag` moves once after pressing and before the first pulse.
+- `select` drags across visible lines. After release it replaces the selection and checks that one undo restores the exact text, range and direction. `edge` holds the pointer near the lower edge for 700 ms.
+- `down` and `up` hold Alt+PageDown and Alt+PageUp for 1500 ms with a reversed selection. Each command must scroll in the requested direction and preserve the selection.
+- `typing` sends 36 letters at 20 ms intervals in an indented function or a SOFiSTiK comment.
+
+## Read the results
+
+Each JSON line records a completed gesture, its grammar, package count, display settings and scrolling parameters. `elapsedMs` runs from the first trusted input through the last input, scroll, selection change or typing layout in the sample. `frameMs` reports the count, median, 95th percentile and maximum interval between animation callbacks across that period. `cadenceMs` is the median of 40 idle intervals. `missed` estimates skipped callback opportunities by rounding each active interval to a multiple of that cadence and counting the excess. These timings describe renderer scheduling. They cannot establish when pixels reached the display.
+
+`inputToLayoutMs` measures from the renderer's trusted `textInput` event to a visible-line layout with matching text and caret. When several characters reach the view together, they share that endpoint. `deltaPx` is the final vertical displacement. `scrollChanges` and `selectionChanges` count editor notifications, which may combine several device events. The script checks visible row coverage during each gesture and the final text, line and gutter positions and pointer selection where applicable. Functional errors fail the run. Timings have no fixed pass threshold.

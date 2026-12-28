@@ -1,0 +1,487 @@
+"use strict";
+
+// Run from the checkout against an isolated drive.js window. See docs/editor-interactions.md.
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { setTimeout: delay } = require("node:timers/promises");
+const { parseArgs } = require("node:util");
+const { connect } = require("../script/drive");
+
+const pulses = 36;
+const typed = "xyz".repeat(pulses / 3);
+const spacingMs = 20;
+const holdMs = 1500;
+const scopes = { js: "source.js", py: "source.python", dat: "source.sofistik" };
+
+function fixture(extension, rows) {
+  if (extension === "dat") {
+    const points = Array.from(
+      { length: rows - 4 },
+      (_, i) => `spt no ${i + 1} x ${i} y 0 z 0 $ scale`,
+    );
+    return ["+prog sofimshc", "head Grid", "syst type 3d", ...points, "end"].join("\n");
+  }
+  const functions = Array.from({ length: Math.floor(rows / 4) }, (_, i) => {
+    const data = `{"row": ${i}, "value": scale / ${i + 1}, "samples": [1, 2, 3, 4, 5, 6, 7, 8]}`;
+    return extension === "js"
+      ? `function score${i}(x) {\n  const scale = Math.abs(x * 2);\n  return ${data};\n}`
+      : `def score_${i}(x):\n    scale = abs(x * 2)\n    return ${data}\n`;
+  });
+  return "\n".repeat(rows % 4) + functions.join("\n");
+}
+
+// Serialized into the renderer. Keep documents, paths, input events and individual
+// samples here. Geometry reads that can force layout stay outside timed gestures.
+function install(home, typed) {
+  const check = (ok, reason) => {
+    if (!ok) throw new Error(`Interaction check failed: ${reason}`);
+  };
+  const blank = () => {
+    const [item, extra] = lumine.workspace.getTextEditors();
+    return (
+      !item || (!extra && !item.getPath() && item.isEmpty() && item.getFileState() === "unmodified")
+    );
+  };
+  check(
+    process.env.LUMINE_HOME === home && process.env.LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE === "1",
+    "launch an isolated drive.js window with the specified home",
+  );
+  check(!window.editorInteractions && blank(), "start with an empty workspace");
+
+  const now = () => performance.now();
+  const frame = () => new Promise(requestAnimationFrame);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const round = (n) => Math.round(n * 100) / 100;
+  const summary = (values) => {
+    check(values.length && values.every(Number.isFinite), "missing timing samples");
+    const sorted = values.toSorted((a, b) => a - b);
+    const q = (fraction) => round(sorted[Math.ceil(sorted.length * fraction) - 1]);
+    return { count: values.length, p50: q(0.5), p95: q(0.95), max: q(1) };
+  };
+
+  let editor, element, view, row, column, source, cadence, sample;
+  const hit = (x, y) =>
+    editor.bufferPositionForScreenPosition(
+      view.screenPositionForMouseEvent({ clientX: x, clientY: y }),
+    );
+  const line = (row) => view.lineComponentForRow(row)?.element;
+  const focused = () =>
+    document.hasFocus() &&
+    document.visibilityState === "visible" &&
+    lumine.workspace.getActiveTextEditor() === editor &&
+    view.getHiddenInput() === document.activeElement;
+  const covered = () => {
+    const first = view.getFirstVisibleRow(),
+      last = view.getLastVisibleRow();
+    return (
+      first >= view.mountedTileStartRow &&
+      last < view.mountedTileEndRow &&
+      line(first)?.isConnected &&
+      line(last)?.isConnected
+    );
+  };
+
+  async function open(file, scope, rows) {
+    check(blank(), "unexpected editor");
+    const item = await lumine.workspace.open(file, {
+      opener: "text-editor",
+      pending: false,
+      preservePending: true,
+    });
+    check(item?.getPath?.() === file, "fixture did not open");
+    editor = item;
+    element = editor.getElement();
+    view = element.component;
+    element.focus();
+    check(await editor.whenGrammarSettled(), "grammar did not settle");
+    check(editor.getGrammar().scopeName === scope, `expected ${scope}`);
+    check(editor.getLineCount() === rows, "fixture size");
+    source = editor.getText();
+    row = (rows % 4) + 4 * Math.floor(rows / 8) + 1;
+    column = editor.lineTextForBufferRow(row).indexOf("scale") + 5;
+    check(column >= 5, "typing position");
+    await wait(800);
+    check(focused(), "window lost focus");
+    const idle = [];
+    let last = await frame();
+    for (let i = 0; i < 40; i++) {
+      const t = await frame();
+      idle.push(t - last);
+      last = t;
+    }
+    cadence = summary(idle).p50;
+    check(cadence > 0, "idle cadence");
+    return {
+      scope,
+      rows,
+      cadenceMs: cadence,
+      electron: process.versions.electron,
+      dev: lumine.window.isDevMode(),
+      activePackages: lumine.packages.getActivePackages().length,
+      focused: focused(),
+      themes: lumine.themes.getActiveThemeNames(),
+      scale: devicePixelRatio,
+      viewport: [element.getWidth(), element.getHeight()],
+      lineHeight: view.getLineHeight(),
+      screenRows: editor.getApproximateScreenLineCount(),
+      softWrap: editor.isSoftWrapped(),
+      worker: !!editor.getBuffer().getLanguageMode().asynchronousSyntax,
+      nativeScroll: !!view.nativeScroll,
+      wheelMultiplier: editor.getWheelScrollMultiplier(),
+      wheelDurationMs: editor.getWheelScrollDuration(),
+      commandStepPx: view.keyboardScroll.stepDistance,
+      commandDurationMs: editor.getCommandScrollDuration(),
+    };
+  }
+
+  async function checkUndo(selection) {
+    const range = selection.getBufferRange();
+    const restored = editor.captureSelectionState();
+    const offset = (point) => editor.getBuffer().characterIndexForPosition(point);
+    const expected = source.slice(0, offset(range.start)) + "x" + source.slice(offset(range.end));
+    await editor.dispatchTextInput({ kind: "insert", text: "x" }, () => editor.insertText("x"));
+    check(editor.getText() === expected, "replacing selection");
+    await lumine.commands.dispatch(element, "core:undo");
+    check(editor.getText() === source && restored(), "undo text or selection");
+  }
+
+  function checkGeometry() {
+    const origin = view.refs.scrollContainer.getBoundingClientRect().top;
+    for (const r of [view.getFirstVisibleRow(), view.getLastVisibleRow()]) {
+      const expected = origin + view.pixelPositionAfterBlocksForRow(r) - view.renderedScrollTop;
+      const aligned = (node) => Math.abs(node?.getBoundingClientRect().top - expected) <= 1;
+      check(aligned(line(r)), "line geometry");
+      if (view.showLineNumbers) {
+        const gutter = element.querySelector(`.line-number[data-screen-row="${r}"]`);
+        check(aligned(gutter), "gutter geometry");
+      }
+    }
+  }
+
+  function onTypingLayout(inputs, latency, activity) {
+    const original = editor.lineTextForBufferRow(row);
+    return element.onDidLayoutVisibleLines(() => {
+      const pos = editor.getCursorBufferPosition();
+      const n = pos.column - column;
+      if (pos.row !== row || n <= latency.length || n > inputs.length) return;
+      const expected = original.slice(0, column) + typed.slice(0, n) + original.slice(column);
+      const r = editor.getCursorScreenPosition().row;
+      if (r < view.getFirstVisibleRow() || r > view.getLastVisibleRow()) return;
+      if (
+        editor.lineTextForBufferRow(row) !== expected ||
+        line(r)?.textContent !== editor.screenLineForScreenRow(r).lineText
+      )
+        return;
+      const shown = now();
+      activity();
+      while (latency.length < n) latency.push(shown - inputs[latency.length]);
+    });
+  }
+
+  async function settle() {
+    await frame();
+    await frame();
+    const until = now() + 5000;
+    while (view.scrollAnimator.isAnimating() || view.nativeScroll?.active) {
+      check(now() < until, "scroll did not settle");
+      await frame();
+    }
+  }
+
+  async function begin(op) {
+    const page = op === "down" || op === "up";
+    if (page)
+      editor.setSelectedBufferRange(
+        [
+          [row - 2, 0],
+          [row, column],
+        ],
+        { reversed: true },
+      );
+    else editor.setCursorBufferPosition([row, column]);
+    editor.scrollToCursorPosition({ mode: "center" });
+    await wait(600);
+    const rect = view.refs.scrollContainer.getBoundingClientRect();
+    const x = Math.floor(rect.left + rect.width * 0.3);
+    const y = Math.floor(rect.top + rect.height * 0.4);
+    check(
+      focused() && element.contains(document.elementFromPoint(x, y)),
+      "editor focus or hit test",
+    );
+    const anchor = hit(x, y);
+    const unchanged = editor.captureSelectionState();
+    const inputs = [],
+      latency = [],
+      frames = [];
+    const top = view.getScrollTop();
+    let first, last, command, extendedWhileScrolling, raf, lostFocus;
+    let high = top,
+      gaps = 0,
+      selectionChanges = 0,
+      scrollChanges = 0;
+    const activity = () => {
+      if (first != null) last = now();
+    };
+    const move = op === "select" || op === "edge";
+    const type = page ? "keydown" : move ? "mousemove" : op === "typing" ? "textInput" : "wheel";
+    const abort = new AbortController();
+    window.addEventListener(
+      type,
+      (event) => {
+        if (!event.isTrusted || (type === "mousemove" && !event.buttons)) return;
+        last = now();
+        first ??= last;
+        if (type === "textInput") inputs.push(last);
+      },
+      { capture: true, passive: true, signal: abort.signal },
+    );
+
+    const subscriptions = [
+      element.onDidChangeScrollTop((next) => {
+        high = Math.max(high, next);
+        scrollChanges++;
+        activity();
+      }),
+      editor.onDidChangeSelectionRange(() => {
+        if (first != null) selectionChanges++;
+        if (scrollChanges && view.stopDragging) extendedWhileScrolling = true;
+        activity();
+      }),
+      lumine.commands.onDidDispatch(({ type }) => {
+        if (type === `editor:scroll-${op}`) command = true;
+      }),
+    ];
+    if (op === "typing") subscriptions.push(onTypingLayout(inputs, latency, activity));
+    const observe = (t) => {
+      frames.push(t);
+      if (!document.hasFocus()) lostFocus = true;
+      if (!covered()) gaps++;
+      raf = requestAnimationFrame(observe);
+    };
+    const dispose = () => {
+      abort.abort();
+      cancelAnimationFrame(raf);
+      for (const subscription of subscriptions) subscription.dispose();
+    };
+    const finish = async (endX, endY) => {
+      await editor.whenPendingTextInputSettled();
+      await settle();
+      dispose();
+      const intervals = [];
+      for (let i = 1; i < frames.length; i++) {
+        if (frames[i] >= first && frames[i - 1] <= last) intervals.push(frames[i] - frames[i - 1]);
+      }
+      check(focused() && !lostFocus, "window or editor lost focus");
+      check(!gaps && covered(), "missing visible rows");
+      const delta = view.getScrollTop() - top;
+      const selection = editor.getLastSelection();
+      if (page) check(command && delta * (op === "down" ? 1 : -1) > 0, "page command or direction");
+      if (type === "wheel") check(high > top && high > view.getScrollTop(), "wheel reversal");
+      if (op === "drag" || op === "held")
+        check(extendedWhileScrolling, "selection froze during scroll");
+      if (op === "edge") check(delta > 0, "edge autoscroll");
+      if (op === "typing") {
+        const at = editor.getBuffer().characterIndexForPosition({ row, column });
+        check(
+          inputs.length === typed.length &&
+            latency.length === typed.length &&
+            editor.getText() === source.slice(0, at) + typed + source.slice(at),
+          "typed text or DOM",
+        );
+      } else {
+        check(editor.getText() === source, "scroll or selection edited text");
+        if (page || op === "wheel") check(unchanged(), "selection moved");
+        else
+          check(
+            selectionChanges > 0 &&
+              !selection.isEmpty() &&
+              selection.getTailBufferPosition().isEqual(anchor) &&
+              selection.getHeadBufferPosition().isEqual(hit(endX, endY)),
+            "selection anchor or endpoint",
+          );
+      }
+      checkGeometry();
+      if (op === "select") await checkUndo(selection);
+      return {
+        op,
+        elapsedMs: round(last - first),
+        deltaPx: round(delta),
+        scrollChanges,
+        selectionChanges,
+        frameMs: summary(intervals),
+        missed: intervals.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / cadence) - 1), 0),
+        inputToLayoutMs: latency.length ? summary(latency) : undefined,
+      };
+    };
+    sample = { dispose, finish };
+    raf = requestAnimationFrame(observe);
+    await frame();
+    return { x, y, height: rect.height, edge: Math.floor(rect.bottom) - 3 };
+  }
+
+  // A Linux selection normally writes PRIMARY even without a copy command.
+  const clipboard = lumine.clipboard;
+  const previous = Object.getOwnPropertyDescriptor(clipboard, "writeSelectionText");
+  if (process.platform === "linux") clipboard.writeSelectionText = () => Promise.resolve();
+  window.editorInteractions = {
+    open,
+    begin,
+    settle,
+    finish: (...args) => sample.finish(...args),
+    close() {
+      sample?.dispose();
+      editor?.destroy();
+      sample = editor = null;
+    },
+    dispose() {
+      this.close();
+      if (process.platform === "linux") {
+        if (previous) Object.defineProperty(clipboard, "writeSelectionText", previous);
+        else delete clipboard.writeSelectionText;
+      }
+      delete window.editorInteractions;
+    },
+  };
+}
+
+// The device keeps sending while the renderer is busy. Collect replies only
+// after scheduling the whole burst, including the release of a held key.
+async function acknowledge(events) {
+  const failed = (await Promise.allSettled(events)).find(({ status }) => status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+async function play(client, op, { x, y, height, edge }) {
+  const key = (type, options) => client.send("Input.dispatchKeyEvent", { type, ...options });
+  if (op === "down" || op === "up") {
+    const down = op === "down";
+    const name = down ? "PageDown" : "PageUp";
+    const code = down ? 34 : 33;
+    const page = { key: name, code: name, modifiers: 1, windowsVirtualKeyCode: code };
+    const events = [key("rawKeyDown", page)];
+    for (let at = 300; at < holdMs; at += 33) {
+      events.push(delay(at).then(() => key("rawKeyDown", { ...page, autoRepeat: true })));
+    }
+    events.push(delay(holdMs).then(() => key("keyUp", page)));
+    await acknowledge(events);
+    return { x, y };
+  }
+  const drag = op !== "wheel" && op !== "typing";
+  const mouse = (type, options) =>
+    client.send("Input.dispatchMouseEvent", { type, x, y, ...options });
+  try {
+    if (op !== "typing") await mouse("mouseMoved");
+    if (drag) {
+      await mouse("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+      if (op === "edge") {
+        y = edge;
+        await mouse("mouseMoved", { button: "left", buttons: 1 });
+        await delay(700);
+        return { x, y };
+      }
+      if (op === "drag") {
+        x += 35;
+        y += 45;
+        await mouse("mouseMoved", { button: "left", buttons: 1 });
+      }
+    }
+    const initialY = y;
+    const pending = Array.from({ length: pulses }, async (_, i) => {
+      await delay(i * spacingMs);
+      if (op === "typing") {
+        const text = typed[i],
+          upper = text.toUpperCase();
+        const letter = {
+          key: text,
+          code: `Key${upper}`,
+          windowsVirtualKeyCode: upper.charCodeAt(0),
+        };
+        return Promise.all([key("keyDown", { ...letter, text }), key("keyUp", letter)]);
+      }
+      if (op === "select") {
+        y = initialY + Math.floor(height * 0.2 * Math.sin(i / 9));
+        return mouse("mouseMoved", { button: "left", buttons: 1 });
+      }
+      return mouse("mouseWheel", { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 });
+    });
+    await acknowledge(pending);
+    if (op === "drag" || op === "held") await client.evaluate("window.editorInteractions.settle()");
+  } finally {
+    if (drag) await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+  }
+  return { x, y };
+}
+
+async function exercise(client, home, rows, extension) {
+  const call = (method, ...args) =>
+    client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
+  // Language servers can keep their working directory open after the
+  // editor closes. Use the existing isolated directory for each fixture.
+  const file = path.join(home, `score-${randomUUID()}.${extension}`);
+  let workload = "open";
+  fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
+  try {
+    const metadata = await call("open", file, scopes[extension], rows);
+    for (const op of ["wheel", "held", "drag", "select", "edge", "down", "up", "typing"]) {
+      workload = op;
+      const { x, y } = await play(client, op, await call("begin", op));
+      const result = await call("finish", x, y);
+      console.log(JSON.stringify({ ...metadata, ...result }));
+    }
+  } catch (error) {
+    console.error(`Failed ${workload} in ${scopes[extension]} at ${rows} rows`);
+    throw error;
+  } finally {
+    try {
+      await call("close");
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      port: { type: "string" },
+      home: { type: "string" },
+      rows: { type: "string" },
+      sofistik: { type: "boolean" },
+    },
+  });
+  const port = Number(values.port),
+    sizes = values.rows === undefined ? [480, 12000] : [Number(values.rows)];
+  if (
+    !values.home ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    sizes.some((n) => !Number.isInteger(n) || n < 480 || n > 200000)
+  ) {
+    throw new Error(
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--rows N]",
+    );
+  }
+  const home = path.resolve(values.home);
+  const client = await connect({ port, requireLoadedPage: true });
+  try {
+    await client.evaluate(`(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)})`);
+    try {
+      for (const rows of sizes) {
+        for (const extension of values.sofistik ? ["js", "py", "dat"] : ["js", "py"]) {
+          await exercise(client, home, rows, extension);
+        }
+      }
+    } finally {
+      await client.evaluate("window.editorInteractions.dispose()");
+    }
+  } finally {
+    client.close();
+  }
+}
+
+main().catch((error) => {
+  console.error(error.message.split("\n")[0]);
+  process.exitCode = 1;
+});
