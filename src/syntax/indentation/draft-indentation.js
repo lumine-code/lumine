@@ -27,6 +27,20 @@ module.exports = function draftIndentation(
   mode,
   { draft, checkpoint, source, ranges, tabLength, interactive, options, signal, isCurrent, check },
 ) {
+  // The worker has checked the grammar and all possible injections. With
+  // no indent query the resolver keeps the relative paste whitespace and
+  // moved lines inherit the comparison level. Preserve the same draft,
+  // cooperative scan and publication for selections and undo.
+  if (!interactive && mode.canIndentNewlineWithoutSyntax?.()) {
+    if (options.isPastedText) return null;
+    if (!options.preserveLeadingWhitespace) {
+      const scan = require("./plain-indentation");
+      return {
+        bounded: false,
+        scan: () => scan(draft, ranges, tabLength, { signal, isCurrent, noIndentQuery: true }),
+      };
+    }
+  }
   const canPlan = interactive && typeof mode.prepareInputIndentation === "function";
   const canStream = typeof mode.scanPreparedIndentation === "function";
   const changes = canPlan || canStream ? sequentialChanges(draft, checkpoint, source) : null;

@@ -473,6 +473,56 @@ describe("Prepared paste publication", () => {
     refresh.mock.restore();
   });
 
+  for (const command of ["moveLineUp", "moveLineDown", "pasteText"])
+    it(`matches the worker on ${command} without parsing a grammar with no indentation queries`, async (t) => {
+      await lumine.packages.activatePackage("language-text");
+      const original = [
+        "  ",
+        "\t first",
+        "    second",
+        "",
+        "\tthird",
+        "  fourth",
+        "\tfifth",
+        "",
+        "last",
+      ].join("\r\n");
+      const mode = await start(original, "text.plain");
+      assert.equal(mode.canIndentNewlineWithoutSyntax(), true);
+      editor.setTabLength(3);
+      const requests = t.mock.method(mode, "scanPreparedIndentation");
+      const run = async () => {
+        editor.setSelectedBufferRanges([
+          [
+            [command === "moveLineUp" ? 2 : 1, 0],
+            [3, 0],
+          ],
+          [
+            [5, 0],
+            [6, 0],
+          ],
+        ]);
+        const before = ranges();
+        await editor[command]({ clipboard: clipboard("alpha\n\tbeta\n  ") });
+        const result = { text: editor.getText(), after: ranges() };
+        assert.notEqual(result.text, original);
+        editor.undo();
+        assert.equal(editor.getText(), original);
+        assert.deepEqual(ranges(), before);
+        editor.redo();
+        assert.equal(editor.getText(), result.text);
+        assert.deepEqual(ranges(), result.after);
+        editor.undo();
+        await editor.whenGrammarSettled();
+        return result;
+      };
+      const actual = await run();
+      assert.equal(requests.mock.callCount(), 0);
+      t.mock.method(mode, "canIndentNewlineWithoutSyntax", () => false);
+      assert.deepEqual(actual, await run());
+      assert.equal(requests.mock.callCount(), 1);
+    });
+
   for (const command of ["moveLineUp", "moveLineDown"])
     it(`keeps folded blocks and multiple cursors through prepared ${command} and history`, async () => {
       const original = "one\nif (first) {\n  work();\n}\ntwo\nif (second) {\n  next();\n}\nlast\n";

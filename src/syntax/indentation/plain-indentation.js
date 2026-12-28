@@ -6,7 +6,7 @@ const pause = () => new Promise((resolve) => setImmediate(resolve));
 async function* scanPlainIndentation(buffer, ranges, tabLength, options = {}) {
   const source = buffer.getTextSnapshot();
   const revision = buffer.getTextRevision();
-  const { batchSize = 256, signal } = options;
+  const { batchSize = 256, signal, noIndentQuery = false } = options;
   if (!Number.isFinite(tabLength) || tabLength <= 0)
     throw new RangeError("Indentation tabLength must be positive and finite");
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 4096)
@@ -39,7 +39,9 @@ async function* scanPlainIndentation(buffer, ranges, tabLength, options = {}) {
       check();
       let info = inspect(row);
       if (info?.then) info = await info;
-      if (!info.blank) {
+      // The syntax resolver stops at row zero even when it contains only
+      // whitespace. Plain text normally skips all blank predecessors.
+      if (!info.blank || (noIndentQuery && row === 0)) {
         previousLevel = info.indentLevel;
         break;
       }
@@ -50,11 +52,13 @@ async function* scanPlainIndentation(buffer, ranges, tabLength, options = {}) {
     }
     for (let row = start; row <= end; row++) {
       check();
-      let info = inspect(row);
+      // With no query every moved row in this range gets the same logical
+      // level. Only plain text updates it from the eventual physical prefix.
+      let info = noIndentQuery ? null : inspect(row);
       if (info?.then) info = await info;
       const level = previousLevel;
       batch.push([row, level]);
-      if (!info.blank) {
+      if (info && !info.blank) {
         const columns =
           options.softTabs === false
             ? Math.floor(level) * tabLength + Math.round((level % 1) * tabLength)

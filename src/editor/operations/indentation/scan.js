@@ -53,6 +53,7 @@ function scanDraft(staged, ranges, data, options, request, { draft, mutation, ch
       insertedIndentLengths: options.insertedIndentLengths,
     },
   });
+  if (!draftPlan) return;
   return autoIndentRanges(
     staged,
     ranges,
