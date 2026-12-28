@@ -119,6 +119,45 @@ describe("file document moves", () => {
     assert.equal(editor.getPath(), oldPath);
   });
 
+  it("keeps a failed repository setup pending until its document watchers resume", async (t) => {
+    const workspace = lumine.workspace;
+    const oldPath = path.join(root, "dir/a.txt");
+    const release = Promise.withResolvers();
+    const resuming = Promise.withResolvers();
+    const registration = workspace.registerFileDocument({
+      owner: {},
+      getPath: () => oldPath,
+      setPath() {},
+      endFileOperation() {
+        resuming.resolve();
+        return release.promise;
+      },
+    });
+    const failure = new Error("Cannot reserve destination");
+    t.mock.method(lumine.project.repositoryRegistry, "beginFileMove", () => {
+      throw failure;
+    });
+    try {
+      assert.throws(
+        () => workspace.beginFileMove([{ oldPath, newPath: oldPath + ".moved" }]),
+        (error) => error === failure,
+      );
+      const settled = t.mock.fn();
+      const waiting = workspace.whenFileMovesSettled().then(settled);
+      await resuming.promise;
+      assert.equal(workspace.hasPendingFileMoves(), true);
+      assert.equal(settled.mock.callCount(), 0);
+      release.resolve();
+      await waiting;
+      assert.equal(workspace.hasPendingFileMoves(), false);
+      assert.deepEqual(workspace.fileDocuments.getPendingFileMoves(oldPath), []);
+    } finally {
+      release.resolve();
+      await workspace.whenFileMovesSettled();
+      registration.dispose();
+    }
+  });
+
   it("releases both move scopes when the opener matcher throws after preparation starts", async (t) => {
     const workspace = lumine.workspace;
     const editor = await openExisting("dir/a.txt");
@@ -394,6 +433,46 @@ describe("file document moves", () => {
       releaseSecond();
       for (const transaction of [first, second]) await transaction.complete([]);
       for (const registration of registrations) registration.dispose();
+    }
+  });
+
+  it("keeps later moves behind a pending first move when the middle preparation fails", async (t) => {
+    const workspace = lumine.workspace;
+    const gate = Promise.withResolvers();
+    const failure = new Error("Middle preparation failed");
+    const firstPath = path.join(root, "first.txt");
+    const registration = workspace.registerFileDocument({
+      owner: {},
+      getPath: () => firstPath,
+      setPath() {},
+      beginFileOperation: () => gate.promise,
+    });
+    const middlePath = path.join(root, "middle.txt");
+    t.mock.method(lumine.project.repositoryRegistry, "beginFileMove", ([{ oldPath }]) => ({
+      ready: oldPath === middlePath ? Promise.reject(failure) : Promise.resolve(),
+      async complete() {},
+    }));
+    const begin = (oldPath) => workspace.beginFileMove([{ oldPath, newPath: oldPath + ".moved" }]);
+    const first = begin(firstPath);
+    const middle = begin(middlePath);
+    const last = begin(path.join(root, "last.txt"));
+    const order = [];
+    const started = Promise.all([
+      first.ready.then(() => order.push("first")),
+      last.ready.then(() => order.push("last")),
+    ]);
+    try {
+      await assert.rejects(middle.ready, (error) => error === failure);
+      await middle.complete();
+      await new Promise(setImmediate);
+      assert.deepEqual(order, []);
+      gate.resolve();
+      await started;
+      assert.deepEqual(order, ["first", "last"]);
+    } finally {
+      gate.resolve();
+      await Promise.all([first.complete(), middle.complete(), last.complete()]);
+      registration.dispose();
     }
   });
 

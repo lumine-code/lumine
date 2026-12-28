@@ -6,7 +6,7 @@ const path = require("path");
 const { PassThrough, Readable } = require("stream");
 const TextBuffer = require("../../../src/buffer/text-buffer");
 const FileDocumentRegistry = require("../../../src/workspace/items/file-document-registry");
-const Workspace = require("../../../src/workspace/workspace");
+const FileMoveCoordinator = require("../../../src/workspace/items/file-move-coordinator");
 const { conditionPromise } = require("../../../spec/helpers/async-spec-helpers");
 
 describe("TextBuffer deferred file observation", () => {
@@ -542,20 +542,14 @@ describe("TextBuffer deferred file observation", () => {
   });
 
   function prepareWorkspaceMove(registry, move) {
-    const workspace = {
-      fileDocuments: registry,
-      fileMoveReadiness: Promise.resolve(),
-      fileMoveSettlements: new Set(),
-      cancelPathOpensForFileMove() {},
-      project: {
-        repositoryRegistry: {
-          beginFileMove: () => ({ ready: Promise.resolve(), complete: async () => {} }),
-        },
+    // Repository discovery must not accidentally provide the readiness barrier.
+    return new FileMoveCoordinator().begin([move], {
+      documents: registry,
+      repositories: {
+        beginFileMove: () => ({ ready: Promise.resolve(), complete: async () => {} }),
       },
-    };
-    // Exercise the actual workspace/document preparation without unrelated
-    // repository discovery accidentally providing the readiness barrier.
-    return Workspace.prototype.beginFileMove.call(workspace, [move]);
+      cancelPathOpens() {},
+    });
   }
 
   it("rejects workspace move readiness before an executor can mutate the filesystem", async (t) => {

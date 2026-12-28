@@ -31,6 +31,7 @@ const layoutResize = require("../ui/layout-resize");
 // window's services.
 const ModalDialogFactory = require("../ui/dialogs/modal-dialog-factory");
 const FileDocumentRegistry = require("./items/file-document-registry");
+const FileMoveCoordinator = require("./items/file-move-coordinator");
 const ItemOpenRequestManager = require("./items/item-open-request-manager");
 const TextFileProbe = require("./items/text-file-probe");
 const { PathOpenerRegistry, normalizePathOpening } = require("./items/path-opener-registry");
@@ -300,6 +301,7 @@ const ALL_LOCATIONS = ["center", "left", "right", "bottom"];
  */
 module.exports = class Workspace extends Model {
   #itemOpenRequests;
+  #fileMoves = new FileMoveCoordinator();
   #textFileProbe = new TextFileProbe();
   #editorBufferObservers;
   #grammarObservers;
@@ -337,8 +339,6 @@ module.exports = class Workspace extends Model {
     this.commandRegistry = params.commandRegistry;
     this.project = params.project;
     this.fileDocuments = new FileDocumentRegistry();
-    this.fileMoveReadiness = Promise.resolve();
-    this.fileMoveSettlements = new Set();
     this.disposables.add(this.fileDocuments);
     this.observeFileDocuments();
     this.notificationManager = params.notificationManager;
@@ -774,52 +774,11 @@ module.exports = class Workspace extends Model {
    * @category File Operations
    */
   beginFileMove(plannedRenames) {
-    const documents = this.fileDocuments.beginFileMove(plannedRenames);
-    let repositories;
-    try {
-      repositories = this.project.repositoryRegistry.beginFileMove(plannedRenames);
-    } catch (error) {
-      void documents.complete().catch((releaseError) => console.error(releaseError));
-      throw error;
-    }
-    // Preparations may finish out of order, but callers start workers in the
-    // planned order. Preserve that order without waiting for earlier moves to
-    // finish copying. A failed preparation must not block later transactions.
-    const ready = Promise.all([this.fileMoveReadiness, documents.ready, repositories.ready]).then(
-      () => {},
-    );
-    this.fileMoveReadiness = ready.catch(() => {});
-    const settlements = this.fileMoveSettlements;
-    const settlement = Promise.withResolvers();
-    settlements.add(settlement.promise);
-    let completion;
-    const complete = (confirmedRenames = []) => {
-      completion ||= (async () => {
-        const failures = [];
-        for (const transaction of [documents, repositories]) {
-          try {
-            await transaction.complete(confirmedRenames);
-          } catch (error) {
-            failures.push(error);
-          }
-        }
-        if (failures.length) throw new AggregateError(failures, "Unable to complete file move");
-      })().finally(() => {
-        settlements.delete(settlement.promise);
-        settlement.resolve();
-      });
-      return completion;
-    };
-    // A worker cannot start after failed preparation. Release both scopes even
-    // if the caller returns without explicitly completing a rejected move.
-    void ready.catch(() => complete().catch(() => {}));
-    try {
-      this.cancelPathOpensForFileMove(documents);
-    } catch (error) {
-      void complete().catch((releaseError) => console.error(releaseError));
-      throw error;
-    }
-    return { ready, complete };
+    return this.#fileMoves.begin(plannedRenames, {
+      documents: this.fileDocuments,
+      repositories: this.project.repositoryRegistry,
+      cancelPathOpens: (move) => this.cancelPathOpensForFileMove(move),
+    });
   }
 
   cancelPathOpensForFileMove(move) {
@@ -829,11 +788,11 @@ module.exports = class Workspace extends Model {
   }
 
   hasPendingFileMoves() {
-    return this.fileMoveSettlements.size > 0;
+    return this.#fileMoves.hasPending();
   }
 
-  async whenFileMovesSettled() {
-    while (this.hasPendingFileMoves()) await Promise.all(this.fileMoveSettlements);
+  whenFileMovesSettled() {
+    return this.#fileMoves.whenSettled();
   }
 
   createCenter() {
@@ -885,7 +844,7 @@ module.exports = class Workspace extends Model {
       this.#itemOpenRequests.reset();
       this.incoming.clear();
       this.packageManager = packageManager;
-      this.fileMoveReadiness = Promise.resolve();
+      this.#fileMoves.resetReadiness();
       void this.modalDialogFactory.destroy();
       this.modalDialogFactory = new ModalDialogFactory(this.modalDialogServices);
       this.cancelStoppedChangingActivePaneItemTimeout();
