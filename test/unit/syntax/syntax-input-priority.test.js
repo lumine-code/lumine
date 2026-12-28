@@ -169,19 +169,34 @@ async function planInput(host, data, request, transport) {
   }
 }
 
-for (const prior of ["move", "indent", "error", "gap"]) {
+for (const prior of ["move", "annotated move", "embedded move", "indent", "error", "gap"]) {
   test(
     `repeated line moves use a complete live journal after a pending ${prior}`,
     { timeout: 10000 },
     async (t) => {
       const lines = ["a = 1\r\n", "b = 2\r\n", "c = 3\r\n"];
-      const source = lines.join("") + (prior === "error" ? "broken = (\r\n" : "");
-      const { host, session, data } = await setup(source);
+      const files = ["language-python/grammars/python.json"];
+      let source = lines.join("");
+      if (prior === "error") source += "broken = (\r\n";
+      if (prior === "annotated move") {
+        files.push("language-todo/grammars/todo.json");
+        source += "# TODO: follow up\r\n";
+      }
+      if (prior === "embedded move") files.unshift("language-ipython/grammars/ipython.json");
+      const { host, session, data } = await setup(source, files);
       const { mode, buffer } = session;
       const start = lines[0].length;
       const root = mode.rootLanguageLayer.backgroundTree;
       const gate = Promise.withResolvers();
       try {
+        if (prior === "annotated move" || prior === "embedded move") {
+          const children = [...mode.rootLanguageLayer.childLayerMarkers];
+          assert.equal(children.length, 1);
+          assert.equal(
+            children[0].languageLayer.grammar.scopeName,
+            prior === "annotated move" ? "text.todo" : "source.python",
+          );
+        }
         t.mock.method(mode, "waitForRootUpdate", () => gate.promise);
         const acquire = mode.acquireInputParsePriority.bind(mode);
         const warm = t.mock.method(mode, "acquireInputParsePriority", (priority) => {
@@ -214,8 +229,9 @@ for (const prior of ["move", "indent", "error", "gap"]) {
           options: { isPastedText: false },
         });
         assert.deepEqual(result.value.levels, [[1, 0]]);
-        assert.equal(warm.mock.callCount(), prior === "move" ? 0 : 1);
-        if (prior === "move") {
+        const replayable = prior === "move" || prior === "annotated move";
+        assert.equal(warm.mock.callCount(), replayable ? 0 : 1);
+        if (replayable) {
           const replay = copies.mock.calls.find(({ arguments: args }) => args[0] === root);
           assert.ok(replay);
           assert.equal(replay.arguments[2].edits.length, 4);

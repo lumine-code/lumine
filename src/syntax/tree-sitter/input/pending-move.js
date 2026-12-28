@@ -3,6 +3,7 @@
 const { sameRanges } = require("../parse-ranges");
 const MAX_MOVE_RANGES = 128;
 const MAX_MOVE_EDITS = 32;
+const MAX_MOVE_LAYERS = 32;
 
 // An intact line transfer has one deletion and one insertion of equal
 // length. This is a scheduling hint only. The parser still receives every
@@ -38,7 +39,7 @@ function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
     root.backgroundHasErrors !== false ||
     mode.lastTransactionParseError ||
     root.rootRangesRestricted ||
-    root.childLayerMarkers.size ||
+    root.childLayerMarkers.size > MAX_MOVE_LAYERS ||
     mode.grammarRegistry.rootLanguageRangesByBuffer.has(mode.buffer) ||
     mode.getSyntaxRequestEpoch() !== epoch ||
     root.grammarGeneration !== root.grammar.queryLoadGeneration ||
@@ -46,6 +47,12 @@ function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
     !wholeLineMoves(changes)
   )
     return null;
+  // Match the indentation-only snapshot. Annotations such as TODO have
+  // no indentation rules or injections and need no warm parent parse.
+  for (const marker of root.childLayerMarkers) {
+    const layer = marker.languageLayer;
+    if (!layer || layer.destroyed || mode.grammarCanAffectIndentation(layer.grammar)) return null;
+  }
   const live = mode.document.capture(previous);
   if (live.text !== source || live.previous !== previous || !wholeLineMoves(live.edits))
     return null;
