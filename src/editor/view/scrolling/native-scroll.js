@@ -425,10 +425,23 @@ class NativeScroll {
   // to need a refill. A reversal can reuse the rows behind the viewport.
   startRow(first, rows, mounted) {
     const view = this.view;
+    const center = first - this.extra * rows;
+    // Page commands move on the renderer's clock. Leave short taps and
+    // reversals inside the reserve, then slide only as far as necessary to
+    // keep half on each side. Recentering in bursts delays the next frame.
+    if (
+      view.keyboardScroll.active &&
+      mounted != null &&
+      !this.refill &&
+      this.previousRows === rows
+    ) {
+      const slack = Math.floor(this.extra / 2) * rows;
+      return Math.max(0, Math.min(center + slack, Math.max(mounted, center - slack)));
+    }
     const top = view.getScrollTop();
     const tileHeight = rows * view.getLineHeight();
     const margin = this.extra * tileHeight * 0.5;
-    let candidate = Math.max(0, first - this.extra * rows);
+    let candidate = Math.max(0, center);
     // Keep a short scan mounted only while both sides retain their margin.
     if (this.gesture?.center != null && candidate > 0) {
       const shift = Math.round((this.gesture.center - top) / tileHeight);
@@ -462,11 +475,16 @@ class NativeScroll {
       originForOffset(this.base),
       this.window.devicePixelRatio,
     );
-    // During editor-driven wheel motion, scrollTo and the offset readback
-    // can force layout. Do that before replacing the token DOM, so the new
-    // text only needs layout for its normal shaping and measurement pass.
-    // sync() still reconciles any extent changes discovered by that pass.
-    if (this.wheelTimer != null && !view.measuredContent) this.syncPosition();
+    // scrollTo and its readback can force layout. Do that before replacing
+    // the token DOM during editor-driven motion. When the document grows,
+    // let sync() resize the track first or Blink can clip the new position.
+    if (
+      !view.measuredContent &&
+      (this.wheelTimer != null || view.keyboardScroll.active) &&
+      this.maximum === view.getMaxScrollTop() &&
+      this.right === view.getMaxScrollLeft()
+    )
+      this.syncPosition();
   }
 
   // Keep the variable extent on the two boxes that need it. An inherited

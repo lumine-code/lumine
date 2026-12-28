@@ -33,6 +33,13 @@ function mount(t, options = {}, rows = 1600) {
   return { host, editor, element, view, port: view.refs.clientContainer };
 }
 
+function manualFrames({ scrollAnimator: animator }) {
+  animator.raf = () => 1;
+  animator.caf = () => {};
+  animator.now = () => animator.lastUpdateTime ?? 0;
+  return animator;
+}
+
 function assertRow(view, row, expected) {
   const origin = view.refs.clientContainer.getBoundingClientRect().top;
   for (const selector of [".line", ".line-number"]) {
@@ -359,6 +366,70 @@ describe("Native document scrolling", () => {
     assertRow(view, 63, 20);
     element.focus();
     assert.equal(port.scrollTop, 2480);
+  });
+
+  it("slides the reserve one tile at a time for scroll commands and keeps the selection", async (t) => {
+    const { editor, element, view, port } = mount(t, {
+      commandScrollDistance: 0.25,
+      commandScrollDuration: 150,
+    });
+    const animator = manualFrames(view);
+    editor.setSelectedBufferRange(
+      [
+        [404, 2],
+        [406, 3],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    element.setScrollTop(8000);
+    element.setUpdatedSynchronously(false);
+    view.nativeScroll.resizeReserve(8);
+    view.updateSync();
+    const current = editor.captureSelectionState();
+    const step = element.offsetHeight / 4;
+    const rows = view.getRowsPerTile();
+    const taps = 18;
+    for (const [command, direction] of [
+      ["editor:scroll-down", 1],
+      ["editor:scroll-up", -1],
+    ]) {
+      let previous = view.mountedTileStartRow;
+      const start = view.getScrollTop();
+      for (let i = 0; i < taps; i++) await lumine.commands.dispatch(element, command);
+      let refills = 0;
+      for (let i = 0; i < taps * 10; i++) {
+        animator.advance(15);
+        const change = view.mountedTileStartRow - previous;
+        if (change) {
+          assert.equal(change, direction * rows);
+          previous = view.mountedTileStartRow;
+          refills++;
+        }
+        assert.ok(view.getFirstVisibleRow() >= view.mountedTileStartRow);
+        assert.ok(view.getLastVisibleRow() < view.mountedTileEndRow);
+        assert.ok(Math.abs(port.scrollTop - 2 * view.getScrollTop()) <= 1);
+      }
+      assert.ok(refills > 1);
+      assert.equal(animator.isAnimating(), false);
+      assert.equal(view.getScrollTop(), start + taps * direction * step);
+      assert.ok(current());
+      const row = view.getFirstVisibleRow() + 1;
+      assertRow(view, row, row * view.getLineHeight() - view.getScrollTop());
+      assertThumb(view, view.getScrollTop());
+    }
+  });
+
+  it("reaches newly appended rows during a page command without clipping to the old track", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const animator = manualFrames(view);
+    const maximum = view.getMaxScrollTop();
+    element.setScrollTop(maximum - 1);
+    element.setUpdatedSynchronously(false);
+    await lumine.commands.dispatch(element, "editor:scroll-down");
+    editor.getBuffer().append("\nmore".repeat(20));
+    animator.advance(25);
+    assert.ok(view.getScrollTop() > maximum);
+    assert.ok(Math.abs(port.scrollTop - view.getScrollTop()) <= 1);
   });
 
   it("resizes the native range without rewriting an unchanged scroll position on edit", async (t) => {
