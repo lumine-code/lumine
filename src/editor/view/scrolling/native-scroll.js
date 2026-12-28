@@ -438,6 +438,13 @@ class NativeScroll {
       this.reserveTimer = null;
       const elapsed = this.window.performance.now() - (this.time ?? -Infinity);
       if (elapsed < RESERVE_IDLE) return this.scheduleReserve(RESERVE_IDLE - elapsed);
+      // On a busy renderer this timeout can overtake a native scroll event.
+      // Consume any pending movement before retiring the mounted rows.
+      if (this.active) {
+        const moved = this.onScroll();
+        if (this.view.nativeScroll !== this) return;
+        if (moved && this.active) return this.scheduleReserve(RESERVE_IDLE);
+      }
       // Some input sources omit scrollend. Release animated text and the
       // thumb even if the last movement didn't require mounting any rows.
       this.onEnd();
@@ -640,7 +647,7 @@ class NativeScroll {
   }
 
   onScroll() {
-    const { port, view } = this;
+    const { port, view, left } = this;
     if (
       view.nativeScroll !== this ||
       this.wheelTimer != null ||
@@ -655,8 +662,7 @@ class NativeScroll {
     // retires a covered tab. Its logical reading position must survive.
     if (!y && !x && (!port.clientHeight || !port.clientWidth)) return;
     const vertical = y !== this.nativeTop && this.rangeY > 0 && view.getScrollTop() === this.top;
-    const horizontal =
-      x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === this.left;
+    const horizontal = x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === left;
     if (!vertical && !horizontal) return;
     if (this.shapingPending) view.updateShapingBoundaries();
     this.nativeTop = y;
@@ -672,7 +678,9 @@ class NativeScroll {
       view.setScrollTop(y > 0 && top === maximum ? Infinity : top);
       if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
     }
-    if (horizontal) {
+    // A vertical scroll observer can reveal a different column synchronously.
+    // Its logical offset may already have reached the port, or still be pending.
+    if (horizontal && this.nativeLeft === x && view.getScrollLeft() === left) {
       if (!vertical) this.time = this.window.performance.now();
       this.left = logicalOffset(x, this.rangeX, view.getMaxScrollLeft(), this.scale);
       view.setScrollLeft(this.left);
@@ -691,6 +699,7 @@ class NativeScroll {
       view.updateScrollAnimationFrame({ horizontal, vertical });
     if (horizontal && this.active && !this.horizontalMotion && view.nativeScroll === this)
       this.updateHorizontalMotion();
+    return true;
   }
 
   onEnd() {

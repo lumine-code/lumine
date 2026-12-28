@@ -399,6 +399,10 @@ describe("Native document scrolling", () => {
     const { view, port, element } = mount(t);
     const native = view.nativeScroll;
     assert.ok(native);
+    // Hold the gesture open while the compositor moves without delivering
+    // scroll events. Two real frames can exceed the idle deadline on a busy host.
+    const time = window.performance.now();
+    t.mock.method(window.performance, "now", () => time);
     assert.equal(native.timeline.source, port);
     assert.equal(port.scrollHeight - port.clientHeight, view.getMaxScrollTop() * 2);
     assert.ok(view.mountedTileEndRow < 200);
@@ -444,6 +448,8 @@ describe("Native document scrolling", () => {
     port.scrollTop = 0;
     await frame();
     await frame();
+    assert.ok(native.active);
+    assert.equal(view.mountedTileStartRow, first);
     assertRow(view, first, 0);
     assertThumb(view, native.base);
     port.removeEventListener("scroll", hold, true);
@@ -484,6 +490,38 @@ describe("Native document scrolling", () => {
     assert.equal(element.getScrollTop(), 160);
     assertThumb(view, 160);
     assertRow(view, 9, 20);
+  });
+
+  it("settles both native offsets if the idle callback overtakes the last notification", async (t) => {
+    const { editor, element, view, port } = mount(t);
+    editor.setText(("a".repeat(160) + "\n").repeat(800));
+    editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+    view.updateSync();
+    const hold = (event) => event.stopImmediatePropagation();
+    port.addEventListener("scrollend", hold, true);
+    port.scrollTop = 320;
+    port.dispatchEvent(new Event("scroll"));
+    const native = view.nativeScroll;
+    assert.ok(native.active);
+    const ended = [];
+    const sub = element.onDidEndScrollAnimation(() => {
+      ended.push([view.getScrollTop(), view.getScrollLeft()]);
+    });
+    t.after(() => sub.dispose());
+    port.addEventListener("scroll", hold, true);
+    port.scrollTop = 16000;
+    port.scrollLeft = 144;
+    assert.equal(element.getScrollTop(), 160);
+    await conditionPromise(() => !native.active, "settle the pending offset");
+    assert.deepEqual(ended, [[8000, 72]]);
+    assertRow(view, 401, 20);
+    assertThumb(view, 8000);
+    port.removeEventListener("scroll", hold, true);
+    port.removeEventListener("scrollend", hold, true);
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(native.active, false);
+    assert.deepEqual(ended, [[8000, 72]]);
   });
 
   it("keeps precise programmatic positions and ignores delayed scroll echoes", async (t) => {
@@ -895,6 +933,33 @@ describe("Native document scrolling", () => {
       if (change === "hide") assert.equal(view.visible, false);
       assert.equal(animator.isAnimating(), false);
       assert.equal(view.getScrollTop(), position);
+    });
+  }
+
+  for (const sync of [true, false]) {
+    it(`keeps a horizontal reveal from a native vertical scroll observer (sync=${sync})`, async (t) => {
+      const { editor, element, view, port } = mount(t);
+      editor.setText(("a".repeat(160) + "\n").repeat(800));
+      editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+      view.updateSync();
+      element.setUpdatedSynchronously(sync);
+      const changed = [];
+      const left = element.onDidChangeScrollLeft((x) => changed.push(x));
+      const top = element.onDidChangeScrollTop(() => element.setScrollLeft(120));
+      t.after(() => {
+        left.dispose();
+        top.dispose();
+      });
+      port.scrollTop = 800;
+      port.scrollLeft = 144;
+      port.dispatchEvent(new Event("scroll"));
+      await frame();
+      await frame();
+      assert.deepEqual(changed, [120]);
+      assert.equal(element.getScrollTop(), 400);
+      assert.equal(element.getScrollLeft(), 120);
+      assert.equal(port.scrollLeft, 240);
+      assert.equal(view.refs.horizontalScrollbar.props.scrollLeft, 120);
     });
   }
 
