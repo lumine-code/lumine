@@ -477,6 +477,12 @@ class MarkerIndex {
   findIntersecting(start, end) {
     return this.#find(start, end, "intersects");
   }
+  // A conservative closed-range test for an entire layer. Lazy suffix
+  // translations already update the bounds at the root.
+  boundsIntersect(start, end) {
+    const root = this.#root;
+    return root !== null && compare(root.maxEnd, start) >= 0 && compare(root.minStart, end) <= 0;
+  }
   findContaining(start, end = start) {
     return this.#find(start, end, "contains");
   }

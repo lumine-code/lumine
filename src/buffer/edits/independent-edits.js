@@ -152,19 +152,32 @@ function tryApplyIndependentEdits(
 ) {
   if (owner.presentationTransfer && (!orderedSplices || replayMap)) return false;
   const preserveOrder = reverseDiff || orderedSplices;
-  const requiresIntermediateText = () =>
-    (preserveOrder && owner.transactionPositions?.size) ||
-    Object.values(owner.markerLayers).some(
-      (layer) =>
-        layer.getMarkerCount() > 0 && (layer.trackRanges || layer.destroyInvalidatedMarkers),
-    );
+  const forward = !preserveOrder && (validated || origin === "undo" || origin === "redo");
+  let needsBatchMode = Boolean(preserveOrder);
+  const requiresIntermediateText = (range) => {
+    if (preserveOrder && owner.transactionPositions?.size) return true;
+    for (const layer of Object.values(owner.markerLayers)) {
+      if ((!layer.trackRanges && !layer.destroyInvalidatedMarkers) || !layer.getMarkerCount())
+        continue;
+      // Only a forward range plan and its history share the scalar splice
+      // order. A layer strictly before it stays put. One strictly after it
+      // shifts with every remaining edit, so neither can touch a splice.
+      if (!forward || owner.transactionPositions?.size) return true;
+      const start = range?.start ?? Range.fromObject(edits[0].range).start;
+      const end = range?.end ?? Range.fromObject(edits.at(-1).range).end;
+      if (layer.index.boundsIntersect(start, end)) return true;
+      needsBatchMode = true;
+    }
+    return false;
+  };
   if ((edits.length < minimum && !orderedSplices) || requiresIntermediateText()) return false;
 
   const plan = planIndependentEdits(owner, edits, validated, reverseDiff);
   if (!plan) return false;
   const { source, changes, canonicalChanges, storageEdits, firstIndex, endIndex, offset } = plan;
+  const range = new Range(canonicalChanges[0].oldStart, canonicalChanges.at(-1).oldEnd);
   owner.emitWillChangeEvent();
-  if (requiresIntermediateText()) return false;
+  if (requiresIntermediateText(range)) return false;
   // The parser receives the original splices. A single storage replacement
   // may stand for several ordered edits at the same line boundary.
   const published = orderedSplices ? orderedSplices(plan) : changes;
@@ -173,13 +186,10 @@ function tryApplyIndependentEdits(
     owner.languageMode.canBatchTextChanges?.(published.length, Boolean(orderedSplices))
       ? owner.languageMode
       : null;
-  if (
-    preserveOrder &&
+  const scalarMode =
     !batchLanguageMode &&
-    owner.languageMode.bufferDidChange !== NullLanguageMode.prototype.bufferDidChange
-  )
-    return false;
-  const range = new Range(canonicalChanges[0].oldStart, canonicalChanges.at(-1).oldEnd);
+    owner.languageMode.bufferDidChange !== NullLanguageMode.prototype.bufferDidChange;
+  if (needsBatchMode && scalarMode) return false;
   // A column of literal insertions has identical buffer and draft
   // coordinates. Share its validated row plan with the text store.
   const column = changes.every(
@@ -234,6 +244,8 @@ function tryApplyIndependentEdits(
       origin,
     };
     owner.prepareDisplayLayersForChange(displayChange, edit.snapshot);
+    // Language and display preparation can install or move observers.
+    if (requiresIntermediateText(range) || (needsBatchMode && scalarMode)) return false;
     const patch = recordHistory
       ? (edit.historyPatch ??
         TextPatch.fromIndependentChanges(canonicalChanges) ??
