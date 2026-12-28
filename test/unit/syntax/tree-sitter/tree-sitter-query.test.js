@@ -189,3 +189,120 @@ test("a fatal native metadata failure is propagated without retrying or deleting
     Query.prototype.delete = originalDelete;
   }
 });
+
+test("regular expression predicates handle empty, interleaved and repeated captures", () => {
+  for (const operator of ["match?", "not-match?", "any-match?", "any-not-match?"]) {
+    const query = createQuery(language, `((string) @s (#${operator} @s "^ok"))`);
+    const reference = new Query(language, `((string) @s (#${operator} @s "^ok"))`);
+    try {
+      for (const names of [[], ["x"], ["ok"], ["ok", "x"], ["x", "ok"], ["x", "x"], ["ok", "ok"]]) {
+        const captures = [
+          { name: "other", node: { text: "ok" } },
+          ...names.flatMap((text) => [
+            { name: "s", node: { text } },
+            { name: "other", node: { text: "x" } },
+          ]),
+        ];
+        assert.equal(
+          query.textPredicates[0][0](captures),
+          reference.textPredicates[0][0](captures),
+        );
+      }
+    } finally {
+      query.delete();
+      reference.delete();
+    }
+  }
+});
+
+test("literal equality can rule out a different length without reading an oversized node", () => {
+  const parser = new SourceParser(language);
+  const tree = parser.parseSync('"' + "x".repeat(131072) + '"');
+  try {
+    for (const operator of ["eq?", "not-eq?", "any-eq?", "any-not-eq?"]) {
+      const query = createQuery(language, `((string) @s (#${operator} @s "short"))`);
+      try {
+        for (const method of ["captures", "matches"]) {
+          const result = runQuery(
+            query,
+            tree.rootNode,
+            {},
+            { method, maxPredicateTextLength: 4, now: () => 0 },
+          );
+          assert.ok(result.complete, result.reason);
+          assert.equal(result.captureCount, operator.includes("not-") ? 1 : 0);
+        }
+      } finally {
+        query.delete();
+      }
+    }
+  } finally {
+    parser.close();
+  }
+});
+
+test("equal UTF-16 lengths still require exact text and foreign readers are authoritative", () => {
+  const parser = new SourceParser(language);
+  const tree = parser.parseSync('"🦉"');
+  const query = createQuery(language, '((string) @s (#eq? @s "\\"ab\\""))');
+  try {
+    const budget = { now: () => 0, maxPredicateTextLength: 3 };
+    assert.equal(runQuery(query, tree.rootNode, {}, budget).reason, "predicate-text-limit");
+    assert.equal(
+      runQuery(query, tree.rootNode, {}, { ...budget, maxPredicateTextLength: 4 }).captureCount,
+      0,
+    );
+    tree.textCallback = () => '"ab"';
+    assert.equal(
+      runQuery(query, tree.rootNode, {}, { ...budget, maxPredicateTextLength: 4 }).captureCount,
+      1,
+    );
+    const failure = new Error("foreign read");
+    tree.textCallback = () => {
+      throw failure;
+    };
+    const mismatch = createQuery(language, '((string) @s (#eq? @s "longer"))');
+    try {
+      assert.throws(
+        () => runQuery(mismatch, tree.rootNode, {}, { now: () => 0 }),
+        (error) => error === failure,
+      );
+    } finally {
+      mismatch.delete();
+    }
+  } finally {
+    query.delete();
+    parser.close();
+  }
+});
+
+test("literal, capture and regular expression predicates keep native order and quantifiers", () => {
+  const parser = new SourceParser(language);
+  const tree = parser.parseSync("[1,2,1]");
+  try {
+    for (const operator of ["eq?", "not-eq?", "any-eq?", "any-not-eq?"]) {
+      const source = `((array (number) @a (number) @b) (#not-eq? @a @b) (#${operator} @a "1") (#match? @b "^[12]$") (#set! role "n"))`;
+      const raw = new Query(language, source),
+        query = createQuery(language, source);
+      try {
+        for (const method of ["captures", "matches"])
+          assert.deepEqual(
+            normalize(query[method](tree.rootNode)),
+            normalize(raw[method](tree.rootNode)),
+          );
+        assert.deepEqual(query.predicatesForPattern(0), raw.predicatesForPattern(0));
+        const predicate = query.textPredicates[0][1],
+          native = raw.textPredicates[0][1];
+        for (const input of [[], ["1"], ["2"], ["1", "2"], ["2", "1"]]) {
+          const captures = input.map((text) => ({ name: "a", node: { text } }));
+          assert.equal(predicate(captures), native(captures));
+        }
+      } finally {
+        query.delete();
+        raw.delete();
+      }
+    }
+  } finally {
+    parser.close();
+  }
+});

@@ -1,19 +1,13 @@
 const { Query } = require("web-tree-sitter");
 const matchPattern = require("../../scopes/scope-regex-match");
+const { textRangeReader } = require("../node-text");
 const Parser = require("../parser");
 const runtime = require("../runtime");
 
 const MATCH = new Set(["match?", "not-match?", "any-match?", "any-not-match?"]);
-const TEXT = new Set([
-  ...MATCH,
-  "eq?",
-  "not-eq?",
-  "any-eq?",
-  "any-not-eq?",
-  "any-of?",
-  "not-any-of?",
-]);
-const ALIASES = new Set([...MATCH].map((name) => name.toUpperCase()));
+const EQUAL = new Set(["eq?", "not-eq?", "any-eq?", "any-not-eq?"]);
+const TEXT = new Set([...MATCH, ...EQUAL, "any-of?", "not-any-of?"]);
+const ALIASES = new Set([...MATCH, ...EQUAL].map((name) => name.toUpperCase()));
 
 // Read only directive names, leaving Tree-sitter itself to decode captures,
 // strings and escapes. Strings and comments can contain arbitrary query text.
@@ -35,7 +29,10 @@ function operators(source) {
     } else if (char === "#" && previous === "(") {
       const start = i + 1;
       while (i + 1 < source.length && !/[\s()]/.test(source[i + 1])) i++;
-      result.push({ name: source.slice(start, i + 1), start, end: i + 1 });
+      const name = source.slice(start, i + 1);
+      // Leave capture-to-capture comparisons and unusual syntax with the binding.
+      const literal = EQUAL.has(name) && /^\s+@[\w.-]+\s+"/.test(source.slice(i + 1));
+      result.push({ name, start, end: i + 1, rewrite: MATCH.has(name) || literal });
     }
     previous = char;
   }
@@ -46,52 +43,65 @@ function textPredicate(operator, operands) {
   if (operands.length !== 2 || operands[0].type !== "capture" || operands[1].type !== "string")
     return null;
   const capture = operands[0].name,
-    regex = new RegExp(operands[1].value);
-  const positive = operator === "match?" || operator === "any-match?";
+    value = operands[1].value;
+  const literal = EQUAL.has(operator);
+  const regex = literal ? null : new RegExp(value);
+  const positive = !operator.includes("not-");
   const all = !operator.startsWith("any-");
   return (captures) => {
-    const nodes = captures.filter((item) => item.name === capture).map((item) => item.node);
-    if (!nodes.length) return !positive;
-    const test = (node) => {
-      const source = Parser.sourceForTree(node.tree);
-      const matched =
-        source && node.endIndex - node.startIndex > 4096
-          ? Boolean(matchPattern(node, regex, () => source))
-          : regex.test(node.text);
-      return positive ? matched : !matched;
-    };
-    return all ? nodes.every(test) : nodes.some(test);
+    let found = false;
+    for (const item of captures) {
+      if (item.name !== capture) continue;
+      found = true;
+      const node = item.node;
+      let matched;
+      if (literal) {
+        // A snapshot reader returns exactly the node's UTF-16 span.
+        // Foreign callbacks may return a different string or throw.
+        matched =
+          (!node.tree?.textCallback?.[textRangeReader] ||
+            node.endIndex - node.startIndex === value.length) &&
+          node.text === value;
+      } else {
+        const source = Parser.sourceForTree(node.tree);
+        matched =
+          source && node.endIndex - node.startIndex > 4096
+            ? Boolean(matchPattern(node, regex, () => source))
+            : regex.test(node.text);
+      }
+      const passes = positive ? matched : !matched;
+      if (all && !passes) return false;
+      if (!all && passes) return true;
+    }
+    return found || literal ? all : !positive;
   };
 }
 
 module.exports = function createQuery(language, source) {
   const ops = operators(source);
-  if (!ops.some(({ name }) => MATCH.has(name)) || ops.some(({ name }) => ALIASES.has(name)))
+  if (!ops.some(({ rewrite }) => rewrite) || ops.some(({ name }) => ALIASES.has(name)))
     return new Query(language, source);
   let rewritten = source;
-  for (const { name, start, end } of ops.toReversed())
-    if (MATCH.has(name))
-      rewritten = rewritten.slice(0, start) + name.toUpperCase() + rewritten.slice(end);
+  for (const { name, start, end, rewrite } of ops.toReversed())
+    if (rewrite) rewritten = rewritten.slice(0, start) + name.toUpperCase() + rewritten.slice(end);
   // Equal-length ASCII aliases preserve every diagnostic/pattern string index.
   // They expose operands without copying the binding's query parser.
   const query = new Query(language, rewritten);
   try {
     for (let index = 0; index < query.patternCount(); index++) {
-      const names = operators(
+      const directives = operators(
         source.slice(query.startIndexForPattern(index), query.endIndexForPattern(index)),
-      )
-        .map(({ name }) => name)
-        .filter((name) => TEXT.has(name));
+      ).filter(({ name }) => TEXT.has(name));
       const custom = query.predicatesForPattern(index);
       const matches = custom.filter(({ operator }) => ALIASES.has(operator));
       const predicates = query.textPredicates[index];
-      if (names.length !== matches.length + predicates.length)
+      if (directives.length !== matches.length + predicates.length)
         throw new Error("Unaligned predicate metadata");
       let native = 0,
         bounded = 0;
       query.textPredicates[index] = Object.freeze(
-        names.map((name) => {
-          if (!MATCH.has(name)) return predicates[native++];
+        directives.map(({ name, rewrite }) => {
+          if (!rewrite) return predicates[native++];
           const predicate = textPredicate(name, matches[bounded++].operands);
           if (!predicate) throw new Error("Invalid match operands");
           return predicate;
