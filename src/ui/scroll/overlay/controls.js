@@ -147,9 +147,10 @@ module.exports = function createControls() {
         pointerdown: (event) => this.pointerDown(event),
         pointermove: (event) => this.pointerMove(event),
         pointerup: (event) => {
-          if (this.drag?.id !== event.pointerId) return;
+          const drag = this.drag;
+          if (!drag || drag.id !== event.pointerId) return;
           this.pointerMove(event);
-          this.endDrag();
+          if (this.drag === drag) this.endDrag();
         },
         pointercancel: (event) => {
           if (this.drag?.id === event.pointerId) this.endDrag();
@@ -256,20 +257,24 @@ module.exports = function createControls() {
       event.preventDefault();
       event.stopPropagation();
       this.endDrag();
+      if (this.destroyed || this.drag) return;
       this.follow(null);
       const rect = this.element.getBoundingClientRect();
       const horizontal = this.orientation === "horizontal";
       const coordinate = horizontal ? event.clientX : event.clientY;
       const start = horizontal ? rect.left : rect.top;
       const onThumb = event.target === this.thumb || this.thumb.contains(event.target);
-      this.drag = {
+      const drag = {
         id: event.pointerId,
         start,
         offset: onThumb ? coordinate - start - this.lastOffset : this.thumbSize / 2,
         geometryDirty: false,
       };
+      this.drag = drag;
       this.element.classList.add("is-dragging");
       this.onDragChange(true, this.metrics.position);
+      // Taking over a glide can synchronously hide or replace the owner.
+      if (this.destroyed || this.drag !== drag) return;
       try {
         this.element.setPointerCapture(event.pointerId);
       } catch {

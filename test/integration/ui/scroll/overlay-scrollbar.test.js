@@ -154,6 +154,58 @@ describe("Shared overlay scrollbars", () => {
     target.dispatchEvent(event);
   }
 
+  it("does not capture or scroll after the owner ends a drag during pointerdown", (t) => {
+    const { component, onScroll, onDragChange } = bar();
+    const capture = t.mock.method(component.element, "setPointerCapture", () => {});
+    onDragChange.mock.mockImplementation((dragging) => {
+      if (dragging) component.endDrag();
+    });
+    component.pointerDown({
+      button: 0,
+      pointerId: 7,
+      target: component.element,
+      clientY: 60,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+    assert.equal(component.drag, null);
+    assert.equal(onScroll.mock.callCount(), 0);
+    assert.equal(capture.mock.callCount(), 0);
+  });
+
+  it("preserves a replacement drag started from a release observer", () => {
+    const { component, onScroll } = bar();
+    pointer(component, component.thumb, 0);
+    let replaced = false;
+    onScroll.mock.mockImplementation(() => {
+      if (replaced) return;
+      replaced = true;
+      component.pointerDown({
+        button: 0,
+        pointerId: 2,
+        target: component.thumb,
+        clientY: 50,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    });
+    pointer(component, component.element, 40, "pointerup");
+    assert.ok(replaced);
+    assert.equal(component.drag?.id, 2);
+  });
+
+  it("does not begin a new drag if ending the old one destroys the rail", () => {
+    const { component, onDragChange, onScroll } = bar();
+    pointer(component, component.thumb, 0);
+    onDragChange.mock.mockImplementation((dragging) => {
+      if (!dragging) component.destroy();
+    });
+    pointer(component, component.thumb, 20);
+    assert.equal(component.destroyed, true);
+    assert.equal(component.drag, null);
+    assert.equal(onScroll.mock.callCount(), 1);
+  });
+
   for (const orientation of ["vertical", "horizontal"]) {
     it(`jumps immediately to the ${orientation} track click with a minimum-size thumb`, () => {
       const { component, onScroll, onDragChange } = bar(orientation);
