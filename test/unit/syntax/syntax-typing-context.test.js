@@ -79,6 +79,41 @@ test("safe edits rebase same-row content boundaries and unsafe edits discard own
   assert.equal(advance(context, registry, unsafe, buffer), null);
 });
 
+test("a local suffix proof discards the rest of the injection forest", () => {
+  const context = snapshot();
+  const owner = context.contexts[0];
+  owner.scopeName = "source.child";
+  owner.controlsIndentation = true;
+  const line = "    name";
+  const at = (row, column) => new Range([row, column], [row, column]);
+  const target = at(2, line.length);
+  assert.equal(permits(context, registry, target, "[", line), true);
+  assert.equal(permits(context, registry, at(1, line.length), "[", line), false);
+  assert.equal(permits(context, registry, target, "[", line + " x"), false);
+  assert.equal(permits(context, registry, target, "[", line, { indentation: false }), false);
+  const change = {
+    oldRange: target,
+    newRange: new Range([2, line.length], [2, line.length + 1]),
+    oldText: "",
+  };
+  const local = advance(context, registry, change, {
+    lineLengthForRow: () => line.length + 1,
+    lineForRow: () => line + "[",
+  });
+  assert.equal(local.wordLine.row, 2);
+  assert.equal(local.contexts, undefined);
+  assert.equal(permits(local, registry, at(2, 9), "0", line + "["), true);
+  assert.equal(permits(local, registry, at(2, 10), "]", line + "[0"), true);
+  assert.equal(permits(local, registry, at(3, 9), "0", line + "["), false);
+  assert.equal(permits(local, registry, at(2, 7), "e", "    els"), false);
+  assert.equal(permits(local, registry, at(2, 9), "\n", line + "["), false);
+  context.contexts.push({ ...owner });
+  assert.equal(permits(context, registry, target, "[", line), false);
+  context.contexts.pop();
+  owner.controlsIndentation = false;
+  assert.equal(permits(context, registry, target, "[", line), false);
+});
+
 test("roots without policies do not enumerate injection ranges", () => {
   assert.equal(capture({ publicationPending: true }), null);
   assert.equal(

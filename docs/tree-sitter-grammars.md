@@ -183,6 +183,8 @@ A content edit policy can export an optional synchronous `canStartWordOnNewLine(
 
 The worker must already have confirmed a single controlling language around the line. Core verifies the insertion and its indentation journal, then uses the child's word rules on just the new row. Once the first word has started, subsequent input must also satisfy the parent's content policy if it goes beyond an identifier. A dedent trigger, an unapproved delimiter, editing another row, an ambiguous owner or a missing policy restores full preparation. The next syntax result supersedes this temporary information.
 
+An optional synchronous `canAppendToWordLine({ scopeName, before, newText })` hook can certify the leading word's indentation owner for an insertion at the end of one interior row. For example, appending an opening bracket after a Python identifier can hide a later IPython cell. A positive result keeps only the current row's word rules and immediately discards all other ownership evidence. The full range policy must still decline this edit. Test both the leading word and any downstream changes with the actual grammars.
+
 ## Conservative indentation
 
 An `indentsQuery` should change indentation only when syntax provides a clear reason. Start with paired block delimiters and explicit suite headers. Preserve the preceding indentation when a partial expression, optional block, layout-sensitive construct or parser error leaves the intended structure ambiguous. A missing query is a valid policy for a grammar without reliable structural hints; it keeps ordinary newline indentation without guessing an extra level.

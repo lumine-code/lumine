@@ -106,7 +106,9 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
       !after &&
       !filters.mayMatch(rules, nextLine) &&
       ((/^\w+$/.test(newText) && /^[\t ]*\w+$/.test(nextLine)) ||
-        (/^[\t ]*\w/.test(before) && policyAccepts(registry, owner, policy, edit)))
+        (/^[\t ]*\w/.test(before) &&
+          (policyAccepts(registry, owner, policy, edit) ||
+            acceptsSuffix(snapshot.wordLine, registry, before, newText))))
     );
   }
   if (wordIndentation.covers(snapshot, range.start.row))
@@ -142,7 +144,13 @@ function permits(snapshot, registry, range, newText, oldLine, { indentation = tr
     )
       return false;
     if (indentation && filters.mayMatch(context.rules, nextLine)) return false;
-    if (!policyAccepts(registry, context.owner, context.policy, edit)) return false;
+    if (!policyAccepts(registry, context.owner, context.policy, edit))
+      return Boolean(
+        indentation &&
+        !oldText &&
+        !after &&
+        wordAfterSuffix(snapshot, registry, range.start.row, before, newText),
+      );
     matched = true;
     controlled ||= context.controlsIndentation;
   }
@@ -177,32 +185,50 @@ function appendsBlankRow(change, buffer, edits) {
   return point.isEqual(newRange.end) && /^[\t ]*$/.test(buffer.lineForRow(row + 1));
 }
 
-// Do not project the injection forest through Enter. A parent policy may
-// instead vouch for the first word on just the newly inserted blank row,
-// strictly inside a single controlling language. Its own dedent rules apply.
-function wordAfterNewline(snapshot, registry, change, buffer, edits) {
-  if (
-    !snapshot.contexts ||
-    snapshot.rootPolicies?.length ||
-    !appendsBlankRow(change, buffer, edits)
-  )
-    return null;
-  const { row } = change.oldRange.start;
+function interiorOwner(snapshot, row, followingRows = 0) {
+  if (!snapshot.contexts || snapshot.rootPolicies?.length) return null;
   let owner;
   for (const context of snapshot.contexts) {
     for (const part of context.ranges) {
       if (part.end.row < row || part.start.row > row) continue;
-      if (owner || part.start.row >= row || part.end.row <= row + 1) return null;
+      if (owner || part.start.row >= row || part.end.row <= row + followingRows) return null;
       owner = context;
     }
   }
   if (!owner?.controlsIndentation || !owner.rules || !owner.policy) return null;
+  return owner;
+}
+
+function oneRow({ scopeName, rules, owner, policy }, row) {
+  return { wordLine: { row, scopeName, rules, owner, policy } };
+}
+
+function acceptsSuffix(context, registry, before, newText) {
+  const edit = Object.freeze({ scopeName: context.scopeName, before, newText });
+  return policyAccepts(registry, context.owner, context.policy, edit, "canAppendToWordLine");
+}
+
+// An incomplete delimiter can change every later cell. A parent may still
+// certify the leading identifier of this one row, strictly inside a single
+// controlling child. Never carry the rest of the forest through that edit.
+function wordAfterSuffix(snapshot, registry, row, before, newText) {
+  if (!newText || !/^[\t ]*\w/.test(before)) return null;
+  const owner = interiorOwner(snapshot, row);
+  if (!owner || filters.mayMatch(owner.rules, before + newText)) return null;
+  return acceptsSuffix(owner, registry, before, newText) ? oneRow(owner, row) : null;
+}
+
+// Do not project the injection forest through Enter. The parent's word
+// policy can instead certify only the newly inserted blank row.
+function wordAfterNewline(snapshot, registry, change, buffer, edits) {
+  if (!snapshot.contexts || !appendsBlankRow(change, buffer, edits)) return null;
+  const { row } = change.oldRange.start;
+  const owner = interiorOwner(snapshot, row, 1);
+  if (!owner) return null;
   const edit = Object.freeze({ scopeName: owner.scopeName, before: buffer.lineForRow(row) });
   if (!policyAccepts(registry, owner.owner, owner.policy, edit, "canStartWordOnNewLine"))
     return null;
-  return {
-    wordLine: { row: row + 1, rules: owner.rules, owner: owner.owner, policy: owner.policy },
-  };
+  return oneRow(owner, row + 1);
 }
 
 function advance(snapshot, registry, change, buffer, previousRevision) {
@@ -250,7 +276,10 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
   const text = line.slice(newRange.start.column, newRange.end.column);
   const oldLine =
     line.slice(0, oldRange.start.column) + change.oldText + line.slice(newRange.end.column);
-  if (!permits(snapshot, registry, oldRange, text, oldLine, { indentation: false })) return null;
+  if (!permits(snapshot, registry, oldRange, text, oldLine, { indentation: false })) {
+    if (!oldRange.isEmpty() || oldRange.start.column !== oldLine.length) return null;
+    return wordAfterSuffix(snapshot, registry, row, oldLine, text);
+  }
   if (snapshot.wordLine) return snapshot;
   const delta = newRange.end.column - oldRange.end.column;
   for (const context of snapshot.contexts)

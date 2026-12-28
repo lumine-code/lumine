@@ -3,6 +3,7 @@ afterEach(() => mock.restoreAll());
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { ipcRenderer } = require("electron");
+const Range = require("../../../src/text/range");
 const Service = require("../../../src/syntax/worker/service");
 const WorkerMode = require("../../../src/syntax/tree-sitter/worker-language-mode");
 const dispatchInput = require("../../../src/editor/input/input-queue");
@@ -225,6 +226,29 @@ describe("Atomic input indentation", () => {
     assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "?"));
     assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "["));
     for (let i = 0; i <= line.length; i++) editor.undo();
+    assert.equal(editor.getText(), original);
+  });
+
+  it("types an IPython subscript without carrying old language owners to other rows", async (t) => {
+    await lumine.packages.activatePackage("language-shellscript");
+    await lumine.packages.activatePackage("language-ipython");
+    const original =
+      "# %%\ndef run():\n    value = data.items\n    return value\n\n# %%\n%%bash\necho ok\n";
+    const mode = await start(original, "source.python.ipy");
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    editor.setCursorBufferPosition([2, Infinity]);
+    const input = "[0].value";
+    for (const character of input) {
+      const result = editor.insertText(character);
+      assert.equal(Boolean(result?.then), false);
+      if (character === "[") {
+        assert.ok(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "?"));
+        assert.ok(mode.mayIndentEditedText(new Range([3, 8], [3, 8]), "x"));
+      }
+    }
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow(2), "    value = data.items[0].value");
+    for (let i = 0; i < input.length; i++) editor.undo();
     assert.equal(editor.getText(), original);
   });
 
