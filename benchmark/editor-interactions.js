@@ -13,6 +13,7 @@ const word = "xyz".repeat(pulses / 3);
 const expression = " + config.items[0].value";
 const identifier = "_długość_podpór_Δσ_αβγδεζηθι";
 const multicursor = "thisisalongervariablename";
+const completion = "abcdefgh".repeat(3);
 const spacingMs = 20;
 const holdMs = 1500;
 const scopes = {
@@ -41,7 +42,7 @@ function fixture(extension, rows) {
 
 // Serialized into the renderer. Keep documents, paths, input events and individual
 // samples here. Geometry reads that can force layout stay outside timed gestures.
-function install(home, typed) {
+function install(home, typed, suggestions) {
   const check = (ok, reason) => {
     if (!ok) throw new Error(`Interaction check failed: ${reason}`);
   };
@@ -68,7 +69,7 @@ function install(home, typed) {
     return { count: values.length, p50: q(0.5), p95: q(0.95), max: q(1) };
   };
 
-  let editor, element, view, row, column, source, cadence, sample;
+  let editor, element, view, row, column, source, cadence, sample, closeSuggestions;
   const hit = (x, y) =>
     editor.bufferPositionForScreenPosition(
       view.screenPositionForMouseEvent({ clientX: x, clientY: y }),
@@ -228,6 +229,38 @@ function install(home, typed) {
     }
   }
 
+  async function showSuggestions() {
+    const main = lumine.packages.getActivePackage("autocomplete")?.mainModule;
+    check(main?.consumeAutocomplete, "--suggestions needs the autocomplete package");
+    check(lumine.config.get("autocomplete.suggestionListFollows") === "Word", "word anchor");
+    const list = main.provideAutocompleteSuggestionList();
+    const items = (prefix) =>
+      Array.from({ length: 12 }, (_, i) => ({
+        text: `${prefix}Option${i}`,
+        type: "variable",
+        replacementPrefix: prefix,
+      }));
+    const registration = main.consumeAutocomplete({
+      scopeSelector: "*",
+      inclusionPriority: 10000,
+      excludeLowerPriority: true,
+      getSuggestions: ({ prefix }) => items(prefix),
+    });
+    closeSuggestions = () => {
+      registration.dispose();
+      list.cancel(editor);
+    };
+    await list.activate(editor, { suggestions: items("scale") });
+    const limit = now() + 5000;
+    const ready =
+      "lumine-overlay.autocomplete autocomplete-suggestion-list:not([data-initializing]):not([data-render-pending]) [role=listbox]";
+    while (!element.querySelector(ready)) {
+      check(now() < limit, "suggestions did not open");
+      await frame();
+    }
+    await settle();
+  }
+
   async function begin(op, count, replace) {
     const page = op === "down" || op === "up";
     const batch = count && prepareCursors(count, replace);
@@ -250,6 +283,7 @@ function install(home, typed) {
       "editor focus or hit test",
     );
     const anchor = hit(x, y);
+    if (suggestions) await showSuggestions();
     const unchanged = editor.captureSelectionState();
     const checkpoint = op === "typing" ? editor.createCheckpoint() : null;
     const inputs = [],
@@ -258,6 +292,7 @@ function install(home, typed) {
     const top = view.getScrollTop();
     let first, last, command, extendedWhileScrolling, raf, lostFocus;
     let high = top,
+      inputsWithSuggestions = 0,
       gaps = 0,
       selectionChanges = 0,
       scrollChanges = 0;
@@ -273,7 +308,11 @@ function install(home, typed) {
         if (!event.isTrusted || (type === "mousemove" && !event.buttons)) return;
         last = now();
         first ??= last;
-        if (type === "textInput") inputs.push(last);
+        if (type === "textInput") {
+          inputs.push(last);
+          if (suggestions && element.classList.contains("autocomplete-active"))
+            inputsWithSuggestions++;
+        }
       },
       { capture: true, passive: true, signal: abort.signal },
     );
@@ -327,6 +366,7 @@ function install(home, typed) {
       if (op === "edge") check(delta > 0, "edge autoscroll");
       if (op === "typing") {
         check(inputs.length === typed.length && latency.length === typed.length, "typing layouts");
+        if (suggestions) check(inputsWithSuggestions === inputs.length, "suggestions closed");
         if (batch) {
           const positions = editor.getCursorBufferPositions();
           check(
@@ -367,6 +407,7 @@ function install(home, typed) {
         deltaPx: round(delta),
         scrollChanges,
         selectionChanges,
+        inputsWithSuggestions: suggestions ? inputsWithSuggestions : undefined,
         frameMs: summary(intervals),
         missed: intervals.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / cadence) - 1), 0),
         inputToLayoutMs: latency.length ? summary(latency) : undefined,
@@ -389,6 +430,8 @@ function install(home, typed) {
     finish: (...args) => sample.finish(...args),
     close() {
       sample?.dispose();
+      closeSuggestions?.();
+      closeSuggestions = null;
       editor?.destroy();
       sample = editor = null;
     },
@@ -519,6 +562,8 @@ async function exercise(client, home, rows, extension, typed) {
         await run("typing", "multicursor-append", count, false);
         await run("typing", "multicursor-replace", count, true);
       }
+    } else if (typed === completion) {
+      await run("typing", "suggestions");
     } else if (typed !== word) {
       await run("typing", typed === identifier ? "identifier" : "expression");
     } else {
@@ -557,6 +602,7 @@ async function main() {
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
       multicursor: { type: "boolean" },
+      suggestions: { type: "boolean" },
     },
   });
   const port = Number(values.port),
@@ -566,31 +612,34 @@ async function main() {
           ? [2400]
           : [480, 12000]
         : [Number(values.rows)];
+  const inputs = {
+    expressions: expression,
+    identifiers: identifier,
+    multicursor,
+    suggestions: completion,
+  };
+  const modes = Object.keys(inputs).filter((key) => values[key]);
   if (
     !values.home ||
-    [values.expressions, values.identifiers, values.multicursor].filter(Boolean).length > 1 ||
+    modes.length > 1 ||
     !Number.isInteger(port) ||
     port < 1 ||
     port > 65535 ||
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers | --multicursor] [--rows N]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers | --multicursor | --suggestions] [--rows N]",
     );
   }
   const home = path.resolve(values.home);
-  const typed = values.multicursor
-    ? multicursor
-    : values.identifiers
-      ? identifier
-      : values.expressions
-        ? expression
-        : word;
+  const typed = inputs[modes[0]] ?? word;
   const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
-    await client.evaluate(`(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)})`);
+    await client.evaluate(
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion})`,
+    );
     try {
       for (const rows of sizes) {
         for (const extension of extensions) {
