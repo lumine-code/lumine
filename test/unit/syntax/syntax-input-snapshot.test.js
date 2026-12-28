@@ -428,6 +428,38 @@ test("unsupported mutations and an inconsistent edit journal use the parsed fall
   );
 });
 
+test("JavaScript can plan Enter without parsing when no query can inject an owner", async (t) => {
+  const text = "// π\nfunction f() {\n  const ratio = a / b;\n}";
+  const { host, mode } = await setup(t, text, [
+    "language-javascript/grammars/javascript.json",
+    "language-javascript/grammars/jsdoc.json",
+    "language-css/grammars/css.json",
+  ]);
+  mode.grammar.inputEditPolicy = null;
+  host.config.set("language-javascript.indentation.indentBraces", true);
+  const { buffer, changes } = draft(t, text, [text.indexOf("{") + 1], "\r\n");
+  noParsing(t);
+  const projection = createInputSnapshot(mode, buffer, changes);
+  assert.ok(projection);
+  t.after(() => projection.close());
+  assert.deepEqual(await levels(projection, [2]), [[2, 1]]);
+  assert.equal(mode.buffer.getText(), text);
+});
+
+for (const prefix of ["/** docs */", "const msg = `template`;", "const style = css`body {}`;"]) {
+  test(`JavaScript requires discovery when a delimiter occurs in ${prefix}`, async (t) => {
+    const text = prefix + "\nfunction f() {\n}";
+    const { mode } = await setup(t, text, [
+      "language-javascript/grammars/javascript.json",
+      "language-javascript/grammars/jsdoc.json",
+      "language-css/grammars/css.json",
+    ]);
+    mode.grammar.inputEditPolicy = null;
+    const { buffer, changes } = draft(t, text, [text.lastIndexOf("{") + 1]);
+    assert.ok(createInputSnapshot(mode, buffer, changes) === null);
+  });
+}
+
 test("an embedding grammar without an ownership proof declines projection", async (t) => {
   const text = "<script>if (ready) { value(); }</script>";
   const { mode } = await setup(t, text, [
