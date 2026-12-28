@@ -143,6 +143,163 @@ describe("Dock", () => {
       assert.equal(workspace.getActivePane(), centerPane);
     });
 
+    it("does not place a panel when its location callback starts a project change", () => {
+      const workspace = lumine.workspace;
+      const item = panel("dock-spec://blocked-placement");
+      let lock;
+      item.getAllowedLocations = () => {
+        lock ??= workspace.beginProjectStateChange();
+        return ["left", "right"];
+      };
+      try {
+        const shown = workspace.showDockItem(item, { location: "right", split: "down" });
+        assert.ok(lock);
+        assert.equal(shown, undefined);
+        assert.equal(workspace.paneForItem(item), undefined);
+        assert.equal(workspace.getRightDock().getPanes().length, 1);
+      } finally {
+        lock?.dispose();
+      }
+    });
+
+    it("does not focus or publish a reveal when a visibility listener starts a project change", () => {
+      const workspace = lumine.workspace;
+      attachToDOM(workspace.getElement());
+      const centerPane = workspace.getCenter().getActivePane();
+      centerPane.activate();
+      const item = panel("dock-spec://blocked-reveal");
+      const dock = workspace.getLeftDock();
+      let lock;
+      const opened = [];
+      const observer = dock.onDidChangeVisible((visible) => {
+        if (visible) lock ??= workspace.beginProjectStateChange();
+      });
+      const events = workspace.onDidOpen((event) => opened.push(event.item));
+      try {
+        const shown = workspace.showDockItem(item, { focus: true });
+        assert.ok(lock);
+        assert.equal(shown, undefined);
+        assert.equal(opened.length, 0);
+        assert.ok(workspace.getActivePane() === centerPane);
+      } finally {
+        events.dispose();
+        observer.dispose();
+        lock?.dispose();
+      }
+    });
+
+    it("lets a nested reveal of the same URI own the open event and focus choice", () => {
+      const workspace = lumine.workspace;
+      attachToDOM(workspace.getElement());
+      const centerPane = workspace.getCenter().getActivePane();
+      centerPane.activate();
+      const uri = "dock-spec://nested";
+      const item = panel(uri);
+      let nested;
+      const opened = [];
+      const observer = workspace.getLeftDock().onDidChangeVisible((visible) => {
+        if (visible) nested = workspace.showDockItem(panel(uri));
+      });
+      const events = workspace.onDidOpen((event) => opened.push(event.item));
+      try {
+        const outer = workspace.showDockItem(item, { focus: true });
+        assert.ok(nested === item);
+        assert.equal(opened.length, 1);
+        assert.ok(opened[0] === item);
+        assert.ok(workspace.getActivePane() === centerPane);
+        assert.equal(outer, undefined);
+      } finally {
+        events.dispose();
+        observer.dispose();
+      }
+    });
+
+    it("preserves a reveal that runs while resolving an equivalent URI", () => {
+      const workspace = lumine.workspace;
+      const uri = "dock-spec://resolve";
+      const incoming = panel(uri);
+      const owner = panel(uri);
+      const opened = [];
+      const events = workspace.onDidOpen((event) => opened.push(event.item));
+      incoming.getURI = () => {
+        workspace.showDockItem(owner, { location: "right" });
+        return uri;
+      };
+      try {
+        const shown = workspace.showDockItem(incoming);
+        assert.equal(opened.length, 1);
+        assert.ok(opened[0] === owner);
+        assert.ok(workspace.getRightDock().getActivePaneItem() === owner);
+        assert.equal(workspace.paneForItem(incoming), undefined);
+        assert.equal(shown, undefined);
+      } finally {
+        events.dispose();
+      }
+    });
+
+    it("does not announce a panel superseded while reading its URI", () => {
+      const workspace = lumine.workspace;
+      const dock = workspace.getLeftDock();
+      const item = panel("dock-spec://stale");
+      const other = panel("dock-spec://replacement");
+      workspace.showDockItem(item);
+      const pane = workspace.paneForItem(item);
+      pane.addItem(other);
+      const opened = [];
+      const events = workspace.onDidOpen((event) => opened.push(event.item));
+      const uri = item.getURI();
+      workspace.destroyedItemURIs.push(uri);
+      let switched = false;
+      item.getURI = () => {
+        if (!switched) {
+          switched = true;
+          pane.activateItem(other);
+        }
+        return uri;
+      };
+      try {
+        const shown = workspace.showDockItem(item);
+        assert.equal(switched, true);
+        assert.ok(dock.getActivePaneItem() === other);
+        assert.equal(opened.length, 0);
+        assert.ok(workspace.destroyedItemURIs.includes(uri));
+        assert.equal(shown, undefined);
+      } finally {
+        events.dispose();
+      }
+    });
+
+    it("keeps a dock command's placement in the window and persists a later move", (t) => {
+      const workspace = lumine.workspace;
+      const original = workspace.enablePersistence;
+      workspace.enablePersistence = true;
+      const save = t.mock.method(workspace.itemLocationStore, "save", () => {});
+      const remove = t.mock.method(workspace.itemLocationStore, "delete", () => {});
+      const uri = "dock-spec://window-placement";
+      const item = panel(uri);
+      try {
+        workspace.showDockItem(item, { location: "right" });
+        assert.ok(
+          workspace
+            .serialize()
+            .dockItemLocations.some(([name, location]) => name === uri && location === "right"),
+        );
+        assert.equal(save.mock.callCount(), 0);
+        assert.equal(remove.mock.callCount(), 0);
+        workspace
+          .paneForItem(item)
+          .moveItemToPane(item, workspace.getLeftDock().getActivePane(), 0);
+        assert.equal(remove.mock.callCount(), 1);
+        assert.deepEqual(remove.mock.calls[0].arguments, [uri]);
+        assert.equal(
+          workspace.serialize().dockItemLocations.some(([name]) => name === uri),
+          false,
+        );
+      } finally {
+        workspace.enablePersistence = original;
+      }
+    });
+
     it("toggles the requested visibility when restore is still masking the dock", () => {
       const workspace = lumine.workspace;
       const dock = workspace.getLeftDock();
