@@ -51,6 +51,35 @@ The [128 synthetic measurements](../benchmark/results/editor-interactions-2026-1
 
 The bundled profile used the default One Day themes and 55 active packages. It ran the standard JavaScript and Python cases plus expression typing in JavaScript, Python and IPython. Expression p95 values were 8.5–9.8 ms. The two profiles differ in viewport, theme and available grammars. Use the paired development runs above to assess changes between revisions.
 
+## Typing with a completion list
+
+The [suggestion results](../benchmark/results/suggestions-2026-12-28.csv) cover two A B B A comparisons on the same development machine. Each version received 384 characters across 16 trials in JavaScript, Python, IPython and SOFiSTiK at 480 and 12000 rows. A local provider supplied twelve items. The benchmark opened the list before typing and verified that it stayed active for all 24 characters per file. Each sequence used 20 ms input spacing.
+
+The original Autocomplete package published the arrow position as a CSS custom property on the editor. That caused thousands of syntax elements to recalculate style as the caret moved. On editor `b8dd7d60bc`, moving the value to the popup and coalescing reads reduced the estimate of missed callbacks from 723 to 40. The final package also limits inheritance to the two arrow layers.
+
+The following rows compare Autocomplete `81dc911f12` and `6d1d45e0eb` on editor `5cc50dc532`. Each cell lists the two p95 frame intervals in milliseconds at 12000 rows. Both sizes contributed to the totals below.
+
+| Language   | Earlier     | Updated    |
+| ---------- | ----------- | ---------- |
+| JavaScript | 41.8 / 41.7 | 8.5 / 8.4  |
+| Python     | 41.7 / 41.8 | 8.5 / 8.4  |
+| IPython    | 41.7 / 41.6 | 8.5 / 8.5  |
+| SOFiSTiK   | 33.4 / 33.4 | 16.7 / 8.5 |
+
+Across the 16 trials per version, missed callbacks fell from 720 across 253 recorded intervals to 10 across 893. The largest gap fell from 50.1 to 25.0 ms. Input-to-layout p95 ranged from 6.0 to 10.6 ms earlier and 8.5 to 12.2 ms after the change. That measure starts when the renderer receives the event. It excludes time waiting for the renderer to accept the next character, and several events can share a layout. Measuring only that latency missed the cost of moving the pointer after layout.
+
+## Resizing an annotation gutter
+
+Git Blame also wrote an inherited width on the editor. Its gutter now owns a non-inheriting width. In an A B B A comparison of `94406f20a6` and `a7c3edc2e5`, the editor ran real gutter decorations with synthetic attribution alternating on each line. The benchmark sent 30 mouse moves 16 ms apart, waited two frames at the turning point and returned over 30 more moves. It checked the widths at 250, 160 and 250 px, the final setting, release of the layout drag, selection identity, visible row coverage and mounted marker counts.
+
+| Document   | Rows   | Mounted markers | Earlier p95 (ms) | Updated p95 (ms) |
+| ---------- | ------ | --------------- | ---------------- | ---------------- |
+| JavaScript | 12000  | 55              | 458.3            | 16.7             |
+| Python     | 12461  | 64              | 75.0             | 8.4              |
+| SOFiSTiK   | 195789 | 110             | 33.3             | 8.5              |
+
+These are pooled animation callback intervals during the drag. The original JavaScript editor received only 22 of 60 moves per trial after Chromium coalesced the input. All three documents received all 60 moves in each updated trial. In JavaScript, style recalculation during the drag fell from 998–1019 ms to 34–35 ms.
+
 ## Moving selected lines
 
 An additional control compared the [prepared move optimization](syntax-worker.md) enabled and disabled in the same development window. Each trial selected three lines in reverse, moved them with automatic indentation and restored the source. A pair of trials per variant alternated direction on each of 12 commands at a requested spacing of 36 ms. A second pair moved down for all 12 commands. The first series used A B B A order and the second B A A B. Times below are medians from dispatch to the first matching visible layout in milliseconds. Commands can queue behind a previous move, so a series can take much longer than its requested spacing.
@@ -64,6 +93,19 @@ An additional control compared the [prepared move optimization](syntax-worker.md
 
 The wrapped JavaScript case exposed a regression during development. Reusing the prepared parse could publish intermediate highlighting work between consecutive moves. Large single-root documents now keep their original coalescing behavior. A matching draft can supply the next parse in smaller files and documents with embedded languages. Changes to indentation, ownership or parser ranges still require ordinary processing. Automatic indentation can exceed the frame budget even when animation callbacks remain regular.
 
+### Repeated downward moves
+
+A later comparison used editor `096491a523` and `5cc50dc532` with the same development packages. It ran A B B A followed by B A A B. Each run moved three reversed lines down 18 times at a requested spacing of 36 ms. The two versions produced identical text around each edit, selection ranges and directions, and full document contents at the end of each run. Reverting the checkpoint restored the original source. The table shows median / p95 dispatch-to-layout times in milliseconds for 72 moves per document and version.
+
+| Document                              | Rows  | Earlier       | Updated      |
+| ------------------------------------- | ----- | ------------- | ------------ |
+| Python with annotation layers         | 12461 | 115.8 / 253.0 | 21.8 / 254.1 |
+| IPython with an embedded Python layer | 43038 | 98.2 / 140.2  | 90.5 / 145.8 |
+| Generated Python functions            | 12005 | 30.7 / 50.1   | 26.1 / 50.3  |
+| Generated IPython functions           | 12005 | 42.8 / 62.2   | 40.8 / 55.9  |
+
+The Python example had 16 TODO layers that could not affect indentation. The worker now replays a bounded journal without waiting for those layers. It also accepts a small move immediately behind a posted edit and waits for both replies before publishing. The full sequence in that file took 1.31–2.17 s earlier and 0.87–1.29 s after the change. The most expensive steps still cross temporarily invalid syntax. In those cases checking indentation can require a fresh parse. The median improvement does not extend to every tail measurement.
+
 ## Unicode input
 
 The `--identifiers` pass sends one character at a time through `Input.insertText`. Its 28 characters include Polish and Greek letters. The editor code matches `7c3dc12721`. The bundled comparison used the same updated sources with the previous IPython grammar `971e449093` and then the installed `75bc2fdd04` package. The CSV identifies the editor and IPython package separately. The development runs also used the updated grammar.
@@ -76,6 +118,12 @@ JavaScript's `\w` test excluded those letters from the previous IPython content 
 | 12000        | 769.4 ms                     | 9.1 ms                       | 10.1 ms                          |
 
 The table gives p95 input-to-layout time. At 43000 rows in the development profile, p95 was 10.0 ms for JavaScript, 9.6 ms for Python, 9.4 ms for IPython and 10.6 ms inside a SOFiSTiK comment.
+
+### Composition and cancellation
+
+Ordinary Unicode insertion and IME composition exercise different paths. In an indented JavaScript line, a final repeated composition update could start a private indentation draft. Rolling back its checkpoint immediately then cancelled the draft and dropped the committed character. A checkpoint created while Enter was pending could also remove that newline. Checkpoints, previews and commits now share input ordering. Only the final text requests indentation and emits the settled input.
+
+The development window received real Chromium composition events through `Input.imeSetComposition` and `Input.insertText`. All 30 cases passed across JavaScript, Python, IPython, SOFiSTiK, TypeScript and TSX. They included a pause before committing `あ`, an immediate following key, cancellation, composition after Enter and committing `ą`. Checks included the final text, input notifications, focus, undo and redo. Separate renderer tests cover replacing a selection, changing documents, disabling input and both orders of `textInput` and `compositionend`.
 
 ## Repeated typing and replacement at multiple cursors
 
