@@ -40,6 +40,7 @@ const observeDockItemVisibility = require("./items/dock-item-visibility");
 const EditorBufferObservers = require("./items/editor-buffer-observers");
 const EditorGrammarObservers = require("./items/editor-grammar-observers");
 const ActiveItemObservers = require("./items/active-item-observers");
+const WorkspaceObservations = require("./items/workspace-observations");
 const WorkspaceItemIndex = require("./items/item-index");
 const CommandAvailabilityObserver = require("../commands/availability-observer");
 const DockItemPresentation = require("./items/dock-item-presentation");
@@ -302,6 +303,7 @@ module.exports = class Workspace extends Model {
   #itemOpenRequests;
   #fileMoves = new FileMoveCoordinator();
   #textFileProbe = new TextFileProbe();
+  #observations = new WorkspaceObservations(this);
   #editorBufferObservers;
   #grammarObservers;
   #activeItems;
@@ -528,8 +530,12 @@ module.exports = class Workspace extends Model {
    * @category Event Subscription
    */
   observeWindows(callback) {
-    for (const editorWindow of this.getWindows()) callback(editorWindow);
-    return this.emitter.on("did-add-window", callback);
+    return this.#observations.collection(
+      () => this.getWindows(),
+      (notify) => this.emitter.on("did-add-window", notify),
+      (window) => this.#windows.has(window),
+      callback,
+    );
   }
 
   /**
@@ -831,6 +837,7 @@ module.exports = class Workspace extends Model {
     try {
       // Retire observers before any window closes. A failed package cleanup
       // must not strand the next generation on a disposed observer registry.
+      captureLifecycleError(failures, () => this.#observations.dispose());
       captureLifecycleError(failures, () => this.#editorBufferObservers?.dispose());
       this.#editorBufferObservers = null;
       const domWindow = this.#windows.main?.getDOMWindow();
@@ -845,6 +852,7 @@ module.exports = class Workspace extends Model {
       captureLifecycleError(failures, () => this.#activeItems.dispose());
       this.emitter.dispose();
       this.emitter = new Emitter();
+      this.#observations = new WorkspaceObservations(this);
 
       captureLifecycleError(failures, () => this.#grammarObservers.dispose());
 
@@ -1234,24 +1242,12 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeTextEditors(callback) {
-    // An initial callback can synchronously add an editor that isn't in the
-    // snapshot. Deduplicate the snapshot and live events only during setup.
-    let seen = new Set();
-    const notify = (textEditor) => {
-      if (subscription.disposed || seen?.has(textEditor)) return;
-      seen?.add(textEditor);
-      callback(textEditor);
-    };
-    const subscription = this.onDidAddTextEditor(({ textEditor }) => notify(textEditor));
-    try {
-      for (const textEditor of this.getTextEditors()) notify(textEditor);
-    } catch (error) {
-      subscription.dispose();
-      throw error;
-    } finally {
-      seen = null;
-    }
-    return subscription;
+    return this.#observations.collection(
+      () => this.getTextEditors(),
+      (notify) => this.onDidAddTextEditor(({ textEditor }) => notify(textEditor)),
+      (textEditor) => this.paneForItem(textEditor),
+      callback,
+    );
   }
 
   /**
@@ -1287,8 +1283,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observePaneItems(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.observePaneItems(callback)),
+    return this.#observations.collection(
+      () => this.getPaneItems(),
+      (notify) => this.onDidAddPaneItem(({ item }) => notify(item)),
+      (item) => this.paneForItem(item),
+      callback,
     );
   }
 
@@ -1395,8 +1394,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeActivePaneItem(callback) {
-    callback(this.getActivePaneItem());
-    return this.onDidChangeActivePaneItem(callback);
+    return this.#observations.active(
+      () => this.getActivePaneItem(),
+      (notify) => this.onDidChangeActivePaneItem(notify),
+      callback,
+    );
   }
 
   /**
@@ -1412,9 +1414,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeActiveTextEditor(callback) {
-    callback(this.getActiveTextEditor());
-
-    return this.onDidChangeActiveTextEditor(callback);
+    return this.#observations.active(
+      () => this.getActiveTextEditor(),
+      (notify) => this.onDidChangeActiveTextEditor(notify),
+      callback,
+    );
   }
 
   /**
@@ -1444,9 +1448,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeActiveFileTextEditor(callback) {
-    callback(this.getActiveFileTextEditor());
-
-    return this.onDidChangeActiveFileTextEditor(callback);
+    return this.#observations.active(
+      () => this.getActiveFileTextEditor(),
+      (notify) => this.onDidChangeActiveFileTextEditor(notify),
+      callback,
+    );
   }
 
   /**
@@ -1476,9 +1482,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeActiveEmbeddedTextEditor(callback) {
-    callback(this.getActiveEmbeddedTextEditor());
-
-    return this.onDidChangeActiveEmbeddedTextEditor(callback);
+    return this.#observations.active(
+      () => this.getActiveEmbeddedTextEditor(),
+      (notify) => this.onDidChangeActiveEmbeddedTextEditor(notify),
+      callback,
+    );
   }
 
   /**
@@ -1513,9 +1521,7 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidAddPane(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onDidAddPane(callback)),
-    );
+    return this.#observations.acrossContainers((container) => container.onDidAddPane(callback));
   }
 
   /**
@@ -1531,8 +1537,8 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onWillDestroyPane(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onWillDestroyPane(callback)),
+    return this.#observations.acrossContainers((container) =>
+      container.onWillDestroyPane(callback),
     );
   }
 
@@ -1549,9 +1555,7 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidDestroyPane(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onDidDestroyPane(callback)),
-    );
+    return this.#observations.acrossContainers((container) => container.onDidDestroyPane(callback));
   }
 
   /**
@@ -1566,8 +1570,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observePanes(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.observePanes(callback)),
+    return this.#observations.collection(
+      () => this.getPanes(),
+      (notify) => this.onDidAddPane(({ pane }) => notify(pane)),
+      (pane) => this.#ownsPane(pane),
+      callback,
     );
   }
 
@@ -1597,8 +1604,11 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   observeActivePane(callback) {
-    callback(this.getActivePane());
-    return this.onDidChangeActivePane(callback);
+    return this.#observations.active(
+      () => this.getActivePane(),
+      (notify) => this.onDidChangeActivePane(notify),
+      callback,
+    );
   }
 
   /**
@@ -1616,9 +1626,7 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose()` can be called to unsubscribe.
    */
   onDidAddPaneItem(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onDidAddPaneItem(callback)),
-    );
+    return this.#observations.acrossContainers((container) => container.onDidAddPaneItem(callback));
   }
 
   /**
@@ -1636,8 +1644,8 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose` can be called to unsubscribe.
    */
   onWillDestroyPaneItem(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onWillDestroyPaneItem(callback)),
+    return this.#observations.acrossContainers((container) =>
+      container.onWillDestroyPaneItem(callback),
     );
   }
 
@@ -1655,8 +1663,8 @@ module.exports = class Workspace extends Model {
    * @returns {Disposable} on which `.dispose` can be called to unsubscribe.
    */
   onDidDestroyPaneItem(callback) {
-    return new CompositeDisposable(
-      ...this.getPaneContainers().map((container) => container.onDidDestroyPaneItem(callback)),
+    return this.#observations.acrossContainers((container) =>
+      container.onDidDestroyPaneItem(callback),
     );
   }
 
@@ -3207,6 +3215,7 @@ module.exports = class Workspace extends Model {
     this.#defaultDockItems.clear();
     const failures = [];
     const capture = (callback) => captureLifecycleError(failures, callback);
+    capture(() => this.#observations.dispose());
     capture(() => this.#services.dispose());
     for (const editorWindow of this.getWindows()) capture(() => editorWindow.destroy());
     this.#layoutGeneration++;
@@ -3289,9 +3298,9 @@ module.exports = class Workspace extends Model {
 
   getVisiblePaneContainers() {
     const center = this.getCenter();
-    return lumine.workspace
-      .getPaneContainers()
-      .filter((container) => container === center || container.isVisible());
+    return this.getPaneContainers().filter(
+      (container) => container === center || container.isVisible(),
+    );
   }
 
   /**
