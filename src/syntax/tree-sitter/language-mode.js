@@ -141,6 +141,7 @@ class TreeSitterLanguageMode {
     queryBudget,
     reportFailure,
     initialSyntaxSnapshot,
+    initialMoveInput,
     initialSyntaxChanges,
     indentationOnly = false,
     indentationRanges = null,
@@ -151,6 +152,7 @@ class TreeSitterLanguageMode {
     this.document = new TreeSitterDocument(buffer);
     for (const batch of initialSyntaxChanges ?? []) this.document.apply(batch);
     this.initialSyntaxSnapshot = initialSyntaxSnapshot;
+    this.initialMoveInput = initialMoveInput;
     this.indentationOnly = indentationOnly;
     this.indentationRanges = indentationOnly ? indentationRanges : null;
     this.editedIndentationRows = indentationOnly ? editedIndentationRows : null;
@@ -330,6 +332,7 @@ class TreeSitterLanguageMode {
     this.foldRenderingRecovery = null;
     release(() => this.initialSyntaxSnapshot?.close());
     this.initialSyntaxSnapshot = null;
+    this.initialMoveInput = null;
     release(() => this.invalidateSyntaxConfiguration());
     release(() => this.cancelPendingRootUpdate());
     release(() => this.document.close());

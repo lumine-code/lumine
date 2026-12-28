@@ -169,6 +169,73 @@ async function planInput(host, data, request, transport) {
   }
 }
 
+for (const prior of ["move", "indent", "error", "gap"]) {
+  test(
+    `repeated line moves use a complete live journal after a pending ${prior}`,
+    { timeout: 10000 },
+    async (t) => {
+      const lines = ["a = 1\r\n", "b = 2\r\n", "c = 3\r\n"];
+      const source = lines.join("") + (prior === "error" ? "broken = (\r\n" : "");
+      const { host, session, data } = await setup(source);
+      const { mode, buffer } = session;
+      const start = lines[0].length;
+      const root = mode.rootLanguageLayer.backgroundTree;
+      const gate = Promise.withResolvers();
+      try {
+        t.mock.method(mode, "waitForRootUpdate", () => gate.promise);
+        const acquire = mode.acquireInputParsePriority.bind(mode);
+        const warm = t.mock.method(mode, "acquireInputParsePriority", (priority) => {
+          gate.resolve();
+          return acquire(priority);
+        });
+        const live = [
+          { startIndex: 2 * start, oldEndIndex: 2 * start, text: lines[0] },
+          { startIndex: 0, oldEndIndex: start, text: "" },
+        ];
+        if (prior === "indent")
+          live.push({ startIndex: 2 * start, oldEndIndex: 2 * start, text: "  " });
+        await host.dispatch("edit", { session: 1, beforeRevision: 0, revision: 1, changes: live });
+        mode.waitForRootUpdate.mock.restore();
+        const before = buffer.getText();
+        assert.notEqual(root.revision, buffer.getTextRevision());
+        if (prior === "gap") mode.document.clearHistory();
+        const copies = t.mock.method(Parser, "prepareTree");
+        const result = await host.dispatch("prepared-indent", {
+          ...data,
+          revision: 1,
+          target: 2,
+          changes: [
+            { startIndex: 0, oldEndIndex: start, text: "" },
+            { startIndex: start, oldEndIndex: start, text: lines[1] },
+          ],
+          ranges: [[1, 1]],
+          inline: true,
+          tabLength: 4,
+          options: { isPastedText: false },
+        });
+        assert.deepEqual(result.value.levels, [[1, 0]]);
+        assert.equal(warm.mock.callCount(), prior === "move" ? 0 : 1);
+        if (prior === "move") {
+          const replay = copies.mock.calls.find(({ arguments: args }) => args[0] === root);
+          assert.ok(replay);
+          assert.equal(replay.arguments[2].edits.length, 4);
+          assert.equal(replay.arguments[1].toString(), source);
+          assert.ok(mode.rootLanguageLayer.backgroundTree === root);
+        }
+        assert.equal(host.sessions.size, 1);
+        assert.equal(buffer.getText(), before);
+        gate.resolve();
+        await host.dispatch("settle", { ...data, revision: 1 });
+        assert.equal(mode.rootLanguageLayer.tree.revision, buffer.getTextRevision());
+        assert.equal(root.input, source);
+      } finally {
+        gate.resolve();
+        host.close();
+      }
+    },
+  );
+}
+
 for (const transport of ["bounded", "streamed"]) {
   test(
     `${transport} token edits use the pending parent revision as their incremental parse base`,

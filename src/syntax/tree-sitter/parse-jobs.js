@@ -4,6 +4,7 @@ const runtime = require("./runtime");
 const TreeSitterParser = require("./parser");
 const parserScheduler = require("./scheduler");
 const waitWithSignal = require("../../base/wait-with-signal");
+const { captureMoveInput } = require("./input/pending-move");
 
 // The snapshot, included ranges and compacted edits must refer to the same
 // submitted revision whether a parser finishes now or resumes on a later turn.
@@ -23,6 +24,10 @@ function parseOptions(mode, capture, scopeName, signal, includedRanges, extraEdi
 // Explicit reads and indentation candidates require the ordinary snapshot.
 // Only a root update can discard a dense journal before asking for a parser.
 function captureInput(mode, previous, layer) {
+  if (mode.initialMoveInput && !previous && layer && layer === mode.rootLanguageLayer) {
+    const input = captureMoveInput(mode, layer);
+    if (input) return input;
+  }
   if (
     previous &&
     mode.useAsyncParsing &&

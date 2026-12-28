@@ -4,6 +4,7 @@ const TextBuffer = require("../../../buffer/text-buffer");
 const indentationContext = require("./indentation-context");
 const runtime = require("../../tree-sitter/runtime");
 const { createInputSnapshot, isWhitespaceInsertion } = require("../../tree-sitter/input/snapshot");
+const { pendingMoveInput } = require("../../tree-sitter/input/pending-move");
 const { SNAPSHOT_PACKET_UNITS } = require("../protocol");
 const { aborted, waitFor } = require("./request");
 
@@ -151,7 +152,8 @@ async function initializeSession(host, session, data, signal) {
   // publication of the text and its incremental parse. Without a current
   // baseline the private request would parse the whole document afresh.
   // Only wait on an existing input dependency, never on a cold open or a
-  // plain fork. The speculative edit still gets its own, fully parsed tree.
+  // plain fork. A short sequence of whole-line transfers can replay both
+  // journals directly. The draft always gets its own fully parsed tree.
   const project = changes && isWhitespaceInsertion(changes);
   const parentMode = session.forkBase?.mode;
   const warmRow = data.indentationRanges?.[0]?.[0];
@@ -162,8 +164,10 @@ async function initializeSession(host, session, data, signal) {
     parentMode.rootLanguageLayer?.backgroundTree &&
     !parentMode.hasExternalInjectionContent &&
     (parentMode.transactionChangeCount > 0 || !parentMode.publicationPending);
+  if (refreshBaseline && !project && !session.inputBaseline && !data.singleUseInput)
+    session.initialMoveInput = pendingMoveInput(session.forkBase, changes);
   let snapshot;
-  if (project || refreshBaseline) {
+  if (project || (refreshBaseline && !session.initialMoveInput)) {
     const mode = await settleInputBaseline(host, session, signal, project ? undefined : warmRow);
     signal?.throwIfAborted();
     if (

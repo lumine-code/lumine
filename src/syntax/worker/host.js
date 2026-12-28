@@ -301,6 +301,7 @@ class SyntaxWorkerHost {
           this.failSession(session, error);
       },
       initialSyntaxSnapshot: session.initialSyntaxSnapshot,
+      initialMoveInput: session.initialMoveInput,
       initialSyntaxChanges: session.initialSyntaxChanges,
       parsePriority: session.purpose === "input" ? INPUT_PARSE_PRIORITY : undefined,
       indentationOnly: Boolean(session.parent),
@@ -309,6 +310,7 @@ class SyntaxWorkerHost {
       scopedPresentation: !session.parent,
     });
     session.initialSyntaxSnapshot = null;
+    session.initialMoveInput = null;
     session.initialSyntaxChanges = null;
     session.captureInitialChanges?.dispose();
     // The renderer owns presentation windows. Semantic work must not also
@@ -401,6 +403,7 @@ class SyntaxWorkerHost {
     session.captureInitialChanges?.dispose();
     session.inputSnapshot?.destroy();
     session.inputBaseline = null;
+    session.initialMoveInput = null;
     session.inputChanges = null;
     session.forkBase = null;
     session.initialSyntaxSnapshot?.close();
