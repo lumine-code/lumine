@@ -416,6 +416,12 @@ module.exports = class TextEditorComponent {
   // Everything else retains the complete update path as its correctness
   // fallback.
   updateScrollAnimationFrame({ horizontal, vertical }) {
+    if (this.extendSelectionOnScroll) {
+      const model = this.props.model;
+      this.extendSelectionOnScroll();
+      if (this.props.model !== model || model.isDestroyed() || !this.attached || !this.visible)
+        return false;
+    }
     if (!this.canUpdateForScrollOnly(horizontal, vertical)) {
       this.updateSync({ updateMode: UPDATE_MODE_NORMAL });
       return false;
@@ -1518,6 +1524,7 @@ module.exports = class TextEditorComponent {
     const wasVisible = this.visible;
     this.visible = false;
     this.disableNativeScroll(retainFrame);
+    this.stopDragging?.();
     this.keyboardScroll.blur();
     if (wasVisible && !this.visible) {
       this.props.model.setVisible(false);

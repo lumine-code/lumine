@@ -110,6 +110,7 @@ function didMouseDownOnContent(view, event) {
   };
   view.handleMouseDragUntilMouseUp({
     initialEvent: event,
+    extend,
     didDrag: (event, moved = true) => {
       const scrolled = moved && view.autoscrollOnMouseDrag(event);
       extend(event);
@@ -185,6 +186,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
   };
   view.handleMouseDragUntilMouseUp({
     initialEvent: event,
+    extend,
     didDrag: (event, moved = true) => {
       const scrolled = moved && view.autoscrollOnMouseDrag(event, true);
       extend(event);
@@ -199,14 +201,16 @@ function didMouseDownOnLineNumberGutter(view, event) {
   });
 }
 
-function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragging }) {
+function handleMouseDragUntilMouseUp(view, { initialEvent, extend, didDrag, didStopDragging }) {
   view.stopDragging?.();
   const dragWindow = view.window;
   const { model } = view.props;
   const frame = new AnimationFrame();
   let pointer, processed;
+  let wheelPending = false;
 
   const advance = () => {
+    wheelPending = false;
     if (!view.visible || view.window !== dragWindow || model.isDestroyed()) return stop();
     // IntersectionObserver can lag behind a layout change. Keep the loop
     // alive but avoid hit-testing text nodes whose rects have disappeared.
@@ -225,6 +229,16 @@ function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragg
     if (pointer && !frame.pending) frame.schedule(dragWindow, advance);
   };
   const didMouseMove = (event) => {
+    // The browser can report another move at the press coordinates as
+    // content slides underneath. It must not start edge autoscroll.
+    if (
+      initialEvent &&
+      (!pointer || pointer === initialEvent) &&
+      event.clientX === initialEvent.clientX &&
+      event.clientY === initialEvent.clientY
+    )
+      return;
+    wheelPending = false;
     pointer = event;
     requestFrame();
   };
@@ -233,6 +247,7 @@ function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragg
     // mousemove. Track that endpoint, but only a real drag starts edge scrolling.
     pointer ??= initialEvent;
     processed = null;
+    if (!frame.pending && view.scrollAnimator?.applyingFrame) wheelPending = true;
     requestFrame();
   };
   const vertical = view.element.onDidChangeScrollTop?.(didScroll);
@@ -241,6 +256,10 @@ function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragg
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
     view.stopDragging = null;
+    if (extend) {
+      view.extendSelectionOnScroll = null;
+      view.nativeScroll?.wheel?.setSelecting(false);
+    }
     frame.dispose();
     vertical?.dispose();
     horizontal?.dispose();
@@ -261,6 +280,27 @@ function handleMouseDragUntilMouseUp(view, { initialEvent, didDrag, didStopDragg
   };
 
   view.stopDragging = stop;
+  if (extend) {
+    // Both axes have advanced by the time the animator publishes its frame.
+    // Resolve the stationary pointer against the pending offset now, so the
+    // following render paints the selection and text together. Real moves
+    // and edge autoscroll still own their scheduled drag frame.
+    view.extendSelectionOnScroll = () => {
+      if (
+        !wheelPending ||
+        view.window !== dragWindow ||
+        !view.visible ||
+        model.isDestroyed() ||
+        !view.isVisible()
+      )
+        return;
+      wheelPending = false;
+      frame.cancel();
+      processed = pointer;
+      extend(pointer);
+    };
+    view.nativeScroll?.wheel?.setSelecting(true);
+  }
   dragWindow.addEventListener("mousemove", didMouseMove);
   dragWindow.addEventListener("mouseup", stop, { capture: true });
   dragWindow.addEventListener("blur", stop);

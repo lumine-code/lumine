@@ -609,6 +609,90 @@ describe("Native document scrolling", () => {
     assert.deepEqual(editor.getCursorScreenPosition(), end);
   });
 
+  it("uses the editor wheel clock during a held selection and updates both endpoints in the frame", async (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const animator = manualFrames(view);
+    const native = view.nativeScroll;
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.scrollContainer.getBoundingClientRect();
+    const at = { clientX: rect.left + 100, clientY: rect.top + 110 };
+    const anchor = view.screenPositionForMouseEvent(at);
+    const wheel = (deltaY, deltaX = 0) => {
+      const event = {
+        isTrusted: true,
+        cancelable: true,
+        target: port,
+        deltaMode: 0,
+        deltaX,
+        deltaY,
+        timeStamp: animator.now(),
+        preventDefault: t.mock.fn(),
+      };
+      view.didMouseWheel(event);
+      assert.equal(event.preventDefault.mock.callCount(), 1);
+    };
+    assert.equal(native.wheel.blocking, false);
+    view.didMouseDownOnContent({ ...at, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    view.updateSync();
+    assert.equal(native.wheel.blocking, true);
+    wheel(200);
+    assert.ok(animator.isAnimating());
+    assert.equal(port.style.overflow, "hidden");
+    for (let i = 0; i < 10; i++) {
+      animator.advance(16);
+      assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(at));
+      assert.deepEqual(editor.getSelectedScreenRange().start, anchor);
+    }
+    assert.equal(element.getScrollTop(), 2200);
+    wheel(-80, 60);
+    animator.advance(16);
+    assert.ok(element.getScrollLeft() > 0);
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(at));
+    await conditionPromise(() => native.wheelTimer == null, "finish the held wheel gesture");
+    assert.equal(native.wheel.blocking, true);
+    window.dispatchEvent(new MouseEvent("mouseup", at));
+    assert.equal(native.wheel.blocking, false);
+    assert.equal(port.style.overflow, "auto");
+    assert.equal(native.wheelMode({ isTrusted: true, target: port, deltaY: 100 }), "native");
+  });
+
+  it("releases wheel ownership on blur even without any movement", (t) => {
+    const { view } = mount(t);
+    const rect = view.refs.scrollContainer.getBoundingClientRect();
+    view.didMouseDownOnContent({
+      clientX: rect.left + 70,
+      clientY: rect.top + 80,
+      button: 0,
+      detail: 1,
+    });
+    t.after(() => view.stopDragging?.());
+    assert.equal(view.nativeScroll.wheel.blocking, true);
+    window.dispatchEvent(new Event("blur"));
+    assert.equal(view.nativeScroll.wheel.blocking, false);
+    assert.equal(view.stopDragging, null);
+  });
+
+  it("keeps a stationary edge click still through duplicate moves and retires it when hidden", async (t) => {
+    const { editor, element, view } = mount(t);
+    const rect = view.refs.scrollContainer.getBoundingClientRect();
+    const point = { clientX: Math.floor(rect.left + 100), clientY: Math.floor(rect.bottom - 4) };
+    view.didMouseDownOnContent({ ...point, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    window.dispatchEvent(new MouseEvent("mousemove", { ...point, buttons: 1 }));
+    await frame();
+    await frame();
+    assert.equal(element.getScrollTop(), 0);
+    assert.ok(editor.getLastSelection().isEmpty());
+    view.didHide();
+    assert.equal(view.stopDragging, null);
+    view.didShow();
+    assert.equal(view.nativeScroll.wheel.blocking, false);
+  });
+
   it("keeps the gutter and rails stationary during diagonal motion", async (t) => {
     const { editor, view, port } = mount(t);
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));

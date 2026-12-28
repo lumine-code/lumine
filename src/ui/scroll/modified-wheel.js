@@ -22,7 +22,7 @@ function watch(window) {
       !binding.capture &&
       binding.element !== owner.element &&
       (outsideOwner || !binding.element.contains(owner.element));
-    binding.update(!!competing || (modified && !binding.panel));
+    binding.update(binding.selecting || !!competing || (modified && !binding.panel));
   }
   function refresh() {
     for (const binding of bindings) update(binding);
@@ -119,6 +119,10 @@ function watch(window) {
         claim: () => claim(binding),
         get blocking() {
           return binding.blocking;
+        },
+        setSelecting(selecting) {
+          binding.selecting = selecting;
+          update(binding);
         },
         dispose() {
           bindings.delete(binding);

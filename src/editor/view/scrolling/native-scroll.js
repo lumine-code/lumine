@@ -149,7 +149,7 @@ class NativeScroll {
     port.classList.add("editor-native-scroll");
     port.style.overflow = "auto";
     view.element.removeEventListener("wheel", view.didMouseWheel);
-    this.wheel = bindModifiedWheel(view.element, view.didMouseWheel);
+    this.bindWheel();
     this.onScroll = this.onScroll.bind(this);
     this.onEnd = this.onEnd.bind(this);
     port.addEventListener("scroll", this.onScroll, { passive: true });
@@ -174,6 +174,11 @@ class NativeScroll {
   clearRecentTiles() {
     for (const tile of this.recentTiles.values()) tile.destroy();
     this.recentTiles.clear();
+  }
+
+  bindWheel() {
+    this.wheel = bindModifiedWheel(this.view.element, this.view.didMouseWheel);
+    if (this.view.extendSelectionOnScroll) this.wheel.setSelecting(true);
   }
 
   // Reading token colors immediately after inserting rows forces Blink
@@ -213,6 +218,10 @@ class NativeScroll {
   wheelMode(event) {
     if (!event.isTrusted || !this.port.contains(event.target)) return "editor";
     const modified = event.altKey || event.ctrlKey || event.metaKey;
+    // The selection head and its hit test live on the renderer's clock.
+    // Take the first cancelable wheel pulse there while the button is down.
+    // A noncancelable continuation already belongs to the compositor.
+    const selecting = this.view.extendSelectionOnScroll && event.cancelable !== false;
     // A renderer stall can coalesce an entire sequence of precision events
     // into one large delta. The compositor already owns that gesture.
     const continuing = event.timeStamp - this.lastWheelTime < GESTURE_GAP;
@@ -221,10 +230,11 @@ class NativeScroll {
     if (first) {
       if (
         !modified &&
+        !selecting &&
         (continuing || event.shiftKey || event.deltaMode || Math.abs(event.deltaY) <= this.height)
       )
         return this.wheel.claim() ? "native" : "editor";
-      if (!modified) this.resizeReserve(JUMP_TILES);
+      if (!modified && !selecting) this.resizeReserve(JUMP_TILES);
       this.port.style.overflow = "hidden";
       this.wheel.dispose();
       this.wheel = null;
@@ -233,12 +243,12 @@ class NativeScroll {
     this.wheelTimer = this.window.setTimeout(() => {
       this.wheelTimer = null;
       this.port.style.overflow = "auto";
-      this.wheel = bindModifiedWheel(this.view.element, this.view.didMouseWheel);
+      this.bindWheel();
     }, GESTURE_GAP);
     this.onEnd();
     // The compositor may already have advanced the first step before its
     // passive event reaches us. Easing from the old position would rewind it.
-    if (first && !modified) return "jump";
+    if (first && !modified && !selecting) return "jump";
     // Blink may combine the first few pulses into a screen-sized jump,
     // then deliver smaller pulses separately. Keep the whole burst direct
     // so reversing it cannot discard the unfinished part of a glide.
@@ -351,6 +361,7 @@ class NativeScroll {
   // margins on every tick starves the next input. Keep the native range,
   // but publish a small tile window and its transform in one render.
   willMove(from, to) {
+    this.animatorStep = this.view.scrollAnimator.applyingFrame;
     const time = this.window.performance.now();
     const elapsed = this.time == null ? Infinity : time - this.time;
     this.time = time;
@@ -455,7 +466,7 @@ class NativeScroll {
     if (
       (view.keyboardScroll.active ||
         steadyWheel ||
-        (view.keyboardScroll.trackingCursor && view.scrollAnimator.applyingFrame)) &&
+        (this.animatorStep && view.scrollAnimator.isAnimating())) &&
       mounted != null &&
       !this.refill &&
       this.previousRows === rows
