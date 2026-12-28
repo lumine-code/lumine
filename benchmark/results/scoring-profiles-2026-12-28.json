@@ -1,0 +1,433 @@
+{
+  "date": "2026-12-28",
+  "platform": "Windows x64, Node 24.24.0, Electron 45.8.2",
+  "library": {
+    "installed": "ad47e97cccbf5c891ccca1249c3beab6b81d7216",
+    "previous": "aa9ba935cb8d7232d4513df45d616086bc3ce883",
+    "path": "b836a09674e1bd0f90d24740ae6b61d8ac7c82d8"
+  },
+  "method": [
+    "Each Chromium worker received synthetic Windows paths in batches of 1024. Paths span 2500 folders and ten recurring filename patterns with 1% dated document titles.",
+    "Each fresh worker ranked two sequences of 15 queries. The measured round trip includes full sorting, result transfer and 20 highlights. It excludes disk traversal, rendering, renderer callbacks and SelectList ranking cache hits.",
+    "The run alternated previous, path, installed, installed, path, previous, path, previous, previous and path. Installed and previous use Command-T without a profile.",
+    "The separate Node command trial compares default Fuzzaldrin with the command profile and primary labels. Static action names and initials have at least three characters and a unique target. Reverse queries put multiword actions before their namespace. These are generated queries and omit runtime availability and tags.",
+    "Title and explicit revision counts use only names from a local index. No file contents were accessed. The groups share one naming convention. Before and after use the same matcher with and without the path profile.",
+    "Each size used a single Electron renderer and a fresh worker per run. Setup includes worker startup and upload. Sequence medians include every run and both passes. Query counts agreed across all variants. These results do not estimate project indexing time."
+  ],
+  "paths": [
+    {
+      "candidates": 100000,
+      "queries": [
+        {
+          "query": "s",
+          "matches": 100000,
+          "previousMedianMs": 38.15,
+          "pathMedianMs": 38.25,
+          "installedMedianMs": 39.15
+        },
+        {
+          "query": "se",
+          "matches": 100000,
+          "previousMedianMs": 61.95,
+          "pathMedianMs": 62.75,
+          "installedMedianMs": 64.45
+        },
+        {
+          "query": "sea",
+          "matches": 31000,
+          "previousMedianMs": 40.4,
+          "pathMedianMs": 40.85,
+          "installedMedianMs": 44.9
+        },
+        {
+          "query": "sear",
+          "matches": 20000,
+          "previousMedianMs": 25,
+          "pathMedianMs": 25.4,
+          "installedMedianMs": 28.05
+        },
+        {
+          "query": "r",
+          "matches": 100000,
+          "previousMedianMs": 32.65,
+          "pathMedianMs": 32.9,
+          "installedMedianMs": 33.65
+        },
+        {
+          "query": "rb",
+          "matches": 10000,
+          "previousMedianMs": 9.05,
+          "pathMedianMs": 9.55,
+          "installedMedianMs": 9.55
+        },
+        {
+          "query": "rbuf",
+          "matches": 10000,
+          "previousMedianMs": 13.45,
+          "pathMedianMs": 14.3,
+          "installedMedianMs": 16.95
+        },
+        {
+          "query": "fi",
+          "matches": 10000,
+          "previousMedianMs": 5.35,
+          "pathMedianMs": 5.3,
+          "installedMedianMs": 5.7
+        },
+        {
+          "query": "filei",
+          "matches": 10000,
+          "previousMedianMs": 8.8,
+          "pathMedianMs": 9.5,
+          "installedMedianMs": 11.1
+        },
+        {
+          "query": "index",
+          "matches": 20000,
+          "previousMedianMs": 19.75,
+          "pathMedianMs": 20.75,
+          "installedMedianMs": 21.1
+        },
+        {
+          "query": "file-index",
+          "matches": 10000,
+          "previousMedianMs": 12.75,
+          "pathMedianMs": 13.6,
+          "installedMedianMs": 12.5
+        },
+        {
+          "query": "project/sea",
+          "matches": 21000,
+          "previousMedianMs": 57.85,
+          "pathMedianMs": 54.7,
+          "installedMedianMs": 67.65
+        },
+        {
+          "query": "unit-0123",
+          "matches": 1703,
+          "previousMedianMs": 15.35,
+          "pathMedianMs": 15.95,
+          "installedMedianMs": 13.6
+        },
+        {
+          "query": "handler-000011",
+          "matches": 1,
+          "previousMedianMs": 3.95,
+          "pathMedianMs": 4.05,
+          "installedMedianMs": 4.25
+        },
+        {
+          "query": "numbered document",
+          "matches": 1000,
+          "previousMedianMs": 13.35,
+          "pathMedianMs": 13.8,
+          "installedMedianMs": 16
+        }
+      ],
+      "previous": {
+        "setupMedianMs": 174,
+        "seriesMs": [
+          391.8,
+          339,
+          382.1,
+          336.3,
+          377.9,
+          333.2,
+          380.8,
+          338.6
+        ],
+        "seriesMedianMs": 358.45
+      },
+      "path": {
+        "setupMedianMs": 176.5,
+        "seriesMs": [
+          386.9,
+          340.1,
+          386,
+          338.4,
+          389.6,
+          340.4,
+          386.9,
+          340.1
+        ],
+        "seriesMedianMs": 363.2
+      },
+      "installed": {
+        "setupMedianMs": 180.5,
+        "seriesMs": [
+          415.6,
+          372.4,
+          409.4,
+          357.1
+        ],
+        "seriesMedianMs": 390.9
+      }
+    },
+    {
+      "candidates": 500000,
+      "queries": [
+        {
+          "query": "s",
+          "matches": 500000,
+          "previousMedianMs": 169.95,
+          "pathMedianMs": 172.95,
+          "installedMedianMs": 171.15
+        },
+        {
+          "query": "se",
+          "matches": 500000,
+          "previousMedianMs": 273.4,
+          "pathMedianMs": 275.3,
+          "installedMedianMs": 273.95
+        },
+        {
+          "query": "sea",
+          "matches": 155000,
+          "previousMedianMs": 188.7,
+          "pathMedianMs": 193,
+          "installedMedianMs": 210.45
+        },
+        {
+          "query": "sear",
+          "matches": 100000,
+          "previousMedianMs": 122.1,
+          "pathMedianMs": 122.25,
+          "installedMedianMs": 130.15
+        },
+        {
+          "query": "r",
+          "matches": 500000,
+          "previousMedianMs": 160.3,
+          "pathMedianMs": 159,
+          "installedMedianMs": 159.15
+        },
+        {
+          "query": "rb",
+          "matches": 50000,
+          "previousMedianMs": 41.25,
+          "pathMedianMs": 41.4,
+          "installedMedianMs": 41
+        },
+        {
+          "query": "rbuf",
+          "matches": 50000,
+          "previousMedianMs": 63.1,
+          "pathMedianMs": 65.65,
+          "installedMedianMs": 78.45
+        },
+        {
+          "query": "fi",
+          "matches": 50000,
+          "previousMedianMs": 25.2,
+          "pathMedianMs": 25.05,
+          "installedMedianMs": 25.25
+        },
+        {
+          "query": "filei",
+          "matches": 50000,
+          "previousMedianMs": 43.15,
+          "pathMedianMs": 45.45,
+          "installedMedianMs": 53.35
+        },
+        {
+          "query": "index",
+          "matches": 100000,
+          "previousMedianMs": 98,
+          "pathMedianMs": 100.4,
+          "installedMedianMs": 103.25
+        },
+        {
+          "query": "file-index",
+          "matches": 50000,
+          "previousMedianMs": 62.25,
+          "pathMedianMs": 65.8,
+          "installedMedianMs": 60.35
+        },
+        {
+          "query": "project/sea",
+          "matches": 105000,
+          "previousMedianMs": 284.65,
+          "pathMedianMs": 265.6,
+          "installedMedianMs": 325.2
+        },
+        {
+          "query": "unit-0123",
+          "matches": 14076,
+          "previousMedianMs": 81.1,
+          "pathMedianMs": 79.95,
+          "installedMedianMs": 73.2
+        },
+        {
+          "query": "handler-000011",
+          "matches": 1,
+          "previousMedianMs": 19,
+          "pathMedianMs": 19.9,
+          "installedMedianMs": 19.9
+        },
+        {
+          "query": "numbered document",
+          "matches": 5000,
+          "previousMedianMs": 68.8,
+          "pathMedianMs": 68.85,
+          "installedMedianMs": 80.65
+        }
+      ],
+      "previous": {
+        "setupMedianMs": 707.25,
+        "seriesMs": [
+          1694.7,
+          1710.9,
+          1709.3,
+          1683,
+          1712.5,
+          1692.5,
+          1723,
+          1689.9
+        ],
+        "seriesMedianMs": 1702
+      },
+      "path": {
+        "setupMedianMs": 744.2,
+        "seriesMs": [
+          1728.9,
+          1695.9,
+          1718.1,
+          1660.6,
+          1713.2,
+          1681.9,
+          1746.6,
+          1714.8
+        ],
+        "seriesMedianMs": 1714
+      },
+      "installed": {
+        "setupMedianMs": 705.9,
+        "seriesMs": [
+          1810.8,
+          1788.8,
+          1854.6,
+          1814.3
+        ],
+        "seriesMedianMs": 1812.55
+      }
+    }
+  ],
+  "quality": {
+    "commandCount": 1912,
+    "action": {
+      "total": 1257,
+      "before": {
+        "first": 1216,
+        "top5": 1252,
+        "none": 0,
+        "medianMs": 0.0497,
+        "p95Ms": 0.1427
+      },
+      "after": {
+        "first": 1256,
+        "top5": 1257,
+        "none": 0,
+        "medianMs": 0.0897,
+        "p95Ms": 0.444
+      }
+    },
+    "initial": {
+      "total": 558,
+      "before": {
+        "first": 415,
+        "top5": 516,
+        "none": 0,
+        "medianMs": 0.1504,
+        "p95Ms": 0.5435
+      },
+      "after": {
+        "first": 557,
+        "top5": 558,
+        "none": 0,
+        "medianMs": 0.3165,
+        "p95Ms": 0.9111
+      }
+    },
+    "reverse": {
+      "total": 1559,
+      "before": {
+        "first": 0,
+        "top5": 0,
+        "none": 1559,
+        "medianMs": 0.0337,
+        "p95Ms": 0.0724
+      },
+      "after": {
+        "first": 1554,
+        "top5": 1559,
+        "none": 0,
+        "medianMs": 0.0533,
+        "p95Ms": 0.133
+      }
+    },
+    "actionWithDetails": {
+      "total": 1257,
+      "before": {
+        "first": 1065,
+        "top5": 1213,
+        "none": 0,
+        "medianMs": 0.1106,
+        "p95Ms": 0.8677
+      },
+      "after": {
+        "first": 1256,
+        "top5": 1257,
+        "none": 0,
+        "medianMs": 0.4054,
+        "p95Ms": 1.4791
+      }
+    },
+    "initialWithDetails": {
+      "total": 558,
+      "before": {
+        "first": 154,
+        "top5": 274,
+        "none": 0,
+        "medianMs": 0.8308,
+        "p95Ms": 2.0765
+      },
+      "after": {
+        "first": 557,
+        "top5": 558,
+        "none": 0,
+        "medianMs": 1.1217,
+        "p95Ms": 2.501
+      }
+    },
+    "reverseWithDetails": {
+      "total": 1559,
+      "before": {
+        "first": 116,
+        "top5": 120,
+        "none": 1439,
+        "medianMs": 0.0565,
+        "p95Ms": 0.1342
+      },
+      "after": {
+        "first": 1554,
+        "top5": 1559,
+        "none": 0,
+        "medianMs": 0.174,
+        "p95Ms": 0.5883
+      }
+    },
+    "title": {
+      "total": 43,
+      "before": 0,
+      "after": 43,
+      "changedSet": 0
+    },
+    "explicit": {
+      "total": 87,
+      "before": 87,
+      "after": 87,
+      "changedSet": 0
+    }
+  },
+  "core": "b594e10bed80833f845cff5d64d37ce80dfde8cc"
+}
