@@ -76,7 +76,29 @@ function unwrap(wrapper) {
   wrapper.remove();
 }
 
+// Keep the scrollbars, overlays and hit-test viewport stationary. Move
+// the existing nodes in place so the hidden input keeps focus and IME.
+function mountFrame({ scrollContainer, gutterContainer, content }) {
+  const track = insertWrapper(scrollContainer, "editor-scroll-track");
+  const clip = insertWrapper(scrollContainer, "editor-scroll-frame");
+  clip.moveBefore(gutterContainer.element, scrollContainer);
+  const bands = [
+    insertWrapper(content, "editor-scroll-band"),
+    insertWrapper(gutterContainer.innerElement, "editor-scroll-band"),
+  ];
+  return { track, clip, bands };
+}
+
 class NativeScroll {
+  static releaseFrame(view) {
+    const frame = view.nativeScrollFrame;
+    if (!frame) return;
+    view.nativeScrollFrame = null;
+    for (const band of frame.bands) unwrap(band);
+    unwrap(frame.clip);
+    unwrap(frame.track);
+  }
+
   static eligible(view) {
     const model = view.props.model;
     const presentation = view.scrollbarPresentation;
@@ -105,7 +127,7 @@ class NativeScroll {
   constructor(view) {
     this.view = view;
     this.window = view.window;
-    const { clientContainer: port, gutterContainer, scrollContainer, content } = view.refs;
+    const port = view.refs.clientContainer;
     this.port = port;
     this.timeline = new this.window.ScrollTimeline({ source: port, axis: "block" });
     this.recentTiles = new Map();
@@ -113,16 +135,14 @@ class NativeScroll {
     this.extra = DEFAULT_TILES;
     this.base = 0;
     this.origin = 0;
-    this.nativeTop = this.nativeLeft = 0;
-    // Keep the scrollbars, overlays and hit-test viewport stationary. Move
-    // the existing nodes in place so the hidden input keeps focus and IME.
-    this.track = insertWrapper(scrollContainer, "editor-scroll-track");
-    this.clip = insertWrapper(scrollContainer, "editor-scroll-frame");
-    this.clip.moveBefore(gutterContainer.element, scrollContainer);
-    this.bands = [
-      insertWrapper(content, "editor-scroll-band"),
-      insertWrapper(gutterContainer.innerElement, "editor-scroll-band"),
-    ];
+    // Only the first mount has a known zero offset. Blink can restore an
+    // old position after display:none, even when the frame was unwrapped
+    // (null). Republish both axes, including a reset while hidden.
+    this.nativeTop = this.nativeLeft = view.nativeScrollFrame === undefined ? 0 : null;
+    const frame = (view.nativeScrollFrame ??= mountFrame(view.refs));
+    this.track = frame.track;
+    this.clip = frame.clip;
+    this.bands = frame.bands;
     this.layers = new Map();
     for (const band of this.bands) this.addLayer(band);
     for (const layer of view.element.verticalScrollLayers ?? []) this.addLayer(layer);
@@ -136,7 +156,7 @@ class NativeScroll {
     port.addEventListener("scrollend", this.onEnd);
   }
 
-  dispose() {
+  dispose(retainFrame = false) {
     const { port, view } = this;
     port.removeEventListener("scroll", this.onScroll);
     port.removeEventListener("scrollend", this.onEnd);
@@ -147,9 +167,7 @@ class NativeScroll {
     for (const layer of this.layers.keys()) this.removeLayer(layer);
     port.style.overflow = "clip";
     port.classList.remove("editor-native-scroll");
-    for (const band of this.bands) unwrap(band);
-    unwrap(this.clip);
-    unwrap(this.track);
+    if (!retainFrame) NativeScroll.releaseFrame(view);
     this.onEnd();
   }
 

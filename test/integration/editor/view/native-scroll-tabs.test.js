@@ -1,0 +1,207 @@
+"use strict";
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const TextEditor = require("../../../../src/editor/text-editor");
+const { conditionPromise } = require("../../../../spec/helpers/async-spec-helpers");
+
+function documents() {
+  lumine.config.set("editor.softWrap", false);
+  const workspace = lumine.workspace.getElement();
+  workspace.style.cssText = "position:fixed;left:0;top:0;width:720px;height:420px";
+  globalThis.attachToDOM(workspace);
+  const pane = lumine.workspace.getCenter().getActivePane();
+  const build = () => {
+    const editor = new TextEditor({
+      autoWidth: false,
+      autoHeight: false,
+      softWrapped: false,
+      wheelScrollMultiplier: 1,
+    });
+    editor.setText(Array.from({ length: 600 }, (_, i) => "Line " + i + "x".repeat(120)).join("\n"));
+    return editor;
+  };
+  const editor = build();
+  const other = build();
+  const show = () => pane.activateItem(editor, { activatePane: true });
+  const switchAway = () => pane.activateItem(other, { activatePane: true });
+  show();
+  const element = editor.getElement();
+  const view = element.getComponent();
+  const port = view.refs.clientContainer;
+  assert.ok(view.nativeScroll);
+  return { workspace, editor, element, other, view, port, show, switchAway };
+}
+
+function pulse(scroll, altKey = false) {
+  return scroll.wheelMode({
+    isTrusted: true,
+    target: scroll.port,
+    deltaY: 100,
+    deltaMode: 0,
+    timeStamp: performance.now(),
+    altKey,
+  });
+}
+
+describe("Native scroll state in background tabs", () => {
+  it("reuses just the wrappers and releases the active gesture, timer and layers", (t) => {
+    const { workspace, editor, element, view, port, show, switchAway, other } = documents();
+    const layer = document.createElement("div");
+    globalThis.attachToDOM(layer);
+    const binding = element.bindVerticalScrollLayer(layer);
+    t.after(() => binding.dispose());
+    const previous = view.nativeScroll;
+    const { track, clip, bands } = previous;
+    const ended = t.mock.fn();
+    const subscription = element.onDidEndScrollAnimation(ended);
+    t.after(() => subscription.dispose());
+    element.setScrollTop(2000);
+    assert.equal(pulse(previous), "native");
+    port.scrollTop = 2650;
+    port.scrollLeft = 32;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(previous.active);
+    assert.ok(previous.horizontalMotion);
+    const top = element.getScrollTop();
+    const left = element.getScrollLeft();
+    const width = port.clientWidth;
+    const row = view.getFirstVisibleRow() + 1;
+    const timer = previous.reserveTimer;
+    assert.ok(timer != null);
+    const clear = t.mock.method(window, "clearTimeout");
+    switchAway();
+    // Deliver the hidden state before the next browser scrollend.
+    view.didHide();
+    assert.equal(ended.mock.callCount(), 1);
+    assert.ok(clear.mock.calls.some((call) => call.arguments[0] === timer));
+    assert.ok(!view.nativeScroll);
+    assert.equal(previous.layers.size, 0);
+    assert.equal(previous.recentTiles.size, 0);
+    assert.ok(!previous.horizontalMotion);
+    assert.equal(layer.getAnimations().length, 0);
+    assert.equal(layer.style.transform, "");
+    assert.equal(layer.style.height, "");
+    assert.ok(track.isConnected);
+    assert.equal(pulse(other.getElement().getComponent().nativeScroll), "native");
+    binding.dispose();
+
+    workspace.style.width = "530px";
+    editor.getBuffer().setTextInRange(
+      [
+        [row, 0],
+        [row, 4],
+      ],
+      "Edit",
+    );
+    editor.update({ wheelScrollMultiplier: 0.5 });
+    show();
+    const current = view.nativeScroll;
+    assert.ok(current !== previous);
+    assert.ok(current.track === track && current.clip === clip);
+    assert.ok(current.bands.every((band, i) => band === bands[i]));
+    assert.equal(current.layers.has(layer), false);
+    assert.ok(port.clientWidth < width);
+    assert.equal(element.getScrollTop(), top);
+    assert.equal(element.getScrollLeft(), left);
+    assert.ok(Math.abs(port.scrollTop - 2 * top) <= 1);
+    assert.ok(Math.abs(port.scrollLeft - 2 * left) <= 1);
+    const line = element.querySelector('.line[data-screen-row="' + row + '"]');
+    assert.equal(line.textContent, editor.lineTextForBufferRow(row));
+    assert.ok(line.textContent.startsWith("Edit "));
+    const gutter = element.querySelector('.line-number[data-screen-row="' + row + '"]');
+    assert.ok(Math.abs(line.getBoundingClientRect().top - gutter.getBoundingClientRect().top) <= 1);
+    assert.ok(element.contains(document.activeElement));
+  });
+
+  it("does not rearm scrolling when an end observer refreshes the hidden editor", (t) => {
+    const { view, port, element, switchAway } = documents();
+    port.scrollTop = 500;
+    port.dispatchEvent(new Event("scroll"));
+    assert.ok(view.nativeScroll.active);
+    const refresh = t.mock.fn(() => view.updateSync());
+    const subscription = element.onDidEndScrollAnimation(refresh);
+    t.after(() => subscription.dispose());
+    switchAway();
+    view.didHide();
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.ok(!view.nativeScroll);
+    assert.equal(element.isVisible(), false);
+  });
+
+  for (const hidden of ["tab", "workspace"]) {
+    it(`honors a reset on both axes while the ${hidden} is hidden`, () => {
+      const { workspace, view, port, element, switchAway, show } = documents();
+      element.setScrollTop(2000);
+      element.setScrollLeft(40);
+      assert.ok(port.scrollTop > 0 && port.scrollLeft > 0);
+      if (hidden === "tab") switchAway();
+      else workspace.style.display = "none";
+      view.didHide();
+      element.setScrollTop(0);
+      element.setScrollLeft(0);
+      if (hidden === "tab") show();
+      else {
+        workspace.style.display = "";
+        view.didShow();
+      }
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(port.scrollTop, 0);
+      assert.equal(port.scrollLeft, 0);
+      assert.equal(element.getScrollTop(), 0);
+      assert.equal(element.getScrollLeft(), 0);
+      assert.ok(!view.nativeScroll.active);
+    });
+  }
+
+  it("drops the retained wrappers when a background tab no longer qualifies", (t) => {
+    const { editor, element, view, port, switchAway, show } = documents();
+    element.setScrollTop(2000);
+    const { track } = view.nativeScroll;
+    assert.equal(pulse(view.nativeScroll, true), "editor");
+    const timer = view.nativeScroll.wheelTimer;
+    assert.ok(timer != null);
+    const clear = t.mock.method(window, "clearTimeout");
+    switchAway();
+    view.didHide();
+    assert.ok(clear.mock.calls.some((call) => call.arguments[0] === timer));
+    assert.ok(track.isConnected);
+    editor.update({ nativeScrolling: false });
+    show();
+    assert.ok(!view.nativeScroll);
+    assert.equal(port.querySelector(".editor-scroll-track"), null);
+    assert.equal(port.style.overflow, "clip");
+    assert.equal(element.getScrollTop(), 2000);
+    editor.update({ nativeScrolling: true });
+    view.updateSync();
+    assert.ok(view.nativeScroll.track !== track);
+    assert.equal(port.querySelectorAll(".editor-scroll-track").length, 1);
+    assert.equal(element.getScrollTop(), 2000);
+    switchAway();
+    view.didHide();
+    editor.setText("short");
+    show();
+    assert.equal(element.getScrollTop(), 0);
+    assert.equal(port.querySelector(".editor-scroll-track"), null);
+  });
+
+  it("retires the hidden frame before moving a document to a different window", async (t) => {
+    const { editor, element, view, port, switchAway } = documents();
+    const extra = await lumine.workspace.openEditorWindow({ show: false });
+    t.after(() => lumine.workspace.discardEditorWindows());
+    const targetPane = extra.getEditorContainer().getActivePane();
+    element.setScrollTop(2000);
+    const { track } = view.nativeScroll;
+    switchAway();
+    await conditionPromise(() => !view.visible, "hide source tab");
+    assert.ok(track.isConnected);
+    await lumine.workspace.movePaneItem(editor, { targetPane });
+    assert.ok(!track.isConnected);
+    assert.ok(element.ownerDocument === extra.getDocument());
+    await conditionPromise(() => view.nativeScroll, "resume destination tab");
+    assert.ok(view.nativeScroll.window === extra.getDOMWindow());
+    assert.equal(port.querySelectorAll(".editor-scroll-track").length, 1);
+    assert.equal(element.getScrollTop(), 2000);
+    assert.equal(pulse(view.nativeScroll), "native");
+  });
+});

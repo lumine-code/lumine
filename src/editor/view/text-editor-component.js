@@ -1462,7 +1462,7 @@ module.exports = class TextEditorComponent {
       }
       this.overlayComponents.forEach((component) => component.didDetach());
 
-      this.didHide();
+      this.didHide({ detaching: true });
       this.attached = false;
       this.constructor.attachedComponents.delete(this);
     }
@@ -1505,16 +1505,27 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  didHide() {
-    this.disableNativeScroll();
+  didHide({ detaching = false } = {}) {
+    // Reparenting every highlighted token when a tab returns forces another
+    // layout during focus. Keep just the four wrappers while the pane hides
+    // this document. The gesture, listeners and animations still end now.
+    const retainFrame =
+      !detaching &&
+      this.element.style.display === "none" &&
+      this.element.parentElement?.classList.contains("item-views");
+    // An end-of-scroll observer can synchronously ask for a fresh render.
+    // It must see the hidden state before the old controller is released.
+    const wasVisible = this.visible;
+    this.visible = false;
+    this.disableNativeScroll(retainFrame);
     this.keyboardScroll.blur();
-    if (this.visible) {
-      this.visible = false;
+    if (wasVisible && !this.visible) {
       this.props.model.setVisible(false);
       this.scrollAnimator.finish();
       if (!this.visible) this.element.emitter.emit("did-change-visibility", false);
     }
     this.updateScrollbarActivity();
+    if (this.visible) return;
     const displayLayer = this.props.model.displayLayer;
     displayLayer.buffer.getLanguageMode().requestHighlighting?.(displayLayer, [], false);
   }
@@ -1644,11 +1655,14 @@ module.exports = class TextEditorComponent {
     }
   }
 
-  disableNativeScroll() {
-    if (!this.nativeScroll) return;
+  disableNativeScroll(retainFrame = false) {
+    if (!this.nativeScroll) {
+      if (!retainFrame) NativeScroll.releaseFrame(this);
+      return;
+    }
     const scroll = this.nativeScroll;
     this.nativeScroll = null;
-    scroll.dispose();
+    scroll.dispose(retainFrame);
     this.derivedDimensionsCache = {};
   }
 
