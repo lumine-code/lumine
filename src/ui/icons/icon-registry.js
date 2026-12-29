@@ -423,13 +423,15 @@ module.exports = class IconRegistry {
       );
     }
     // Icon themes keyed on language rather than extension resolve through the
-    // grammar registry, so a newly added grammar can change their answers.
+    // grammar registry, so unloading a grammar can change their answers too.
     if (this.grammars?.onDidAddGrammar) {
       const onGrammarChange = () => this.invalidate({ types: ["path"] });
       this.subscriptions.add(
         this.grammars.onDidAddGrammar(onGrammarChange),
         this.grammars.onDidUpdateGrammar(onGrammarChange),
       );
+      if (this.grammars.onDidRemoveGrammar)
+        this.subscriptions.add(this.grammars.onDidRemoveGrammar(onGrammarChange));
     }
   }
 
