@@ -138,16 +138,16 @@ class PaneAxis extends Model {
   }
 
   adjustFlexScale() {
-    // get current total flex scale of children
     let total = 0;
-    for (var child of this.children) {
-      total += child.getFlexScale();
-    }
-
-    const needTotal = this.children.length;
-    // set every child's flex scale by the ratio
-    for (child of this.children) {
-      child.setFlexScale((needTotal * child.getFlexScale()) / total);
+    for (const child of this.children) total += child.getFlexScale();
+    const count = this.children.length;
+    if (total === count) return;
+    // Closing the only expanded pane leaves zero-sized neighbors. Reopen
+    // them equally instead of persisting an invalid flex ratio.
+    for (const child of this.children) {
+      const current = child.getFlexScale();
+      const scale = total > 0 ? (count * current) / total : 1;
+      if (scale !== current) child.setFlexScale(scale);
     }
   }
 
@@ -162,9 +162,10 @@ class PaneAxis extends Model {
     this.unsubscribeFromChild(child);
 
     this.children.splice(index, 1);
-    this.adjustFlexScale();
-    this.emitter.emit("did-remove-child", { child, index });
-    if (!replacing && this.children.length < 2) {
+    const collapsing = !replacing && this.children.length === 1;
+    if (!collapsing) this.adjustFlexScale();
+    this.emitter.emit("did-remove-child", { child, index, collapsing });
+    if (collapsing && this.isAlive() && this.children.length === 1) {
       this.reparentLastChild();
     }
   }

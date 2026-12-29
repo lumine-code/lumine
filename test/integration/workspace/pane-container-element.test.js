@@ -2,6 +2,7 @@ const { describe, it, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { copyableElement } = require("../../../spec/helpers/pane-item-fixtures");
 const { waitForFrames } = require("../../../spec/helpers/async-spec-helpers");
+const enableScrollMotion = require("../../../spec/helpers/enable-scroll-motion");
 const PaneContainer = require("../../../src/workspace/panes/pane-container");
 const PaneAxis = require("../../../src/workspace/panes/pane-axis");
 
@@ -115,6 +116,147 @@ describe("PaneContainerElement", function () {
   });
 
   describe("when a pane is split", () => {
+    it("resizes visible items and their embedded editors without visiting hidden tabs", (t) => {
+      const container = new PaneContainer(params);
+      t.after(() => container.destroy());
+      const pane = container.getActivePane();
+      const element = container.getElement();
+      element.style.cssText = "width: 800px; height: 360px";
+      globalThis.attachToDOM(element);
+      const inactive = lumine.workspace.buildTextEditor();
+      const active = lumine.workspace.buildTextEditor();
+      const embedded = lumine.workspace.buildTextEditor({ mini: true });
+      t.after(() => embedded.destroy());
+      const panel = document.createElement("div");
+      panel.append(embedded.getElement());
+      pane.activateItem(inactive);
+      pane.activateItem(active);
+      const hidden = t.mock.method(inactive.getElement().component, "didResize");
+      const visible = t.mock.method(active.getElement().component, "didResize");
+      const nested = t.mock.method(embedded.getElement().component, "didResize");
+
+      const sibling = pane.splitRight({ activate: false, items: [panel] });
+      assert.equal(hidden.mock.callCount(), 0);
+      assert.ok(visible.mock.callCount() > 0);
+      assert.ok(nested.mock.callCount() > 0);
+      visible.mock.resetCalls();
+      sibling.destroy();
+      assert.equal(hidden.mock.callCount(), 0);
+      assert.equal(visible.mock.callCount(), 1);
+    });
+
+    it("preserves focus taken by another control during a split", (t) => {
+      const container = new PaneContainer(params);
+      t.after(() => container.destroy());
+      const element = container.getElement();
+      element.style.cssText = "width: 800px; height: 360px";
+      const other = document.createElement("input");
+      globalThis.attachToDOM(element);
+      globalThis.attachToDOM(other);
+      const pane = container.getActivePane();
+      const editor = lumine.workspace.buildTextEditor();
+      pane.activateItem(editor, { activatePane: true });
+      assert.ok(editor.getElement().contains(document.activeElement));
+      const view = editor.getElement().component;
+      const resize = view.didResize.bind(view);
+      let moved = false;
+      t.mock.method(view, "didResize", () => {
+        resize();
+        if (!moved) {
+          moved = true;
+          other.focus();
+        }
+      });
+
+      pane.splitRight({ activate: false });
+
+      assert.ok(moved);
+      assert.ok(document.activeElement === other);
+    });
+
+    it("reveals the current text at the new width after a hidden tab changed parents", async (t) => {
+      enableScrollMotion(t);
+      const container = new PaneContainer(params);
+      t.after(() => container.destroy());
+      const element = container.getElement();
+      element.style.cssText = "width: 800px; height: 360px";
+      globalThis.attachToDOM(element);
+      const pane = container.getActivePane();
+      const editor = lumine.workspace.buildTextEditor();
+      editor.setText("initial\n".repeat(180));
+      editor.update({ smoothScrolling: true, wheelScrollMultiplier: 1, wheelScrollDuration: 120 });
+      const other = lumine.workspace.buildTextEditor();
+      const input = document.createElement("input");
+      globalThis.attachToDOM(input);
+      pane.activateItem(editor);
+      const view = editor.getElement();
+      view.setUpdatedSynchronously(false);
+      const component = view.component;
+      const width = () => component.refs.clientContainer.offsetWidth;
+      await waitForFrames(() => component.visible && width() > 0 && component.nativeScroll, {
+        description: "native editor before a split",
+      });
+      const full = width();
+      const top = 70 * component.getLineHeight();
+      view.setScrollTop(top);
+      await waitForFrames(() => editor.getFirstVisibleScreenRow() === 70);
+      input.focus();
+      const resize = t.mock.method(component, "didResize");
+      let sibling;
+      for (const action of ["split", "collapse"]) {
+        pane.activateItem(other);
+        await waitForFrames(() => !component.isVisible(), { description: "hidden editor" });
+        assert.ok(view.hasAttribute("data-pane-layout-inactive"));
+        resize.mock.resetCalls();
+        if (action === "split") sibling = pane.splitRight({ activate: false });
+        else sibling.destroy();
+        assert.equal(resize.mock.callCount(), 0);
+        await editor.setTextInBufferRange(
+          [
+            [71, 0],
+            [71, 7],
+          ],
+          action,
+        );
+        pane.activateItem(editor);
+        await waitForFrames(
+          () => component.visible && component.getClientContainerWidth() === width(),
+        );
+        assert.ok(action === "split" ? width() < full : width() === full);
+        assert.equal(view.getScrollTop(), top);
+        assert.equal(component.lineComponentForRow(71)?.element.textContent, action);
+        assert.ok(document.activeElement === input);
+      }
+    });
+
+    it("still measures an unrelated editor moved during a pane layout", (t) => {
+      const container = new PaneContainer(params);
+      t.after(() => container.destroy());
+      const parent = document.createElement("div");
+      const destination = document.createElement("div");
+      parent.append(destination);
+      globalThis.attachToDOM(parent);
+      globalThis.attachToDOM(container.getElement());
+      const editor = lumine.workspace.buildTextEditor();
+      const other = lumine.workspace.buildTextEditor({ mini: true });
+      t.after(() => other.destroy());
+      const pane = container.getActivePane();
+      pane.activateItem(editor);
+      const outer = editor.getElement().component;
+      const move = outer.didMove.bind(outer);
+      const independent = other.getElement();
+      parent.append(independent);
+      const resize = t.mock.method(independent.component, "didResize");
+      t.mock.method(outer, "didMove", () => {
+        destination.moveBefore(independent, null);
+        move();
+      });
+
+      pane.splitRight({ activate: false });
+
+      assert.equal(resize.mock.callCount(), 1);
+    });
+
     it("builds appropriately-oriented lumine-pane-axis elements", function () {
       const container = new PaneContainer(params);
       const containerElement = container.getElement();
@@ -228,6 +370,7 @@ describe("PaneContainerElement", function () {
           bubbles: true,
           button: 0,
           buttons: 1,
+          clientX: element.getBoundingClientRect().left,
         }),
       );
 
@@ -292,6 +435,24 @@ describe("PaneContainerElement", function () {
 
       await leftPane.close();
       expectPaneScale([rightPane, 1]);
+    });
+
+    it("reveals collapsed neighbors when the only expanded pane closes", async () => {
+      const left = container.getActivePane();
+      const middle = left.splitRight();
+      const right = middle.splitRight();
+      const bounds = containerElement.getBoundingClientRect();
+      dragElementToPosition(getResizeElement(0), bounds.left - 100);
+      dragElementToPosition(getResizeElement(1), bounds.right + 100);
+      assert.equal(left.getFlexScale(), 0);
+      assert.equal(right.getFlexScale(), 0);
+
+      await middle.close();
+
+      assert.equal(left.getFlexScale(), 1);
+      assert.equal(right.getFlexScale(), 1);
+      for (const pane of [left, right])
+        assert.ok(Math.abs(getElementWidth(pane.getElement()) - bounds.width / 2) <= 1);
     });
 
     it("splits or closes panes in orthogonal direction that the pane is being dragged", async function () {

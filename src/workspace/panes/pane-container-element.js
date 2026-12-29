@@ -1,4 +1,5 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
+const { moveWithDeferredResize } = require("../../ui/layout-resize");
 const { refreshPaneLayout } = require("./pane-layout");
 
 class PaneContainerElement extends HTMLElement {
@@ -32,14 +33,17 @@ class PaneContainerElement extends HTMLElement {
       if (view !== oldView) {
         const reference = oldView?.parentNode === this ? oldView : null;
         if (view.isConnected && this.isConnected && view.ownerDocument === this.ownerDocument)
-          this.moveBefore(view, reference);
+          moveWithDeferredResize(this, view, reference);
         else this.insertBefore(view, reference);
       }
       if (oldView && oldView !== view && oldView.parentNode === this) oldView.remove();
       refreshPaneLayout(this);
-      if (focusedElement != null) {
-        focusedElement.focus();
-      }
+      if (
+        focusedElement &&
+        this.ownerDocument.activeElement === this.ownerDocument.body &&
+        this.contains(focusedElement)
+      )
+        focusedElement.focus({ preventScroll: true });
     } else {
       oldView?.remove();
     }

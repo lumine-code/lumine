@@ -1,4 +1,5 @@
 const { CompositeDisposable } = require("@lumine-code/event-kit");
+const { moveWithDeferredResize } = require("../../ui/layout-resize");
 const { refreshPaneLayout } = require("./pane-layout");
 require("./pane-resize-handle-element");
 
@@ -7,13 +8,14 @@ class PaneAxisElement extends HTMLElement {
     if (this.subscriptions == null) {
       this.subscriptions = this.subscribeToModel();
     }
-    this.model.getChildren().map((child, index) => this.childAdded({ child, index }));
+    // The parent measures after all children and separators are in place.
+    this.model.getChildren().forEach((child, index) => this.childAdded({ child, index }, false));
   }
 
   disconnectedCallback() {
     this.subscriptions?.dispose();
     this.subscriptions = null;
-    this.model.getChildren().map((child) => this.childRemoved({ child }));
+    this.model.getChildren().forEach((child) => this.childRemoved({ child }));
   }
 
   connectedMoveCallback() {}
@@ -54,7 +56,7 @@ class PaneAxisElement extends HTMLElement {
     );
   }
 
-  childAdded({ child, index }) {
+  childAdded({ child, index }, refresh = true) {
     let resizeHandle;
     const childView = this.viewRegistry.getView(child);
     const view = childView.getLayoutElement?.() ?? childView;
@@ -62,7 +64,7 @@ class PaneAxisElement extends HTMLElement {
     const reference = this.children[index * 2] || null;
     if (view === reference) return;
     if (view.isConnected && view.ownerDocument === this.ownerDocument)
-      this.moveBefore(view, reference);
+      moveWithDeferredResize(this, view, reference);
     else this.insertBefore(view, reference);
 
     const prevElement = view.previousSibling;
@@ -78,10 +80,10 @@ class PaneAxisElement extends HTMLElement {
       resizeHandle = this.ownerDocument.createElement("lumine-pane-resize-handle");
       this.insertBefore(resizeHandle, nextElement);
     }
-    refreshPaneLayout(this);
+    if (refresh) refreshPaneLayout(this);
   }
 
-  childRemoved({ child }) {
+  childRemoved({ child, collapsing }) {
     const childView = this.viewRegistry.getView(child);
     const view = childView.getLayoutElement?.() ?? childView;
     if (view.parentNode !== this) return;
@@ -90,7 +92,8 @@ class PaneAxisElement extends HTMLElement {
     const separator = this.isPaneResizeHandleElement(previous) ? previous : view.nextElementSibling;
     if (this.isPaneResizeHandleElement(separator)) separator.remove();
     view.remove();
-    refreshPaneLayout(this);
+    // A surviving pane is about to replace this axis. Measure it there.
+    if (!collapsing) refreshPaneLayout(this);
   }
 
   childReplaced({ index, oldChild, newChild }) {
@@ -105,15 +108,18 @@ class PaneAxisElement extends HTMLElement {
     if (!this.isConnected && newView.isConnected) return;
     const reference = oldView.parentNode === this ? oldView : this.children[index * 2] || null;
     if (this.isConnected && newView.isConnected && newView.ownerDocument === this.ownerDocument)
-      this.moveBefore(newView, reference);
+      moveWithDeferredResize(this, newView, reference);
     else this.insertBefore(newView, reference);
     // Connecting a wrapping axis already moved oldView into it. A collapsing
     // axis has its surviving child moved out before the obsolete axis goes.
     if (oldView.parentNode === this) oldView.remove();
     refreshPaneLayout(this);
-    if (this.ownerDocument.activeElement === this.ownerDocument.body) {
-      return focusedElement != null ? focusedElement.focus() : undefined;
-    }
+    if (
+      focusedElement &&
+      this.ownerDocument.activeElement === this.ownerDocument.body &&
+      this.contains(focusedElement)
+    )
+      focusedElement.focus({ preventScroll: true });
   }
 
   flexScaleChanged(flexScale) {

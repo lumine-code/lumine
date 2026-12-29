@@ -39,7 +39,7 @@ const { ScrollbarActivity, scrollbarPresentation } = require("../../ui/scroll/ov
 const GutterContainerComponent = require("./rendering/gutter-container-component");
 const CursorsAndInputComponent = require("./input/cursors-and-input-component");
 const HighlightsComponent = require("./overlays/highlights-component");
-const { onDidEndLayoutResize } = require("../../ui/layout-resize");
+const { onDidEndLayoutResize, isMoveResizeDeferred } = require("../../ui/layout-resize");
 const {
   roundToPhysicalPixelBoundary,
   ceilToPhysicalPixelBoundary,
@@ -1430,7 +1430,7 @@ module.exports = class TextEditorComponent {
     if (!this.attached) return;
     this.intersectionObserver.disconnect();
     this.observeVisibility();
-    this.didResize();
+    if (!isMoveResizeDeferred(this.element)) this.didResize();
   }
 
   // Observes the boxes whose size the component's measurements depend on.

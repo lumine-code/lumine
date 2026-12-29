@@ -5,6 +5,23 @@ const { Disposable, Emitter } = require("@lumine-code/event-kit");
 // both; pointer shielding belongs only to the gesture owner in layout-drag.
 const emitter = new Emitter();
 let activeResizes = 0;
+let movingSubtree = null;
+
+// An atomic layout move delivers connectedMoveCallback before the old
+// container has been removed. Its caller measures the completed layout.
+function moveWithDeferredResize(parent, element, reference) {
+  const previous = movingSubtree;
+  movingSubtree = element;
+  try {
+    parent.moveBefore(element, reference);
+  } finally {
+    movingSubtree = previous;
+  }
+}
+
+function isMoveResizeDeferred(element) {
+  return movingSubtree?.contains(element) ?? false;
+}
 
 function beginLayoutResize() {
   activeResizes++;
@@ -22,4 +39,10 @@ function onDidEndLayoutResize(callback) {
   return emitter.on("did-end", callback);
 }
 
-module.exports = { beginLayoutResize, isLayoutResizeActive, onDidEndLayoutResize };
+module.exports = {
+  beginLayoutResize,
+  isLayoutResizeActive,
+  onDidEndLayoutResize,
+  moveWithDeferredResize,
+  isMoveResizeDeferred,
+};
