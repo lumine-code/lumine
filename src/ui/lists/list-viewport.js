@@ -194,7 +194,17 @@ module.exports = class ListViewport {
 
   #applyMeasurements(changed, box, anchor) {
     const { top, origin } = box;
-    const target = changed && anchor ? origin + this.geometry.restore(anchor) : top;
+    let target = changed && anchor ? origin + this.geometry.restore(anchor) : top;
+    // At the last page, newly mounted short rows can shrink the native
+    // range before the observer runs. Chromium has already clamped the
+    // offset. Applying that contraction twice would hide the last item.
+    if (
+      target < top &&
+      box.height &&
+      this.end === this.items.length &&
+      top + box.height >= this.port.scrollHeight - 1
+    )
+      target = top;
     this.update(changed, target, box);
     if (target !== top) {
       if (!box.height) return this.#deferScroll(target);
@@ -460,6 +470,20 @@ module.exports = class ListViewport {
       const rect = element.getBoundingClientRect();
       const bounds = port.getBoundingClientRect();
       const delta = rect.top - bounds.top - port.clientTop;
+      // A distant reveal can mount wrapped rows whose real height differs
+      // substantially from the estimate. The next scroll event can arrive
+      // before ResizeObserver and evict the requested item. Reconcile only
+      // the mounted window while its layout is already available.
+      if (
+        (this.start > 0 || this.end < this.items.length) &&
+        (Math.abs(rect.height - geometry.size(index)) > 1 ||
+          Math.abs(port.scrollTop + delta - top) > 1)
+      ) {
+        for (const [row, entry] of this.mounted) {
+          const measured = row === index ? rect : entry.element.getBoundingClientRect();
+          geometry.measure(row, measured.height);
+        }
+      }
       if (delta < 0) port.scrollTop += delta;
       else if (delta + rect.height > height)
         port.scrollTop += Math.min(delta, delta + rect.height - height);

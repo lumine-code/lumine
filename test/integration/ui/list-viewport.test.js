@@ -91,6 +91,54 @@ describe("List geometry and viewport", () => {
     assert.ok(list.start <= 4990 && list.end === 5000);
   });
 
+  for (const height of [20, 166]) {
+    it(`keeps a distant reveal visible when scroll precedes measurement of ${height}px rows`, async (t) => {
+      const port = document.createElement("div");
+      port.style.cssText = "width:320px;height:660px;overflow:auto";
+      const header = document.createElement("div");
+      header.style.height = "54px";
+      const body = document.createElement("div");
+      port.append(header, body);
+      attachToDOM(port);
+      const list = new ListViewport(port, body, {
+        estimate: 44,
+        mount(index) {
+          const element = document.createElement("div");
+          element.style.height = height + (index % 4) * 3 + "px";
+          element.textContent = String(index);
+          return element;
+        },
+      });
+      t.after(() => {
+        list.dispose();
+        port.remove();
+      });
+      const frame = () => new Promise(requestAnimationFrame);
+      list.setItems(Array.from({ length: 3000 }, (_, index) => index));
+      await frame();
+      await frame();
+      for (const index of [450, 182, 780, 1, 2999, 450, 98, 470]) {
+        const element = list.reveal(index);
+        function verify() {
+          assert.ok(element.isConnected && list.elementAt(index) === element, "lost " + index);
+          const bounds = port.getBoundingClientRect();
+          const rect = element.getBoundingClientRect();
+          assert.ok(rect.top >= bounds.top - 1, "above viewport " + index);
+          assert.ok(rect.bottom <= bounds.top + port.clientHeight + 1, "below viewport " + index);
+          assert.ok(body.childElementCount < 120);
+        }
+        verify();
+        port.dispatchEvent(new Event("scroll"));
+        verify();
+        await frame();
+        verify();
+        await frame();
+        await frame();
+        verify();
+      }
+    });
+  }
+
   it("inserts new runs together on both sides of retained list rows", (t) => {
     const port = document.createElement("div");
     port.style.cssText = "width:320px;height:240px;overflow:auto";
