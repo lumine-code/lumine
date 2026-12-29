@@ -15,13 +15,13 @@ const FOLD_BUILTINS = new Set([
   "isFoldableAtRow",
 ]);
 
-async function pointQueries(host, session, { kind, positions }, { signal, emit, current }) {
+async function pointQueries(host, session, { kind, positions, inline }, { signal, emit, current }) {
   if (
     (kind !== "scopes" && kind !== "comments") ||
     !(positions instanceof Float64Array) ||
     positions.length % 2 !== 0 ||
     positions.some(Number.isNaN) ||
-    !emit
+    (inline ? kind !== "scopes" || positions.length !== 2 : !emit)
   )
     throw new TypeError("Invalid batched syntax point query");
 
@@ -46,6 +46,10 @@ async function pointQueries(host, session, { kind, positions }, { signal, emit, 
   if (input) await input;
   current();
   const exact = { allowPending: true };
+  if (inline) {
+    const point = new Point(positions[0], positions[1]);
+    return { scopes: mode.scopeDescriptorForPosition(point, exact).getScopesArray() };
+  }
   return analyzePoints(
     {
       Point,

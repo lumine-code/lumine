@@ -125,6 +125,18 @@ test(
     assert.equal(comments.syntaxReady, false);
     assert.ok(scopes.values[0].includes("source.css"));
     assert.ok(scopes.values[1].includes("source.js"));
+    // A single caret can receive its exact scope path without a stream
+    // acknowledgement, including in an injection before global settlement.
+    for (const [index, position] of coordinates.entries()) {
+      const inline = await host.dispatch("points", {
+        ...data,
+        kind: "scopes",
+        positions: new Float64Array(position),
+        inline: true,
+      });
+      assert.equal(inline.syntaxReady, false);
+      assert.deepEqual(inline.value.scopes, scopes.values[index]);
+    }
     assert.equal(mode.scopeDescriptorCache, null);
 
     const controller = new AbortController();

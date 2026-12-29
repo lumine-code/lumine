@@ -34,6 +34,7 @@ class SyntaxWorkerService {
   #connection;
   #configurationEpoch = 0;
   #settleRequests = new WeakMap();
+  #scopeRequests = new WeakMap();
 
   constructor(grammars, { clientFactory = () => new Client() } = {}) {
     this.grammars = grammars;
@@ -797,15 +798,20 @@ class SyntaxWorkerService {
       isOpeningPaint(operation, data) &&
       session.opening.revision === revision &&
       session.opening.epoch === sessionEpoch;
-    // A bounded input reply has no streamed side effects. Send its private
-    // plan directly behind the edit for this revision, ahead of queued paint.
+    // At a single caret we can include the complete scope path in the reply.
+    // Post it directly behind the compact edit, as for a bounded input plan.
+    // No consumer can observe either result until the edit is confirmed.
     // An intervening edit, path update or new mirror replaces the chain.
+    const singleScope =
+      operation === "points" &&
+      data.kind === "scopes" &&
+      data.positions instanceof Float64Array &&
+      data.positions.length === 2 &&
+      typeof onChunk === "function";
     const edit = session.postedEdit;
     const predecessor =
       edit &&
-      canPostAfterEdit(operation, data) &&
-      data.target != null &&
-      !onChunk &&
+      (singleScope || (canPostAfterEdit(operation, data) && data.target != null && !onChunk)) &&
       edit.chain === session.chain &&
       edit.client === this.client &&
       edit.revision === revision
@@ -832,11 +838,12 @@ class SyntaxWorkerService {
       };
       check();
       const reply =
-        operation === "settle"
-          ? this.#requestSettlement(
+        operation === "settle" || singleScope
+          ? this.#sharedRequest(
               session,
               { client, syntaxEpoch, sessionEpoch, revision, generation, configurationEpoch },
               combined,
+              singleScope ? data.positions : null,
             )
           : client.request(
               operation,
@@ -857,18 +864,33 @@ class SyntaxWorkerService {
       const result = predecessor
         ? (await Promise.all([reply, waitForReadiness(predecessor, combined)]))[0]
         : await reply;
-      return this.#afterConfiguration(combined, () => {
+      const checkResult = () => {
         check();
         if (result.revision !== revision || result.generation !== generation)
           throw Client.abortError("Syntax response is obsolete");
+      };
+      if (singleScope) {
+        await this.#afterConfiguration(combined, () => {
+          checkResult();
+          // A consumer may freeze its dictionary, fail or stop waiting.
+          // Only the transport is shared, never the streamed packet or its acknowledgement.
+          const packet = { labels: new Uint32Array([0]), values: [result.value.scopes.slice()] };
+          return waitForReadiness(Promise.resolve(onChunk(packet)), combined);
+        });
+      }
+      return this.#afterConfiguration(combined, () => {
+        checkResult();
         if (result.syntaxReady) session.listener({ event: "settled", revision });
-        return result.value;
+        return singleScope ? { count: 1 } : result.value;
       });
     });
   }
 
-  async #requestSettlement(session, stamp, signal) {
-    let flight = this.#settleRequests.get(session);
+  async #sharedRequest(session, stamp, signal, positions) {
+    // Autocomplete and bracket matching can ask about the very same edit.
+    // Keep at most one joinable request of each kind per session.
+    const requests = positions ? this.#scopeRequests : this.#settleRequests;
+    let flight = requests.get(session);
     if (
       !flight ||
       flight.client !== stamp.client ||
@@ -876,21 +898,33 @@ class SyntaxWorkerService {
       flight.sessionEpoch !== stamp.sessionEpoch ||
       flight.revision !== stamp.revision ||
       flight.generation !== stamp.generation ||
+      flight.row !== positions?.[0] ||
+      flight.column !== positions?.[1] ||
       flight.configurationEpoch !== stamp.configurationEpoch
     ) {
       const controller = new AbortController();
-      const pending = { ...stamp, controller, waiters: 0, settled: false };
+      const pending = {
+        ...stamp,
+        row: positions?.[0],
+        column: positions?.[1],
+        controller,
+        waiters: 0,
+        settled: false,
+      };
+      const data = { session: session.id, revision: stamp.revision };
       pending.promise = stamp.client
         .request(
-          "settle",
-          { session: session.id, revision: stamp.revision, typingRows: session.typingRows },
+          positions ? "points" : "settle",
+          positions
+            ? { ...data, kind: "scopes", positions, inline: true }
+            : { ...data, typingRows: session.typingRows },
           { signal: AbortSignal.any([controller.signal, session.controller.signal]) },
         )
         .finally(() => {
           pending.settled = true;
-          if (this.#settleRequests.get(session) === pending) this.#settleRequests.delete(session);
+          if (requests.get(session) === pending) requests.delete(session);
         });
-      this.#settleRequests.set(session, pending);
+      requests.set(session, pending);
       flight = pending;
     }
     flight.waiters++;
@@ -898,7 +932,7 @@ class SyntaxWorkerService {
       return await waitForReadiness(flight.promise, signal);
     } finally {
       if (--flight.waiters === 0 && !flight.settled) {
-        if (this.#settleRequests.get(session) === flight) this.#settleRequests.delete(session);
+        if (requests.get(session) === flight) requests.delete(session);
         flight.controller.abort(Client.abortError());
       }
     }
