@@ -3,7 +3,7 @@
 const Point = require("../../../text/point");
 const Range = require("../../../text/range");
 const RangeList = require("../range-list");
-const { primaryRequest, requestIntersects } = require("./paint-requests");
+const { primaryRequest, requestIntersects, pruneEvictedFolds } = require("./paint-requests");
 
 // Fold replies can outlive a view request. Only touch rows that still belong
 // to this presentation and already have matching cached paint.
@@ -17,16 +17,18 @@ function publishFolds(mode, event) {
   const changedRows = new Set();
   const visible = event.deferred ? [...mode.requests].filter(primaryRequest) : null;
   for (const [row, fold] of event.folds) {
+    const previous = mode.folds.get(row);
+    if (previous != null && fold) {
+      if (previous !== event.presentation) mode.folds.set(row, event.presentation);
+      continue;
+    }
+    if (previous == null && !fold) continue;
     const start = new Point(row, 0),
       end = mode.buffer.clipPosition([row + 1, 0]);
-    if (!mode.cache.covers(start, end)) continue;
-    const changed = Boolean(mode.folds.get(row)) !== Boolean(fold);
-    if (fold) mode.folds.set(row, Range.fromObject(fold));
+    if (fold && !mode.cache.covers(start, end)) continue;
+    if (fold) mode.folds.set(row, event.presentation);
     else mode.folds.delete(row);
-    if (
-      changed &&
-      (!visible || visible.some((request) => requestIntersects(request, { start, end })))
-    )
+    if (!visible || visible.some((request) => requestIntersects(request, { start, end })))
       changedRows.add(row);
   }
   if (changedRows.size) mode.emitter.emit("did-change-foldability", changedRows);
@@ -79,21 +81,6 @@ function changedScreenRanges(mode, tile, tiles, range, stamp) {
   return updates;
 }
 
-function pruneEvictedFolds(mode) {
-  const coverage = mode.cache.getOrderedSnapshots();
-  for (const row of mode.folds.keys()) {
-    let low = 0,
-      high = coverage.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (coverage[middle].start.row <= row) low = middle + 1;
-      else high = middle;
-    }
-    const end = coverage[low - 1]?.end;
-    if (!end || row > end.row || (row === end.row && end.column === 0)) mode.folds.delete(row);
-  }
-}
-
 function publishTile(mode, tile, folds, stamp, current) {
   const range = new Range(tile.start, tile.end);
   // A fragment preview may lack the enclosing string/comment
@@ -125,10 +112,20 @@ function publishTile(mode, tile, folds, stamp, current) {
   // paint elsewhere. Keep those invalidations until their own
   // tiles arrive, including after scrolling or a file reload.
   if (tile.quality !== "provisional") mode.dirtyRanges.remove(range);
+  // Limited paint gets no fold lookup. Remove hints only where the
+  // limited tile actually replaced older paint, never over exact overlaps.
+  if (tile.quality === "limited" && mode.folds.size) {
+    for (const { start, end } of tiles) {
+      const last = end.row - (end.column === 0 ? 1 : 0);
+      for (let row = start.row; row <= last; row++)
+        if (mode.folds.delete(row))
+          updates.add(new Range([row, 0], mode.buffer.clipPosition([row, Infinity])));
+    }
+  }
   for (const [row, fold] of folds ?? []) {
-    if (Boolean(mode.folds.get(row)) !== Boolean(fold))
+    if (mode.folds.has(row) !== Boolean(fold))
       updates.add(new Range([row, 0], mode.buffer.clipPosition([row, Infinity])));
-    if (fold) mode.folds.set(row, Range.fromObject(fold));
+    if (fold) mode.folds.set(row, stamp.presentation);
     else mode.folds.delete(row);
   }
   if (evicted) pruneEvictedFolds(mode);

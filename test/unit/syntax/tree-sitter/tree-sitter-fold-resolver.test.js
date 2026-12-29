@@ -288,12 +288,18 @@ for (const reason of ["timeout", "match-limit"]) {
         },
       },
     );
-    assert.deepEqual(painted, ["exact"]);
+    assert.equal(painted[0], "exact");
     assert.equal(lookup.mock.callCount(), 1);
     if (reason === "match-limit") {
       assert.equal(schedule.mock.callCount(), 0);
+      assert.equal(painted.length, 2);
+      assert.deepEqual(
+        painted[1].folds,
+        Array.from({ length: 5 }, (_, row) => [row, null]),
+      );
       return;
     }
+    assert.equal(painted.length, 1);
     assert.equal(schedule.mock.callCount(), 1);
     const folds = await updated.promise;
     assert.deepEqual(
@@ -303,6 +309,27 @@ for (const reason of ["timeout", "match-limit"]) {
     assert.equal(painted.length, 2);
   });
 }
+
+test("a failed deferred fold lookup clears unconfirmed hints without continuing the scan", async (t) => {
+  const { host, mode } = await openJson(t, "[\n  [\n    true\n  ]\n]\n");
+  const lookup = t.mock.method(mode, "getWorkerFoldRangeForRow", async () => {
+    throw new QueryBudgetExceeded("timeout");
+  });
+  const updates = [];
+  await host.resolveDeferredPaintFolds(
+    mode,
+    new Map([1, 2, 3].map((row) => [row, []])),
+    () => {},
+    new AbortController().signal,
+    (rows) => updates.push(...rows),
+  );
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.deepEqual(updates, [
+    [1, null],
+    [2, null],
+    [3, null],
+  ]);
+});
 
 test("fold scans discard cancelled work and distinguish an exhausted budget", async (t) => {
   const { host, mode, builtin } = await openJson(

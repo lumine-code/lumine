@@ -214,6 +214,22 @@ function wantedRanges(mode) {
   return [...wanted.values()];
 }
 
+function pruneEvictedFolds(mode) {
+  if (!mode.folds.size) return;
+  const coverage = mode.cache.getOrderedSnapshots();
+  for (const row of mode.folds.keys()) {
+    let low = 0,
+      high = coverage.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (coverage[middle].start.row <= row) low = middle + 1;
+      else high = middle;
+    }
+    const end = coverage[low - 1]?.end;
+    if (!end || row > end.row || (row === end.row && end.column === 0)) mode.folds.delete(row);
+  }
+}
+
 function updateCacheAllowance(mode, active = mode.service.focusedBuffer?.deref() === mode.buffer) {
   const maxBytes = (active ? 32 : 8) * 1024 * 1024;
   if (mode.cache.maxBytes === maxBytes) return;
@@ -221,8 +237,9 @@ function updateCacheAllowance(mode, active = mode.service.focusedBuffer?.deref()
   mode.cache.maxCheckpointBytes = Math.floor(maxBytes / 4);
   mode.cache.maxEvents = active ? 512000 : 128000;
   mode.warmupPaused = false;
-  if (!active) mode.cache.evictColdSnapshots();
-  else if (mode.session) mode.schedule();
+  if (!active) {
+    if (mode.cache.evictColdSnapshots()) pruneEvictedFolds(mode);
+  } else if (mode.session) mode.schedule();
 }
 
 function backgroundRange(mode, stamp) {
@@ -311,6 +328,7 @@ module.exports = {
   requestHighlighting,
   wantedRanges,
   updateCacheAllowance,
+  pruneEvictedFolds,
   backgroundRange,
   nextPaint,
 };

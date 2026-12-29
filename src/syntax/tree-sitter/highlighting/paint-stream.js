@@ -68,6 +68,24 @@ function requestOptions(mode, first, presentation) {
   };
 }
 
+// A viewport can leave after the color packet but before its fold reply.
+// Retain the pixels. Revisit only tiles in this interrupted stream with a
+// previous revision's icon still awaiting confirmation.
+function retryInterruptedFolds(mode, stamp) {
+  if (!mode.folds.size) return;
+  for (const tile of mode.cache.snapshots) {
+    if (tile.stamp !== stamp || tile.quality !== "exact") continue;
+    const last = tile.end.row - (tile.end.column === 0 ? 1 : 0);
+    for (let row = tile.start.row; row <= last; row++) {
+      const version = mode.folds.get(row);
+      if (version != null && version !== stamp.presentation) {
+        tile.stamp = null;
+        break;
+      }
+    }
+  }
+}
+
 async function paint(mode) {
   while (mode.canRefresh()) {
     const revision = mode.buffer.getTextRevision();
@@ -107,7 +125,10 @@ async function paint(mode) {
       // A did-tokenize handler can immediately request a new revision.
       if (current()) mode.publicationPending = false;
     } catch (error) {
-      if (error.name === "AbortError" && !mode.destroyed) continue;
+      if (error.name === "AbortError" && !mode.destroyed) {
+        if (current()) retryInterruptedFolds(mode, stamp);
+        continue;
+      }
       throw error;
     } finally {
       mode.activePaint = null;

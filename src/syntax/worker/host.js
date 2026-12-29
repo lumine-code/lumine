@@ -747,6 +747,10 @@ class SyntaxWorkerHost {
               if (error instanceof QueryBudgetExceeded && error.reason === "timeout") {
                 for (let pending = row; pending <= endRow; pending++)
                   deferredFolds.set(pending, folds);
+              } else if (emit) {
+                // A failed pass cannot confirm retained gutter hints.
+                for (let pending = row; pending <= endRow; pending++)
+                  if (!deferredFolds.has(pending)) folds.push([pending, null]);
               }
               break;
             }
@@ -872,17 +876,20 @@ class SyntaxWorkerHost {
     }
     await options.yieldTurn();
     const results = [];
+    let exhausted = false;
     for (const [row, folds] of rows) {
+      let fold = null;
       try {
-        const fold = await mode.getWorkerFoldRangeForRow(row, options);
-        const target = publish ? results : folds;
-        target.push([row, fold]);
+        if (!exhausted) fold = await mode.getWorkerFoldRangeForRow(row, options);
       } catch (error) {
         if (error.code !== "ERR_SYNTAX_QUERY_BUDGET") throw error;
         // An exact fold that still exceeds a budget stays unavailable. The
-        // local folds and text tiles have already been published.
-        break;
+        // renderer needs an explicit answer for old hints still on screen.
+        if (!publish) break;
+        exhausted = true;
       }
+      const target = publish ? results : folds;
+      target.push([row, fold]);
       if (publish && results.length === 256) {
         publish(results);
         results.length = 0;

@@ -232,7 +232,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
     target &&
     (target.matches(".foldable .icon-right") || target.matches(".folded .icon-right"))
   ) {
-    model.toggleFoldAtBufferRow(startBufferRow);
+    model.toggleFoldFromGutter(startBufferRow);
     return;
   }
 

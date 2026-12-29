@@ -63,25 +63,26 @@ class FoldOperations {
     return editor.displayLayer.destroyFoldsContainingBufferPositions([Point(row, Infinity)], false);
   }
 
-  foldBufferRow(bufferRow, signal) {
+  foldBufferRow(bufferRow, signal, onlyThisRow = false) {
     const editor = this.#editor;
     return this.#withCurrentSyntax(
       (languageMode, isCurrent, signal) => {
         const fold = (position) => {
           const foldableRange =
-            languageMode.getFoldableRangeContainingPoint &&
-            languageMode.getFoldableRangeContainingPoint(position, editor.getTabLength(), {
-              signal,
-            });
+            onlyThisRow && languageMode.getFoldRangeForRow
+              ? languageMode.getFoldRangeForRow(bufferRow, editor.getTabLength(), { signal })
+              : languageMode.getFoldableRangeContainingPoint?.(position, editor.getTabLength(), {
+                  signal,
+                });
           return resolveSyntaxResult(foldableRange, (foldableRange) => {
-            if (!isCurrent()) return;
+            if (!isCurrent() || (onlyThisRow && foldableRange?.start.row !== bufferRow)) return;
             if (foldableRange) {
               const existingFolds = editor.displayLayer.foldsIntersectingBufferRange(
                 Range(foldableRange.start, foldableRange.start),
               );
               if (existingFolds.length === 0) {
                 editor.displayLayer.foldBufferRange(foldableRange);
-              } else {
+              } else if (!onlyThisRow) {
                 const firstExistingFoldRange = editor.displayLayer.bufferRangeForFold(
                   existingFolds[0],
                 );
@@ -204,7 +205,7 @@ class FoldOperations {
     );
   }
 
-  toggleFoldAtBufferRow(bufferRow) {
+  toggleFoldAtBufferRow(bufferRow, fromGutter = false) {
     const editor = this.#editor;
     const folded = editor.isFoldedAtBufferRow(bufferRow);
     const pending = this.pendingToggles.get(bufferRow);
@@ -239,7 +240,11 @@ class FoldOperations {
       if (this.pendingToggles.get(bufferRow) === request) this.pendingToggles.delete(bufferRow);
     };
     try {
-      const result = editor.foldBufferRow(bufferRow, { signal: controller.signal });
+      // Another edit can comment out a heading before the gutter receives
+      // its new markers. Clicking its old icon must never fold the parent.
+      const result = fromGutter
+        ? this.foldBufferRow(bufferRow, controller.signal, true)
+        : editor.foldBufferRow(bufferRow, { signal: controller.signal });
       request.version = this.requestVersion;
       if (result?.then) return result.finally(finish);
       finish();

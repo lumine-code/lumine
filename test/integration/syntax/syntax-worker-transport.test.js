@@ -304,7 +304,7 @@ describe("Syntax worker transport", () => {
         ],
         stamp,
       );
-      mode.folds.set(8000, new TextBuffer.Range([8000, 1], [8001, 1]));
+      mode.folds.set(8000, 0);
       assert.deepEqual(WorkerMode.prototype.backgroundRange.call(mode, stamp), [1024, 1151]);
       assert.equal(mode.cache.snapshots.length, 0);
       assert.equal(mode.folds.size, 0);
@@ -729,7 +729,7 @@ describe("Syntax worker transport", () => {
       service.dispose();
     }
   });
-  it("restores visible foldability after an offscreen edit leaves its colors unchanged", async () => {
+  it("keeps unchanged fold controls visible during offscreen typing without repainting them", async () => {
     await lumine.packages.activatePackage("language-javascript");
     const service = new Service(lumine.grammars);
     const editor = lumine.workspace.buildTextEditor();
@@ -751,7 +751,7 @@ describe("Syntax worker transport", () => {
       subscription = mode.onDidChangeHighlighting((range) => updates.push(range));
       foldSubscription = mode.onDidChangeFoldability((rows) => foldUpdates.push(rows));
       editor.getBuffer().insert([900, 0], " ");
-      assert.equal(mode.isFoldableAtRowForRendering(0), false);
+      assert.equal(mode.isFoldableAtRowForRendering(0), true);
       await editor.whenGrammarSettled();
       await mode.refresh();
       assert.equal(mode.isFoldableAtRowForRendering(0), true);
@@ -761,14 +761,130 @@ describe("Syntax worker transport", () => {
       );
       assert.equal(
         foldUpdates.some((rows) => rows.has(0)),
-        true,
+        false,
       );
+      // Editing the fold's own row must retire the old hint synchronously.
+      editor.getBuffer().setTextInRange(
+        [
+          [0, 0],
+          [0, Infinity],
+        ],
+        "// removed",
+      );
+      assert.equal(mode.isFoldableAtRowForRendering(0), false);
+      await editor.whenGrammarSettled();
+      await mode.refresh();
+      assert.equal(mode.isFoldableAtRowForRendering(0), false);
     } finally {
       subscription?.dispose();
       foldSubscription?.dispose();
       editor.destroy();
       service.dispose();
     }
+  });
+
+  it("keeps untouched gutter icons through typing and Enter while commands query current syntax", async (t) => {
+    await lumine.packages.activatePackage("language-javascript");
+    const service = new Service(lumine.grammars);
+    const editor = lumine.workspace.buildTextEditor({ autoHeight: false });
+    const element = editor.getElement();
+    t.after(async () => {
+      element.remove();
+      editor.destroy();
+      await service.dispose();
+    });
+    const source = [
+      "// before",
+      "function first() {",
+      "  return 1;",
+      "}",
+      "// */",
+      "function second() {",
+      "  return 2;",
+      "}",
+    ].join("\n");
+    editor.setText(source);
+    const buffer = editor.getBuffer();
+    const mode = new WorkerMode({
+      buffer,
+      grammar: lumine.grammars.grammarForScopeName("source.js"),
+      service,
+    });
+    buffer.setLanguageMode(mode);
+    element.style.cssText = "width: 800px; height: 480px";
+    element.setUpdatedSynchronously(true);
+    globalThis.attachToDOM(element);
+    const icon = (row) =>
+      element
+        .querySelector('.line-number[data-buffer-row="' + row + '"]')
+        ?.classList.contains("foldable");
+    await mode.ready;
+    await mode.refresh();
+    assert.ok(icon(1) && icon(5));
+    buffer.insert([2, 10], "0");
+    assert.ok(icon(1) && icon(5));
+    buffer.insert([2, 0], "\n");
+    assert.ok(icon(1) && icon(6));
+    editor.undo();
+    assert.ok(icon(1) && icon(5));
+    // Commenting a function out from another row changes real foldability.
+    // The marker is only a display hint while the new answer is in flight.
+    buffer.setTextInRange(
+      [
+        [0, 0],
+        [0, Infinity],
+      ],
+      "/*",
+    );
+    assert.ok(icon(1));
+    const toggle = t.mock.method(editor, "toggleFoldFromGutter");
+    const heading = element.querySelector('.line-number[data-buffer-row="1"]');
+    const bounds = heading.getBoundingClientRect();
+    element.component.didMouseDownOnLineNumberGutter({
+      target: heading.querySelector(".icon-right"),
+      button: 0,
+      clientX: bounds.right - 2,
+      clientY: bounds.top + bounds.height / 2,
+    });
+    assert.deepEqual(globalThis.callArgs(toggle), [[1]]);
+    await toggle.mock.calls[0].result;
+    assert.deepEqual(editor.unfoldAll(), []);
+    assert.equal(await editor.isFoldableAtBufferRow(1), false);
+    await mode.refresh();
+    assert.equal(icon(1), false);
+    assert.equal(icon(5), true);
+    await editor.toggleFoldFromGutter(1);
+    assert.deepEqual(editor.unfoldAll(), []);
+    // Explicit folds from inside the comment still select the enclosing
+    // block, both at the supplied row and at the current cursor.
+    await editor.foldBufferRow(1);
+    assert.deepEqual(
+      editor.unfoldAll().map((range) => range.start.row),
+      [0],
+    );
+    editor.setCursorBufferPosition([1, 4]);
+    await editor.foldCurrentRow();
+    assert.deepEqual(
+      editor.unfoldAll().map((range) => range.start.row),
+      [0],
+    );
+    editor.undo();
+    editor.undo();
+    await mode.atGrammarSettlement();
+    await mode.refresh();
+    assert.equal(editor.getText(), source);
+    assert.ok(icon(1) && icon(5));
+    buffer.insert([2, 1], " ");
+    const a = editor.toggleFoldFromGutter(1);
+    const b = editor.toggleFoldFromGutter(1);
+    await Promise.all([a, b]);
+    assert.equal(editor.isFoldedAtBufferRow(1), false);
+    buffer.insert([2, 1], " ");
+    await editor.toggleFoldFromGutter(1);
+    assert.deepEqual(
+      editor.unfoldAll().map((range) => range.start.row),
+      [1],
+    );
   });
   it("retains every newline indentation intent in a rapid multi-line typing burst", async () => {
     await lumine.packages.activatePackage("language-javascript");

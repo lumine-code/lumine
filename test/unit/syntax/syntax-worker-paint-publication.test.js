@@ -65,6 +65,85 @@ async function fixture() {
   };
 }
 
+test("fold markers survive disjoint typing and retire on correction, replacement and reset", async (t) => {
+  const state = await fixture();
+  const { mode, buffer } = state;
+  t.after(() => state.dispose());
+  const updates = [];
+  mode.onDidChangeFoldability((rows) => updates.push([...rows]));
+  const folds = (rows) => ({
+    event: "paint-folds",
+    revision: buffer.getTextRevision(),
+    generation: mode.session.generation,
+    presentation: mode.presentationVersion,
+    folds: rows.map((row) => [
+      row,
+      [
+        [row, 0],
+        [row + 1, 0],
+      ],
+    ]),
+  });
+  await state.publish(0, 9, "exact", []);
+  const first = folds([1, 3, 5]);
+  mode.receive(first);
+  assert.deepEqual(updates, [[1, 3, 5]]);
+  updates.length = 0;
+  buffer.insert([4, 1], "x");
+  buffer.insert([5, 1], "y");
+  assert.deepEqual([...mode.folds.keys()], [1, 3]);
+  mode.receive(first);
+  assert.deepEqual([...mode.folds.keys()], [1, 3]);
+  await state.publish(0, 9, "exact", []);
+  mode.receive({ ...folds([]), folds: [[1, null], ...folds([3, 5]).folds] });
+  assert.deepEqual(updates, [[1, 5]]);
+  assert.deepEqual([...mode.folds.keys()], [3, 5]);
+  mode.receive({ event: "invalidate" });
+  assert.equal(mode.folds.size, 0);
+});
+
+test("unchanged fold notifications do not read row geometry", async (t) => {
+  const state = await fixture();
+  const { mode, buffer } = state;
+  t.after(() => state.dispose());
+  await state.publish(0, 9, "exact", []);
+  const event = {
+    event: "paint-folds",
+    revision: buffer.getTextRevision(),
+    generation: mode.session.generation,
+    presentation: mode.presentationVersion,
+    folds: Array.from({ length: 10 }, (_, row) => [
+      row,
+      row === 0
+        ? [
+            [0, 1],
+            [1, 1],
+          ]
+        : null,
+    ]),
+  };
+  mode.receive(event);
+  const coverage = t.mock.method(mode.cache, "covers");
+  mode.receive(event);
+  assert.equal(coverage.mock.callCount(), 0);
+});
+
+test("limited paint removes stale folds without erasing overlapping exact controls", async (t) => {
+  const state = await fixture();
+  const { mode, buffer } = state;
+  t.after(() => state.dispose());
+  await state.publish(0, 9, "exact", []);
+  mode.folds.set(1, 0).set(3, 0).set(5, 0);
+  buffer.insert([4, 1], "x");
+  await state.publish(2, 4, "exact", []);
+  await state.publish(0, 9, "limited", [], 2, "match-limit");
+  assert.deepEqual([...mode.folds.keys()], [3]);
+  buffer.insert([1, 0], "\n");
+  assert.deepEqual([...mode.folds.keys()], [4]);
+  buffer.undo();
+  assert.deepEqual([...mode.folds.keys()], [3]);
+});
+
 for (const phase of ["unchanged", "reconciled", "background"]) {
   test(`returns current metadata at the visible paint boundary (${phase})`, async () => {
     const state = await fixture();
@@ -306,6 +385,58 @@ for (const invalidation of ["edit", "configuration", "generation", "destroy"]) {
     } finally {
       state.dispose();
     }
+  });
+}
+
+for (const confirmed of [false, true]) {
+  test(`revisits an interrupted color tile only when its retained folds lack confirmation (${confirmed})`, async (t) => {
+    const state = await fixture();
+    const { mode, buffer, service } = state;
+    t.after(() => state.dispose());
+    const reply = (fold) =>
+      mode.receive({
+        event: "paint-folds",
+        revision: buffer.getTextRevision(),
+        generation: mode.session.generation,
+        presentation: mode.presentationVersion,
+        folds: [[1, fold]],
+      });
+    const hint = [
+      [1, 0],
+      [3, 0],
+    ];
+    await state.publish(0, 9, "exact", []);
+    reply(hint);
+    buffer.insert([4, 1], "x");
+    let rows = [0, 5];
+    const requests = [];
+    mode.wantedRanges = () => [{ range: rows, optional: false }];
+    service.request = async (_session, _operation, data, { onChunk }) => {
+      const [first, last] = data.ranges[0];
+      requests.push(first);
+      assert.ok(requests.length <= 3);
+      onChunk({
+        kind: "end",
+        start: [first, 0],
+        end: [last + 1, 0],
+        names: [[1, "source.test"]],
+        scopes: [1],
+        events: [],
+        quality: "exact",
+      });
+      if (requests.length === 1) {
+        if (confirmed) reply(hint);
+        rows = [6, 9];
+        throw Object.assign(new Error("view changed"), { name: "AbortError" });
+      }
+      if (first === 0) reply(null);
+      return { queries: [], grammars: [], syntaxReady: true };
+    };
+    await mode.refresh();
+    rows = [0, 5];
+    await mode.refresh();
+    assert.deepEqual(requests, confirmed ? [0, 6] : [0, 6, 0]);
+    assert.equal(mode.isFoldableAtRowForRendering(1), confirmed);
   });
 }
 

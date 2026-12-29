@@ -39,6 +39,8 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     this.autoIndentRequests = 0;
     this.transactionIndentRequests = 0;
     this.cache = new HighlightCache({ maxSnapshots: 256, maxEvents: 128000 });
+    // Row -> last presentation confirming a gutter icon. Commands always
+    // request a current range from the worker.
     this.folds = new Map();
     this.dirtyRanges = new RangeList();
     this.invalidateAll = true;
@@ -293,6 +295,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     this.warmupPaused = false;
     this.presentationVersion++;
     this.paintRetries.clear();
+    this.retireEditedFolds(change, Boolean(dirtyRanges));
     const refresh = this.refreshController;
     if (dirtyRanges?.length && refresh && !refresh.signal.aborted) {
       // Aborting a live refresh can synchronously re-enter the mode.
@@ -313,7 +316,40 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     else this.dirtyRanges.add(dirtyRange);
     if (change.oldRange.end.row !== change.newRange.end.row)
       this.dirtyFromRow = Math.min(this.dirtyFromRow ?? Infinity, first);
-    this.folds.clear();
+  }
+
+  retireEditedFolds({ oldRange, newRange }, batched) {
+    if (!this.folds.size) return;
+    const first = oldRange.start.row;
+    const last = oldRange.end.row;
+    const shift = newRange.end.row - last;
+    // Unrelated headings should not disappear and return on every key.
+    // Retire the changed row immediately. Commands always ask the worker.
+    if (!shift && first === last && first === newRange.start.row) {
+      this.folds.delete(first);
+      return;
+    }
+    // On Enter or a join keep only untouched rows in primary views.
+    // Bound the walk independently of cached folds or a large edit batch.
+    if (batched || first !== newRange.start.row) {
+      this.folds.clear();
+      return;
+    }
+    const moved = new Map();
+    let remaining = 512;
+    for (const request of this.requests) {
+      if (!primaryRequest(request)) continue;
+      for (const [start, end] of request.ranges) {
+        if ((remaining -= end - start + 1) < 0) {
+          this.folds.clear();
+          return;
+        }
+        for (let row = start; row <= end; row++)
+          if ((row < first || row > last) && this.folds.has(row))
+            moved.set(row < first ? row : row + shift, this.folds.get(row));
+      }
+    }
+    this.folds = moved;
   }
 
   scopesForInsertion(change) {
@@ -788,15 +824,15 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return this.service.prepareInputIndentation(this.startSyntax(request.signal), request);
   }
 
-  async getFoldRangeForRow(...args) {
-    const range = await this.builtin("getFoldRangeForRow", args);
+  async getFoldRangeForRow(row, tabLength, options = {}) {
+    const range = await this.builtin("getFoldRangeForRow", [row, tabLength], options);
     return range && Range.fromObject(range);
   }
   isFoldableAtRow(row) {
     return this.builtin("isFoldableAtRow", [row]);
   }
   isFoldableAtRowForRendering(row) {
-    return Boolean(this.folds.get(row));
+    return this.folds.has(row);
   }
   async syntaxTreeScopeDescriptorForPosition(point) {
     return new ScopeDescriptor({ scopes: await this.builtin("syntaxScopes", [point]) });

@@ -6609,6 +6609,12 @@ module.exports = class TextEditor {
     return foldOperationsFor(this).toggleFoldAtBufferRow(bufferRow);
   }
 
+  // The gutter targets a specific heading. A command issued from within
+  // a block can still search the enclosing rows.
+  toggleFoldFromGutter(bufferRow) {
+    return foldOperationsFor(this).toggleFoldAtBufferRow(bufferRow, true);
+  }
+
   /**
    * @public
    * @status extended

@@ -215,8 +215,10 @@ test("focus loss reclaims cold paint fragments within the inactive document allo
       );
     }
     assert.ok(state.mode.cache.estimatedBytes > 8 * 1024 * 1024);
+    state.mode.folds.set(0, 0).set(15, 0);
     Mode.prototype.updateCacheAllowance.call(state.mode, false);
     assert.ok(state.mode.cache.estimatedBytes <= 8 * 1024 * 1024);
+    assert.deepEqual([...state.mode.folds.keys()], [15]);
     assert.equal(state.mode.cache.covers(new Point(15, 0), new Point(16, 0)), true);
     Mode.prototype.updateCacheAllowance.call(state.mode, true);
     assert.equal(state.mode.cache.maxBytes, 32 * 1024 * 1024);
