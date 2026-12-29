@@ -62,6 +62,34 @@ test("queues new view requests made synchronously by a publication observer", as
   }
 });
 
+test("reuses exact paint after all view owners hide and rejects an older hidden revision", async () => {
+  const f = fixture();
+  const editor = {},
+    overview = {};
+  try {
+    f.presentation.requestRanges(editor, [[0, 40]], false);
+    f.presentation.requestRanges(overview, [[0, 130]], false);
+    await f.presentation.flush();
+    const before = f.preparations();
+    f.published.length = 0;
+    for (const owner of [overview, editor]) f.presentation.requestRanges(owner, [], false);
+    assert.equal(f.presentation.tiles.size, 0);
+    f.presentation.requestRanges(editor, [[0, 40]], false);
+    f.presentation.requestRanges(overview, [[0, 130]], false);
+    await f.presentation.flush();
+    assert.equal(f.preparations(), before);
+    assert.equal(f.published.length, 0);
+    for (const owner of [editor, overview]) f.presentation.requestRanges(owner, [], false);
+    f.advance();
+    f.presentation.requestRanges(editor, [[0, 40]], false);
+    await f.presentation.flush();
+    assert.ok(f.preparations() > before);
+    assert.ok(f.cache.covers(new Point(0, 0), new Point(40, 0), { revision: 2, generation: 1 }));
+  } finally {
+    f.presentation.destroy();
+  }
+});
+
 test("prepares requested fragments cooperatively and publishes only a complete batch", async () => {
   const f = fixture();
   try {

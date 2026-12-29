@@ -56,8 +56,14 @@ class TreeSitterPresentation {
         if (!tile) {
           // View ownership changes do not invalidate an existing result. Reuse
           // only exact current-version coverage, never a retained stale paint.
+          // Releasing the last viewport removes its request, not the
+          // prepared snapshots. A return can still use their exact stamp.
+          // The constructor's initial request predates its owner's setup.
           if (stamp === undefined)
-            stamp = this.tiles.size && this.cache.snapshots.length ? this.capture() : null;
+            stamp =
+              (this.tiles.size || owner !== this.defaultOwner) && this.cache.snapshots.length
+                ? this.capture()
+                : null;
           tile = {
             row,
             dirty: !(stamp && this.cache.covers(start, end, stamp)),
