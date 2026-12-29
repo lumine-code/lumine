@@ -19,8 +19,16 @@ describe("Foreground file loading", () => {
     lumine.config.set("core.allowPendingPaneItems", true);
     const pane = workspace.getActivePane();
     const element = pane.getElement();
-    const previous = workspace.buildTextEditor({ text: "visible until ready" });
+    const previous = workspace.buildTextEditor({
+      buffer: new TextBuffer({ text: "visible until ready" }),
+    });
     pane.activateItem(previous);
+    await globalThis.waitForFrames(
+      () =>
+        previous.getElement().querySelector('.line[data-screen-row="0"]')?.textContent ===
+        "visible until ready",
+      { description: "the previous file to become readable" },
+    );
     const start = Promise.withResolvers();
     const gate = Promise.withResolvers();
     const controller = new AbortController();
@@ -84,6 +92,9 @@ describe("Foreground file loading", () => {
     assert.ok(element.ownerDocument.activeElement === focus);
     assert.deepEqual(size(), before);
     assert.ok(pane.getActiveItem() === previous);
+    const line = previous.getElement().querySelector('.line[data-screen-row="0"]');
+    assert.ok(line?.checkVisibility({ visibilityProperty: true }));
+    assert.equal(line.textContent, "visible until ready");
     finish();
     const loaded = await opening;
     assert.ok(pane.getActiveItem() === loaded);

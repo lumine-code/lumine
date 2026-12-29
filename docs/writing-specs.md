@@ -37,6 +37,8 @@ test("the greeting command posts a notification", async () => {
 
 ## Assertions
 
+For the identity of DOM elements, views or workspace models, use `assert.ok(document.activeElement === target, "Focus should stay in the active panel")`. When comparing two different nodes, a strict equality assertion can exhaust the renderer while formatting the object graphs for the diff. Compare individual attributes and small snapshots directly.
+
 Prefer the result a user or caller observes. Check call counts, arguments or ordering when the interaction itself matters, for example to guard against duplicate writes. Use `assert.equal(actual, expected)` for scalar values and identity, and `assert.deepEqual` for structures. A table of inputs can generate a separate, named test for each case.
 
 The renderer exposes two helpers for Node mocks. `globalThis.assertCalledWith(fn, ...args)` checks that at least one call matched the complete argument list by deep strict equality. `globalThis.callArgs(fn)` returns every argument list in order, preserving duplicates and empty calls. For example, `assert.deepEqual(globalThis.callArgs(save), [[path]])` requires exactly one call with one argument.
