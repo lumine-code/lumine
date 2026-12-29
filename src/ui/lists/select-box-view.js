@@ -166,7 +166,10 @@ module.exports = class SelectBoxView {
             ).fontSize;
           }
           this.listElement = surface;
-          this.renderList();
+          // The context view constrains its height after render. Revealing
+          // a deep value here would mount the whole unconstrained list.
+          // The focus callback below runs against the final viewport.
+          this.renderList({ deferReveal: true });
           surface.addEventListener("keydown", this.boundListKeyDown);
           return () => {
             surface.removeEventListener("keydown", this.boundListKeyDown);
@@ -207,7 +210,7 @@ module.exports = class SelectBoxView {
     this.wheel = this.viewport = null;
   }
 
-  renderList() {
+  renderList({ deferReveal = false } = {}) {
     if (!this.listElement) return;
     this.disposeViewport();
     const document = this.listElement.ownerDocument;
@@ -305,7 +308,8 @@ module.exports = class SelectBoxView {
     if (this.activeIndex < 0 || this.items[this.activeIndex]?.disabled) {
       this.activeIndex = this.nextEnabledIndex(this.activeIndex, 1);
     }
-    if (this.activeIndex >= 0) this.updateActiveDescendant(this.activeIndex);
+    if (this.activeIndex >= 0)
+      this.updateActiveDescendant(this.activeIndex, { reveal: !deferReveal });
     else {
       this.element.removeAttribute("aria-activedescendant");
       this.listElement.removeAttribute("aria-activedescendant");

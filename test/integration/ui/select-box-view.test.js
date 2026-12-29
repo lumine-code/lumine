@@ -61,10 +61,26 @@ describe("SelectBox choice state", () => {
   it("bounds a large choice list, reveals deep values and releases it on replacement", async () => {
     const items = Array.from({ length: 5000 }, (_, i) => ({ label: "choice " + i, value: i }));
     const box = createSelectBox({ items, value: 4300 });
-    await box.open();
+    let created = 0;
+    const count = (records) => {
+      for (const { addedNodes } of records)
+        for (const node of addedNodes) if (node.classList?.contains("select-box-option")) created++;
+    };
+    const observer = new MutationObserver(count);
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await box.open();
+      count(observer.takeRecords());
+    } finally {
+      observer.disconnect();
+    }
     const port = box.listElement;
+    assert.ok(created > 0 && created < 200, "Unexpected option insertions: " + created);
     assert.ok(port.querySelectorAll(".select-box-option").length < 160);
     assert.equal(port.querySelector(".active").textContent, "choice 4300");
+    const active = port.querySelector(".active").getBoundingClientRect();
+    const bounds = port.getBoundingClientRect();
+    assert.ok(active.top >= bounds.top && active.bottom <= bounds.bottom + 1);
     box.setValue(4999);
     assert.equal(box.element.getAttribute("aria-activedescendant"), box.optionElements[4999].id);
     const viewport = box.viewport;

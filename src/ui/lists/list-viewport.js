@@ -142,12 +142,26 @@ module.exports = class ListViewport {
   // hidden write to scrollTop is ignored, so apply it on the first layout.
   #readPort() {
     const height = this.port.clientHeight;
-    if (!height) return { height, top: this.lastTop ?? 0, origin: this.lastOrigin ?? 0 };
+    // An attached zero-height flex child can still have a real scroll
+    // range. Only a missing layout box makes its offset unobservable.
+    if (!height && !this.port.getClientRects().length)
+      return { height, top: this.lastTop ?? 0, origin: this.lastOrigin ?? 0 };
+    let top = this.port.scrollTop;
     if (this.pendingTop != null) {
-      this.port.scrollTop = this.pendingTop;
+      // The owner may navigate between attachment and the first resize.
+      // Override only a restored or clamped old position.
+      const previous = this.lastVisibleTop ?? 0;
+      if (
+        !top ||
+        top === previous ||
+        (top < previous && top >= this.port.scrollHeight - height - 1)
+      ) {
+        this.port.scrollTop = this.pendingTop;
+        top = this.port.scrollTop;
+      }
       this.pendingTop = null;
     }
-    return { height, top: this.port.scrollTop, origin: this.origin };
+    return { height: height || this.lastHeight || 480, top, origin: this.origin };
   }
 
   #deferScroll(top) {
@@ -264,12 +278,16 @@ module.exports = class ListViewport {
     if (this.disposed || this.updating) return;
     this.observe();
     const count = this.items.length;
-    if (!force && this.start === 0 && this.end === count) return;
+    if (!force && count <= this.threshold && this.start === 0 && this.end === count) return;
     box ??= this.#readPort();
     if (!box.height && !force) return;
     if (target === undefined) target = box.top;
     const size = box.height || this.lastHeight || 480;
     const { origin } = box;
+    // A popup can acquire its height constraint only after mounting. A
+    // range that covered the whole document can now be far too large.
+    if (this.lastHeight > size * 2 && count > this.threshold) force = true;
+    if (box.height) this.lastVisibleTop = target;
     this.lastTop = target;
     this.lastHeight = size;
     this.lastOrigin = origin;
@@ -445,7 +463,7 @@ module.exports = class ListViewport {
       if (delta < 0) port.scrollTop += delta;
       else if (delta + rect.height > height)
         port.scrollTop += Math.min(delta, delta + rect.height - height);
-      this.lastTop = port.scrollTop;
+      this.lastTop = this.lastVisibleTop = port.scrollTop;
     } else this.#deferScroll(target);
     return element;
   }

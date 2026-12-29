@@ -153,6 +153,43 @@ describe("List geometry and viewport", () => {
     assert.equal(rect.mock.callCount(), 0);
   });
 
+  it("respects a new scroll between mounting and the first visible resize", (t) => {
+    const { port, list, items } = longList(t);
+    port.style.display = "none";
+    list.setItems(items, { scrollTop: 0 });
+    port.style.display = "";
+    port.scrollTop = 50000;
+    list.update();
+    assert.equal(port.scrollTop, 50000);
+    assert.ok(list.elementAt(2499)?.isConnected);
+  });
+
+  it("follows a zero-height flex box that still has a native scroll range", (t) => {
+    const { port, list } = longList(t);
+    port.style.height = "0";
+    assert.equal(port.clientHeight, 0);
+    port.scrollTop = port.scrollHeight;
+    list.update();
+    assert.ok(list.elementAt(4999)?.isConnected);
+    port.scrollTop = 0;
+    list.update();
+    assert.ok(list.elementAt(0)?.isConnected);
+  });
+
+  it("trims a fully mounted list when its popup receives a height constraint", (t) => {
+    const { port, list, items } = longList(t);
+    port.style.height = "120000px";
+    list.update();
+    assert.equal(list.mounted.size, items.length);
+    port.style.height = "200px";
+    list.update();
+    assert.ok(list.mounted.size < 40);
+    assert.equal(list.elementAt(0).textContent, "0");
+    const row = list.reveal(4350);
+    assert.equal(row.textContent, "4350");
+    assert.ok(row.isConnected && list.mounted.size < 40);
+  });
+
   it("keeps both ends of a short scan mounted after reversing without enlarging the window", (t) => {
     const DOMWheelScroll = require("../../../src/ui/scroll/dom-wheel-scroll");
     const wheel = { native: true, active: true, largestDelta: 170, distance: 5000 };
