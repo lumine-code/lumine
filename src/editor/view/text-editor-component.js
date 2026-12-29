@@ -1541,7 +1541,8 @@ module.exports = class TextEditorComponent {
 
   isHiddenPaneItem() {
     return (
-      this.element.style.display === "none" &&
+      (this.element.style.display === "none" ||
+        this.element.hasAttribute("data-pane-layout-inactive")) &&
       this.element.parentElement?.classList.contains("item-views")
     );
   }
@@ -2808,6 +2809,7 @@ module.exports = class TextEditorComponent {
   // Being in the document is the whole test until then; every later call
   // answers from the size, which by that point is real.
   isVisible() {
+    if (this.element.hasAttribute("data-pane-layout-inactive")) return false;
     const { model } = this.props;
     if (!this.hasInitialMeasurements && model.getAutoWidth() && model.getAutoHeight()) {
       return this.element.isConnected;

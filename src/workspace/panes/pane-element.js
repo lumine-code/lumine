@@ -4,6 +4,7 @@ const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 class PaneElement extends HTMLElement {
   #activation = 0;
   #fileProgress;
+  #retainedEditor;
 
   constructor() {
     super();
@@ -262,8 +263,8 @@ class PaneElement extends HTMLElement {
   }
 
   #commitItemView(activation, itemView, movingView) {
-    // Touch only the outgoing and incoming views. A custom element can
-    // activate a third item from its attribute or visibility callbacks.
+    // A custom element can activate a third item from its attribute or
+    // visibility callbacks. Never scan all the background tabs.
     const previous = this.visibleItemView;
     if (
       activation === this.#activation &&
@@ -272,7 +273,8 @@ class PaneElement extends HTMLElement {
       previous.parentNode === this.itemViews
     ) {
       previous.removeAttribute("data-active-pane-item");
-      if (activation === this.#activation && previous !== movingView) this.hideItemView(previous);
+      if (activation === this.#activation && previous !== movingView)
+        this.hideItemView(previous, itemView);
     }
     if (activation !== this.#activation) {
       // The nested activation only knew about the previously visible view.
@@ -287,13 +289,30 @@ class PaneElement extends HTMLElement {
   }
 
   showItemView(itemView) {
+    if (itemView === this.#retainedEditor) this.#retainedEditor = null;
     itemView.removeAttribute("data-pane-layout-inactive");
     if (itemView.style.display === "none")
       itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
   }
 
-  hideItemView(itemView) {
+  hideItemView(itemView, incoming) {
     if (itemView.localName === "div" && itemView.hasAttribute("data-retain-pane-layout")) {
+      itemView.setAttribute("data-pane-layout-inactive", "");
+      return;
+    }
+    // Keep at most one warm text layout per pane. A direct return must not
+    // collapse the incoming editor just before it receives focus.
+    if (
+      incoming &&
+      itemView.localName === "lumine-text-editor" &&
+      itemView.component?.nativeScroll
+    ) {
+      const older = this.#retainedEditor;
+      this.#retainedEditor = itemView;
+      if (older && older !== incoming && older.parentNode === this.itemViews) {
+        this.hideItemView(older);
+        older.removeAttribute("data-pane-layout-inactive");
+      }
       itemView.setAttribute("data-pane-layout-inactive", "");
       return;
     }
@@ -310,6 +329,7 @@ class PaneElement extends HTMLElement {
     this.itemViewsByItem.delete(item);
     const viewToRemove = this.views.getView(item);
     if (viewToRemove) {
+      if (viewToRemove === this.#retainedEditor) this.#retainedEditor = null;
       if (viewToRemove.parentNode === this.itemViews)
         viewToRemove.removeAttribute("data-active-pane-item");
       const hadFocus = viewToRemove.contains(this.ownerDocument.activeElement);
@@ -331,6 +351,7 @@ class PaneElement extends HTMLElement {
 
   paneDestroyed() {
     this.#activation++;
+    this.#retainedEditor = null;
     this.#fileProgress?.dispose();
     if (this.visibleItemView?.parentNode === this.itemViews)
       this.visibleItemView.removeAttribute("data-active-pane-item");

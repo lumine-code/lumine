@@ -94,6 +94,14 @@ lumine-pane-container {
         background-color: var(--pane-item-background-color);
       }
 
+      /* Retain the previous editor's layout without exposing its input,
+         document or package overlays to keyboard, pointer or accessibility. */
+      > lumine-text-editor[data-pane-layout-inactive] {
+        content-visibility: hidden;
+        clip-path: inset(100%);
+        interactivity: inert;
+      }
+
       /* Expensive views can retain layout inside a neutral container. Skip
          the descendants and clip the host itself out of paint and hit tests.
          A host that acquires its own interaction or role must disappear too. */

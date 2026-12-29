@@ -48,6 +48,44 @@ function pulse(scroll, altKey = false) {
 describe("Native scroll state in background tabs", () => {
   beforeEach((t) => enableScrollMotion(t));
 
+  it("keeps one inactive text layout without exposing its contents or stealing focus", async () => {
+    const { editor, other, element, view, switchAway, show } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    element.setScrollTop(2000);
+    const height = element.clientHeight;
+    const line = view.lineComponentForRow(view.getFirstVisibleRow() + 1).element;
+    const input = view.getHiddenInput();
+    switchAway();
+    assert.equal(view.visible, false);
+    assert.equal(element.clientHeight, height);
+    assert.equal(getComputedStyle(element).contentVisibility, "hidden");
+    assert.equal(getComputedStyle(element).interactivity, "inert");
+    assert.equal(line.checkVisibility(), false);
+    const focus = document.activeElement;
+    assert.ok(other.getElement().contains(focus));
+    input.focus();
+    element.focus();
+    assert.equal(document.activeElement, focus);
+    show();
+    assert.equal(view.visible, true);
+    assert.equal(document.activeElement, input);
+    assert.ok(line.isConnected && line.checkVisibility());
+    assert.equal(element.getScrollTop(), 2000);
+    assert.ok(!element.hasAttribute("data-pane-layout-inactive"));
+
+    switchAway();
+    const third = new TextEditor({ autoHeight: false });
+    third.setText("test\n".repeat(200));
+    pane.activateItem(third, { activatePane: true });
+    assert.equal(element.clientHeight, 0);
+    assert.ok(!element.hasAttribute("data-pane-layout-inactive"));
+    assert.equal(other.getElement().hasAttribute("data-pane-layout-inactive"), true);
+    show();
+    await conditionPromise(() => view.visible, "revive evicted layout");
+    assert.equal(element.getScrollTop(), 2000);
+    assert.equal(document.activeElement, input);
+  });
+
   it("resumes a tab restored before the visibility observers see it leave", async (t) => {
     const { editor, other, view, element } = documents();
     const pane = lumine.workspace.paneForItem(editor);
@@ -71,12 +109,25 @@ describe("Native scroll state in background tabs", () => {
     pane.activateItem(other, { activatePane: false });
     view.updateSync({ useScheduler: true });
     assert.equal(view.visible, false);
+    const layouts = [];
+    const subscription = element.onDidLayoutVisibleLines(() => {
+      const line = view.lineComponentForRow(row)?.element;
+      const number = element.querySelector(`.line-number[data-screen-row="${row}"]`);
+      layouts.push({
+        text: line?.textContent,
+        offset: line?.getBoundingClientRect().top - number?.getBoundingClientRect().top,
+      });
+    });
+    t.after(() => subscription.dispose());
     pane.activateItem(editor, { activatePane: false });
     for (let i = 0; i < 3; i++) await frame();
     assert.ok(document.activeElement === button);
     assert.equal(view.visible, true);
     assert.ok(view.nativeScroll);
     assert.equal(element.getScrollTop(), 2000);
+    assert.ok(layouts.length > 0);
+    assert.equal(layouts[0].text, editor.lineTextForBufferRow(row));
+    assert.ok(Math.abs(layouts[0].offset) < 1);
     assert.equal(
       view.lineComponentForRow(row).element.textContent,
       editor.lineTextForBufferRow(row),
@@ -97,7 +148,7 @@ describe("Native scroll state in background tabs", () => {
       "Edit",
     );
     switchAway();
-    assert.equal(element.style.display, "none");
+    assert.equal(view.isHiddenPaneItem(), true);
     const measure = t.mock.method(view, "measureContentDuringUpdateSync");
     // The queued document write can precede the intersection notification.
     view.updateSync({ useScheduler: true });

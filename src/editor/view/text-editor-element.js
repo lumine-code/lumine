@@ -51,6 +51,7 @@ class TextEditorElement extends HTMLElement {
       "placeholder-text",
       "gutter-hidden",
       "readonly",
+      "data-pane-layout-inactive",
       "data-scrollbar-layout",
       "data-scrollbar-kind",
       "data-scrollbar",
@@ -60,6 +61,17 @@ class TextEditorElement extends HTMLElement {
   attributeChangedCallback(name, oldValue, newValue) {
     if (this.component) {
       switch (name) {
+        case "data-pane-layout-inactive":
+          if (!this.component.attached || oldValue === newValue) break;
+          if (newValue != null) {
+            this.component.didHide();
+          } else if (this.hasAttribute("data-active-pane-item")) {
+            // The retained box may have exactly the same dimensions. Request
+            // a pre-paint update even when focus stays in another pane.
+            this.component.resizeObserver.unobserve(this);
+            this.component.resizeObserver.observe(this);
+          }
+          break;
         case "data-scrollbar-layout":
         case "data-scrollbar-kind":
         case "data-scrollbar":
