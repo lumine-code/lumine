@@ -544,6 +544,28 @@ describe("Dock", () => {
       ["right", "left", "right"],
       ["bottom", "top", "bottom"],
     ]) {
+      it(`keeps an input in the closed ${location} dock out of keyboard navigation`, () => {
+        attachToDOM(lumine.workspace.getElement());
+        const dock = lumine.workspace.paneContainers[location];
+        const input = document.createElement("input");
+        // A package can explicitly reveal a child after loading its content.
+        input.style.visibility = "visible";
+        const item = { element: input, getDefaultLocation: () => location };
+        dock.getActivePane().activateItem(item);
+        dock.show();
+        input.focus();
+        assert.ok(document.activeElement === input);
+        dock.hide();
+        lumine.workspace.getCenter().activate();
+        const center = document.activeElement;
+        input.focus();
+        assert.ok(document.activeElement === center);
+        assert.equal(dock.isVisible(), false);
+        dock.show();
+        input.focus();
+        assert.ok(document.activeElement === input);
+      });
+
       it(`does not flash the ${location} toggle at the window edge after a click`, async () => {
         attachToDOM(lumine.workspace.getElement());
         const dock = lumine.workspace.paneContainers[location];

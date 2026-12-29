@@ -335,6 +335,7 @@ module.exports = class Dock {
             {
               ref: "wrapperElement",
               className: wrapperClassList.join(" "),
+              inert: !shouldBeVisible || Boolean(this.state.restoring),
             },
             $(DockResizeHandle, {
               location: this.location,
