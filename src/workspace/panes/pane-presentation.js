@@ -1,4 +1,5 @@
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
+const { moveWithSelection } = require("../../ui/layout-resize");
 const { refreshPaneLayout } = require("./pane-layout");
 const { captureLifecycleError, throwLifecycleErrors } = require("../../base/lifecycle-errors");
 
@@ -46,7 +47,7 @@ class PanePresentation {
       const parent = shell?.parentNode ?? originalParent;
       parent.insertBefore(this.slot, shell ?? this.element);
       this.element.layoutElement = this.slot;
-      this.slot.moveBefore(this.element, null);
+      moveWithSelection(this.slot, this.element, null);
       shell?.remove();
       this.subscriptions.add(
         pane.observeFlexScale((scale) => {
@@ -75,7 +76,7 @@ class PanePresentation {
     const parent = this.slot.parentNode;
     if (parent && this.element.parentNode === this.slot) {
       if (parent.isConnected && this.element.isConnected)
-        parent.moveBefore(this.element, this.slot);
+        moveWithSelection(parent, this.element, this.slot);
       else parent.insertBefore(this.element, this.slot);
     }
     this.slot.remove();

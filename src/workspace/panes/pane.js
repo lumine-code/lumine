@@ -1,4 +1,5 @@
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
+const { moveWithSelection } = require("../../ui/layout-resize");
 const PaneAxis = require("./pane-axis");
 const PaneItemSaveBatch = require("./pane-item-save-batch");
 const { fileEditorForItem } = require("../items/item-text-editors");
@@ -1233,7 +1234,7 @@ module.exports = class Pane {
                 this.element.inlineDisplayStyles.get(sourceView) ||
                 (sourceView.style.display === "none" ? "" : sourceView.style.display);
               destinationElement.inlineDisplayStyles.set(sourceView, display);
-              destinationElement.itemViews.moveBefore(sourceView, null);
+              moveWithSelection(destinationElement.itemViews, sourceView, null);
             }
           }
           const result = pane.addItem(item, { index, moved: true });

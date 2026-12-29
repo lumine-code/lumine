@@ -1,4 +1,5 @@
 const { defaultLocationForItem, allowedLocationsForItem } = require("./pane-item-locations");
+const { withPaneSelection } = require("../../ui/layout-resize");
 const { normalizeDescriptor } = require("../drop/drop-protocol");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 const { PaneItemOperationError, assertItemLocation } = require("./pane-item-contract");
@@ -142,7 +143,8 @@ class PaneItemTransferService {
         pane.activateItem(item, { activatePane: options.activatePane !== false });
         return { pane, item };
       });
-    return privileged ? this.workspace.runWindowMutation(commit) : commit();
+    if (privileged) return this.workspace.runWindowMutation(commit);
+    return withPaneSelection(sourcePane.element?.itemViewsByItem?.get(item), commit);
   }
 
   async moveBetweenPresentations(item, source, target, options, context) {

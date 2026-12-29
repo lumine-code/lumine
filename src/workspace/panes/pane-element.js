@@ -1,4 +1,5 @@
 const path = require("path");
+const { moveWithSelection } = require("../../ui/layout-resize");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 
 // Keep a small working set of inactive layouts. Count only the rendered
@@ -270,7 +271,7 @@ class PaneElement extends HTMLElement {
         this.itemViews.isConnected &&
         itemView.ownerDocument === this.itemViews.ownerDocument
       )
-        this.itemViews.moveBefore(itemView, null);
+        moveWithSelection(this.itemViews, itemView, null);
       else this.itemViews.appendChild(itemView);
     }
     try {
