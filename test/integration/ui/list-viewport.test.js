@@ -3,6 +3,94 @@ const assert = require("node:assert/strict");
 const { ListGeometry, ListViewport } = require("lumine");
 
 describe("List geometry and viewport", () => {
+  function longList(t) {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:200px;box-sizing:border-box;overflow:auto";
+    const body = document.createElement("div");
+    const header = document.createElement("div");
+    header.style.height = "30px";
+    port.append(header, body);
+    attachToDOM(port);
+    const rendered = t.mock.fn();
+    const list = new ListViewport(port, body, {
+      estimate: 20,
+      afterRender: rendered,
+      mount(item) {
+        const row = document.createElement("div");
+        row.style.height = "20px";
+        const rebind = (value) => (row.textContent = String(value));
+        rebind(item);
+        return { element: row, rebind };
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    const items = Array.from({ length: 5000 }, (_, i) => i);
+    list.setItems(items, { scrollTop: 20035 });
+    return { list, items, port, body, rendered };
+  }
+
+  it("retains a scrolled window through a hidden dock resize and a late scroll event", async (t) => {
+    const { port, list, rendered } = longList(t);
+    const row = list.elementAt(1000);
+    const position = row.getBoundingClientRect().top;
+    let height;
+    const observer = new ResizeObserver(() => (height = port.clientHeight));
+    observer.observe(port);
+    t.after(() => observer.disconnect());
+    await waitForFrames(() => height === 200);
+    const count = rendered.mock.callCount();
+    port.style.display = "none";
+    await waitForFrames(() => height === 0);
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(rendered.mock.callCount(), count);
+    assert.ok(list.elementAt(1000) === row);
+    port.style.display = "";
+    await waitForFrames(() => height === 200);
+    assert.equal(port.scrollTop, 20035);
+    assert.equal(row.getBoundingClientRect().top, position);
+    assert.ok(list.elementAt(1000) === row);
+  });
+
+  it("keeps a keyed anchor across hidden updates and honors a later explicit jump", async (t) => {
+    const { port, list, items } = longList(t);
+    const row = list.elementAt(1000);
+    const position = row.getBoundingClientRect().top;
+    port.style.display = "none";
+    list.setItems([-1, ...items]);
+    list.setItems([-2, -1, ...items]);
+    port.style.display = "";
+    await waitForFrames(() => port.scrollTop === 20075);
+    assert.ok(list.elementAt(1002) === row);
+    assert.equal(row.getBoundingClientRect().top, position);
+    port.style.display = "none";
+    list.setItems(items, { scrollTop: 30030 });
+    list.setItems(items, { preserve: false });
+    port.style.display = "";
+    await waitForFrames(() => port.scrollTop === 0);
+    assert.equal(list.elementAt(0).textContent, "0");
+  });
+
+  it("reveals content above a horizontal overlay without remounting visible rows", (t) => {
+    const { port, body, list, rendered } = longList(t);
+    body.style.width = "600px";
+    port.style.scrollbarWidth = "none";
+    port.style.paddingBottom = "14px";
+    t.mock.method(lumine.scrollbars, "getGeometry", () => ({ scrollEndInset: 14 }));
+    const count = rendered.mock.callCount();
+    const row = list.elementAt(1009);
+    assert.ok(list.reveal(1009) === row);
+    assert.equal(port.scrollTop, 20044);
+    assert.ok(list.reveal(1009) === row);
+    assert.equal(rendered.mock.callCount(), count);
+    const last = list.reveal(4999);
+    const edge = port.getBoundingClientRect().top + port.clientTop + port.clientHeight - 14;
+    assert.ok(Math.abs(last.getBoundingClientRect().bottom - edge) <= 1);
+    assert.ok(list.start <= 4990 && list.end === 5000);
+  });
+
   it("inserts new runs together on both sides of retained list rows", (t) => {
     const port = document.createElement("div");
     port.style.cssText = "width:320px;height:240px;overflow:auto";

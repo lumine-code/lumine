@@ -14,6 +14,8 @@ When an embedded reading surface should retain vertical input at its edges, use 
 
 Observe actual positions through `onScroll`. A pulse at a boundary can move a parent without moving the child. Interrupt the controller before changing its position programmatically. Check both axes after `finished` and after any outstanding compositor frames. See the [wheel input audit](wheel-input-audit-2026-12-29.md) for reproduction cases.
 
+Use `lumine.scrollbars.interrupt(port)` immediately before a synchronous reveal on a DOM scrollport with `data-scroll-wheel`. This stops the wheel and any keyboard step bound to that same scrolling element. Other scrollports, including its parent, keep their own motion. An editor inside a scrolling cell can use this to reveal its caret as soon as the user types.
+
 ## Rendering a large collection
 
 `ListViewport` owns the children of a dedicated body. The scrolling element can also be the body. Constrain its height in layout. Give the controller a flat sequence in visual order, excluding filtered entries and descendants of collapsed branches. Keep commands, selection, search, hierarchy, drag payloads and accessibility state in the owning view.
@@ -41,7 +43,9 @@ Dispose the subscriptions when the view is destroyed. Keep the viewport's DOM ch
 
 `setItems` expects a stable array of unique keys until the next publication. It preserves the first visible row and its offset when that key survives. Pass `{preserve: false}` to start at the top. When switching documents, pass a finite `scrollTop` in CSS pixels to mount the new rows directly at that offset. This overrides `preserve` for that update. `ResizeObserver` measures row border boxes. Include spacing in the row box. Use a custom `spacer` factory in a table. `afterRender(indices)` receives the sorted mounted indices, which can include noncontiguous pinned rows.
 
-Use `ensure(index)` to materialize a row without moving the viewport. For keyboard navigation call `navigation.interrupt()` then `rows.reveal(index)`. The `pinned` callback returns keys for active descendants or other targets that must survive scrolling. The viewport also retains focused, dragged, hovered and context-menu rows. A specialized automatic follower can use `onAnchorChange(delta)` to translate its destination when measurements change above the viewport.
+Use `ensure(index)` to materialize a row without moving the viewport. For keyboard navigation call `navigation.interrupt()` then `rows.reveal(index)`. A reveal accounts for the horizontal overlay's end inset and can reuse the mounted rows without calling `afterRender` again. The `pinned` callback returns keys for active descendants or other targets that must survive scrolling. The viewport also retains focused, dragged, hovered and context-menu rows. A specialized automatic follower can use `onAnchorChange(delta)` to translate its destination when measurements change above the viewport.
+
+Collapsing a dock or showing another tab can temporarily leave a list without a layout box. The viewport keeps the last measured window and applies a pending position when the port returns. Leave out `scrollTop` when refreshing a hidden list to preserve its keyed anchor. Reading the hidden DOM offset and passing it back as an explicit zero requests a jump to the beginning.
 
 ## Geometry
 

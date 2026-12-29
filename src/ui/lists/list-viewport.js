@@ -104,15 +104,16 @@ module.exports = class ListViewport {
     this.observer?.disconnect();
     this.observer = new owner.ResizeObserver((entries) => {
       if (this.disposed || this.owner !== owner) return;
-      const top = this.port.scrollTop;
-      const anchor = top > 0 ? this.geometry.anchor(top - this.origin) : null;
+      const box = this.#readPort();
+      if (!box.height) return;
+      const anchor = box.top > 0 ? this.geometry.anchor(box.top - box.origin) : null;
       let changed = false;
       for (const entry of entries) {
         const index = this.byElement.get(entry.target);
         if (index != null && this.mounted.get(index)?.element === entry.target)
           changed = this.geometry.measure(index, entry.borderBoxSize[0].blockSize) || changed;
       }
-      this.#applyMeasurements(changed, top, anchor);
+      this.#applyMeasurements(changed, box, anchor);
     });
     this.observer.observe(this.port);
     for (const { element } of this.mounted.values())
@@ -136,6 +137,29 @@ module.exports = class ListViewport {
     );
   }
 
+  // Chromium reports zero offsets while an ancestor has display:none.
+  // Keep the last measured window for publications in a hidden dock. A
+  // hidden write to scrollTop is ignored, so apply it on the first layout.
+  #readPort() {
+    const height = this.port.clientHeight;
+    if (!height) return { height, top: this.lastTop ?? 0, origin: this.lastOrigin ?? 0 };
+    if (this.pendingTop != null) {
+      this.port.scrollTop = this.pendingTop;
+      this.pendingTop = null;
+    }
+    return { height, top: this.port.scrollTop, origin: this.origin };
+  }
+
+  #deferScroll(top) {
+    // Hide and show can happen before the observer sees a zero-sized
+    // viewport. Re-observe to get a pre-paint notification even then.
+    if (this.pendingTop == null && this.observer) {
+      this.observer.unobserve(this.port);
+      this.observer.observe(this.port);
+    }
+    this.pendingTop = this.lastTop = top;
+  }
+
   indexOf(item) {
     return this.positions.get(this.key(item)) ?? -1;
   }
@@ -147,17 +171,19 @@ module.exports = class ListViewport {
     if (!(geometry instanceof ListGeometry)) throw new TypeError("Expected ListGeometry");
     if (geometry.count !== this.items.length)
       throw new RangeError("Geometry must match the current row count");
-    const top = this.port.scrollTop;
-    const anchor = top > 0 ? this.geometry.anchor(top - this.origin) : null;
+    const box = this.#readPort();
+    const anchor = box.top > 0 ? this.geometry.anchor(box.top - box.origin) : null;
     this.estimate = geometry.estimate;
     this.geometry = geometry;
-    this.#applyMeasurements(true, top, anchor);
+    this.#applyMeasurements(true, box, anchor);
   }
 
-  #applyMeasurements(changed, top, anchor) {
-    const target = changed && anchor ? this.origin + this.geometry.restore(anchor) : top;
-    this.update(changed, target);
+  #applyMeasurements(changed, box, anchor) {
+    const { top, origin } = box;
+    const target = changed && anchor ? origin + this.geometry.restore(anchor) : top;
+    this.update(changed, target, box);
     if (target !== top) {
+      if (!box.height) return this.#deferScroll(target);
       DOMWheelScroll.restoreAnchor(this.port, top, target);
       this.onAnchorChange?.(this.port.scrollTop - top);
     }
@@ -199,12 +225,10 @@ module.exports = class ListViewport {
   setItems(items, { preserve = true, scrollTop } = {}) {
     if (this.disposed) return;
     const old = this.geometry;
-    const origin = this.origin;
+    const box = this.#readPort();
+    const { origin } = box;
     const jump = Number.isFinite(scrollTop);
-    const anchor =
-      !jump && preserve && this.port.scrollTop > 0
-        ? old.anchor(this.port.scrollTop - origin)
-        : null;
+    const anchor = !jump && preserve && box.top > 0 ? old.anchor(box.top - origin) : null;
     const { positions, geometry } = this.layoutFor(items);
     const sameOrder = positions === this.positions;
     const next =
@@ -215,7 +239,7 @@ module.exports = class ListViewport {
         ? 0
         : next != null
           ? origin + geometry.restore(anchor, next)
-          : this.port.scrollTop;
+          : box.top;
     const kept = new Map();
     for (const [index, entry] of this.mounted) {
       const replacement = sameOrder ? index : positions.get(this.key(this.items[index]));
@@ -229,18 +253,26 @@ module.exports = class ListViewport {
     this.items = items;
     this.geometry = geometry;
     this.positions = positions;
-    this.update(true, top);
-    if (jump || !preserve || top > 0) this.port.scrollTop = top;
+    this.update(true, top, box);
+    if (jump || !preserve || top !== box.top || top > 0) {
+      if (box.height) this.port.scrollTop = top;
+      else this.#deferScroll(top);
+    }
   }
 
-  update(force = false, target) {
+  update(force = false, target, box) {
     if (this.disposed || this.updating) return;
     this.observe();
     const count = this.items.length;
     if (!force && this.start === 0 && this.end === count) return;
-    if (target === undefined) target = this.port.scrollTop;
-    const size = this.port.clientHeight || 480;
-    const origin = this.origin;
+    box ??= this.#readPort();
+    if (!box.height && !force) return;
+    if (target === undefined) target = box.top;
+    const size = box.height || this.lastHeight || 480;
+    const { origin } = box;
+    this.lastTop = target;
+    this.lastHeight = size;
+    this.lastOrigin = origin;
     const top = Math.max(0, Math.min(target - origin, Math.max(0, this.geometry.height - size)));
     const geometry = this.geometry;
     const minimum = DOMWheelScroll.forPort(this.port)
@@ -387,28 +419,34 @@ module.exports = class ListViewport {
     if (!Number.isInteger(index) || index < 0 || index >= this.items.length || this.disposed)
       return;
     const { port, geometry } = this;
-    const top = this.origin + geometry.offset(index);
-    const height = port.clientHeight || 480;
+    const box = this.#readPort();
+    const top = box.origin + geometry.offset(index);
+    const inset =
+      box.height && port.scrollWidth > port.clientWidth
+        ? (globalThis.lumine?.scrollbars?.getGeometry(port).scrollEndInset ?? 0)
+        : 0;
+    const height = Math.max(0, (box.height || this.lastHeight || 480) - inset);
     const target = Math.max(
       0,
-      Math.min(top, Math.max(port.scrollTop, top + geometry.size(index) - height)),
+      Math.min(top, Math.max(box.top, top + geometry.size(index) - height)),
     );
     this.pin = index;
     try {
-      this.update(true, target);
+      this.update(!this.mounted.has(index), target, box);
     } finally {
       this.pin = null;
     }
     const element = this.elementAt(index);
     if (!element) return;
-    if (port.clientHeight) {
+    if (box.height) {
       const rect = element.getBoundingClientRect();
       const bounds = port.getBoundingClientRect();
       const delta = rect.top - bounds.top - port.clientTop;
       if (delta < 0) port.scrollTop += delta;
       else if (delta + rect.height > height)
         port.scrollTop += Math.min(delta, delta + rect.height - height);
-    }
+      this.lastTop = port.scrollTop;
+    } else this.#deferScroll(target);
     return element;
   }
 
