@@ -425,23 +425,25 @@ module.exports = class MenuBarView {
 
   layout(availableWidth = Infinity) {
     this.maxWidth = Number.isFinite(availableWidth) ? Math.max(0, availableWidth) : Infinity;
-    for (const button of this.buttons) button.element.classList.remove("overflowed");
-    this.overflowButton.element.classList.add("overflowed");
-    this.overflowTemplates = [];
-    if (!Number.isFinite(this.maxWidth)) return this.buttons.length;
-
-    const widths = this.buttons.map((button) => button.element.getBoundingClientRect().width);
-    const total = widths.reduce((sum, width) => sum + width, 0);
-    if (total <= this.maxWidth) return this.buttons.length;
-    this.overflowButton.element.classList.remove("overflowed");
-    const overflowWidth = this.overflowButton.element.getBoundingClientRect().width;
-    let used = overflowWidth;
-    let visibleCount = 0;
-    for (const width of widths) {
-      if (used + width > this.maxWidth) break;
-      used += width;
-      visibleCount++;
+    // Measure the labels in their current state. Reopening the entire bar
+    // before each read forces layout and can blur a focused overflow button.
+    let visibleCount = this.buttons.length;
+    if (Number.isFinite(this.maxWidth)) {
+      const widths = this.buttons.map((button) => button.element.getBoundingClientRect().width);
+      if (widths.reduce((sum, width) => sum + width, 0) > this.maxWidth) {
+        let used = this.overflowButton.element.getBoundingClientRect().width;
+        visibleCount = 0;
+        for (const width of widths) {
+          if (used + width > this.maxWidth) break;
+          used += width;
+          visibleCount++;
+        }
+      }
     }
+    this.overflowButton.element.classList.toggle(
+      "overflowed",
+      visibleCount === this.buttons.length,
+    );
     this.buttons.forEach((button, index) =>
       button.element.classList.toggle("overflowed", index >= visibleCount),
     );

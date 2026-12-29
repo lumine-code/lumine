@@ -892,6 +892,41 @@ describe("HTML menu UI", () => {
     emitter.dispose();
   });
 
+  it("fits menu labels without transiently showing overflowed entries", (t) => {
+    const emitter = new Emitter();
+    const menu = new MenuBarView({
+      getTemplate: () =>
+        ["&File", "&Edit", "&View"].map((label) => ({ label, submenu: [{ label: "Action" }] })),
+      onDidChange: (callback) => emitter.on("change", callback),
+    });
+    document.body.appendChild(menu.element);
+    const changes = new MutationObserver(() => {});
+    t.after(() => {
+      changes.disconnect();
+      menu.destroy();
+      emitter.dispose();
+    });
+    for (const button of menu.buttons) button.element.style.width = "80px";
+    menu.overflowButton.element.style.width = "40px";
+    assert.equal(menu.layout(210), 2);
+    assert.deepEqual(
+      menu.overflowTemplates.map((item) => item.label),
+      ["&View"],
+    );
+    changes.observe(menu.element, { attributes: true, subtree: true, attributeFilter: ["class"] });
+    for (const width of [210, 230, 215]) assert.equal(menu.layout(width), 2);
+    assert.equal(changes.takeRecords().length, 0);
+    const last = menu.buttons[2].element;
+    assert.equal(last.checkVisibility({ visibilityProperty: true }), false);
+    last.style.width = "48px";
+    assert.equal(menu.layout(215), 3);
+    assert.equal(last.checkVisibility({ visibilityProperty: true }), true);
+    assert.equal(menu.layout(110), 0);
+    assert.equal(menu.visibleButtons().length, 1);
+    assert.equal(menu.layout(), 3);
+    assert.equal(menu.overflowTemplates.length, 0);
+  });
+
   it("keeps a tall application menu below the MenuBar", (t) => {
     const emitter = new Emitter();
     const fakeManager = {

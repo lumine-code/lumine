@@ -209,7 +209,13 @@ lumine-context-view :is(.menu-box, .select-box-list) {
     }
 
     &.overflowed {
-      display: none;
+      /* Retain the intrinsic width through font and theme changes without
+         contributing to the flex row or exposing a keyboard target. */
+      position: absolute;
+      inset-inline-end: 100%;
+      width: max-content;
+      visibility: hidden;
+      pointer-events: none;
     }
   }
 
