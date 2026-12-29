@@ -360,6 +360,7 @@ module.exports = {
         }
       }
     }
+    if (autoscroll) view.nativeScroll?.trimForReveal();
     view.populateVisibleRowRange(view.getRenderedStartRow());
     view.populateVisibleTiles();
     // Now that the visible rows are indexed again, apply a copy's inherited

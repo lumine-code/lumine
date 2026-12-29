@@ -740,6 +740,73 @@ describe("Native document scrolling", () => {
     assert.equal(view.stopDragging, null);
   });
 
+  it("uses the normal reserve when a large wheel selection is replaced, then restores it at rest", async (t) => {
+    const { editor, element, port, view } = mount(t, {}, 600);
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    element.focus();
+    element.setScrollTop(5000);
+    editor.setSelectedBufferRange(
+      [
+        [258, 0],
+        [304, 0],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    element.setUpdatedSynchronously(false);
+    native.resizeReserve(8);
+    view.updateSync();
+    const before = view.mountedTileEndRow - view.mountedTileStartRow;
+    const original = editor.getText();
+    const selection = editor.getSelectedBufferRange().serialize();
+    native.holdWheel();
+
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(native.extra, initial);
+    assert.ok(view.mountedTileEndRow - view.mountedTileStartRow < before);
+    assert.equal(editor.lineTextForBufferRow(258), "xLine 304");
+    assert.ok(view.getFirstVisibleRow() <= 258 && view.getLastVisibleRow() >= 258);
+    assertRow(view, 258, 258 * 20 - view.pixelScrollTop());
+    assertThumb(view, view.getScrollTop());
+    assert.equal(port.scrollTop, 2 * view.getScrollTop());
+
+    editor.undo();
+    view.updateSync();
+    assert.equal(editor.getText(), original);
+    assert.deepEqual(editor.getSelectedBufferRange().serialize(), selection);
+    assert.equal(editor.getLastSelection().isReversed(), true);
+    await conditionPromise(
+      () => native.wheelTimer == null && native.extra === 8,
+      "restore wheel reserve",
+    );
+    view.updateSync();
+    const top = view.getScrollTop();
+    port.scrollTop += 240;
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(view.getScrollTop(), top + 120);
+    const row = view.getFirstVisibleRow() + 2;
+    assertRow(view, row, row * 20 - view.pixelScrollTop());
+    assertThumb(view, top + 120);
+  });
+
+  it("keeps the larger reserve for a single-row edit during a wheel takeover", (t) => {
+    const { editor, element, view } = mount(t, {}, 600);
+    element.setScrollTop(5000);
+    editor.setCursorBufferPosition([258, 1], { autoscroll: false });
+    element.setUpdatedSynchronously(false);
+    const native = view.nativeScroll;
+    native.resizeReserve(8);
+    view.updateSync();
+    native.holdWheel();
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(native.extra, 8);
+    assert.equal(editor.lineTextForBufferRow(258), "Lxine 258");
+    assertRow(view, 258, 258 * 20 - view.pixelScrollTop());
+  });
+
   it("uses the mounted wheel range for a late pulse while replacing a reversed selection", (t) => {
     const { editor, element, port, view } = mount(t, {}, 600);
     editor.setSelectedBufferRange(

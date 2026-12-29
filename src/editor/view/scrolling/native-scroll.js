@@ -551,6 +551,22 @@ class NativeScroll {
     }
   }
 
+  // A large selection replacement shifts the wheel reserve as well as
+  // the visible lines. Parsing can delay the reveal beyond the fast-jump
+  // threshold. Use the normal margin for this paint, then let idle frames
+  // grow it back. The scrollport still covers the entire document.
+  trimForReveal() {
+    if (this.wheelTimer == null || this.verticalActive || this.extra <= DEFAULT_TILES) return;
+    const { view } = this;
+    if (
+      this.height === view.getScrollContainerClientHeight() &&
+      this.maximum - view.getMaxScrollTop() >= view.getLineHeight() * view.getRowsPerTile()
+    ) {
+      this.resizeReserve(DEFAULT_TILES);
+      view.derivedDimensionsCache = {};
+    }
+  }
+
   resizeReserve(extra) {
     if (this.extra === extra) return;
     this.extra = extra;
