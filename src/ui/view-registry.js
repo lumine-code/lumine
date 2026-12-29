@@ -415,6 +415,11 @@ module.exports = class ViewRegistry {
     return view;
   }
 
+  /** @private A root layout surface can outlive the axis it just presented. */
+  releaseView(object, expected) {
+    if (this.views.get(object) === expected) this.views.delete(object);
+  }
+
   createView(object) {
     if (object?.nodeType === 1 && object.ownerDocument) {
       return object;

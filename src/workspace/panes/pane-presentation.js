@@ -41,10 +41,13 @@ class PanePresentation {
     }
 
     try {
-      const parent = this.element.parentNode;
-      parent.insertBefore(this.slot, this.element);
+      const originalParent = this.element.parentNode;
+      const shell = originalParent.singlePaneHost ? originalParent : null;
+      const parent = shell?.parentNode ?? originalParent;
+      parent.insertBefore(this.slot, shell ?? this.element);
       this.element.layoutElement = this.slot;
       this.slot.moveBefore(this.element, null);
+      shell?.remove();
       this.subscriptions.add(
         pane.observeFlexScale((scale) => {
           this.slot.style.flexGrow = scale;

@@ -196,7 +196,12 @@ class PaneAxis extends Model {
   reparentLastChild() {
     const lastChild = this.children[0];
     lastChild.setFlexScale(this.flexScale);
-    this.parent.replaceChild(this, lastChild);
+    this.promotingChild = lastChild;
+    try {
+      this.parent.replaceChild(this, lastChild);
+    } finally {
+      this.promotingChild = null;
+    }
     this.destroy();
   }
 

@@ -5,6 +5,7 @@ require("./pane-resize-handle-element");
 
 class PaneAxisElement extends HTMLElement {
   connectedCallback() {
+    if (this.singlePaneHost || this.retired) return;
     if (this.subscriptions == null) {
       this.subscriptions = this.subscribeToModel();
     }
@@ -13,6 +14,7 @@ class PaneAxisElement extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this.singlePaneHost || this.retired) return;
     this.subscriptions?.dispose();
     this.subscriptions = null;
     this.model.getChildren().forEach((child) => this.childRemoved({ child }));
@@ -20,7 +22,30 @@ class PaneAxisElement extends HTMLElement {
 
   connectedMoveCallback() {}
 
+  // Keep the editor at the same DOM depth when its only sibling closes.
+  // The retired model must never resolve to the next split's live surface.
+  holdSinglePane(container, views) {
+    if (this.model?.orientation) {
+      this.subscriptions?.dispose();
+      this.subscriptions = null;
+      const owner = this.model;
+      const detached = this.cloneNode(false);
+      detached.retired = true;
+      detached.model = owner;
+      owner.element = detached;
+      views.releaseView(owner, this);
+    } else {
+      this.setOrientation("horizontal");
+    }
+    this.style.flexGrow = 1;
+    this.model = container;
+    this.viewRegistry = views;
+    this.singlePaneHost = true;
+    return this;
+  }
+
   initialize(model, viewRegistry) {
+    this.singlePaneHost = false;
     this.model = model;
     this.viewRegistry = viewRegistry;
     if (this.subscriptions == null) {
@@ -30,15 +55,15 @@ class PaneAxisElement extends HTMLElement {
     // destination is connected, so moving the pane never detaches its subtree.
     this.model.getChildren().forEach((child, index) => this.childAdded({ child, index }));
 
-    switch (this.model.getOrientation()) {
-      case "horizontal":
-        this.classList.add("horizontal", "pane-row");
-        break;
-      case "vertical":
-        this.classList.add("vertical", "pane-column");
-        break;
-    }
+    this.setOrientation(this.model.getOrientation());
     return this;
+  }
+
+  setOrientation(orientation) {
+    this.classList.toggle("horizontal", orientation === "horizontal");
+    this.classList.toggle("pane-row", orientation === "horizontal");
+    this.classList.toggle("vertical", orientation === "vertical");
+    this.classList.toggle("pane-column", orientation === "vertical");
   }
 
   subscribeToModel() {
