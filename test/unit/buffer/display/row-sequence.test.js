@@ -143,6 +143,26 @@ test("screen line cache bounds presentation memory and shifts retained row keys"
   assert.equal(cache.entries.size, 0);
 });
 
+test("same-height edits invalidate just the changed cache keys and preserve recency", () => {
+  const cache = new ScreenLineCache(4);
+  cache.length = 10000000;
+  for (const row of [0, 3, 5, 9999999]) cache.set(row, { row });
+  const entries = cache.entries;
+  const first = cache.get(0);
+  cache.spliceRows(3, 2, [0, 0]);
+  assert.ok(cache.entries === entries, "small edits should reuse the map");
+  assert.deepEqual([...entries.keys()], [5, 9999999, 0]);
+  assert.equal(cache.get(3), undefined);
+  cache.set(3, { row: 3 });
+  cache.set(4, { row: 4 });
+  assert.equal(cache.get(5), undefined);
+  cache.spliceRows(1, 9999998, 9999998);
+  assert.deepEqual([...entries.keys()], [9999999, 0]);
+  assert.ok(cache.get(0) === first, "unchanged line should survive");
+  cache.spliceRows(10000020, 0, 0);
+  assert.equal(cache.length, 10000020);
+});
+
 function assertBalanced(node) {
   if (!node?.left) return;
   assert.ok(Math.abs(node.left.height - node.right.height) <= 1);

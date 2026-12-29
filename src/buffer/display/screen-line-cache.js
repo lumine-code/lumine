@@ -36,6 +36,19 @@ class ScreenLineCache {
     removed = Math.min(removed, Math.max(0, this.rowCount - start));
     const insertedCount = typeof inserted === "number" ? inserted : inserted.length;
     const delta = insertedCount - removed;
+    // Typing and syntax refreshes usually invalidate a few rows without
+    // shifting the suffix. Keep the remaining entries and their LRU order.
+    if (delta === 0) {
+      const end = start + removed;
+      if (removed <= this.entries.size) {
+        for (let row = start; row < end; row++) this.entries.delete(row);
+      } else {
+        for (const row of this.entries.keys())
+          if (row >= start && row < end) this.entries.delete(row);
+      }
+      this.rowCount = Math.max(this.rowCount, start);
+      return;
+    }
     const entries = new Map();
     for (const [row, value] of this.entries) {
       if (row < start) entries.set(row, value);
