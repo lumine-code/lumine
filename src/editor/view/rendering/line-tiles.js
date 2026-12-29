@@ -53,23 +53,24 @@ function rowsShifted(view, startRow, rows) {
   return false;
 }
 
-function tileStarts(view, startRow, endRow, updateMode) {
+function tileStarts(view, startRow, updateMode) {
   const previous = shiftedStarts.get(view);
   if (view.measuredContent) return previous?.starts;
   const rows = view.getRowsPerTile();
-  if (view.decorationsToRender.blocks.size || (previous && previous.rows !== rows)) {
+  // An invalidated block still belongs to the view and can return before
+  // the next measure pass. Keep the text and gutter grids aligned while
+  // such an owner has no corresponding element to position.
+  if (
+    view.decorationsToRender.blocks.size ||
+    view.blockDecorationStates.size !== view.blockDecorationElements.size ||
+    (previous && previous.rows !== rows)
+  ) {
     shiftedStarts.delete(view);
     return;
   }
   const { renderedScreenLines, lineTileComponentsById: tiles, idsByTileStartRow: ids } = view;
   const starts = previous?.starts;
-  if (
-    updateMode === UPDATE_MODE_SCROLL_TILES ||
-    startRow !== view.mountedTileStartRow ||
-    endRow !== view.mountedTileEndRow ||
-    tiles.size !== ids.size ||
-    !rowsShifted(view, startRow, rows)
-  )
+  if (updateMode === UPDATE_MODE_SCROLL_TILES || !tiles.size || !rowsShifted(view, startRow, rows))
     return starts;
 
   const positions = new Map();
@@ -91,6 +92,13 @@ function tileStarts(view, startRow, endRow, updateMode) {
   // Preserve insertion order. Moving a connected tile to a new sibling
   // position would invalidate the styles of all of its descendants.
   const ordered = [...tiles.values()];
+  // A selection replacement can shrink the native wheel reserve in the
+  // same frame that later lines shift. Assign live slots first. Retired
+  // IDs let the ordinary cleanup release all unmatched tiles exactly once.
+  if (tiles.size > ids.size) {
+    const current = new Set(ids.values());
+    for (const id of tiles.keys()) if (!current.has(id)) available.add(id);
+  }
   const spare = available.values();
   tiles.clear();
   for (const tile of ordered) tiles.set(assigned.get(tile) ?? spare.next().value, tile);
@@ -113,7 +121,7 @@ function syncLineTiles(view, updateMode) {
       scroll?.verticalActive && !view.measuredContent && updateMode === UPDATE_MODE_SCROLL_TILES
         ? scroll.recentTiles
         : null;
-    const starts = tileStarts(view, startRow, endRow, updateMode);
+    const starts = tileStarts(view, startRow, updateMode);
     syncVisibleTiles(view, startRow, endRow, seenTileIds, starts, recent);
     view.lineTileComponentsById.forEach((tile, id) => {
       if (seenTileIds.has(id)) orderedElements.push(tile.element);

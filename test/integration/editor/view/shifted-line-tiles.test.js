@@ -4,6 +4,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   useEditorComponents,
+  setEditorHeightInLines,
   setEditorWidthInCharacters,
 } = require("../../../helpers/editor-component");
 const TextEditor = require("../../../../src/editor/text-editor");
@@ -110,6 +111,42 @@ describe("Shifted text tiles", () => {
       check();
     }
     assert.equal(editor.getText(), source);
+  });
+
+  it("keeps surviving lines when a replacement and a smaller viewport retire their tile IDs", () => {
+    const { component: view, editor } = buildComponent({ text, height: 1100, rowsPerTile: 6 });
+    view.updateSync();
+    setEditorHeightInLines(view, 86);
+    const original = view.lineComponentForRow(54);
+    const token = original.element.firstChild;
+    const parent = original.element.parentNode;
+    const retired = view.lineComponentForRow(80);
+    const check = (row) => {
+      view.updateSync();
+      assertMounted(view);
+      assert.equal(view.lineTileComponentsById.size, view.idsByTileStartRow.size);
+      assert.ok(view.lineComponentForRow(row) === original);
+      assert.ok(original.element.firstChild === token);
+      assert.ok(original.element.parentNode === parent);
+    };
+
+    editor.getBuffer().setTextInRange(
+      [
+        [3, 0],
+        [40, 0],
+      ],
+      "",
+    );
+    setEditorHeightInLines(view, 30);
+    check(17);
+    assert.ok(retired.destroyed);
+    editor.undo();
+    setEditorHeightInLines(view, 86);
+    check(54);
+    assert.equal(editor.getText(), text);
+    editor.redo();
+    setEditorHeightInLines(view, 30);
+    check(17);
   });
 
   it("remeasures glyphs and color boundaries when selectors depend on the new screen row", (t) => {
