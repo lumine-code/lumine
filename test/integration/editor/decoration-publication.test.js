@@ -10,6 +10,28 @@ describe("Decoration publication batches", () => {
   });
   afterEach(() => editor.destroy());
 
+  it("does not keep cleared markers alive or publish stale decoration overrides", (t) => {
+    const marker = layer.markBufferPosition([0, 0]);
+    const override = { type: "text", class: "current" };
+    decoration.setPropertiesForMarker(marker.bufferMarker, override);
+    assert.equal(decoration.getPropertiesForMarker(marker), override);
+    assert.ok(decoration.overridePropertiesByMarker instanceof WeakMap);
+    layer.clear();
+    const other = layer.markBufferPosition([0, 0]);
+    assert.equal(decoration.getPropertiesForMarker(other), undefined);
+    const update = t.mock.fn();
+    editor.onDidUpdateDecorations(update);
+    decoration.setPropertiesForMarker(marker, null);
+    decoration.setPropertiesForMarker(marker.bufferMarker, override);
+    decoration.setPropertiesForMarker(other, null);
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(decoration.getPropertiesForMarker(marker), undefined);
+    decoration.setPropertiesForMarker(other, override);
+    assert.equal(update.mock.callCount(), 1);
+    decoration.destroy();
+    assert.equal(decoration.getPropertiesForMarker(other), undefined);
+  });
+
   it("publishes final marker and decoration state once without editing text or history", (t) => {
     const update = t.mock.fn(),
       markers = t.mock.fn();

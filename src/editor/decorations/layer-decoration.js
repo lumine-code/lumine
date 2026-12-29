@@ -39,6 +39,7 @@ module.exports = class LayerDecoration {
     }
     this.markerLayerDestroyedDisposable.dispose();
     this.markerLayerDestroyedDisposable = null;
+    this.overridePropertiesByMarker = null;
     this.destroyed = true;
     this.decorationManager.didDestroyLayerDecoration(this);
   }
@@ -110,15 +111,14 @@ module.exports = class LayerDecoration {
     if (this.destroyed) {
       return;
     }
-    if (this.overridePropertiesByMarker == null) {
-      this.overridePropertiesByMarker = new Map();
-    }
     marker = this.markerLayer.getMarker(marker.id);
+    if (!marker || marker.isDestroyed()) return;
     if (properties != null) {
+      // Clearing a layer retires its display markers in bulk. An override
+      // must not keep those markers and their associated views alive.
+      this.overridePropertiesByMarker ??= new WeakMap();
       this.overridePropertiesByMarker.set(marker, properties);
-    } else {
-      this.overridePropertiesByMarker.delete(marker);
-    }
+    } else if (!this.overridePropertiesByMarker?.delete(marker)) return;
     this.decorationManager.emitDidUpdateDecorations();
   }
 
@@ -126,6 +126,7 @@ module.exports = class LayerDecoration {
     if (!this.overridePropertiesByMarker) {
       return undefined;
     }
-    return this.overridePropertiesByMarker.get(marker);
+    const properties = this.overridePropertiesByMarker.get(marker);
+    if (properties && !marker.isDestroyed()) return properties;
   }
 };
