@@ -1,0 +1,1965 @@
+{
+  "date": "2026-12-29",
+  "platform": "win32-x64",
+  "electron": "45.8.2",
+  "node": "24.24.0",
+  "chromium": "156.0.8078.159",
+  "order": ["1A", "2B", "3B", "4A"],
+  "sourceBase": "49e19f3ccb9ef0b71b734e61c5baac3da8bcc8b0",
+  "sourceSha256": "43b6b0afe8706566c23977c58255395e6f31bdd88659b875287fda810cd8bca3",
+  "renderer": [
+    [
+      {
+        "privateKiB": 288476,
+        "issues": ["DeprecationIssue", "SharedArrayBufferIssue"]
+      },
+      {
+        "privateKiB": 282600,
+        "issues": ["DeprecationIssue", "SharedArrayBufferIssue"]
+      }
+    ],
+    [
+      {
+        "privateKiB": 272024,
+        "issues": []
+      },
+      {
+        "privateKiB": 286808,
+        "issues": []
+      }
+    ],
+    [
+      {
+        "privateKiB": 271404,
+        "issues": []
+      },
+      {
+        "privateKiB": 273656,
+        "issues": []
+      }
+    ],
+    [
+      {
+        "privateKiB": 287804,
+        "issues": ["DeprecationIssue", "SharedArrayBufferIssue"]
+      },
+      {
+        "privateKiB": 276088,
+        "issues": ["DeprecationIssue", "SharedArrayBufferIssue"]
+      }
+    ]
+  ],
+  "startup": {
+    "development": {
+      "packages": 263,
+      "totalToEditorReady": [
+        [1659, 1501, 1490, 1484, 1497],
+        [1567, 1499, 1483, 1468, 1461],
+        [1553, 1474, 1483, 1479, 1471],
+        [1572, 1502, 1488, 1487, 1490]
+      ],
+      "totalToWindowShow": [
+        [673, 619, 604, 601, 622],
+        [650, 623, 598, 609, 598],
+        [636, 610, 619, 604, 601],
+        [633, 622, 603, 606, 613]
+      ],
+      "wall": [
+        [1772.55, 1617.09, 1598.32, 1604.53, 1614.83],
+        [1706.79, 1620.04, 1600.85, 1585.64, 1571.9],
+        [1693.48, 1591.07, 1602.69, 1587.7, 1587.81],
+        [1716.63, 1613.68, 1598.74, 1601.73, 1606.63]
+      ],
+      "hostCpuPercent": [
+        [20.05, 13.58, 13.99, 13.36, 16.25],
+        [14.88, 13.17, 16.25, 13.38, 10.61],
+        [13.1, 13.2, 14.1, 12.83, 16.29],
+        [18.33, 15.71, 11.67, 12.83, 13.62]
+      ]
+    },
+    "bundled": {
+      "packages": 57,
+      "totalToEditorReady": [
+        [1016, 1050, 1003, 986, 996],
+        [990, 935, 964, 938, 940],
+        [987, 1010, 1014, 998, 1012],
+        [976, 948, 994, 1001, 988]
+      ],
+      "totalToWindowShow": [
+        [646, 623, 621, 603, 604],
+        [641, 605, 613, 605, 603],
+        [634, 609, 622, 606, 610],
+        [633, 623, 607, 611, 601]
+      ],
+      "wall": [
+        [1127.64, 1140.97, 1093.66, 1076.11, 1086.33],
+        [1088.16, 1028.35, 1056.82, 1030.26, 1032.23],
+        [1087.67, 1099.6, 1101.64, 1087.86, 1099.82],
+        [1072.07, 1038.63, 1084.06, 1092.79, 1082.6]
+      ],
+      "hostCpuPercent": [
+        [22.13, 20.36, 15.1, 15.4, 14.71],
+        [12.79, 12, 17.98, 17.94, 14.92],
+        [16.77, 15.22, 21.43, 11.84, 18.97],
+        [15.7, 15.46, 14.62, 20.81, 13.41]
+      ]
+    },
+    "packaged": {
+      "packages": 57,
+      "totalToEditorReady": [
+        [775, 723, 715, 727, 718],
+        [770, 717, 693, 748, 685],
+        [749, 696, 683, 694, 688],
+        [778, 726, 738, 749, 770]
+      ],
+      "totalToWindowShow": [
+        [557, 520, 515, 523, 513],
+        [529, 503, 489, 507, 481],
+        [516, 484, 479, 487, 481],
+        [557, 522, 535, 532, 520]
+      ],
+      "wall": [
+        [878.13, 815.05, 805.71, 819.59, 808.74],
+        [876.17, 810.42, 786.15, 839.91, 776.4],
+        [848.55, 785.15, 775.86, 783.42, 781.69],
+        [884.05, 818.81, 831.46, 840.6, 864.04]
+      ],
+      "hostCpuPercent": [
+        [25.03, 14.07, 15.64, 22.93, 15.54],
+        [23.49, 19.02, 14.75, 21.71, 17.88],
+        [20.74, 15.6, 14.27, 15.63, 20.14],
+        [24.79, 15.03, 22.45, 27.01, 18.59]
+      ]
+    },
+    "project": {
+      "packages": 57,
+      "totalToEditorReady": [
+        [791, 852, 865, 860, 864],
+        [801, 880, 841, 827, 832],
+        [748, 838, 835, 854, 854],
+        [780, 888, 855, 861, 859]
+      ],
+      "totalToWindowShow": [
+        [555, 515, 524, 512, 519],
+        [535, 518, 497, 488, 485],
+        [514, 486, 495, 497, 497],
+        [548, 524, 512, 517, 516]
+      ],
+      "wall": [
+        [1240.23, 970.67, 985.11, 1000.13, 985.16],
+        [1222.24, 1005.84, 963.06, 949.02, 951.44],
+        [1203.96, 953.14, 956.39, 977.92, 969.85],
+        [1239.35, 1006.13, 969.87, 981.37, 977.51]
+      ],
+      "hostCpuPercent": [
+        [23.01, 17.04, 17.92, 21.62, 16.36],
+        [26.04, 29.46, 19.12, 14.68, 17.23],
+        [20.12, 20.11, 16.66, 17.83, 15.64],
+        [20.63, 20.96, 16.08, 19.12, 15.32]
+      ],
+      "firstEditLatency": [
+        [null, 14.13, 18.02, 15.51, 18.54],
+        [null, 18.3, 14.55, 14.09, 17.98],
+        [null, 14.05, 18.91, 19.8, 11.83],
+        [null, 14.25, 14.38, 13.6, 15.25]
+      ],
+      "firstEditWall": [
+        [null, 963.1, 980.16, 991.4, 980.63],
+        [null, 999.15, 953.54, 937.33, 946.73],
+        [null, 948.51, 950.32, 971.6, 961.76],
+        [null, 1000.94, 964.75, 972.56, 972.58]
+      ],
+      "firstEditBuffer": [
+        [null, 4.8, 4.8, 4.8, 5],
+        [null, 5.57, 5.09, 5.03, 4.97],
+        [null, 4.97, 5.15, 5.26, 5.03],
+        [null, 4.9, 4.8, 4.8, 5.1]
+      ]
+    },
+    "finalEmpty": {
+      "totalToEditorReady": [
+        [791, 730, 723, 717, 718],
+        [754, 692, 687, 693, 697],
+        [744, 692, 703, 705, 704],
+        [765, 729, 722, 715, 723]
+      ]
+    },
+    "finalProject": {
+      "totalToEditorReady": [
+        [807, 869, 896, 873, 868],
+        [759, 840, 838, 845, 836],
+        [767, 831, 847, 821, 824],
+        [817, 875, 876, 849, 872]
+      ],
+      "firstEditLatency": [
+        [null, 17.96, 10.32, 18.54, 18.02],
+        [null, 14.15, 18.33, 18.37, 18.21],
+        [null, 14.93, 18.15, 18.44, 18.12],
+        [null, 18.08, 18.62, 14.95, 14.14]
+      ],
+      "firstEditWall": [
+        [null, 985.07, 1007.2, 988.95, 1003.33],
+        [null, 951.44, 953.62, 961.68, 951.76],
+        [null, 943.14, 962.03, 943.43, 941.76],
+        [null, 993.03, 993.13, 962.47, 984.32]
+      ],
+      "firstEditBuffer": [
+        [null, 4.8, 4.9, 4.9, 5],
+        [null, 4.92, 4.88, 4.93, 4.98],
+        [null, 4.89, 4.84, 5.17, 4.97],
+        [null, 4.8, 5, 5, 4.8]
+      ]
+    },
+    "projectRepeat": {
+      "order": ["5B", "6A", "7A", "8B"],
+      "totalToEditorReady": [
+        [797, 834, 831, 831, 864, 840, 858, 826, 837, 835, 826],
+        [819, 860, 878, 860, 852, 863, 873, 876, 863, 849, 874],
+        [788, 867, 857, 886, 870, 862, 862, 855, 871, 856, 866],
+        [758, 826, 826, 830, 826, 834, 844, 828, 842, 832, 844]
+      ],
+      "firstEditLatency": [
+        [null, 14.19, 14.14, 14.12, 19.21, 18.2, 18.22, 11.81, 14.38, 14.45, 13.9],
+        [null, 13.75, 13.86, 18.4, 18.68, 18.52, 14.11, 18.13, 18.43, 18.33, 18.19],
+        [null, 13.89, 19.28, 13.91, 18.04, 18.06, 18.36, 14.07, 18.03, 13.89, 18.29],
+        [null, 13.82, 18.81, 12.68, 18.28, 19.16, 18.31, 14.26, 16.97, 18.4, 18.41]
+      ],
+      "firstEditWall": [
+        [null, 950.96, 942.49, 942.71, 981.65, 954.94, 973.15, 934.67, 949.36, 947.12, 936.3],
+        [null, 970.48, 998.89, 974.91, 967.03, 978.84, 985.07, 990.83, 977.92, 966.46, 988.4],
+        [null, 976.93, 974.92, 995.87, 983.88, 977.15, 978.26, 966.55, 985.36, 966.92, 980.75],
+        [null, 935.68, 940.74, 938.49, 941.32, 951.06, 970.08, 938.3, 957.01, 948.19, 957.43]
+      ],
+      "firstEditBuffer": [
+        [null, 5.01, 4.95, 4.96, 5.2, 4.95, 4.96, 5.06, 4.97, 4.99, 5],
+        [null, 4.8, 4.8, 4.9, 4.9, 4.8, 4.8, 4.8, 5.1, 4.8, 4.9],
+        [null, 4.8, 5.1, 4.8, 4.9, 5, 4.9, 4.9, 4.8, 4.9, 4.8],
+        [null, 4.96, 4.98, 5.13, 5.02, 5.05, 5.11, 4.91, 5.01, 5.11, 5.05]
+      ]
+    }
+  },
+  "packagedBase": "e8dc50c2490499c584611584c7d9eb6f50abbbc2",
+  "packagedSources": {
+    "about": "cc084d8b7439ba85d55f286f6f4f5c5a9475b7ca",
+    "title-bar": "bff2524796345dc786836da416d5cd80107ed713",
+    "settings-view": "c97d667f4d0b038c6ae1895097cd19d630f09bac"
+  },
+  "sixteen": {
+    "order": ["1A", "2B", "3B", "4A", "5B", "6A", "7A", "8B"],
+    "rows": [
+      {
+        "scope": "source.js",
+        "operation": "multicursor-append",
+        "inputMedianMs": [10.7, 10.22, 10.14, 10.2, 10.92, 10.4, 10.7, 10.34],
+        "inputP95Ms": [25, 24.75, 18.75, 24.7, 22.18, 18.7, 24.8, 30.6],
+        "inputMaxMs": [44.1, 43.17, 44.05, 49.7, 43.5, 43, 50.6, 56.3],
+        "frameP95Ms": [18.2, 18.19, 18.2, 18.2, 18.19, 18.2, 18.2, 18.18],
+        "missed": [31, 29, 26, 31, 27, 29, 25, 28]
+      },
+      {
+        "scope": "source.js",
+        "operation": "multicursor-replace",
+        "inputMedianMs": [9, 8.91, 8.92, 8.9, 8.81, 8.7, 8.8, 9.21],
+        "inputP95Ms": [10.2, 16.92, 13.88, 10.5, 10.19, 9.9, 9.9, 11.11],
+        "inputMaxMs": [21.9, 24.98, 20.13, 21.5, 19.7, 20.3, 19.7, 19.34],
+        "frameP95Ms": [12.2, 12.15, 12.13, 12.2, 12.11, 12.2, 12.1, 12.15],
+        "missed": [13, 11, 14, 11, 9, 14, 14, 16]
+      },
+      {
+        "scope": "source.python",
+        "operation": "multicursor-append",
+        "inputMedianMs": [8.6, 8.39, 8.53, 8.7, 8.91, 8.4, 8.8, 8.66],
+        "inputP95Ms": [10.1, 17.02, 17.2, 17.2, 16.34, 15.2, 18.8, 14.34],
+        "inputMaxMs": [19.9, 25.17, 25.56, 25.3, 20.31, 19.4, 19.5, 19.56],
+        "frameP95Ms": [12.1, 12.09, 12.11, 12.1, 18.18, 12.2, 12.1, 12.15],
+        "missed": [8, 9, 9, 12, 16, 14, 14, 10]
+      },
+      {
+        "scope": "source.python",
+        "operation": "multicursor-replace",
+        "inputMedianMs": [7.8, 7.95, 7.74, 7.8, 7.78, 8.2, 7.8, 7.8],
+        "inputP95Ms": [9.7, 14.31, 15.06, 13.5, 9.13, 9.5, 13.5, 14.82],
+        "inputMaxMs": [17.2, 16.48, 20.73, 16.6, 17.04, 18, 17.1, 20.25],
+        "frameP95Ms": [12.2, 12.11, 6.16, 12.1, 6.16, 12.2, 18.2, 18.19],
+        "missed": [10, 11, 4, 7, 4, 10, 15, 16]
+      },
+      {
+        "scope": "source.python.ipy",
+        "operation": "multicursor-append",
+        "inputMedianMs": [9, 9.47, 9.03, 9, 9.05, 9.1, 9.3, 9],
+        "inputP95Ms": [15.3, 11, 15.19, 15.7, 14.8, 12, 10.8, 15.23],
+        "inputMaxMs": [24.3, 21.39, 24.03, 24.5, 23.54, 19.3, 18.9, 23.97],
+        "frameP95Ms": [12.2, 12.15, 12.14, 12.1, 12.14, 12.2, 12.2, 12.15],
+        "missed": [11, 17, 14, 8, 13, 13, 18, 8]
+      },
+      {
+        "scope": "source.python.ipy",
+        "operation": "multicursor-replace",
+        "inputMedianMs": [8.4, 8.77, 8.4, 8.3, 8.48, 8.3, 8.2, 8.63],
+        "inputP95Ms": [17.5, 19.51, 9.2, 17.2, 17.84, 18.3, 12.1, 17.36],
+        "inputMaxMs": [26.4, 21.44, 19.27, 24, 24.78, 19, 18.3, 24.08],
+        "frameP95Ms": [12.2, 18.19, 12.12, 12.1, 12.14, 12.2, 12.2, 12.15],
+        "missed": [14, 17, 11, 12, 13, 14, 13, 17]
+      },
+      {
+        "scope": "source.sofistik",
+        "operation": "multicursor-append",
+        "inputMedianMs": [6.6, 6.61, 6.72, 6.7, 6.32, 6.6, 6.8, 6.44],
+        "inputP95Ms": [8.1, 8.61, 8, 8.1, 7.85, 8, 8.4, 8.22],
+        "inputMaxMs": [9.4, 10.13, 9.45, 9.2, 8.8, 8.8, 9.9, 9.12],
+        "frameP95Ms": [6.2, 6.16, 12.13, 6.2, 12.05, 12, 12.1, 12.08],
+        "missed": [4, 3, 6, 4, 5, 5, 7, 4]
+      },
+      {
+        "scope": "source.sofistik",
+        "operation": "multicursor-replace",
+        "inputMedianMs": [6.1, 5.95, 6.14, 6.1, 6, 6, 6.4, 6.11],
+        "inputP95Ms": [8.2, 7.45, 7.67, 8.3, 7.78, 7.6, 8.7, 8.47],
+        "inputMaxMs": [8.7, 9.14, 9.94, 9.5, 9.88, 8.6, 11, 8.73],
+        "frameP95Ms": [6.2, 6.22, 6.14, 6.2, 6.13, 6.2, 6.2, 6.14],
+        "missed": [0, 1, 2, 2, 1, 1, 1, 2]
+      }
+    ]
+  },
+  "longMulticursor": {
+    "first": {
+      "source.js.multicursor-append": {
+        "A": {
+          "inputs": 50,
+          "ms": [10.8, 25.6, 50.1],
+          "callbacks": 107,
+          "frameMs": [6.1, 18.2, 54.6],
+          "missed": 55
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [10.72, 25.35, 51.26],
+          "callbacks": 103,
+          "frameMs": [6.1, 18.19, 54.6],
+          "missed": 61
+        }
+      },
+      "source.js.multicursor-replace": {
+        "A": {
+          "inputs": 50,
+          "ms": [8.9, 16.2, 24.8],
+          "callbacks": 136,
+          "frameMs": [6.1, 12.2, 24.2],
+          "missed": 27
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [8.75, 10.16, 19.87],
+          "callbacks": 135,
+          "frameMs": [6.07, 12.15, 18.18],
+          "missed": 30
+        }
+      },
+      "source.python.multicursor-append": {
+        "A": {
+          "inputs": 50,
+          "ms": [8.2, 15.3, 22.6],
+          "callbacks": 132,
+          "frameMs": [6.1, 12.2, 24.3],
+          "missed": 28
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [8.45, 16, 23.22],
+          "callbacks": 147,
+          "frameMs": [6.07, 12.1, 24.27],
+          "missed": 16
+        }
+      },
+      "source.python.multicursor-replace": {
+        "A": {
+          "inputs": 50,
+          "ms": [7.4, 13.3, 22.3],
+          "callbacks": 135,
+          "frameMs": [6.1, 12.1, 30.4],
+          "missed": 23
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [7.46, 13.77, 16.73],
+          "callbacks": 148,
+          "frameMs": [6.06, 12.08, 24.23],
+          "missed": 13
+        }
+      },
+      "source.python.ipy.multicursor-append": {
+        "A": {
+          "inputs": 50,
+          "ms": [8.7, 14.9, 24],
+          "callbacks": 143,
+          "frameMs": [6.1, 12.1, 24.3],
+          "missed": 18
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [8.6, 10.45, 18.92],
+          "callbacks": 142,
+          "frameMs": [6.07, 12.13, 12.15],
+          "missed": 23
+        }
+      },
+      "source.python.ipy.multicursor-replace": {
+        "A": {
+          "inputs": 50,
+          "ms": [8, 9.5, 19.2],
+          "callbacks": 148,
+          "frameMs": [6.1, 12.1, 18.2],
+          "missed": 16
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [7.97, 9.15, 18.45],
+          "callbacks": 153,
+          "frameMs": [6.07, 12.06, 18.21],
+          "missed": 11
+        }
+      },
+      "source.sofistik.multicursor-append": {
+        "A": {
+          "inputs": 50,
+          "ms": [6.3, 8.8, 8.9],
+          "callbacks": 150,
+          "frameMs": [6.1, 12.1, 12.2],
+          "missed": 9
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [6.42, 9.08, 9.75],
+          "callbacks": 154,
+          "frameMs": [6.07, 6.17, 18.23],
+          "missed": 8
+        }
+      },
+      "source.sofistik.multicursor-replace": {
+        "A": {
+          "inputs": 50,
+          "ms": [6.5, 8.8, 13.6],
+          "callbacks": 151,
+          "frameMs": [6.1, 6.2, 18.3],
+          "missed": 8
+        },
+        "B": {
+          "inputs": 50,
+          "ms": [6.33, 12.6, 26.83],
+          "callbacks": 145,
+          "frameMs": [6.07, 12.09, 42.48],
+          "missed": 20
+        }
+      },
+      "all": {
+        "A": {
+          "inputs": 400,
+          "ms": [8.3, 14.9, 50.1],
+          "callbacks": 1102,
+          "frameMs": [6.1, 12.2, 54.6],
+          "missed": 184
+        },
+        "B": {
+          "inputs": 400,
+          "ms": [8.35, 14.88, 51.26],
+          "callbacks": 1127,
+          "frameMs": [6.07, 12.14, 54.6],
+          "missed": 182
+        }
+      }
+    },
+    "warm": {
+      "source.js.multicursor-append": {
+        "A": {
+          "inputs": 200,
+          "ms": [8.3, 9.3, 18.3],
+          "callbacks": 609,
+          "frameMs": [6.1, 12.1, 18.2],
+          "missed": 44
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [8.25, 9.38, 17.65],
+          "callbacks": 606,
+          "frameMs": [6.07, 12.09, 18.16],
+          "missed": 44
+        }
+      },
+      "source.js.multicursor-replace": {
+        "A": {
+          "inputs": 200,
+          "ms": [7.8, 12.4, 19.3],
+          "callbacks": 603,
+          "frameMs": [6.1, 12.1, 18.2],
+          "missed": 46
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [7.75, 9.42, 16.78],
+          "callbacks": 605,
+          "frameMs": [6.07, 12.09, 18.25],
+          "missed": 48
+        }
+      },
+      "source.python.multicursor-append": {
+        "A": {
+          "inputs": 200,
+          "ms": [7.7, 13.6, 17.9],
+          "callbacks": 579,
+          "frameMs": [6.1, 12.1, 24.4],
+          "missed": 77
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [7.82, 13.82, 18.69],
+          "callbacks": 590,
+          "frameMs": [6.07, 12.1, 30.34],
+          "missed": 57
+        }
+      },
+      "source.python.multicursor-replace": {
+        "A": {
+          "inputs": 200,
+          "ms": [7.4, 11.2, 17.8],
+          "callbacks": 577,
+          "frameMs": [6.1, 12.2, 24.2],
+          "missed": 84
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [7.44, 14.64, 20.5],
+          "callbacks": 565,
+          "frameMs": [6.07, 12.14, 24.26],
+          "missed": 85
+        }
+      },
+      "source.python.ipy.multicursor-append": {
+        "A": {
+          "inputs": 200,
+          "ms": [8.3, 14.4, 20.3],
+          "callbacks": 600,
+          "frameMs": [6.1, 12.1, 18.3],
+          "missed": 51
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [8.28, 14.59, 21.55],
+          "callbacks": 594,
+          "frameMs": [6.07, 12.1, 18.28],
+          "missed": 55
+        }
+      },
+      "source.python.ipy.multicursor-replace": {
+        "A": {
+          "inputs": 200,
+          "ms": [7.8, 16.2, 23.1],
+          "callbacks": 594,
+          "frameMs": [6.1, 12.1, 24.4],
+          "missed": 51
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [7.83, 15.69, 23.37],
+          "callbacks": 595,
+          "frameMs": [6.07, 12.07, 24.3],
+          "missed": 49
+        }
+      },
+      "source.sofistik.multicursor-append": {
+        "A": {
+          "inputs": 200,
+          "ms": [5.8, 7.8, 10.7],
+          "callbacks": 635,
+          "frameMs": [6.1, 6.2, 12.2],
+          "missed": 7
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [5.67, 7.51, 9.76],
+          "callbacks": 643,
+          "frameMs": [6.07, 6.12, 12.16],
+          "missed": 8
+        }
+      },
+      "source.sofistik.multicursor-replace": {
+        "A": {
+          "inputs": 200,
+          "ms": [5.8, 8.6, 22.2],
+          "callbacks": 629,
+          "frameMs": [6.1, 6.2, 36.3],
+          "missed": 18
+        },
+        "B": {
+          "inputs": 200,
+          "ms": [5.7, 7.83, 9.94],
+          "callbacks": 629,
+          "frameMs": [6.07, 6.13, 12.14],
+          "missed": 12
+        }
+      },
+      "all": {
+        "A": {
+          "inputs": 1600,
+          "ms": [7.8, 10.6, 23.1],
+          "callbacks": 4826,
+          "frameMs": [6.1, 12.1, 36.3],
+          "missed": 378
+        },
+        "B": {
+          "inputs": 1600,
+          "ms": [7.78, 10.47, 23.37],
+          "callbacks": 4827,
+          "frameMs": [6.07, 12.08, 30.34],
+          "missed": 358
+        }
+      }
+    },
+    "all": {
+      "source.js.multicursor-append": {
+        "A": {
+          "inputs": 250,
+          "ms": [8.4, 12.8, 50.1],
+          "callbacks": 716,
+          "frameMs": [6.1, 12.1, 54.6],
+          "missed": 99
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [8.42, 11.82, 51.26],
+          "callbacks": 709,
+          "frameMs": [6.07, 12.13, 54.6],
+          "missed": 105
+        }
+      },
+      "source.js.multicursor-replace": {
+        "A": {
+          "inputs": 250,
+          "ms": [7.9, 13.3, 24.8],
+          "callbacks": 739,
+          "frameMs": [6.1, 12.1, 24.2],
+          "missed": 73
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [7.92, 9.87, 19.87],
+          "callbacks": 740,
+          "frameMs": [6.07, 12.11, 18.25],
+          "missed": 78
+        }
+      },
+      "source.python.multicursor-append": {
+        "A": {
+          "inputs": 250,
+          "ms": [7.8, 14.2, 22.6],
+          "callbacks": 711,
+          "frameMs": [6.1, 12.1, 24.4],
+          "missed": 105
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [7.95, 14.2, 23.22],
+          "callbacks": 737,
+          "frameMs": [6.07, 12.1, 30.34],
+          "missed": 73
+        }
+      },
+      "source.python.multicursor-replace": {
+        "A": {
+          "inputs": 250,
+          "ms": [7.4, 11.6, 22.3],
+          "callbacks": 712,
+          "frameMs": [6.1, 12.2, 30.4],
+          "missed": 107
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [7.45, 14.64, 20.5],
+          "callbacks": 713,
+          "frameMs": [6.07, 12.14, 24.26],
+          "missed": 98
+        }
+      },
+      "source.python.ipy.multicursor-append": {
+        "A": {
+          "inputs": 250,
+          "ms": [8.4, 14.6, 24],
+          "callbacks": 743,
+          "frameMs": [6.1, 12.1, 24.3],
+          "missed": 69
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [8.35, 14.59, 21.55],
+          "callbacks": 736,
+          "frameMs": [6.07, 12.12, 18.28],
+          "missed": 78
+        }
+      },
+      "source.python.ipy.multicursor-replace": {
+        "A": {
+          "inputs": 250,
+          "ms": [7.9, 16.2, 23.1],
+          "callbacks": 742,
+          "frameMs": [6.1, 12.1, 24.4],
+          "missed": 67
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [7.86, 15.69, 23.37],
+          "callbacks": 748,
+          "frameMs": [6.07, 12.07, 24.3],
+          "missed": 60
+        }
+      },
+      "source.sofistik.multicursor-append": {
+        "A": {
+          "inputs": 250,
+          "ms": [6, 7.9, 10.7],
+          "callbacks": 785,
+          "frameMs": [6.1, 6.2, 12.2],
+          "missed": 16
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [5.85, 7.86, 9.76],
+          "callbacks": 797,
+          "frameMs": [6.07, 6.13, 18.23],
+          "missed": 16
+        }
+      },
+      "source.sofistik.multicursor-replace": {
+        "A": {
+          "inputs": 250,
+          "ms": [6, 8.6, 22.2],
+          "callbacks": 780,
+          "frameMs": [6.1, 6.2, 36.3],
+          "missed": 26
+        },
+        "B": {
+          "inputs": 250,
+          "ms": [5.82, 8.5, 26.83],
+          "callbacks": 774,
+          "frameMs": [6.07, 6.14, 42.48],
+          "missed": 32
+        }
+      },
+      "all": {
+        "A": {
+          "inputs": 2000,
+          "ms": [7.9, 11.9, 50.1],
+          "callbacks": 5928,
+          "frameMs": [6.1, 12.1, 54.6],
+          "missed": 562
+        },
+        "B": {
+          "inputs": 2000,
+          "ms": [7.86, 11.77, 51.26],
+          "callbacks": 5954,
+          "frameMs": [6.07, 12.1, 54.6],
+          "missed": 540
+        }
+      }
+    }
+  },
+  "presentation": {
+    "source.js-12000-wheel": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [1200.5, 1200.5, 1200.5, 1200.5],
+      "originalDeltaInGpuFrameY": [-1200, -1200, -1200, -1200],
+      "displayed": [87, 81, 82, 118],
+      "displayMedianMs": [6.08, 6.09, 6.08, 6.07],
+      "displayP95Ms": [18.18, 18.24, 18.2, 6.13],
+      "displayMaxMs": [24.27, 24.25, 30.33, 12.12],
+      "estimatedMissed": [30, 39, 37, 1],
+      "scrollP95Ms": [30.38, 36.49, 42.47, 36.39],
+      "layoutMs": [21.903, 20.314, 19.963, 19.92],
+      "layoutWithStackMs": [10.029, 8.897, 8.741, 8.642],
+      "styleMs": [65.378, 58.693, 59.15, 59.414],
+      "styleWithStackMs": [40.787, 36.179, 36.635, 36.024],
+      "foregroundColorMs": [49.28, 43.87, 44.12, 42.53],
+      "packageSamplesMs": [
+        {
+          "minimap": 13.444,
+          "semantic-tokens": 7.69,
+          "indent-guide": 7.091,
+          "bracket-matcher": 4.445
+        },
+        {
+          "minimap": 17.292,
+          "semantic-tokens": 10.281,
+          "bracket-matcher": 6.535,
+          "indent-guide": 4.013,
+          "marker": 2.016
+        },
+        {
+          "minimap": 15.472,
+          "semantic-tokens": 12.433,
+          "indent-guide": 9.681,
+          "bracket-matcher": 2.024,
+          "hyperclick": 1.028,
+          "cursor-leader": 1.008
+        },
+        {
+          "semantic-tokens": 17.382,
+          "minimap": 16.786,
+          "indent-guide": 7.26,
+          "bracket-matcher": 4.721,
+          "marker": 2.43,
+          "hover": 1.075
+        }
+      ]
+    },
+    "source.js-12000-moving": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [1200.5, 1200.5, 1200.5, 1200.5],
+      "originalDeltaInGpuFrameY": [-1200, -1200, -1200, -1200],
+      "displayed": [96, 100, 98, 95],
+      "displayMedianMs": [6.08, 6.07, 6.07, 6.07],
+      "displayP95Ms": [18.2, 18.22, 18.2, 18.22],
+      "displayMaxMs": [24.27, 24.66, 30.34, 24.33],
+      "estimatedMissed": [30, 31, 29, 33],
+      "scrollP95Ms": [36.4, 36.51, 42.47, 36.45],
+      "layoutMs": [98.887, 98.146, 100.936, 96.173],
+      "layoutWithStackMs": [97.929, 97.127, 99.752, 94.424],
+      "styleMs": [86.329, 91.23, 94.111, 85.501],
+      "styleWithStackMs": [80.783, 85.524, 87.278, 79.798],
+      "foregroundColorMs": [55.4, 57.11, 57.06, 54.8],
+      "packageSamplesMs": [
+        {
+          "scrollmap": 38.113,
+          "semantic-tokens": 16.972,
+          "minimap": 13.085,
+          "indent-guide": 8.124,
+          "marker": 7.278,
+          "breadcrumbs": 6.808
+        },
+        {
+          "scrollmap": 28.017,
+          "semantic-tokens": 13.643,
+          "minimap": 10.242,
+          "breadcrumbs": 9.1,
+          "indent-guide": 7.481,
+          "bracket-matcher": 5.068
+        },
+        {
+          "scrollmap": 32.555,
+          "semantic-tokens": 15.218,
+          "indent-guide": 9.121,
+          "bracket-matcher": 8.291,
+          "marker": 8.234,
+          "minimap": 6.041
+        },
+        {
+          "scrollmap": 30.6,
+          "semantic-tokens": 12.784,
+          "breadcrumbs": 11.35,
+          "minimap": 8.177,
+          "bracket-matcher": 7.433,
+          "marker": 7.332
+        }
+      ]
+    },
+    "source.js-12000-typing": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [0, 0, 0, 0],
+      "originalDeltaInGpuFrameY": [0, 0, 0, 0],
+      "displayed": [95, 94, 95, 91],
+      "displayMedianMs": [6.07, 6.07, 6.07, 6.07],
+      "displayP95Ms": [18.22, 18.18, 12.16, 18.2],
+      "displayMaxMs": [48.54, 60.67, 60.63, 60.66],
+      "estimatedMissed": [21, 23, 20, 27],
+      "scrollP95Ms": [null, null, null, null],
+      "layoutMs": [45.333, 45.255, 44.955, 47.293],
+      "layoutWithStackMs": [38.064, 38.49, 38.15, 39.915],
+      "styleMs": [14.073, 13.571, 14.604, 15.792],
+      "styleWithStackMs": [6.087, 6.438, 7.41, 8.27],
+      "foregroundColorMs": [40.87, 41.89, 40.85, 43.1],
+      "packageSamplesMs": [
+        {
+          "semantic-tokens": 53.37,
+          "bracket-matcher": 27.3,
+          "ide": 8.114,
+          "indent-guide": 6.087,
+          "autocomplete": 3.028,
+          "marker": 2.083
+        },
+        {
+          "semantic-tokens": 46.914,
+          "bracket-matcher": 32.353,
+          "ide": 9.112,
+          "indent-guide": 6.713,
+          "marker": 2.058,
+          "color-inline": 1.103
+        },
+        {
+          "bracket-matcher": 38.693,
+          "semantic-tokens": 30.514,
+          "ide": 16.177,
+          "autocomplete": 5.147,
+          "indent-guide": 4.668,
+          "linter": 2.042
+        },
+        {
+          "bracket-matcher": 39.727,
+          "semantic-tokens": 33.694,
+          "ide": 11.138,
+          "indent-guide": 6.704,
+          "autocomplete": 5.324,
+          "scrollmap": 3.284
+        }
+      ]
+    },
+    "source.python-480-wheel": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [1200.5, 1200.5, 1200.5, 1200.5],
+      "originalDeltaInGpuFrameY": [-1200, -1200, -1200, -1200],
+      "displayed": [119, 119, 120, 120],
+      "displayMedianMs": [6.06, 6.07, 6.07, 6.07],
+      "displayP95Ms": [6.17, 6.14, 6.17, 6.15],
+      "displayMaxMs": [6.21, 6.28, 6.21, 6.17],
+      "estimatedMissed": [0, 0, 0, 0],
+      "scrollP95Ms": [30.36, 30.31, 30.26, 30.41],
+      "layoutMs": [18.195, 20.096, 18.992, 18.146],
+      "layoutWithStackMs": [8.351, 9.19, 8.521, 8.538],
+      "styleMs": [59.561, 62.963, 59.795, 58.401],
+      "styleWithStackMs": [35.705, 37.488, 35.383, 34.762],
+      "foregroundColorMs": [42.12, 44.24, 41.94, 41.24],
+      "packageSamplesMs": [
+        {
+          "minimap": 6.724,
+          "indent-guide": 6.243
+        },
+        {
+          "minimap": 9.803,
+          "indent-guide": 4.072,
+          "marker": 1.003,
+          "ide": 0.97
+        },
+        {
+          "minimap": 10.801,
+          "indent-guide": 5.107,
+          "ide": 1.193
+        },
+        {
+          "minimap": 12.639,
+          "indent-guide": 3.366,
+          "tabs": 1.076,
+          "hover": 1.012,
+          "marker": 1.012
+        }
+      ]
+    },
+    "source.python-480-moving": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [1200.5, 1200.5, 1200.5, 1200.5],
+      "originalDeltaInGpuFrameY": [-1200, -1200, -1200, -1200],
+      "displayed": [100, 97, 95, 102],
+      "displayMedianMs": [6.07, 6.07, 6.07, 6.07],
+      "displayP95Ms": [18.19, 18.2, 18.2, 12.21],
+      "displayMaxMs": [24.27, 24.22, 18.29, 18.2],
+      "estimatedMissed": [26, 29, 30, 24],
+      "scrollP95Ms": [48.61, 48.5, 36.41, 36.4],
+      "layoutMs": [84.925, 83.94, 82.469, 84.567],
+      "layoutWithStackMs": [83.19, 82.763, 81.23, 83.365],
+      "styleMs": [78.516, 79.417, 81.058, 80.55],
+      "styleWithStackMs": [74.033, 74.908, 76.687, 76.161],
+      "foregroundColorMs": [45.74, 45.4, 47.4, 46.3],
+      "packageSamplesMs": [
+        {
+          "scrollmap": 32.333,
+          "indent-guide": 13.356,
+          "minimap": 10.194,
+          "breadcrumbs": 6.22,
+          "marker": 6.122,
+          "bracket-matcher": 2.117
+        },
+        {
+          "scrollmap": 30.838,
+          "marker": 7.033,
+          "minimap": 6.234,
+          "bracket-matcher": 6.047,
+          "autocomplete": 5.383,
+          "indent-guide": 5.272
+        },
+        {
+          "scrollmap": 33.579,
+          "indent-guide": 10.129,
+          "minimap": 9.239,
+          "bracket-matcher": 4.626,
+          "marker": 4.615,
+          "breadcrumbs": 1.99
+        },
+        {
+          "scrollmap": 28.76,
+          "indent-guide": 13.25,
+          "breadcrumbs": 6.169,
+          "marker": 5.197,
+          "minimap": 5.099,
+          "bracket-matcher": 4.085
+        }
+      ]
+    },
+    "source.python-480-typing": {
+      "cadenceMs": [6.1, 6.07, 6.07, 6.1],
+      "deltaPx": [0, 0, 0, 0],
+      "originalDeltaInGpuFrameY": [0, 0, 0, 0],
+      "displayed": [97, 93, 97, 94],
+      "displayMedianMs": [6.07, 6.07, 6.07, 6.07],
+      "displayP95Ms": [18.23, 18.19, 18.19, 18.2],
+      "displayMaxMs": [30.39, 36.4, 36.39, 36.4],
+      "estimatedMissed": [18, 22, 19, 24],
+      "scrollP95Ms": [null, null, null, null],
+      "layoutMs": [32.028, 30.397, 32.292, 29.413],
+      "layoutWithStackMs": [23.848, 22.484, 23.972, 22.016],
+      "styleMs": [22.306, 16.36, 20.011, 18.087],
+      "styleWithStackMs": [7.396, 5.212, 6.057, 5.769],
+      "foregroundColorMs": [24.42, 23.97, 25.45, 23.22],
+      "packageSamplesMs": [
+        {
+          "bracket-matcher": 32.117,
+          "ide": 8.63,
+          "autocomplete": 7.021,
+          "indent-guide": 6.26,
+          "cursor-history": 2.19,
+          "marker": 2.002
+        },
+        {
+          "bracket-matcher": 33.759,
+          "ide": 5.308,
+          "indent-guide": 3.12,
+          "autocomplete": 3.087,
+          "marker": 2.089,
+          "autoclose-html": 2.076
+        },
+        {
+          "bracket-matcher": 37.473,
+          "indent-guide": 6.134,
+          "autocomplete": 4.495,
+          "ide": 3.023,
+          "marker": 2.112,
+          "go-to-line": 1.999
+        },
+        {
+          "bracket-matcher": 39.472,
+          "indent-guide": 7.576,
+          "autocomplete": 7.169,
+          "ide": 3.036,
+          "cursor-leader": 2.43,
+          "highlight-selected": 1.324
+        }
+      ]
+    }
+  },
+  "display": {
+    "cases": 43,
+    "metrics": 173,
+    "maxMedianIncrease": 0.28,
+    "rows": [
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "lookup",
+        "checksum": "e7d9048f529ef4e6a15b5cbce29eb9b542338937e236309b9430e41e50d050cb",
+        "A": {
+          "median": 0.4,
+          "p95": 0.8,
+          "max": 4.1,
+          "medians": [0.4, 0.4, 0.4, 0.4, 0.4, 0.4]
+        },
+        "B": {
+          "median": 0.42,
+          "p95": 0.66,
+          "max": 2.11,
+          "medians": [0.43, 0.42, 0.41, 0.43, 0.42, 0.42]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "scalar",
+        "checksum": "e7d9048f529ef4e6a15b5cbce29eb9b542338937e236309b9430e41e50d050cb",
+        "A": {
+          "median": 1.6,
+          "p95": 1.8,
+          "max": 3.2,
+          "medians": [1.6, 1.6, 1.6, 1.6, 1.6, 1.6]
+        },
+        "B": {
+          "median": 1.58,
+          "p95": 1.77,
+          "max": 6.29,
+          "medians": [1.59, 1.56, 1.57, 1.59, 1.59, 1.55]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "batch",
+        "checksum": "e7d9048f529ef4e6a15b5cbce29eb9b542338937e236309b9430e41e50d050cb",
+        "A": {
+          "median": 1.5,
+          "p95": 2.3,
+          "max": 6.2,
+          "medians": [1.5, 1.5, 1.4, 1.5, 1.4, 1.5]
+        },
+        "B": {
+          "median": 1.45,
+          "p95": 1.8,
+          "max": 5.66,
+          "medians": [1.45, 1.44, 1.46, 1.45, 1.44, 1.44]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "query",
+        "checksum": "e7d9048f529ef4e6a15b5cbce29eb9b542338937e236309b9430e41e50d050cb",
+        "A": {
+          "median": 3.1,
+          "p95": 4.8,
+          "max": 7.2,
+          "medians": [3.2, 3, 3, 3.1, 3.1, 3.3]
+        },
+        "B": {
+          "median": 3.02,
+          "p95": 4.55,
+          "max": 4.92,
+          "medians": [3.08, 2.95, 2.94, 3.01, 3.15, 2.95]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "component",
+        "checksum": "e7d9048f529ef4e6a15b5cbce29eb9b542338937e236309b9430e41e50d050cb",
+        "A": {
+          "median": 13.8,
+          "p95": 18.8,
+          "max": 28.2,
+          "medians": [13.9, 13.8, 13.6, 13.6, 13.5, 14.3]
+        },
+        "B": {
+          "median": 13.57,
+          "p95": 20.05,
+          "max": 24.73,
+          "medians": [13.83, 13.71, 13.46, 13.37, 13.64, 13.5]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "lookup",
+        "checksum": "96e00797339ddba6c0726c4aaec2f0817366219d704714147f724c1a487e8df2",
+        "A": {
+          "median": 0.6,
+          "p95": 2,
+          "max": 4.2,
+          "medians": [0.5, 0.5, 0.5, 0.6, 0.5, 0.5]
+        },
+        "B": {
+          "median": 0.55,
+          "p95": 0.65,
+          "max": 2.57,
+          "medians": [0.56, 0.55, 0.55, 0.56, 0.55, 0.55]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "scalar",
+        "checksum": "96e00797339ddba6c0726c4aaec2f0817366219d704714147f724c1a487e8df2",
+        "A": {
+          "median": 1.8,
+          "p95": 3,
+          "max": 7.1,
+          "medians": [1.8, 1.8, 1.8, 1.8, 1.7, 1.8]
+        },
+        "B": {
+          "median": 1.79,
+          "p95": 2.13,
+          "max": 6.08,
+          "medians": [1.78, 1.81, 1.83, 1.74, 1.73, 1.83]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "batch",
+        "checksum": "96e00797339ddba6c0726c4aaec2f0817366219d704714147f724c1a487e8df2",
+        "A": {
+          "median": 1.7,
+          "p95": 2,
+          "max": 6.7,
+          "medians": [1.7, 1.7, 1.7, 1.7, 1.7, 1.7]
+        },
+        "B": {
+          "median": 1.68,
+          "p95": 3.33,
+          "max": 6.37,
+          "medians": [1.69, 1.67, 1.67, 1.69, 1.68, 1.67]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "query",
+        "checksum": "96e00797339ddba6c0726c4aaec2f0817366219d704714147f724c1a487e8df2",
+        "A": {
+          "median": 1.3,
+          "p95": 2.4,
+          "max": 5.9,
+          "medians": [1.2, 1.3, 1.3, 1.4, 1.3, 1.4]
+        },
+        "B": {
+          "median": 1.24,
+          "p95": 2.11,
+          "max": 3.43,
+          "medians": [1.23, 1.29, 1.21, 1.28, 1.19, 1.23]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "component",
+        "checksum": "96e00797339ddba6c0726c4aaec2f0817366219d704714147f724c1a487e8df2",
+        "A": {
+          "median": 14.4,
+          "p95": 16.4,
+          "max": 22.2,
+          "medians": [14.2, 14.3, 14.1, 14.4, 14.4, 14.7]
+        },
+        "B": {
+          "median": 14.47,
+          "p95": 17.27,
+          "max": 23.14,
+          "medians": [14.25, 14.77, 14.21, 14.36, 14.3, 14.58]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "lookup",
+        "checksum": "e11386d9ee002cadae1b13de2b73404d619aedbc14b49e62d8a57a322229a498",
+        "A": {
+          "median": 0.4,
+          "p95": 0.5,
+          "max": 1.7,
+          "medians": [0.4, 0.4, 0.4, 0.4, 0.4, 0.4]
+        },
+        "B": {
+          "median": 0.43,
+          "p95": 0.48,
+          "max": 1.79,
+          "medians": [0.43, 0.42, 0.43, 0.44, 0.43, 0.43]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "scalar",
+        "checksum": "e11386d9ee002cadae1b13de2b73404d619aedbc14b49e62d8a57a322229a498",
+        "A": {
+          "median": 8.7,
+          "p95": 10.2,
+          "max": 10.5,
+          "medians": [8.6, 8.8, 8.6, 8.8, 8.8, 8.6]
+        },
+        "B": {
+          "median": 8.78,
+          "p95": 10.24,
+          "max": 14.21,
+          "medians": [8.71, 8.78, 8.78, 8.99, 8.67, 8.81]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "batch",
+        "checksum": "e11386d9ee002cadae1b13de2b73404d619aedbc14b49e62d8a57a322229a498",
+        "A": {
+          "median": 8.5,
+          "p95": 10.1,
+          "max": 10.4,
+          "medians": [8.5, 8.6, 8.5, 8.6, 8.4, 8.5]
+        },
+        "B": {
+          "median": 8.59,
+          "p95": 10.38,
+          "max": 13.27,
+          "medians": [8.61, 8.6, 8.58, 8.58, 8.56, 8.6]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "query",
+        "checksum": "e11386d9ee002cadae1b13de2b73404d619aedbc14b49e62d8a57a322229a498",
+        "A": {
+          "median": 10.2,
+          "p95": 12,
+          "max": 12.8,
+          "medians": [10.1, 10.1, 10.1, 10.2, 10.1, 10.2]
+        },
+        "B": {
+          "median": 10.2,
+          "p95": 11.97,
+          "max": 20.16,
+          "medians": [10.22, 10.16, 10.2, 10.2, 10.1, 10.19]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "component",
+        "checksum": "e11386d9ee002cadae1b13de2b73404d619aedbc14b49e62d8a57a322229a498",
+        "A": {
+          "median": 19.5,
+          "p95": 21.5,
+          "max": 24.6,
+          "medians": [19.4, 19.5, 19.4, 19.6, 19.5, 19.8]
+        },
+        "B": {
+          "median": 19.78,
+          "p95": 21.46,
+          "max": 32.36,
+          "medians": [19.85, 19.77, 19.75, 19.63, 19.4, 19.85]
+        }
+      }
+    ],
+    "focused": [
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "lookup",
+        "A": {
+          "median": 0.6,
+          "p95": 0.7,
+          "max": 2.8,
+          "medians": [0.6, 0.5, 0.6, 0.6, 0.6, 0.6]
+        },
+        "B": {
+          "median": 0.55,
+          "p95": 0.64,
+          "max": 4.67,
+          "medians": [0.55, 0.55, 0.56, 0.55, 0.55, 0.55]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "scalar",
+        "A": {
+          "median": 1.7,
+          "p95": 2.1,
+          "max": 5.4,
+          "medians": [1.6, 1.7, 1.8, 1.7, 1.8, 1.8]
+        },
+        "B": {
+          "median": 1.73,
+          "p95": 1.91,
+          "max": 5.66,
+          "medians": [1.65, 1.64, 1.73, 1.73, 1.73, 1.74]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "batch",
+        "A": {
+          "median": 1.7,
+          "p95": 2.3,
+          "max": 5.9,
+          "medians": [1.6, 1.6, 1.7, 1.7, 1.7, 1.7]
+        },
+        "B": {
+          "median": 1.66,
+          "p95": 2.14,
+          "max": 6.51,
+          "medians": [1.59, 1.58, 1.69, 1.67, 1.65, 1.67]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "query",
+        "A": {
+          "median": 1.3,
+          "p95": 2.3,
+          "max": 5.2,
+          "medians": [1.4, 1.3, 1.2, 1.3, 1.3, 1.2]
+        },
+        "B": {
+          "median": 1.28,
+          "p95": 2.28,
+          "max": 4.96,
+          "medians": [1.28, 1.51, 1.27, 1.3, 1.16, 1.23]
+        }
+      },
+      {
+        "id": "decorations/folds/5000/sorted/cached",
+        "metric": "component",
+        "A": {
+          "median": 14.7,
+          "p95": 18.3,
+          "max": 24.5,
+          "medians": [14.8, 14.7, 14.6, 14.7, 14.6, 14.8]
+        },
+        "B": {
+          "median": 14.85,
+          "p95": 18.25,
+          "max": 23.76,
+          "medians": [14.8, 14.78, 15.05, 14.86, 14.62, 14.69]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "lookup",
+        "A": {
+          "median": 0.4,
+          "p95": 0.5,
+          "max": 2.6,
+          "medians": [0.4, 0.4, 0.4, 0.4, 0.4, 0.4]
+        },
+        "B": {
+          "median": 0.42,
+          "p95": 0.45,
+          "max": 2.72,
+          "medians": [0.42, 0.42, 0.42, 0.42, 0.42, 0.41]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "scalar",
+        "A": {
+          "median": 8.5,
+          "p95": 10.6,
+          "max": 12.8,
+          "medians": [8.7, 8.5, 8.3, 8.5, 8.4, 8.2]
+        },
+        "B": {
+          "median": 8.56,
+          "p95": 10.72,
+          "max": 12.9,
+          "medians": [8.61, 8.61, 8.34, 8.58, 8.3, 8.4]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "batch",
+        "A": {
+          "median": 8.3,
+          "p95": 10.3,
+          "max": 11.9,
+          "medians": [8.6, 8.4, 8.2, 8.3, 8.1, 8.2]
+        },
+        "B": {
+          "median": 8.34,
+          "p95": 10.62,
+          "max": 16.98,
+          "medians": [8.34, 8.5, 8.21, 8.36, 8.25, 8.2]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "query",
+        "A": {
+          "median": 10.1,
+          "p95": 12.5,
+          "max": 14.8,
+          "medians": [10.3, 10.1, 9.8, 10, 10, 9.9]
+        },
+        "B": {
+          "median": 10.08,
+          "p95": 12.47,
+          "max": 16.71,
+          "medians": [10.03, 10.19, 9.96, 10.09, 9.98, 10.12]
+        }
+      },
+      {
+        "id": "decorations/tabs/5000/sorted/uncached",
+        "metric": "component",
+        "A": {
+          "median": 19.9,
+          "p95": 22.2,
+          "max": 29,
+          "medians": [20, 19.9, 19.5, 19.7, 20.2, 19.9]
+        },
+        "B": {
+          "median": 19.83,
+          "p95": 22.2,
+          "max": 27.51,
+          "medians": [19.78, 19.91, 19.41, 19.91, 20.09, 19.79]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "lookup",
+        "A": {
+          "median": 0.4,
+          "p95": 0.5,
+          "max": 2.7,
+          "medians": [0.4, 0.4, 0.4, 0.4, 0.4, 0.4]
+        },
+        "B": {
+          "median": 0.41,
+          "p95": 0.47,
+          "max": 3.75,
+          "medians": [0.42, 0.41, 0.41, 0.39, 0.41, 0.42]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "scalar",
+        "A": {
+          "median": 1.6,
+          "p95": 1.8,
+          "max": 5.6,
+          "medians": [1.6, 1.6, 1.4, 1.4, 1.6, 1.6]
+        },
+        "B": {
+          "median": 1.58,
+          "p95": 1.75,
+          "max": 5.78,
+          "medians": [1.58, 1.58, 1.44, 1.39, 1.59, 1.59]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "batch",
+        "A": {
+          "median": 1.5,
+          "p95": 1.7,
+          "max": 5.2,
+          "medians": [1.5, 1.5, 1.4, 1.4, 1.5, 1.5]
+        },
+        "B": {
+          "median": 1.47,
+          "p95": 1.58,
+          "max": 5.89,
+          "medians": [1.48, 1.47, 1.4, 1.36, 1.48, 1.5]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "query",
+        "A": {
+          "median": 3.1,
+          "p95": 6,
+          "max": 8.9,
+          "medians": [3, 3, 3, 3.1, 3.3, 3.3]
+        },
+        "B": {
+          "median": 3.17,
+          "p95": 5.88,
+          "max": 8.38,
+          "medians": [3.04, 3.13, 3.15, 3.1, 3.27, 3.31]
+        }
+      },
+      {
+        "id": "decorations/wrap/5000/sorted/uncached",
+        "metric": "component",
+        "A": {
+          "median": 13.9,
+          "p95": 19.2,
+          "max": 24,
+          "medians": [13.9, 13.9, 13.7, 13.9, 14, 14.1]
+        },
+        "B": {
+          "median": 14.14,
+          "p95": 19.25,
+          "max": 22.47,
+          "medians": [14.16, 13.92, 14.36, 14.47, 14.17, 13.99]
+        }
+      }
+    ]
+  },
+  "resourceMs": {
+    "make256": [
+      [
+        0.5, 0.5, 0.4, 0.5, 0.5, 0.5, 0.5, 0.4, 0.5, 0.4, 0.5, 0.4, 0.3, 0.5, 0.5, 0.4, 0.4, 0.4,
+        0.4, 0.4
+      ],
+      [
+        0.96, 0.855, 0.9, 0.875, 0.85, 0.825, 0.825, 0.815, 0.825, 0.83, 0.85, 0.82, 0.835, 0.84,
+        0.83, 0.845, 0.805, 0.84, 0.86, 0.82
+      ],
+      [
+        0.91, 0.805, 0.835, 0.865, 0.88, 0.83, 0.82, 0.88, 0.83, 0.835, 0.85, 0.795, 0.835, 0.81,
+        0.845, 0.83, 0.81, 0.82, 0.825, 0.82
+      ],
+      [
+        0.4, 0.5, 0.5, 0.5, 0.5, 0.5, 0.4, 0.4, 0.5, 0.4, 0.5, 0.5, 0.4, 0.4, 0.5, 0.4, 0.4, 0.5,
+        0.4, 0.5
+      ]
+    ],
+    "static": [
+      [
+        1.5, 1.5, 1.5, 1.4, 1.4, 1.5, 1.4, 1.4, 1.4, 1.6, 1.3, 1.6, 1.5, 1.5, 1.4, 1.5, 1.5, 1.4,
+        1.5, 1.4
+      ],
+      [
+        1.24, 1.285, 2.47, 1.275, 1.34, 1.31, 1.31, 1.26, 1.255, 1.3, 1.34, 1.275, 1.315, 1.28,
+        1.25, 1.335, 1.27, 1.3, 1.35, 1.245
+      ],
+      [
+        1.31, 1.26, 1.275, 1.31, 1.31, 1.47, 1.355, 1.335, 1.34, 1.46, 1.31, 1.255, 1.325, 1.285,
+        1.245, 1.31, 1.29, 1.355, 1.27, 1.29
+      ],
+      [
+        1.5, 1.5, 1.5, 1.4, 1.5, 1.5, 1.6, 1.4, 1.4, 1.4, 1.5, 1.5, 1.5, 1.4, 1.3, 1.5, 1.5, 1.4,
+        1.4, 1.4
+      ]
+    ],
+    "media1": [
+      [1, 0.8, 0.9, 0.8, 0.9, 1.1, 0.9, 1, 0.8, 0.9, 0.9, 0.9, 0.9, 0.8, 1, 0.9, 1, 1, 1, 0.9],
+      [
+        1.475, 1.46, 1.585, 1.43, 1.58, 1.44, 1.41, 2.31, 1.46, 1.535, 1.48, 1.385, 1.405, 1.37,
+        1.525, 1.545, 1.45, 1.445, 1.565, 1.375
+      ],
+      [
+        1.6, 1.555, 1.675, 1.62, 1.525, 1.74, 1.58, 1.59, 1.49, 1.685, 1.5, 1.41, 1.52, 1.4, 1.38,
+        1.44, 1.52, 1.675, 1.465, 1.43
+      ],
+      [
+        0.8, 0.8, 0.9, 0.9, 0.8, 0.9, 0.7, 0.9, 1.1, 0.9, 0.8, 1, 0.8, 0.8, 0.9, 0.8, 0.8, 0.9, 0.9,
+        0.8
+      ]
+    ],
+    "assets1": [
+      [
+        0.6, 0.6, 0.6, 0.5, 0.6, 0.7, 0.9, 0.6, 0.7, 0.6, 0.5, 0.5, 0.6, 0.7, 0.6, 0.6, 0.7, 0.6,
+        0.5, 0.6
+      ],
+      [
+        1.545, 1.48, 1.555, 1.53, 1.565, 1.495, 1.495, 1.58, 1.565, 1.515, 1.525, 1.51, 1.515,
+        1.485, 1.585, 1.51, 1.54, 1.465, 1.555, 1.465
+      ],
+      [
+        1.68, 1.585, 1.695, 1.575, 1.555, 1.655, 1.605, 1.565, 1.59, 1.6, 1.49, 1.47, 1.78, 1.475,
+        1.5, 1.59, 1.495, 1.66, 1.51, 1.535
+      ],
+      [
+        0.6, 0.6, 0.6, 0.6, 0.6, 0.7, 0.6, 0.6, 0.7, 0.6, 0.5, 0.6, 0.5, 0.5, 0.6, 0.6, 0.5, 0.6,
+        0.7, 0.6
+      ]
+    ],
+    "media32": [
+      [7.2, 7, 7.3, 7, 7, 7.2, 7, 7.2, 6.9, 6.9, 7.3, 7.2, 7.9, 7.3, 7.4, 6.5, 7.8, 7.4, 7.1, 7],
+      [
+        16.895, 16.925, 16.43, 18.615, 16.295, 15.835, 15.98, 15.885, 15.885, 15.985, 15.49, 15.48,
+        15.83, 15.555, 16.435, 14.98, 15.985, 15.275, 16.105, 15.735
+      ],
+      [
+        17.4, 17.68, 17.135, 19.275, 17.2, 16.515, 16.24, 17.23, 17.545, 15.83, 15.62, 15.195,
+        16.205, 15.185, 16.16, 15.995, 15.31, 15.17, 14.72, 15.66
+      ],
+      [7, 7.1, 6.7, 7.3, 7, 7.4, 7.5, 7.5, 7.4, 7, 7.1, 7.3, 6.9, 7.5, 7, 7.2, 7.3, 7.3, 7.8, 7.2]
+    ],
+    "assets32": [
+      [
+        5.5, 5.3, 5.2, 5, 5.2, 5.2, 5.3, 5, 5.5, 5.6, 5.3, 5.3, 5.5, 5.7, 5.6, 5.2, 5.5, 5.6, 5.8,
+        5.8
+      ],
+      [
+        17.85, 16.375, 16.8, 16.27, 22.795, 16.025, 16.08, 15.465, 16.265, 15.58, 18.125, 15.685,
+        16.215, 15.13, 15.995, 15.515, 16.35, 16.945, 15.295, 14.955
+      ],
+      [
+        17.93, 17.28, 17.45, 17.43, 22.645, 16.395, 16.65, 16.25, 16.265, 16.09, 16.43, 15.83,
+        16.12, 15.37, 15.09, 16.3, 15.625, 17.445, 15.12, 15.33
+      ],
+      [
+        4.9, 5.2, 5.2, 5.1, 5.3, 5, 5.2, 4.8, 5.1, 5.7, 5.5, 5, 5.8, 5.2, 5.5, 5.4, 5.4, 5.4, 5.2,
+        5.6
+      ]
+    ]
+  },
+  "imageThresholds": {
+    "192": {
+      "64": {
+        "media1": [2.35, 2.66, 6.02],
+        "assets1": [2.33, 2.68, 2.93],
+        "media32": [28.9, 31.68, 34.05],
+        "assets32": [28.58, 32.42, 39.71]
+      },
+      "128": {
+        "media1": [1.7, 2.12, 7.29],
+        "assets1": [1.68, 1.93, 2.03],
+        "media32": [25.09, 31.35, 31.67],
+        "assets32": [25.4, 32.76, 34.3]
+      },
+      "256": {
+        "media1": [1.71, 1.86, 2.13],
+        "assets1": [1.7, 1.78, 1.81],
+        "media32": [22.99, 29.6, 30.93],
+        "assets32": [23.34, 29.56, 32.33]
+      },
+      "bytes": 123749
+    },
+    "256": {
+      "64": {
+        "media1": [2.84, 3.03, 3.84],
+        "assets1": [2.76, 3.11, 3.56],
+        "media32": [40.03, 41.99, 43.06],
+        "assets32": [38.87, 41.62, 43.23]
+      },
+      "128": {
+        "media1": [2.93, 3.89, 4.03],
+        "assets1": [2.78, 2.95, 3.02],
+        "media32": [39.78, 42.1, 42.79],
+        "assets32": [39.74, 43.07, 44.38]
+      },
+      "256": {
+        "media1": [2.19, 2.42, 3.35],
+        "assets1": [2.15, 2.38, 3.06],
+        "media32": [35.6, 43.15, 44.23],
+        "assets32": [34.97, 38.63, 42.5]
+      },
+      "bytes": 222514
+    }
+  },
+  "imageReadLimitKiB": 128,
+  "imageReads": {
+    "32": {
+      "bytes": 129,
+      "make256": [
+        [0.4, 0.5, 0.6, 0.6],
+        [0.83, 0.87, 0.93, 0.99]
+      ],
+      "static": [
+        [1.3, 1.4, 1.6, 1.7],
+        [1.25, 1.33, 1.45, 2.1]
+      ],
+      "media1": [
+        [0.8, 0.9, 1, 1.1],
+        [0.83, 0.93, 1.16, 1.17]
+      ],
+      "assets1": [
+        [0.5, 0.6, 0.7, 0.7],
+        [0.91, 0.99, 1.21, 1.23]
+      ],
+      "media32": [
+        [6.8, 7.2, 7.6, 7.6],
+        [8.94, 9.66, 11.04, 14.06]
+      ],
+      "assets32": [
+        [4.8, 5.3, 5.7, 5.8],
+        [8.94, 9.7, 11.94, 13.12]
+      ]
+    },
+    "96": {
+      "bytes": 28471,
+      "make256": [
+        [0.4, 0.5, 0.5, 0.6],
+        [0.83, 0.86, 0.92, 0.96]
+      ],
+      "static": [
+        [1.4, 1.5, 1.6, 1.7],
+        [1.26, 1.33, 1.47, 1.54]
+      ],
+      "media1": [
+        [0.9, 1, 1.2, 1.2],
+        [0.99, 1.09, 1.33, 1.52]
+      ],
+      "assets1": [
+        [0.6, 0.7, 0.8, 0.8],
+        [1.06, 1.13, 1.29, 1.72]
+      ],
+      "media32": [
+        [9.4, 10, 11, 11.2],
+        [11.07, 12.19, 14.04, 15.15]
+      ],
+      "assets32": [
+        [6.5, 6.8, 7.4, 7.7],
+        [11.13, 11.87, 14.8, 16.45]
+      ]
+    },
+    "192": {
+      "bytes": 123749,
+      "make256": [
+        [0.4, 0.5, 0.6, 0.6],
+        [0.81, 0.85, 0.95, 1.23]
+      ],
+      "static": [
+        [1.6, 1.9, 2.7, 4.7],
+        [1.36, 1.43, 1.51, 4.05]
+      ],
+      "media1": [
+        [1.4, 1.6, 1.9, 2.1],
+        [1.56, 1.71, 1.93, 4.69]
+      ],
+      "assets1": [
+        [1, 1.2, 1.4, 1.5],
+        [1.52, 1.69, 1.88, 2.04]
+      ],
+      "media32": [
+        [19.4, 20.8, 22.1, 22.8],
+        [21.14, 23.58, 29.79, 30.78]
+      ],
+      "assets32": [
+        [16.1, 16.5, 18.2, 21.5],
+        [20.9, 23.3, 28.7, 29.38]
+      ]
+    }
+  },
+  "perf": {
+    "navigation": {
+      "benchmark": "128df589063eb17ca6f13b832af9720e0734cd9246ddea696de3abd73174f118",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "tabs6ActivationP95Ms": [8.2, 8.04, 7.84, 8],
+        "tabs6ActivationOver33msCount": [0, 0, 0, 0],
+        "tabs6FrameP95Ms": [16.7, 16.67, 16.67, 16.7],
+        "tabs6FrameMaxMs": [16.8, 16.67, 16.67, 16.8],
+        "tabs6FrameOver33msCount": [0, 0, 0, 0],
+        "tabs6ReadyP95Ms": [18.9, 18.16, 17.72, 18.2],
+        "tabs6ReadyMaxMs": [20.3, 19.86, 20.2, 19.7],
+        "tabs180ActivationP95Ms": [8.5, 7.98, 8.68, 8.2],
+        "tabs180ActivationOver33msCount": [0, 0, 0, 0],
+        "tabs180FrameP95Ms": [16.8, 16.67, 16.67, 16.7],
+        "tabs180FrameMaxMs": [16.8, 16.67, 16.67, 16.7],
+        "tabs180FrameOver33msCount": [0, 0, 0, 0],
+        "tabs180ReadyP95Ms": [18.1, 17.96, 17.91, 18.3],
+        "tabs180ReadyMaxMs": [18.5, 18.55, 19.28, 19.4],
+        "tabs600ActivationP95Ms": [10.1, 9.75, 9.71, 9.9],
+        "tabs600ActivationOver33msCount": [0, 0, 0, 0],
+        "tabs600FrameP95Ms": [16.8, 16.67, 16.67, 16.8],
+        "tabs600FrameMaxMs": [16.8, 16.67, 16.67, 16.8],
+        "tabs600FrameOver33msCount": [0, 0, 0, 0],
+        "tabs600ReadyP95Ms": [20.6, 20.11, 19.62, 20.4],
+        "tabs600ReadyMaxMs": [21.5, 22.24, 22.81, 21.1]
+      }
+    },
+    "panels": {
+      "benchmark": "439ff736c7acb2d3b40e5d2bba6643d49eb07d2259542ebd4a2d329866fe26af",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "activationP95Ms": [27.6, 26.19, 26.47, 26.4],
+        "frameP95Ms": [33.4, 33.33, 33.33, 33.3],
+        "maxFrameGapMs": [33.4, 33.34, 33.34, 33.4],
+        "frameOver33msCount": [4, 2, 2, 3],
+        "readyP95Ms": [36.9, 36.24, 36.36, 37.5],
+        "firstReadyMs": [42.8, 42.6, 41.8, 41.7],
+        "secondReadyMs": [27.1, 27.1, 26.7, 30.6],
+        "readyMaxMs": [42.8, 42.59, 41.8, 41.7],
+        "openHeadingsMs": [31.9, 34.3, 36.3, 32],
+        "headingsMs": [2.4, 2.5, 2.4, 2.3],
+        "maxScrollDriftPx": [0, 0, 0, 0],
+        "notebookMaxMs": [22.6, 35.4, 35.9, 20.8]
+      }
+    },
+    "large-scroll": {
+      "benchmark": "b9d1f0d7c80b536e2299b0be6582580430860453ee040233aa4492e8ee412850",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "frameP95Ms": [
+          16.700000000000273, 16.670000000000073, 16.670000000000073, 16.700000000000273
+        ],
+        "maxFrameGapMs": [
+          33.299999999999955, 33.33499999999992, 33.335000000000036, 33.39999999999998
+        ],
+        "over33msCount": [0, 1, 1, 1]
+      }
+    },
+    "multi-root-search": {
+      "benchmark": "4c80fe1a8b24ce9f6ef90b7df6746f867526dc78a6aa1b3f572bbcd3698e4574",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "searchLaunchMs": [0.20000000298023224, 0.1849999874830246, 0.25, 0.19999998807907104],
+        "searchFirstMatchMs": [
+          23.900000005960464, 23.939999997615814, 30.114999994635582, 22.899999991059303
+        ],
+        "searchElapsedMs": [
+          401.90000000596046, 403.73499999940395, 420.07999999821186, 408.69999998807907
+        ],
+        "discoveryLaunchMs": [0, 0.05500000715255737, 0.06000000238418579, 0.09999999403953552],
+        "discoveryFirstBatchMs": [
+          28.200000002980232, 28.555000007152557, 29.225000008940697, 27.399999991059303
+        ],
+        "discoveryElapsedMs": [358, 353.59999999403954, 360.1950000077486, 361.20000000298023],
+        "combinedLaunchMs": [
+          0.20000000298023224, 0.20500001311302185, 0.20000000298023224, 0.20000000298023224
+        ],
+        "combinedFirstMatchMs": [
+          43.099999994039536, 26.599999994039536, 34.41499999165535, 27.30000001192093
+        ],
+        "combinedFirstBatchMs": [
+          38.20000000298023, 28.765000000596046, 28.955000013113022, 29.900000005960464
+        ],
+        "combinedElapsedMs": [
+          605.9000000059605, 596.765000000596, 594.3450000137091, 598.5999999940395
+        ],
+        "worstFrameIntervalMs": [33, 39.60999999940395, 33.650000005960464, 31.5],
+        "uncoveredFrameCount": [0, 0, 0, 0]
+      }
+    },
+    "large-open": {
+      "benchmark": "8174f5324a65180921644b4a4a2559c33054c8d81441095b01de1aae3da6c907",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "openMs": [84.4, 77.85, 86.9, 82.5],
+        "watchSettledMs": [84.5, 77.88, 86.94, 82.6],
+        "nextFrameMs": [86.7, 84.61, 91.37, 95.7],
+        "maxFrameGapMs": [22.1, 18.38, 18.61, 19.7],
+        "sessionReadyMs": [343, 335.42, 344.8, 340.7],
+        "readBytes": [67108864, 67108864, 67108864, 67108864],
+        "cancelMs": [24.9, 24.75, 24.44, 24.4],
+        "cancelReadBytes": [1048576, 1048576, 1048576, 1048576]
+      }
+    },
+    "tree-open": {
+      "benchmark": "c70a9bb3bcbd4105d9a4d12cb5d14f72322bbe4dfc90ef355b0fdbcecee5daf3",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "singleOpenMs": [2617.4, 2632.57, 2619.1, 2618.4],
+        "singleFirstFrameMs": [2628.5, 2643.55, 2630.09, 2628.9],
+        "singleMaxFrameGapMs": [36.1, 34.47, 33.88, 34.6],
+        "singleScrollP95Ms": [6.4, 6.31, 6.23, 6.4],
+        "multiOpenMs": [652.3, 635.65, 641.2, 638.5],
+        "multiFirstFrameMs": [657.3, 640.53, 646.39, 644.7],
+        "multiMaxFrameGapMs": [35.3, 32.4, 37.25, 26],
+        "multiScrollP95Ms": [6.2, 5.84, 6.21, 6.1]
+      }
+    },
+    "notebook-return": {
+      "benchmark": "ebabc1b62178bf27267f4101b061348c78fa41db2ffe98f21654ab4c05636aa0",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "maxScrollDriftPx": [0, 0, 0, 0],
+        "blankFrameCount": [0, 0, 0, 0],
+        "sameWidthSyncMs": [3.9, 3.9, 3.8, 3.9],
+        "sameWidthFirstFrameMs": [33.2, 24.6, 28.9, 24.8],
+        "sameWidthSecondFrameMs": [67, 49.2, 54.7, 52.5],
+        "sameWidthSettledMs": [104.8, 87.6, 98.8, 84.5],
+        "resizedSyncMs": [4.1, 3.6, 3.9, 3.9],
+        "resizedFirstFrameMs": [42.4, 41.4, 44.6, 43.2],
+        "resizedSecondFrameMs": [71.8, 71, 76.3, 75.8],
+        "resizedSettledMs": [99.5, 99.1, 103.7, 105.9]
+      }
+    },
+    "git-patch": {
+      "benchmark": "dc6df815d82c4d7acb35fec870ea8d0eff91982c71eed669315621510a39dc3a",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "maxFrameGapMs": [120.4, 118.33, 123.105, 120.4],
+        "sparseModelMs": [34.6, 36.35, 34.88, 36.1],
+        "sparseSetTextViaDiffMs": [1.9, 1.925, 1.87, 1.9],
+        "sparsePublishMs": [11.6, 11.445, 10.97, 11.4],
+        "sparseFrameMs": [46.6, 48.17, 47.67, 49.4],
+        "denseModelMs": [34.7, 32.81, 33.32, 33.9],
+        "denseSetTextViaDiffMs": [35.1, 34.19, 35.215, 33.5],
+        "densePublishMs": [58.8, 59.845, 59.835, 57.9],
+        "denseFrameMs": [95.5, 93.93, 94.11, 93.3]
+      }
+    },
+    "color-switch": {
+      "benchmark": "e0619b978e13ac6f641bffb0d9685f1673df274099b69f64bfbe7a4a3c818f76",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "colorsToPlainMs": [
+          20.19999998807907, 20.200000002980232, 20.149999991059303, 20.19999998807907
+        ],
+        "plainToColorsMs": [28.799999997019768, 29.064999997615814, 29.055000007152557, 29],
+        "colorsToPlainMaxGapMs": [7.700000002980232, 7.354999989271164, 7.510000005364418, 7.5],
+        "plainToColorsMaxGapMs": [8, 8.019999995827675, 8.004999995231628, 8]
+      }
+    },
+    "workspace-lifecycle": {
+      "benchmark": "d5a70381e2629335122029557c0aa88fd56022bbdb71dca4f0975d5a965dd1ab",
+      "missed": [[], [], [], []],
+      "metrics": {
+        "cycleMedianMs": [917, 883.140000000596, 899.8449999988079, 866.5],
+        "slowestCycleMs": [
+          1703.0999999940395, 1603.6749999970198, 1315.0049999952316, 1346.699999988079
+        ],
+        "peakSampledHeapBytes": [73239176, 72807532, 83436408, 78250068],
+        "additionalElementCount": [0, 0, 0, 0],
+        "additionalProcessCount": [0, 0, 0, 0],
+        "retainedWatcherCount": [0, 0, 0, 0],
+        "retainedBufferCount": [0, 0, 0, 0],
+        "uncollectedFirstCycleCount": [0, 0, 0, 0]
+      }
+    }
+  }
+}
