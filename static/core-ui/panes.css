@@ -99,7 +99,17 @@ lumine-pane-container {
       > lumine-text-editor[data-pane-layout-inactive] {
         content-visibility: hidden;
         clip-path: inset(100%);
-        interactivity: inert;
+
+        &:is(
+          [tabindex],
+          [contenteditable],
+          [role],
+          [draggable="true"],
+          [aria-label],
+          [aria-labelledby]
+        ) {
+          interactivity: inert;
+        }
       }
 
       /* Expensive views can retain layout inside a neutral container. Skip

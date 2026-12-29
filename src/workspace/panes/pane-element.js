@@ -19,6 +19,17 @@ function renderedSize(component) {
   return { tags, text };
 }
 
+// A retained editor's descendants are already excluded from input and
+// accessibility by content-visibility. Keep the host neutral too, without
+// changing an inherited property on every syntax token. Respect package
+// overrides, including a new tab index installed while the tab was hidden.
+const defaultTabStops = new WeakSet();
+
+function releaseLayout(view) {
+  if (defaultTabStops.delete(view) && !view.hasAttribute("tabindex")) view.tabIndex = -1;
+  view.removeAttribute("data-pane-layout-inactive");
+}
+
 class PaneElement extends HTMLElement {
   #activation = 0;
   #fileProgress;
@@ -310,7 +321,7 @@ class PaneElement extends HTMLElement {
 
   showItemView(itemView) {
     this.#retainedEditors.delete(itemView);
-    itemView.removeAttribute("data-pane-layout-inactive");
+    releaseLayout(itemView);
     if (itemView.style.display === "none")
       itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
   }
@@ -336,7 +347,7 @@ class PaneElement extends HTMLElement {
       }
       itemView.style.display = "none";
     }
-    itemView.removeAttribute("data-pane-layout-inactive");
+    releaseLayout(itemView);
   }
 
   #retainLayout(view, incoming) {
@@ -372,8 +383,14 @@ class PaneElement extends HTMLElement {
       retained.delete(oldest);
       if (oldest.parentNode === this.itemViews) this.hideItemView(oldest);
     }
-    if (retained.has(view) && view.parentNode === this.itemViews)
+    if (retained.has(view) && view.parentNode === this.itemViews) {
+      if (view.getAttribute("tabindex") === "-1") {
+        defaultTabStops.add(view);
+        view.removeAttribute("tabindex");
+        if (!retained.has(view) || view.parentNode !== this.itemViews) return;
+      }
       view.setAttribute("data-pane-layout-inactive", "");
+    }
   }
 
   itemRemoved({ item, index: _index, destroyed: _destroyed, moved, retainView }) {
@@ -388,7 +405,7 @@ class PaneElement extends HTMLElement {
       if (this.visibleItemView === viewToRemove) this.visibleItemView = null;
       if (!retainView && (!moved || viewToRemove.parentNode === this.itemViews))
         viewToRemove.remove();
-      if (!viewToRemove.parentNode) viewToRemove.removeAttribute("data-pane-layout-inactive");
+      if (!viewToRemove.parentNode) releaseLayout(viewToRemove);
       // Removing the focused element drops focus on `body` without firing any
       // blur event, so nothing downstream can notice. This is how destroying
       // the last item used to unfocus the workspace: `activeItemChanged(null)`

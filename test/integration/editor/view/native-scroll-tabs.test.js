@@ -59,7 +59,7 @@ describe("Native scroll state in background tabs", () => {
     assert.equal(view.visible, false);
     assert.equal(element.clientHeight, height);
     assert.equal(getComputedStyle(element).contentVisibility, "hidden");
-    assert.equal(getComputedStyle(element).interactivity, "inert");
+    assert.equal(element.hasAttribute("tabindex"), false);
     assert.equal(line.checkVisibility(), false);
     const focus = document.activeElement;
     assert.ok(other.getElement().contains(focus));
@@ -68,6 +68,7 @@ describe("Native scroll state in background tabs", () => {
     assert.equal(document.activeElement, focus);
     show();
     assert.equal(view.visible, true);
+    assert.equal(element.getAttribute("tabindex"), "-1");
     assert.equal(document.activeElement, input);
     assert.ok(line.isConnected && line.checkVisibility());
     assert.equal(element.getScrollTop(), 2000);
@@ -83,7 +84,8 @@ describe("Native scroll state in background tabs", () => {
     const active = document.activeElement;
     for (const hidden of [element, other.getElement()]) {
       assert.equal(hidden.isVisible(), false);
-      assert.equal(getComputedStyle(hidden).interactivity, "inert");
+      assert.equal(hidden.hasAttribute("tabindex"), false);
+      HTMLElement.prototype.focus.call(hidden);
       hidden.getComponent().getHiddenInput().focus();
       assert.ok(document.activeElement === active);
     }
@@ -92,6 +94,35 @@ describe("Native scroll state in background tabs", () => {
     assert.ok(line.isConnected && line.checkVisibility());
     assert.equal(element.getScrollTop(), 2000);
     assert.equal(document.activeElement, input);
+  });
+
+  it("preserves interactive host overrides without letting a retained editor take focus", () => {
+    const { element, view, switchAway, show } = documents();
+    const check = () => {
+      const active = document.activeElement;
+      assert.equal(getComputedStyle(element).interactivity, "inert");
+      element.focus();
+      view.getHiddenInput().focus();
+      assert.ok(document.activeElement === active);
+    };
+    element.tabIndex = 0;
+    switchAway();
+    check();
+    show();
+    assert.equal(element.tabIndex, 0);
+    element.tabIndex = -1;
+    switchAway();
+    element.tabIndex = 3;
+    check();
+    show();
+    assert.equal(element.tabIndex, 3);
+    element.tabIndex = -1;
+    element.setAttribute("role", "textbox");
+    switchAway();
+    check();
+    show();
+    assert.equal(element.getAttribute("tabindex"), "-1");
+    assert.equal(element.getAttribute("role"), "textbox");
   });
 
   it("evicts older layouts without forgetting their scroll or focus target", async () => {
@@ -106,6 +137,7 @@ describe("Native scroll state in background tabs", () => {
       .querySelectorAll("lumine-text-editor[data-pane-layout-inactive]");
     assert.equal(retained.length, 1);
     assert.equal(element.clientHeight, 0);
+    assert.equal(element.getAttribute("tabindex"), "-1");
     assert.ok(!element.hasAttribute("data-pane-layout-inactive"));
     show();
     await conditionPromise(() => view.visible, "revive evicted layout");
