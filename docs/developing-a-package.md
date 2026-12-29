@@ -54,6 +54,19 @@ module.exports = {
 
 Notifications close automatically by default. Hovering pauses the countdown and shows the close button. Clicking the message keeps it open. Use `persistent: true` for a decision or a message that should stay visible until dismissed. Every notification supports `dismiss()`, `isDismissed()` and `onDidDismiss()`, including notifications that expire automatically.
 
+Use a fresh `Symbol()` for each operation that reports multiple steps. Pass it as `sequence` on each notification, including failure and cancellation. Closing any step, manually or by timeout, also closes its earlier open steps, even if pinned. Later steps and other operations stay open. The log retains each step, and reopening a dismissed entry displays it independently. Keep unrelated results and prompts requiring separate decisions out of the sequence.
+
+```js
+const sequence = Symbol();
+lumine.notifications.addInfo("Export started", { sequence });
+try {
+  await exportDocument();
+  lumine.notifications.addSuccess("Export complete", { sequence });
+} catch (error) {
+  lumine.notifications.addError("Export failed", { sequence, detail: error.message });
+}
+```
+
 Give a notification a concise authored Markdown summary. Put paths, error messages and other raw data in `detail`, which is displayed literally and preserves whitespace and line breaks. Reserve `description` for authored Markdown explanations and documentation links; sanitizing Markdown does not protect interpolated data from being interpreted as formatting. For fatal errors, `reportTitle` can preserve a plain-text diagnostic summary for issue titles and searches while the displayed message describes the operation that failed.
 
 ```js

@@ -106,6 +106,9 @@ module.exports = class Notification {
   }
 
   isEqual(other) {
+    // Even identical progress messages are distinct steps in the popup and log.
+    if (typeof this.options.sequence === "symbol" || typeof other.options.sequence === "symbol")
+      return this === other;
     return (
       this.getMessage() === other.getMessage() &&
       this.getType() === other.getType() &&
@@ -119,7 +122,9 @@ module.exports = class Notification {
    * @status extended
    *
    * Close a temporary or persistent notification. Manual dismissal and
-   * timeout both notify `onDidDismiss` subscribers once per display.
+   * timeout both notify `onDidDismiss` subscribers once per display. Closing a
+   * sequence step also dismisses earlier steps, including pinned ones. Reopening
+   * a dismissed message from the log leaves it outside its original sequence.
    */
   dismiss() {
     if (this.isDismissed()) return;

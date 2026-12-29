@@ -21,6 +21,8 @@ const Notification = require("./notification");
  * identify the failure or help the user choose a response.
  */
 module.exports = class NotificationManager {
+  #sequences = new Map();
+
   constructor() {
     this.notifications = [];
     this.emitter = new Emitter();
@@ -91,6 +93,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'check'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -125,6 +128,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'light-bulb'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -151,6 +155,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'info'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -177,6 +182,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'alert'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -203,6 +209,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'flame'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -230,6 +237,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
+   * @param {Symbol} [options.sequence] - Share a fresh symbol across the steps of one operation. Dismissing a step also closes earlier open steps in publication order.
    * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'bug'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
@@ -252,9 +260,36 @@ module.exports = class NotificationManager {
   }
 
   addNotification(notification) {
+    const { sequence } = notification.getOptions();
+    if (typeof sequence === "symbol" && !notification.isDismissed()) {
+      this.#trackStep(sequence, notification);
+    }
     this.notifications.push(notification);
     this.emitter.emit("did-add-notification", notification);
     return notification;
+  }
+
+  #trackStep(sequence, notification) {
+    let steps = this.#sequences.get(sequence);
+    if (!steps) this.#sequences.set(sequence, (steps = new Set()));
+    if (steps.has(notification)) return;
+    steps.add(notification);
+
+    const subscription = notification.onDidDismiss(() => {
+      // Only the original display participates. Take the prefix before callbacks
+      // can publish another step or reopen a dismissed one from the log.
+      subscription.dispose();
+      const earlier = [];
+      for (const step of steps) {
+        if (step === notification) break;
+        earlier.push(step);
+      }
+      steps.delete(notification);
+      if (!steps.size) this.#sequences.delete(sequence);
+      for (const step of earlier) {
+        if (steps.has(step)) step.dismiss();
+      }
+    });
   }
 
   /**
