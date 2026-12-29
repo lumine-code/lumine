@@ -6,7 +6,7 @@ const InputDialog = require("../../dialogs/input-dialog");
 const SelectListComponent = require("./select-list-component");
 const SelectListWindow = require("./select-list-window");
 const SelectListModel = require("./select-list-model");
-const { PreparedItems } = require("../../dialogs/dialog-actions");
+const { PreparedItems, copyContext } = require("../../dialogs/dialog-actions");
 const { highlightMatches } = require("./select-list-helpers");
 const ListItemView = require("./list-item-view");
 const SelectListMatching = require("./select-list-matching");
@@ -1021,7 +1021,7 @@ class SelectList extends InputDialog {
   currentActionContext(context) {
     if (context.item == null) return context;
     const item = this.model?.getItemById(context.itemId) ?? null;
-    return item === context.item ? context : Object.freeze({ ...context, item });
+    return item === context.item ? context : Object.freeze(copyContext(context, { item }));
   }
 
   recordActionRecent({ item }) {
@@ -1100,10 +1100,33 @@ class SelectList extends InputDialog {
     };
   }
 
+  // A line number or a destination in a manual can change the action's
+  // metadata while keeping the same search text. Preserve a committed
+  // choice or an in-flight match. Providers and failed searches can retry.
+  #canKeepRanking(query) {
+    return (
+      Boolean(this.props.search?.parseQuery) &&
+      this.supportsLocalFuzzySearch() &&
+      !this.queryBudgetUnavailable &&
+      !this.overflowSectionsActive &&
+      query === this.model.getQuery() &&
+      (this.queryWork != null || this.model.getMatchCount() > 0)
+    );
+  }
+
   #applyModelUpdate(props, update, previousSelection) {
     const { nextProps, modelChanges, itemsChanged, identityChanged, searchChanged } = update;
     const count = Object.keys(modelChanges).length;
     if (count === 0) return { changesModel: false };
+    if (
+      count === 1 &&
+      typeof props.query === "string" &&
+      !("source" in props || "maxQueryLength" in props || "itemUpdateOptions" in props) &&
+      this.#canKeepRanking(modelChanges.query) &&
+      this.getQueryStatus().available &&
+      props.query !== this.getQuery()
+    )
+      return { changesModel: false };
 
     // Recents only reorder the resting list. A save from another window must
     // not clear a filtered selection or restart an in-flight ranking.
@@ -1678,10 +1701,11 @@ class SelectList extends InputDialog {
       return;
     }
     let previousSelection = null;
-    if (this.model && !queryApplied) {
+    const query = this.model && !queryApplied ? this.modelQuery(this.getQuery()) : null;
+    if (query != null && !this.#canKeepRanking(query)) {
       previousSelection = this.selectionSnapshot();
       const changes = {
-        query: this.modelQuery(this.getQuery()),
+        query,
         ...(this.overflowSectionsActive ? { items: this.props.items } : {}),
       };
       const searchInWorker = this.shouldSearchInWorker(this.props, changes.query);

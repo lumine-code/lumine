@@ -40,6 +40,10 @@ All matches are published together, in the same stable order as synchronous matc
 
 Recent-item changes reorder only the resting list. While a query is active, a history update from another window preserves its results, selected item and pending worker request.
 
+Use `search.parseQuery` to separate searchable text from a destination such as the line number in `file.py:42`. When only the destination changes, built-in local search keeps the current matches, selection and scroll offset or lets an unfinished ranking complete. Query observers and action handlers receive the updated metadata. Query providers still receive each edit according to their debounce settings.
+
+Closing or cancelling a host stops unfinished local filtering. The host can restore its draft on a later opening. A nested modal step suspends the list and keeps its session alive.
+
 Query and selection observers may synchronously issue another update. The newer request supersedes the earlier request's filtering and initial-selection intent. A successful filtering retry clears the error owned by the previous failed match, including when retrying through `refresh()` or switching to synchronous search; this cleanup preserves a replacement status supplied by the package.
 
 Query-driven sources retain their previous rows while a changed query or replacement source loads, but those rows cannot be navigated or confirmed until the current source publishes item data. Status-only publications do not make old results actionable. Progressive item publications enable the current results immediately, even if the loader continues. Source loading keeps its loading message rather than using the local filtering spinner.
@@ -48,7 +52,7 @@ Query-driven sources retain their previous rows while a changed query or replace
 
 Use `await list.setItems(items, { selection: { mode: "preserve-position" } })` to keep the selection near its previous position after removing a row. The selected stable ID wins if it is still a match. Otherwise the list selects the previous filtered index, capped at the last result. An empty result has no selection. When there was no selected row, the normal first-row or empty-selection policy applies. The same selection option works with `setSections()` and `refresh()`.
 
-The list publishes the selected row together with the updated results. Overlapping refreshes for the same query use the last published selection until the current result is ready. Changing the query or ending the host session retires the outstanding selection request.
+The list publishes the selected row together with the updated results. Overlapping refreshes for the same query use the last published selection until the current result is ready. Changing the search text or ending the host session retires the outstanding selection request.
 
 For background updates, pass `preserveViewport: true` to `setItems()`, `setSections()` or `refresh()`. This keeps expanded pages and lets the user keep scrolling during filtering. The list skips scrolling to the selected row, even if another row takes its place. The browser limits the offset to the space remaining when a list shrinks. Explicit navigation, a new query or a fresh session reveals the selection as usual.
 

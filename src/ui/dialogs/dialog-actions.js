@@ -13,6 +13,47 @@ const DECLINED = Symbol("declined-dialog-action");
 // every item merely to check whether one action is available.
 const PreparedItems = Symbol("prepared-action-items");
 
+// Keep the same lazy item snapshot through the action picker, revalidation
+// and command dispatch. Spreading an action context reads its items getter.
+function copyContext(context, fields) {
+  const prepared = context?.[PreparedItems];
+  if (!prepared?.records && !prepared?.read) return { ...context, ...fields };
+  const copy = {};
+  for (const key of Reflect.ownKeys(context)) {
+    if (key !== "items" && Object.prototype.propertyIsEnumerable.call(context, key))
+      copy[key] = context[key];
+  }
+  const read = prepared.read ?? frozenItems(prepared.records);
+  Object.defineProperties(copy, {
+    [PreparedItems]: { configurable: true, value: { read } },
+    items: { configurable: true, enumerable: true, get: read, set: replaceItems },
+  });
+  return Object.assign(copy, fields);
+}
+
+function frozenItems(records) {
+  let items;
+  return () => {
+    if (!items) {
+      items = Object.freeze(records.map((record) => record.item));
+      records = null;
+    }
+    return items;
+  };
+}
+
+// A command's detail object is writable. Replacing its items must detach
+// just that copy, without changing the action's frozen context.
+function replaceItems(value) {
+  Object.defineProperty(this, "items", {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  delete this[PreparedItems];
+}
+
 /**
  * Owns the explicit action catalogue and execution policy for a dialog.
  *
@@ -384,22 +425,9 @@ class DialogActions {
     if (!context || typeof context !== "object" || Array.isArray(context)) {
       throw new TypeError("Dialog action context must be an object.");
     }
-    let snapshot;
-    const records = context[PreparedItems]?.records;
-    if (records) {
-      snapshot = {};
-      for (const key of Reflect.ownKeys(context))
-        if (key !== "items" && Object.prototype.propertyIsEnumerable.call(context, key))
-          snapshot[key] = context[key];
-      let items;
-      Object.defineProperty(snapshot, "items", {
-        enumerable: true,
-        get: () => (items ??= Object.freeze(records.map((record) => record.item))),
-      });
-    } else {
-      snapshot = { ...context };
-      if (Array.isArray(snapshot.items)) snapshot.items = Object.freeze([...snapshot.items]);
-    }
+    const snapshot = copyContext(context);
+    if (!snapshot[PreparedItems] && Array.isArray(snapshot.items))
+      snapshot.items = Object.freeze([...snapshot.items]);
     if (!("itemId" in snapshot) && snapshot.item != null) {
       snapshot.itemId = this.getItemId(snapshot.item, snapshot);
     }
@@ -572,7 +600,7 @@ class DialogActions {
       signal,
     );
     if (item == null) return null;
-    return Object.freeze({ ...snapshot, item, itemId: snapshot.itemId });
+    return item === snapshot.item ? snapshot : Object.freeze(copyContext(snapshot, { item }));
   }
 
   evaluatedRecord(record, context) {
@@ -657,5 +685,6 @@ function callWithSignal(callback, signal) {
 }
 
 DialogActions.DECLINED = DECLINED;
+DialogActions.copyContext = copyContext;
 DialogActions.PreparedItems = PreparedItems;
 module.exports = DialogActions;

@@ -225,10 +225,11 @@ module.exports = class DialogActionCommands {
     this.#dispatching = action.command;
     let result;
     try {
-      result = this.#dialog.services.commandRegistry.dispatch(target, action.command, {
-        ...context,
-        signal,
-      });
+      result = this.#dialog.services.commandRegistry.dispatch(
+        target,
+        action.command,
+        DialogActions.copyContext(context, { signal }),
+      );
     } finally {
       this.#dispatching = previousDispatchedActionCommand;
     }

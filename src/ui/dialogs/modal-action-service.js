@@ -4,6 +4,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { CompositeDisposable } = require("@lumine-code/event-kit");
 const { formatKeystroke } = require("../../commands/presentation/labels");
 const changeAffectsTarget = require("../../commands/presentation/availability-change");
+const { copyContext } = require("./dialog-actions");
 
 /**
  * Owns the single action picker used by every modal model in one workspace.
@@ -46,7 +47,7 @@ module.exports = class ModalActionService {
     const generation = ++this.showGeneration;
     this.disposeForwarders({ clearPicker: false });
     this.pendingOwner = owner;
-    const capturedContext = Object.freeze({ ...context });
+    const capturedContext = Object.freeze(copyContext(context));
 
     const sections = this.sectionsForActions(actions);
 
