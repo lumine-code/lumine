@@ -57,6 +57,17 @@ module.exports = class DOMPageScroll extends PageScroll {
     return this.element.ownerDocument.defaultView;
   }
 
+  // An inactive pane item can still have a real height. Never force its
+  // skipped layout just to discover that a queued gesture lost its owner.
+  canNavigate() {
+    return (
+      !this.listeners.signal.aborted &&
+      this.element.isConnected &&
+      this.viewport.isConnected &&
+      !this.viewport.closest("[data-pane-layout-inactive]")
+    );
+  }
+
   get active() {
     return this.completion != null && (!this.wheel?.native || this.wheel.nativeMoved === true);
   }
@@ -135,8 +146,7 @@ module.exports = class DOMPageScroll extends PageScroll {
     const pending = (this.pendingReveal = Promise.withResolvers());
     this.frame.schedule(owner, () => {
       if (this.pendingReveal !== pending) return;
-      if (this.window !== owner || !this.element.isConnected || !this.viewport.isConnected)
-        return this.interrupt();
+      if (this.window !== owner || !this.canNavigate()) return this.interrupt();
       this.pendingReveal = null;
       try {
         // A new native smooth reveal replaces the old browser trajectory.
@@ -159,8 +169,7 @@ module.exports = class DOMPageScroll extends PageScroll {
   }
 
   scroll(event, direction, { precise = false } = {}) {
-    if (this.listeners.signal.aborted || !this.element.isConnected || !this.viewport.isConnected)
-      return;
+    if (!this.canNavigate()) return;
     if (this.owner && this.owner !== this.window) this.interrupt();
     event?.stopPropagation?.();
     // A view command can change scrollTop between frames. Retire only the
@@ -192,7 +201,12 @@ module.exports = class DOMPageScroll extends PageScroll {
     // A declarative wheel can own this viewport separately. A dispatched
     // command has no physical keydown to retire that wheel for us.
     if (!this.wheel) require("./dom-wheel-scroll").forPort(this.viewport)?.cancel();
-    this.options.onStart?.();
+    if (this.options.onStart) {
+      const version = this.inputVersion;
+      const owner = this.window;
+      this.options.onStart();
+      if (version !== this.inputVersion || !this.canNavigate() || this.window !== owner) return;
+    }
     const top = this.viewport.scrollTop;
     if (top !== this.published) this.position = top;
     const owner = this.window;
@@ -206,8 +220,7 @@ module.exports = class DOMPageScroll extends PageScroll {
         const completion = this.completion;
         this.frame.schedule(owner, () => {
           if (this.completion !== completion) return;
-          if (this.window !== owner || !this.element.isConnected || !this.viewport.isConnected)
-            return this.interrupt();
+          if (this.window !== owner || !this.canNavigate()) return this.interrupt();
           if (this.movedExternally) this.move(this.position);
           if (this.completion === completion) this.cancel();
         });
@@ -225,8 +238,7 @@ module.exports = class DOMPageScroll extends PageScroll {
       if (this.page !== page) return;
       if (
         this.window !== owner ||
-        !this.element.isConnected ||
-        !this.viewport.isConnected ||
+        !this.canNavigate() ||
         !this.viewport.clientHeight ||
         this.movedExternally
       )

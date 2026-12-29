@@ -236,7 +236,7 @@ module.exports = class DOMWheelScroll {
 
   prepareScrollFrame() {
     const port = this.element;
-    if (!port.isConnected || !port.clientHeight || !port.clientWidth) return false;
+    if (!this.navigation.canNavigate() || !port.clientHeight || !port.clientWidth) return false;
     if (this.retired) this.correctPosition();
     // Popups can place the vertical rail on the left with direction:rtl.
     // Normalize their negative scrollLeft for the animator's positive range.

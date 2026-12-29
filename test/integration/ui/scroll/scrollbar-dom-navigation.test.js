@@ -1147,6 +1147,85 @@ describe("DOM scrollbar navigation", () => {
     wrapper.remove();
   });
 
+  it("rejects a saved target in a retained tab without reading its geometry", async (t) => {
+    const pane = document.createElement("div");
+    element.before(pane);
+    pane.append(element);
+    t.after(() => {
+      pane.before(element);
+      pane.remove();
+    });
+    const height = t.mock.getter(element, "clientHeight");
+    const move = t.mock.method(element, "scrollTo");
+    pane.setAttribute("data-pane-layout-inactive", "");
+    for (const command of ["core:move-down", "core:page-down", "core:scroll-down"]) {
+      assert.equal(lumine.commands.canDispatch(content, command), false);
+      lumine.commands.dispatch(content, command);
+    }
+    assert.equal(height.mock.callCount(), 0);
+    assert.equal(move.mock.callCount(), 0);
+    pane.removeAttribute("data-pane-layout-inactive");
+    await lumine.commands.dispatch(content, "core:page-down");
+    assert.ok(element.scrollTop > 0);
+  });
+
+  it("cancels a pending reveal and a running page step when their tab is covered", async (t) => {
+    binding.dispose();
+    enableMotion();
+    const scroller = lumine.scrollbars.createPageScroller(element);
+    const frames = [];
+    t.mock.method(scroller.frame, "schedule", (owner, callback) => frames.push(callback));
+    const draw = () => frames.shift()(window.performance.now() + 40);
+    try {
+      const reveal = scroller.scrollTo({ top: 500, behavior: "smooth" });
+      element.setAttribute("data-pane-layout-inactive", "");
+      draw();
+      assert.deepEqual(await reveal, { interrupted: true });
+      assert.equal(element.scrollTop, 0);
+      element.removeAttribute("data-pane-layout-inactive");
+      scroller.scroll(null, 1);
+      assert.ok(scroller.active);
+      const finished = scroller.finished;
+      element.setAttribute("data-pane-layout-inactive", "");
+      draw();
+      assert.equal(scroller.active, false);
+      await finished;
+      assert.equal(element.scrollTop, 0);
+    } finally {
+      scroller.dispose();
+    }
+  });
+
+  it("stops a custom wheel before reading a retained scrollport", (t) => {
+    binding.dispose();
+    enableMotion();
+    const scroller = lumine.scrollbars.createPageScroller(element, { wheel: true });
+    try {
+      const height = t.mock.getter(element, "clientHeight");
+      element.setAttribute("data-pane-layout-inactive", "");
+      assert.equal(scroller.wheel.prepareScrollFrame(), false);
+      assert.equal(height.mock.callCount(), 0);
+      element.removeAttribute("data-pane-layout-inactive");
+      assert.equal(scroller.wheel.prepareScrollFrame(), true);
+    } finally {
+      scroller.dispose();
+    }
+  });
+
+  it("abandons a page command when its start hook closes the view", (t) => {
+    binding.dispose();
+    enableMotion();
+    const scroller = lumine.scrollbars.createPageScroller(element, {
+      onStart() {
+        scroller.dispose();
+      },
+    });
+    const move = t.mock.method(element, "scrollTo");
+    scroller.scroll(null, 1);
+    assert.equal(scroller.active, false);
+    assert.equal(move.mock.callCount(), 0);
+  });
+
   window.itWithDocumentFocus(
     "routes actual keys on read-only native content without hijacking a button",
     async (t) => {

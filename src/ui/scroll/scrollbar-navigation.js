@@ -67,8 +67,15 @@ const STEPS = {
 function ownsTarget(manager, element, target, viewport) {
   if (!element.ownerDocument.defaultView || !target?.closest || !element.contains(target))
     return false;
-  for (let node = element; node; node = node.parentElement)
-    if (node.hidden || node.inert || node.style?.display === "none") return false;
+  for (let node = target; node; node = node.parentElement)
+    if (
+      node.hidden ||
+      node.inert ||
+      node.style?.display === "none" ||
+      node.hasAttribute("data-pane-layout-inactive")
+    )
+      return false;
+  if (viewport !== element && viewport.closest("[data-pane-layout-inactive]")) return false;
   if (target.isContentEditable || target.closest(CONTROL_SELECTOR)) return false;
   const controllers = manager.documents.get(element.ownerDocument)?.controllers;
   for (let node = target; node && node !== element; node = node.parentElement)
