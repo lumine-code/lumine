@@ -42,7 +42,7 @@ function fixture(extension, rows) {
 
 // Serialized into the renderer. Keep documents, paths, input events and individual
 // samples here. Geometry reads that can force layout stay outside timed gestures.
-function install(home, typed, suggestions) {
+function install(home, typed, suggestions, includeSamples) {
   const check = (ok, reason) => {
     if (!ok) throw new Error(`Interaction check failed: ${reason}`);
   };
@@ -445,6 +445,12 @@ function install(home, typed, suggestions) {
         frameMs: summary(intervals),
         missed: intervals.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / cadence) - 1), 0),
         inputToLayoutMs: latency.length ? summary(latency) : undefined,
+        samples: includeSamples
+          ? {
+              frameMs: intervals.map(round),
+              inputToLayoutMs: latency.length ? latency.map(round) : undefined,
+            }
+          : undefined,
       };
     };
     sample = { dispose, finish };
@@ -576,7 +582,7 @@ async function play(client, op, { x, y, height, edge }, typed) {
   return { x, y };
 }
 
-async function exercise(client, home, rows, extension, typed) {
+async function exercise(client, home, rows, extension, typed, typingOnly) {
   const call = (method, ...args) =>
     client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
   // Language servers can keep their working directory open after the
@@ -615,6 +621,8 @@ async function exercise(client, home, rows, extension, typed) {
       await run("typing", "suggestions");
     } else if (typed !== word) {
       await run("typing", typed === identifier ? "identifier" : "expression");
+    } else if (typingOnly) {
+      await run("typing");
     } else {
       for (const op of [
         "wheel",
@@ -648,6 +656,8 @@ async function main() {
       home: { type: "string" },
       rows: { type: "string" },
       sofistik: { type: "boolean" },
+      samples: { type: "boolean", default: false },
+      "typing-only": { type: "boolean" },
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
       multicursor: { type: "boolean" },
@@ -662,6 +672,7 @@ async function main() {
           : [480, 12000]
         : [Number(values.rows)];
   const inputs = {
+    "typing-only": word,
     expressions: expression,
     identifiers: identifier,
     multicursor,
@@ -677,7 +688,7 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--expressions | --identifiers | --multicursor | --suggestions] [--rows N]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
@@ -687,12 +698,12 @@ async function main() {
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
-      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion})`,
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion}, ${values.samples})`,
     );
     try {
       for (const rows of sizes) {
         for (const extension of extensions) {
-          await exercise(client, home, rows, extension, typed);
+          await exercise(client, home, rows, extension, typed, values["typing-only"]);
         }
       }
     } finally {
