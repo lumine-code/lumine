@@ -58,7 +58,10 @@ async function prepareCandidate(host, session, operation, data, { signal, emit }
         revision: data.revision,
         generation: session.generation,
         syntaxReady: true,
-        value: { count: 1, levels: [[cached.row, cached.level]] },
+        value: {
+          count: cached.count,
+          levels: cached.answers.map((level, index) => [cached.row + index, level]),
+        },
       };
     }
     await host.dispatch(

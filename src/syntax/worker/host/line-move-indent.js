@@ -3,8 +3,9 @@
 const { wholeLineMoves } = require("../../tree-sitter/input/pending-move");
 const { canInlineIndentation } = require("../protocol");
 
-// A held key can move the same line back through a temporarily broken
-// statement. The answer for that exact draft is useful again on reversal.
+// A held key can move the same rows back through a temporarily broken
+// statement. Reuse an answer only for the entire requested block. Earlier
+// rows can change the indentation of later ones in the same scan.
 // Retain at most one short sequence per worker, with no parser handles.
 const MAX_DRAFTS = 8;
 const MAX_UNITS = 2 * 1024 * 1024;
@@ -28,7 +29,6 @@ function identify(host, session, candidate, data) {
     !wholeLineMoves(batches[0].changes) ||
     ranges?.length !== 1 ||
     !canInlineIndentation(ranges) ||
-    ranges[0][0] !== ranges[0][1] ||
     options?.isPastedText !== false ||
     !Number.isSafeInteger(data.tabLength) ||
     data.tabLength < 1 ||
@@ -47,6 +47,7 @@ function identify(host, session, candidate, data) {
   return {
     text,
     row: ranges[0][0],
+    count: ranges[0][1] - ranges[0][0] + 1,
     tabLength: data.tabLength,
     softTabs: options.softTabs,
     version: host.environmentVersion,
@@ -61,6 +62,7 @@ function recall(host, session, key) {
   return history.entries.find(
     (entry) =>
       entry.row === key.row &&
+      entry.count === key.count &&
       entry.tabLength === key.tabLength &&
       entry.softTabs === key.softTabs &&
       entry.version === key.version &&
@@ -82,9 +84,8 @@ function remember(host, session, key, draft, result) {
   // languages can have their own changing owners and query generations.
   if (
     !result.syntaxReady ||
-    levels?.length !== 1 ||
-    levels[0][0] !== key.row ||
-    (levels[0][1] !== null && !Number.isFinite(levels[0][1])) ||
+    levels?.length !== key.count ||
+    result.value.count !== key.count ||
     draft.buffer.getTextSnapshot() !== key.text ||
     !draft.indentationOnly ||
     draft.hasExternalInjectionContent ||
@@ -98,9 +99,20 @@ function remember(host, session, key, draft, result) {
     key.epoch !== session.mode.getSyntaxRequestEpoch()
   )
     return;
+  // The transport can mutate its result. Retain only the validated values
+  // within the existing inline row budget, never the caller's row arrays.
+  const answers = [];
+  for (const entry of levels) {
+    if (
+      entry?.[0] !== key.row + answers.length ||
+      (entry[1] !== null && !Number.isFinite(entry[1]))
+    )
+      return;
+    answers.push(entry[1]);
+  }
   const previous = host.lineMoveIndent;
   const entries = previous?.session === session ? previous.entries : [];
-  entries.unshift({ ...key, level: levels[0][1] });
+  entries.unshift({ ...key, answers });
   if (entries.length > MAX_DRAFTS) entries.pop();
   clearTimeout(previous?.timeout);
   const timeout = setTimeout(forget, RETENTION_MS, host, session);

@@ -20,11 +20,11 @@ async function scenario(t, { newline = "\n", large = true, ipy = false, body } =
   const { buffer, mode } = session;
   const initialize = t.mock.method(host, "installMode");
   const loads = () => initialize.mock.callCount();
-  const transfer = (row, step) => {
+  const transfer = (row, step, count = 1) => {
     const snap = buffer.getTextSnapshot();
     const a = snap.lineStart(row),
-      b = snap.lineStart(row + 1);
-    const target = step === 1 ? snap.lineStart(row + 2) - (b - a) : snap.lineStart(row - 1);
+      b = snap.lineStart(row + count);
+    const target = step === 1 ? snap.lineStart(row + count + 1) - (b - a) : snap.lineStart(row - 1);
     return [
       { startIndex: a, oldEndIndex: b, text: "" },
       { startIndex: target, oldEndIndex: target, text: snap.slice(a, b) },
@@ -59,6 +59,44 @@ async function scenario(t, { newline = "\n", large = true, ipy = false, body } =
 }
 
 for (const newline of ["\n", "\r\n"]) {
+  test(`reuses all rows of a reversed ${newline.length === 1 ? "LF" : "CRLF"} block move`, async (t) => {
+    const { host, buffer, mode, prepare, edit, transfer, loads } = await scenario(t, {
+      newline,
+      body: ["if ok:", "    first()", "    second()", "    third()", "    last()", "done()"],
+    });
+    const block = (row, step) =>
+      prepare(row, step, {
+        changes: transfer(row, step, 2),
+        ranges: [[row + step, row + step + 1]],
+      });
+    const initial = await block(3, 1);
+    const expected = {
+      count: 2,
+      levels: [
+        [4, 1],
+        [5, 1],
+      ],
+    };
+    assert.deepEqual(initial.value, expected);
+    initial.value.levels[0][1] = 90;
+    initial.value.levels.pop();
+    await edit(transfer(3, 1, 2));
+    const snapshot = buffer.getTextSnapshot();
+    await block(4, 1);
+    await edit(transfer(4, 1, 2));
+    const before = loads();
+    const result = await block(5, -1);
+    assert.deepEqual(result.value, expected);
+    result.value.levels[1][1] = 22;
+    assert.deepEqual((await block(5, -1)).value, expected);
+    assert.equal(loads(), before);
+    assert.equal(host.sessions.size, 1);
+    await edit(transfer(5, -1, 2));
+    assert.ok(snapshot.equals(buffer.getTextSnapshot()));
+    assert.equal(mode.rootLanguageLayer.backgroundTree.revision, buffer.getTextRevision());
+    assert.equal(mode.rootLanguageLayer.backgroundTree.rootNode.hasError, false);
+  });
+
   test(
     "reuses the exact " +
       (newline.length === 1 ? "LF" : "CRLF") +
@@ -102,6 +140,34 @@ test("reuses explicit whitespace preservation inside a multiline string", async 
   assert.deepEqual(first.value.levels, [[4, null]]);
   assert.deepEqual((await prepare(3, 1)).value, first.value);
   assert.equal(loads(), before);
+});
+
+test("keeps the extent and preserved whitespace of each requested block independent", async (t) => {
+  const { prepare, transfer, loads } = await scenario(t, {
+    body: ['text = """', "  alpha", " beta", " gamma", "   delta", " epsilon", '"""'],
+  });
+  const request = (end) => prepare(3, 1, { changes: transfer(3, 1, 2), ranges: [[4, end]] });
+  const pair = await request(5);
+  assert.deepEqual(pair.value, {
+    count: 2,
+    levels: [
+      [4, null],
+      [5, null],
+    ],
+  });
+  const afterPair = loads();
+  assert.deepEqual((await request(4)).value, { count: 1, levels: [[4, null]] });
+  assert.deepEqual((await request(6)).value, {
+    count: 3,
+    levels: [
+      [4, null],
+      [5, null],
+      [6, null],
+    ],
+  });
+  assert.equal(loads(), afterPair + 2);
+  assert.deepEqual((await request(5)).value, pair.value);
+  assert.equal(loads(), afterPair + 2);
 });
 
 test("bounds retained answers and expires them on session invalidation", async (t) => {
