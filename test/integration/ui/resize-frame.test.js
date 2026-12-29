@@ -140,8 +140,16 @@ describe("frame-bound layout resizing", () => {
     return divider;
   }
 
-  function startDivider({ handle }) {
-    handle.dispatchEvent(new MouseEvent("mousedown", { button: 0, buttons: 1 }));
+  function startDivider({ handle }, offset = 0) {
+    const rect = handle.getBoundingClientRect();
+    handle.dispatchEvent(
+      new MouseEvent("mousedown", {
+        button: 0,
+        buttons: 1,
+        clientX: rect.left + offset,
+        clientY: rect.top + offset,
+      }),
+    );
   }
 
   function moveDivider({ horizontal, origin }, size, buttons = 1) {
@@ -230,6 +238,19 @@ describe("frame-bound layout resizing", () => {
       assert.equal(observed.length, 1);
     });
 
+    it("updates the dock's cursor shield without waiting for or rendering a frame", (t) => {
+      const dock = makeDock();
+      const render = t.mock.method(dock, "render");
+      const shield = dock.getElement().querySelector(".lumine-dock-cursor-overlay");
+      dock.handleResizeHandleDragStart();
+      assert.notEqual(getComputedStyle(shield).display, "none");
+      advanceFrame();
+      releaseDock();
+      assert.equal(getComputedStyle(shield).display, "none");
+      advanceFrame();
+      assert.equal(render.mock.callCount(), 0);
+    });
+
     it("keeps a copied dock frame from committing the next gesture early", () => {
       const dock = makeDock();
       dock.handleResizeHandleDragStart();
@@ -291,6 +312,70 @@ describe("frame-bound layout resizing", () => {
       assert.equal(isLayoutDragActive(), false);
     });
 
+    it("keeps the dock grip until the primary button is released", () => {
+      const dock = makeDock();
+      const ended = [];
+      observeEnd(() => ended.push(dockSize(dock)));
+      dock.handleResizeHandleDragStart();
+      moveDock(dock, 230, 3);
+      window.dispatchEvent(new MouseEvent("mouseup", { button: 2, buttons: 1 }));
+      assert.equal(isLayoutDragActive(), true);
+      assert.equal(dockSize(dock), 200);
+      moveDock(dock, 260);
+      advanceFrame();
+      assert.equal(dockSize(dock), 260);
+      moveDock(dock, 275);
+      moveDock(dock, 310, 2);
+      releaseDock();
+      assert.deepEqual(ended, [275]);
+    });
+
+    for (const action of ["hidden", "detached"]) {
+      it(`discards pending pointer input when the dock is ${action} and shown in one frame`, (t) => {
+        const dock = makeDock();
+        const parent = dock.element.parentElement;
+        const ended = t.mock.fn();
+        observeEnd(ended);
+        dock.handleResizeHandleDragStart();
+        advanceFrame();
+        moveDock(dock, 250);
+        const stale = [...frames.values()];
+        if (action === "hidden") {
+          dock.hide();
+          dock.show();
+        } else {
+          dock.element.remove();
+          parent.appendChild(dock.element);
+        }
+        assert.equal(isLayoutDragActive(), false);
+        assert.equal(dock.state.resizing, false);
+        assert.equal(dockSize(dock), 200);
+        dock.handleResizeHandleDragStart();
+        moveDock(dock, 240);
+        stale.forEach((callback) => callback(performance.now()));
+        assert.equal(dockSize(dock), 200);
+        releaseDock();
+        advanceFrame();
+        assert.equal(dockSize(dock), 240);
+        assert.equal(ended.mock.callCount(), 2);
+      });
+    }
+
+    it("ends a split resize when its dock closes, even if the split stays mounted", () => {
+      const dock = makeDock();
+      dock.getActivePane().splitDown();
+      const handle = dock.element.querySelector("lumine-pane-resize-handle");
+      startDivider({ handle });
+      assert.equal(isLayoutDragActive(), true);
+      document.dispatchEvent(new MouseEvent("mousemove", { clientY: 130, buttons: 1 }));
+      dock.hide();
+      dock.show();
+      assert.equal(isLayoutDragActive(), false);
+      assert.equal(handle.querySelector(".lumine-pane-cursor-overlay"), null);
+      advanceFrame();
+      for (const pane of dock.getPanes()) assert.equal(pane.getFlexScale(), 1);
+    });
+
     it("discards queued sizes when the dock is destroyed", (t) => {
       const dock = makeDock();
       dock.handleResizeHandleDragStart();
@@ -337,10 +422,40 @@ describe("frame-bound layout resizing", () => {
       assert.equal(dockSize(dock), 215);
       assert.equal(isLayoutDragActive(), false);
     });
+
+    it("ignores a preferred width that belongs to a replaced dock item", () => {
+      const dock = makeDock();
+      const pane = dock.getActivePane();
+      const item = { element: document.createElement("div"), getDefaultLocation: () => "left" };
+      pane.activateItem(item);
+      item.getPreferredWidth = () => {
+        pane.activateItem({
+          element: document.createElement("div"),
+          getDefaultLocation: () => "left",
+        });
+        return 270;
+      };
+
+      dock.handleResizeToFit();
+
+      assert.equal(dockSize(dock), 200);
+    });
   });
 
   describe("pane dividers", () => {
     for (const horizontal of [true, false]) {
+      it(`keeps the grabbed edge of the ${horizontal ? "horizontal" : "vertical"} grip under the pointer`, () => {
+        const divider = makeDivider(horizontal);
+        const initial = previousSize(divider);
+        startDivider(divider, -2);
+        moveDivider(divider, initial - 2);
+        advanceFrame();
+        assert.equal(previousSize(divider), initial);
+        moveDivider(divider, initial + 23);
+        releaseDivider();
+        assert.equal(previousSize(divider), initial + 25);
+      });
+
       it(`commits only the latest ${horizontal ? "horizontal" : "vertical"} split in a burst`, (t) => {
         const divider = makeDivider(horizontal);
         const { previous, next, total } = divider;
@@ -410,6 +525,59 @@ describe("frame-bound layout resizing", () => {
       assert.equal(previousSize(divider), 390);
     });
 
+    it("keeps the divider until the primary button is released", () => {
+      const divider = makeDivider();
+      const ended = [];
+      observeEnd(() => ended.push(previousSize(divider)));
+      startDivider(divider);
+      moveDivider(divider, 360, 3);
+      document.dispatchEvent(new MouseEvent("mouseup", { button: 2, buttons: 1 }));
+      assert.equal(isLayoutDragActive(), true);
+      assert.equal(previousSize(divider), 300);
+      moveDivider(divider, 390);
+      advanceFrame();
+      assert.equal(previousSize(divider), 390);
+      moveDivider(divider, 360);
+      moveDivider(divider, 420, 2);
+      releaseDivider();
+      assert.deepEqual(ended, [360]);
+    });
+
+    for (const action of ["drag", "double-click"]) {
+      it(`abandons the second ${action} flex write if the first listener replaces that pane`, (t) => {
+        const divider = makeDivider();
+        const replacement = makeSide();
+        const oldScale = t.mock.method(divider.next.model, "setFlexScale");
+        const newScale = t.mock.method(replacement.model, "setFlexScale");
+        t.mock.method(divider.previous.model, "setFlexScale", () => {
+          divider.next.replaceWith(replacement);
+        });
+        if (action === "drag") {
+          startDivider(divider);
+          moveDivider(divider, 390);
+          advanceFrame();
+        } else {
+          divider.handle.dispatchEvent(new MouseEvent("dblclick", { button: 0 }));
+        }
+        assert.equal(oldScale.mock.callCount(), 0);
+        assert.equal(newScale.mock.callCount(), 0);
+        assert.equal(isLayoutDragActive(), false);
+      });
+    }
+
+    it("does not publish the same split again when only moving along its seam", (t) => {
+      const divider = makeDivider();
+      const previous = t.mock.method(divider.previous.model, "setFlexScale");
+      const next = t.mock.method(divider.next.model, "setFlexScale");
+      startDivider(divider);
+      moveDivider(divider, 360);
+      advanceFrame();
+      moveDivider(divider, 360);
+      releaseDivider();
+      assert.equal(previous.mock.callCount(), 1);
+      assert.equal(next.mock.callCount(), 1);
+    });
+
     it("balances the drag signal after repeated start and release events", (t) => {
       const divider = makeDivider();
       const ended = t.mock.fn();
@@ -436,6 +604,8 @@ describe("frame-bound layout resizing", () => {
         if (reparent) {
           const destination = makeDivider(false);
           destination.handle.replaceWith(divider.handle);
+          assert.ok(!divider.handle.classList.contains("horizontal"));
+          assert.ok(divider.handle.classList.contains("vertical"));
         } else {
           divider.axis.remove();
         }

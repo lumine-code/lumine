@@ -18,6 +18,15 @@ function canShrink(state) {
   return (state.size ?? DEFAULT_INITIAL_SIZE) > MINIMUM_SIZE;
 }
 
+class DockElement extends HTMLElement {
+  disconnectedCallback() {
+    // A detach and reattach can finish before the next animation frame.
+    this.dock?.cancelResize();
+  }
+}
+
+window.customElements.define("lumine-dock", DockElement);
+
 /**
  * @public
  * @status extended
@@ -112,11 +121,7 @@ module.exports = class Dock {
 
   destroy() {
     this.destroyed = true;
-    this.handleMouseUp();
-    this.state.resizing = false;
-    this.element
-      ?.querySelector(".lumine-dock-cursor-overlay")
-      ?.classList.remove(CURSOR_OVERLAY_VISIBLE_CLASS);
+    this.cancelResize();
     this.subscriptions.dispose();
     this.paneContainer.destroy();
     window.removeEventListener("drag", this.handleDrag);
@@ -273,6 +278,12 @@ module.exports = class Dock {
       else etch.update(this);
     }
 
+    if (this.layoutDrag && (!visible || nextState.restoring)) {
+      this.cancelResize();
+      // An end observer may already have changed the dock again.
+      if (this.destroyed || this.state.visible !== visible) return;
+    }
+
     if (hovered !== prevState.hovered) {
       this.emitter.emit("did-change-hovered", hovered);
     }
@@ -313,9 +324,6 @@ module.exports = class Dock {
     const innerElementClassList = ["lumine-dock-inner", this.location];
     if (shouldBeVisible) innerElementClassList.push(VISIBLE_CLASS);
 
-    const cursorOverlayElementClassList = ["lumine-dock-cursor-overlay", this.location];
-    if (this.state.resizing) cursorOverlayElementClassList.push(CURSOR_OVERLAY_VISIBLE_CLASS);
-
     const wrapperClassList = ["lumine-dock-content-wrapper", this.location];
     if (this.state.restoring) wrapperClassList.push("lumine-dock-restoring");
     const loading =
@@ -323,7 +331,7 @@ module.exports = class Dock {
 
     return $(
       "lumine-dock",
-      { className: this.location },
+      { className: this.location, dock: this },
       $.div(
         { ref: "innerElement", className: innerElementClassList.join(" ") },
         $.div(
@@ -344,7 +352,10 @@ module.exports = class Dock {
               dockIsVisible: this.state.visible && !this.state.restoring,
             }),
             $(ElementComponent, { element: this.paneContainer.getElement() }),
-            $.div({ className: cursorOverlayElementClassList.join(" ") }),
+            $.div({
+              ref: "cursorOverlay",
+              className: `lumine-dock-cursor-overlay ${this.location}`,
+            }),
           ),
           loading ? $(ElementComponent, { element: loading }) : null,
         ),
@@ -381,9 +392,9 @@ module.exports = class Dock {
   }
 
   handleResizeHandleDragStart(event) {
-    if (this.destroyed || this.layoutDrag) return;
+    if (this.destroyed || this.layoutDrag || !this.state.visible || this.state.restoring) return;
     const element = this.getElement();
-    if (!element.ownerDocument.defaultView) return;
+    if (!element.isConnected || !element.ownerDocument.defaultView) return;
     this.resizeGrabOffset = 0;
     // Keep the grabbed point under the pointer, including presses off the line.
     if (event) {
@@ -396,14 +407,28 @@ module.exports = class Dock {
     this.resizeWindow.addEventListener("mouseup", this.handleMouseUp);
     this.layoutFocusSubscription = onDidLoseLayoutFocus(this.resizeDocument, this.handleMouseUp);
     this.layoutDrag = beginLayoutDrag(this.resizeDocument);
-    this.setState({ resizing: true });
+    this.setResizing(true);
+  }
+
+  // The cursor shield is independent of pane contents. Update it immediately,
+  // including when a grip is pressed and released within a single frame.
+  setResizing(resizing) {
+    this.state.resizing = resizing;
+    this.refs.cursorOverlay.classList.toggle(CURSOR_OVERLAY_VISIBLE_CLASS, resizing);
   }
 
   handleResizeToFit() {
     const item = this.getActivePaneItem();
     if (item) {
+      const previous = this.state;
       const size = getPreferredSize(item, this.getLocation());
-      if (size != null) this.setState({ size });
+      if (
+        size != null &&
+        !this.destroyed &&
+        previous === this.state &&
+        item === this.getActivePaneItem()
+      )
+        this.setState({ size });
     }
   }
 
@@ -497,9 +522,9 @@ module.exports = class Dock {
   }
 
   handleMouseMove(event) {
-    if (event.buttons === 0) {
+    if (!(event.buttons & 1)) {
       // We missed the mouseup event. For some reason it happens on Windows
-      this.handleMouseUp(event);
+      this.handleMouseUp();
       return;
     }
 
@@ -539,7 +564,13 @@ module.exports = class Dock {
     }
   }
 
-  handleMouseUp(_event) {
+  cancelResize() {
+    this.pendingResizePosition = null;
+    this.handleMouseUp();
+  }
+
+  handleMouseUp(event) {
+    if (!this.layoutDrag || (event?.button > 0 && event.buttons & 1)) return;
     // Ending the layout drag flushes deferred editor measurements, so settle
     // the last queued pointer position before notifying those subscribers.
     const layoutDrag = this.layoutDrag;
@@ -553,8 +584,8 @@ module.exports = class Dock {
     this.layoutFocusSubscription = null;
     this.layoutDrag = null;
     this.resizeDocument = this.resizeWindow = null;
-    if (!this.destroyed) this.setState({ resizing: false });
-    layoutDrag?.dispose();
+    this.setResizing(false);
+    layoutDrag.dispose();
   }
 
   handleToggleButtonDragEnter() {

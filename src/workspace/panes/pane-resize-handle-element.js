@@ -18,13 +18,10 @@ class PaneResizeHandleElement extends HTMLElement {
   }
 
   connectedCallback() {
-    // For some reason Chromium 58 is firing the attached callback after the
-    // element has been detached, so we ignore the callback when a parent element
-    // can't be found.
-    if (this.parentElement) {
-      this.isHorizontal = this.parentElement.classList.contains("horizontal");
-      this.classList.add(this.isHorizontal ? "horizontal" : "vertical");
-    }
+    if (!this.parentElement) return;
+    this.isHorizontal = this.parentElement.classList.contains("horizontal");
+    this.classList.toggle("horizontal", this.isHorizontal);
+    this.classList.toggle("vertical", !this.isHorizontal);
   }
 
   disconnectedCallback() {
@@ -32,26 +29,37 @@ class PaneResizeHandleElement extends HTMLElement {
   }
 
   connectedMoveCallback() {
-    this.isHorizontal = this.parentElement?.classList.contains("horizontal") === true;
-    this.classList.toggle("horizontal", this.isHorizontal);
-    this.classList.toggle("vertical", !this.isHorizontal);
+    if (this.layoutDrag && !this.hasResizeNeighbors()) this.resizeStopped(false);
+    this.connectedCallback();
   }
 
   resizeToFitContent() {
-    // clear flex-grow css style of both pane
-    if (this.previousSibling != null) {
-      this.previousSibling.model.setFlexScale(1);
-    }
-    return this.nextSibling != null ? this.nextSibling.model.setFlexScale(1) : undefined;
+    const previous = this.previousSibling;
+    const next = this.nextSibling;
+    previous?.model.setFlexScale(1);
+    if (next && this.nextSibling === next && !next.model.isDestroyed?.())
+      return next.model.setFlexScale(1);
   }
 
   resizeStarted(e) {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (this.layoutDrag || !this.ownerDocument.defaultView) return;
+    if (this.layoutDrag || !this.isConnected || !this.ownerDocument.defaultView) return;
     if (!this.previousSibling?.model || !this.nextSibling?.model) return;
-    this.resizePreviousSibling = this.previousSibling;
+    const dock = this.closest("lumine-dock")?.dock;
+    if (dock && !dock.isContentVisible()) return;
+    this.resizeDockSubscription = dock?.onDidChangeContentVisibility((visible) => {
+      if (!visible) this.resizeStopped(false);
+    });
+    const previous = this.previousSibling;
+    const origin = previous.getBoundingClientRect();
+    // The hit area extends to either side of the actual divider. Use the
+    // same content-box dimensions as the ratio calculation throughout.
+    this.resizeGrabOffset = this.isHorizontal
+      ? previous.clientWidth - (e.clientX - origin.left)
+      : previous.clientHeight - (e.clientY - origin.top);
+    this.resizePreviousSibling = previous;
     this.resizeNextSibling = this.nextSibling;
     this.resizeDocument = this.ownerDocument;
     this.resizeWindow = this.resizeDocument.defaultView;
@@ -67,9 +75,10 @@ class PaneResizeHandleElement extends HTMLElement {
     this.layoutDrag = beginLayoutDrag(this.resizeDocument);
   }
 
-  resizeStopped(flush = true) {
+  resizeStopped(eventOrFlush = true) {
+    if (eventOrFlush?.button > 0 && eventOrFlush.buttons & 1) return;
     const layoutDrag = this.layoutDrag;
-    if (flush) this.flushPendingResize();
+    if (eventOrFlush !== false) this.flushPendingResize();
     if (layoutDrag !== this.layoutDrag) return;
     this.resizeFrame.cancel();
     this.pendingResizePosition = null;
@@ -77,9 +86,11 @@ class PaneResizeHandleElement extends HTMLElement {
     this.resizeDocument?.removeEventListener("mouseup", this.resizeStopped);
     this.layoutFocusSubscription?.dispose();
     this.layoutFocusSubscription = null;
+    this.resizeDockSubscription?.dispose();
+    this.resizeDockSubscription = null;
     this.layoutDrag = null;
     if (this.overlay) {
-      this.removeChild(this.overlay);
+      this.overlay.remove();
       this.overlay = undefined;
     }
     this.resizePreviousSibling = this.resizeNextSibling = null;
@@ -87,69 +98,62 @@ class PaneResizeHandleElement extends HTMLElement {
     layoutDrag?.dispose();
   }
 
-  calcRatio(ratio1, ratio2, total) {
-    const allRatio = ratio1 + ratio2;
-    return [(total * ratio1) / allRatio, (total * ratio2) / allRatio];
+  setFlexGrow(size, total) {
+    const drag = this.layoutDrag;
+    const previous = this.resizePreviousSibling.model;
+    const next = this.resizeNextSibling.model;
+    const prevScale = previous.getFlexScale();
+    const nextScale = next.getFlexScale();
+    const totalScale = prevScale + nextScale;
+    const scale = totalScale * (size / total);
+    if (scale === prevScale) return;
+    previous.setFlexScale(scale);
+    // A flex observer can close a pane or start another resize synchronously.
+    if (drag !== this.layoutDrag) return;
+    if (
+      !this.hasResizeNeighbors() ||
+      this.resizePreviousSibling.model !== previous ||
+      this.resizeNextSibling.model !== next
+    )
+      return this.resizeStopped(false);
+    next.setFlexScale(totalScale - scale);
   }
 
-  setFlexGrow(prevSize, nextSize) {
-    this.prevModel = this.previousSibling.model;
-    this.nextModel = this.nextSibling.model;
-    const totalScale = this.prevModel.getFlexScale() + this.nextModel.getFlexScale();
-    const flexGrows = this.calcRatio(prevSize, nextSize, totalScale);
-    this.prevModel.setFlexScale(flexGrows[0]);
-    this.nextModel.setFlexScale(flexGrows[1]);
-  }
-
-  fixInRange(val, minValue, maxValue) {
-    return Math.min(Math.max(val, minValue), maxValue);
-  }
-
-  resizePane({ clientX, clientY, which, buttons }) {
-    if (which !== 1 || buttons === 0) {
+  resizePane({ clientX, clientY, buttons }) {
+    if (!(buttons & 1)) {
       return this.resizeStopped();
     }
     if (!this.layoutDrag) return;
-    const position = (this.pendingResizePosition ??= {});
-    position.x = clientX;
-    position.y = clientY;
+    this.pendingResizePosition = this.isHorizontal ? clientX : clientY;
     this.resizeFrame.schedule(this.resizeWindow, this.flushPendingResize);
+  }
+
+  hasResizeNeighbors() {
+    return (
+      this.isConnected &&
+      this.ownerDocument === this.resizeDocument &&
+      this.resizeDocument.defaultView === this.resizeWindow &&
+      this.previousSibling === this.resizePreviousSibling &&
+      this.nextSibling === this.resizeNextSibling &&
+      !this.previousSibling.model.isDestroyed?.() &&
+      !this.nextSibling.model.isDestroyed?.()
+    );
   }
 
   flushPendingResize() {
     const position = this.pendingResizePosition;
     this.pendingResizePosition = null;
-    if (!position || !this.layoutDrag) return;
-    if (
-      !this.isConnected ||
-      this.ownerDocument !== this.resizeDocument ||
-      this.resizeDocument.defaultView !== this.resizeWindow ||
-      this.previousSibling !== this.resizePreviousSibling ||
-      this.nextSibling !== this.resizeNextSibling ||
-      this.previousSibling.model.isDestroyed?.() ||
-      this.nextSibling.model.isDestroyed?.()
-    ) {
-      return this.resizeStopped(false);
-    }
+    if (position == null || !this.layoutDrag) return;
+    if (!this.hasResizeNeighbors()) return this.resizeStopped(false);
 
-    if (this.isHorizontal) {
-      const totalWidth = this.previousSibling.clientWidth + this.nextSibling.clientWidth;
-      if (totalWidth <= 0) return this.resizeStopped(false);
-      // get the left and right width after move the resize view
-      let leftWidth = position.x - this.previousSibling.getBoundingClientRect().left;
-      leftWidth = this.fixInRange(leftWidth, 0, totalWidth);
-      const rightWidth = totalWidth - leftWidth;
-      // set the flex grow by the ratio of left width and right width
-      // to change pane width
-      this.setFlexGrow(leftWidth, rightWidth);
-    } else {
-      const totalHeight = this.previousSibling.clientHeight + this.nextSibling.clientHeight;
-      if (totalHeight <= 0) return this.resizeStopped(false);
-      let topHeight = position.y - this.previousSibling.getBoundingClientRect().top;
-      topHeight = this.fixInRange(topHeight, 0, totalHeight);
-      const bottomHeight = totalHeight - topHeight;
-      this.setFlexGrow(topHeight, bottomHeight);
-    }
+    const dimension = this.isHorizontal ? "clientWidth" : "clientHeight";
+    const current = this.resizePreviousSibling[dimension];
+    const total = current + this.resizeNextSibling[dimension];
+    if (total <= 0) return this.resizeStopped(false);
+    const rect = this.resizePreviousSibling.getBoundingClientRect();
+    const offset = position - (this.isHorizontal ? rect.left : rect.top) + this.resizeGrabOffset;
+    const size = Math.min(total, Math.max(0, offset));
+    if (size !== current) this.setFlexGrow(size, total);
   }
 }
 
