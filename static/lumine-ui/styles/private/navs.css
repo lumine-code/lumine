@@ -125,62 +125,6 @@
       }
     }
   }
-  /* pulling this in mainly for less shorthand
-     (.nav-justified() and .nav-tabs-justified() inlined) */
-  &.nav-justified {
-    width: 100%;
-
-    > li {
-      float: none;
-      > a {
-        text-align: center;
-        margin-bottom: 5px;
-      }
-    }
-
-    > .dropdown .dropdown-menu {
-      top: auto;
-      left: auto;
-    }
-
-    @media (min-width: 768px) {
-      > li {
-        display: table-cell;
-        width: 1%;
-        > a {
-          margin-bottom: 0;
-        }
-      }
-    }
-
-    border-bottom: 0;
-
-    > li > a {
-      /* Override margin from .nav-tabs */
-      margin-right: 0;
-      border-radius: 4px; /* @border-radius-base */
-    }
-
-    > .active > a,
-    > .active > a:hover,
-    > .active > a:focus-visible {
-      border: 1px solid var(--base-border-color);
-    }
-
-    @media (min-width: 768px) {
-      > li > a {
-        border-bottom: 1px solid var(--base-border-color);
-        border-radius: 4px 4px 0 0;
-      }
-      > .active > a,
-      > .active > a:hover,
-      > .active > a:focus-visible {
-        border-bottom-color: var(
-          --app-background-color
-        ); /* @nav-tabs-justified-active-link-border-color: @body-bg */
-      }
-    }
-  }
 }
 
 /* Pills
@@ -226,6 +170,11 @@
 /* Justified nav links
    ------------------------- */
 
+.nav-justified,
+.nav-tabs-justified {
+  container: lumine-nav / inline-size;
+}
+
 .nav-justified {
   width: 100%;
 
@@ -242,7 +191,7 @@
     left: auto;
   }
 
-  @media (min-width: 768px) {
+  @container lumine-nav (min-width: 768px) {
     > li {
       display: table-cell;
       width: 1%;
@@ -253,9 +202,8 @@
   }
 }
 
-/* Move borders to anchors instead of bottom of list
-
-   Mixin for adding on top the shared `.nav-justified` styles for our tabs */
+/* Move tab borders to the links. */
+.nav-tabs.nav-justified,
 .nav-tabs-justified {
   border-bottom: 0;
 
@@ -271,7 +219,7 @@
     border: 1px solid var(--base-border-color);
   }
 
-  @media (min-width: 768px) {
+  @container lumine-nav (min-width: 768px) {
     > li > a {
       border-bottom: 1px solid var(--base-border-color);
       border-radius: 4px 4px 0 0;

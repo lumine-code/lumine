@@ -551,20 +551,14 @@ input[type="checkbox"] {
   color: var(--text-color-subtle);
 }
 
-/* Inline forms
-
-   Make forms appear inline(-block) by adding the `.form-inline` class. Inline
-   forms begin stacked on extra small (mobile) devices and then go inline when
-   viewports reach <768px.
-
-   Requires wrapping inputs and labels with `.form-group` for proper display of
-   default HTML form controls and our custom form controls (e.g., input groups).
-
-   Heads up! This is mixin-ed into `.navbar-form` in navbars.less. */
+/* Forms in docks and split panes follow their available width. */
+.form-inline,
+.form-horizontal {
+  container: lumine-form / inline-size;
+}
 
 .form-inline {
-  /* Kick in the inline */
-  @media (min-width: 768px) {
+  @container lumine-form (min-width: 768px) {
     /* Inline-block all the things for "inline" */
     .form-group {
       display: inline-block;
@@ -637,9 +631,7 @@ input[type="checkbox"] {
    labels on the left and inputs on the right. */
 
 .form-horizontal {
-  /* Consistent vertical alignment of radios and checkboxes
-
-     Labels also get some reset styles, but that is scoped to a media query below. */
+  /* Consistent vertical alignment of radios and checkboxes */
   .radio,
   .checkbox,
   .radio-inline,
@@ -669,13 +661,19 @@ input[type="checkbox"] {
     }
   }
 
-  /* Reset spacing and right align labels, but scope to media queries so that
-     labels on narrow viewports stack the same as a default form example. */
-  @media (min-width: 768px) {
+  @container lumine-form (min-width: 768px) {
     .control-label {
       text-align: right;
       margin-bottom: 0;
       padding-top: 7px; /* Default padding plus a border */
+    }
+    .form-group-lg .control-label {
+      padding-top: 11px;
+      font-size: var(--font-size-large);
+    }
+    .form-group-sm .control-label {
+      padding-top: 6px;
+      font-size: var(--font-size-small);
     }
   }
 
@@ -685,27 +683,6 @@ input[type="checkbox"] {
      `position: relative;` on them. Also accounts for the grid gutter padding. */
   .has-feedback .form-control-feedback {
     right: 15px; /* floor(@grid-gutter-width / 2) */
-  }
-
-  /* Form group sizes
-
-     Quick utility class for applying `.input-lg` and `.input-sm` styles to the
-     inputs and labels within a `.form-group`. */
-  .form-group-lg {
-    @media (min-width: 768px) {
-      .control-label {
-        padding-top: 11px; /* (@padding-large-vertical + 1) */
-        font-size: var(--font-size-large);
-      }
-    }
-  }
-  .form-group-sm {
-    @media (min-width: 768px) {
-      .control-label {
-        padding-top: 6px; /* (@padding-small-vertical + 1) */
-        font-size: var(--font-size-small);
-      }
-    }
   }
 }
 
