@@ -513,6 +513,30 @@ module.exports = function createController({
         delete this.element.dataset.lumineScrollportAnchor;
     }
 
+    suspendIfInactive() {
+      if (this.destroyed) return true;
+      if (!this.element.closest("[data-pane-layout-inactive]")) {
+        this.suspended = false;
+        return false;
+      }
+      if (this.suspended) return true;
+      this.suspended = true;
+      this.layoutVersion++;
+      this.manager.removeRouting(this);
+      this.watchingIntersection = false;
+      this.offscreen = false;
+      if (this.manager.hoverPort === this.element) this.manager.releaseScrollHover();
+      this.manager.interruptNavigation?.(this.element);
+      this.vertical.endDrag();
+      this.horizontal.endDrag();
+      this.stopFollowing();
+      this.activity?.dispose();
+      this.activity = null;
+      this.pendingActivityDeadline = null;
+      this.layer.style.display = "none";
+      return true;
+    }
+
     write(snapshot) {
       if (this.destroyed || !snapshot) return;
       // A pane transfer may move the scrollport after the read phase. Never
@@ -525,6 +549,7 @@ module.exports = function createController({
         this.destroy();
         return;
       }
+      if (this.suspendIfInactive()) return;
       if ((snapshot.scrollAncestors[0] ?? null) !== this.element.parentElement) {
         this.manager.invalidate(this, true);
         return;

@@ -8,6 +8,7 @@ module.exports = function createManager(DOMScrollbarController) {
   // container before visiting any lines, tokens or virtual editor scrollbars.
   const excluded =
     "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
+  const inactive = "data-pane-layout-inactive";
 
   class DOMScrollbarManager {
     constructor({
@@ -54,12 +55,14 @@ module.exports = function createManager(DOMScrollbarController) {
       this.retiredEndStyles = new WeakMap();
       this.dirty = new Set();
       this.roots = new Set([document.body]);
+      this.deferredRoots = new WeakMap();
       this.classRoots = new Map();
       this.listeners = {
         scroll: (event) => {
           const port = event.target;
           const controller = this.controllers.get(port);
           if (controller) {
+            if (controller.suspendIfInactive()) return;
             const { scrollTop, scrollLeft } = port;
             controller.followScroll(
               controller.scrollTop !== scrollTop,
@@ -138,6 +141,10 @@ module.exports = function createManager(DOMScrollbarController) {
           if (record.type === "attributes") {
             if (record.attributeName === "class") {
               if (!this.classRoots.has(target)) this.classRoots.set(target, record.oldValue || "");
+            } else if (record.attributeName === inactive) {
+              // Visibility alone changes the geometry of known scrollports.
+              // Only rediscover subtrees that changed while the tab was hidden.
+              if (!target.hasAttribute(inactive)) this.resumeScan(target);
             } else {
               this.addRoot(target);
             }
@@ -187,6 +194,7 @@ module.exports = function createManager(DOMScrollbarController) {
           "data-scrollbar-layout",
           "data-scrollbar-kind",
           "data-scrollbar-z-index",
+          inactive,
           "hidden",
           "open",
         ],
@@ -313,8 +321,28 @@ module.exports = function createManager(DOMScrollbarController) {
       return this.controllers.get(element)?.reveal() ?? false;
     }
 
+    deferScan(host, root) {
+      let roots = this.deferredRoots.get(host);
+      if (!roots) this.deferredRoots.set(host, (roots = new Set()));
+      // Replacing a whole report can insert thousands of small subtrees.
+      // Bound the deferred references and scan the final tree once instead.
+      if (root === host || roots.size >= 32) {
+        roots.clear();
+        roots.add(host);
+      } else if (!roots.has(host)) roots.add(root);
+    }
+
+    resumeScan(host) {
+      const roots = this.deferredRoots.get(host);
+      if (!roots) return;
+      this.deferredRoots.delete(host);
+      for (const root of roots) if (host.contains(root)) this.addRoot(root);
+    }
+
     scan(root) {
       if (!root?.isConnected || root.closest(excluded)) return;
+      const host = root.closest(`[${inactive}]`);
+      if (host) return this.deferScan(host, root);
       const inspect = (element) => {
         if (element.localName === "lumine-text-editor") return;
         const current = this.controllers.get(element);
@@ -331,12 +359,14 @@ module.exports = function createManager(DOMScrollbarController) {
       if (root.matches(candidates)) inspect(root);
       const { NodeFilter } = this.window;
       const walker = this.document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-        acceptNode: (element) =>
-          element.matches(excluded)
-            ? NodeFilter.FILTER_REJECT
-            : element.matches(candidates)
-              ? NodeFilter.FILTER_ACCEPT
-              : NodeFilter.FILTER_SKIP,
+        acceptNode: (element) => {
+          if (element.matches(excluded)) return NodeFilter.FILTER_REJECT;
+          if (element.hasAttribute(inactive)) {
+            this.deferScan(element, element);
+            return NodeFilter.FILTER_REJECT;
+          }
+          return element.matches(candidates) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+        },
       });
       while (walker.nextNode()) inspect(walker.currentNode);
     }
@@ -347,6 +377,7 @@ module.exports = function createManager(DOMScrollbarController) {
     resizePort(controller) {
       if (this.destroyed || controller.destroyed) return;
       this.dirty.delete(controller);
+      if (controller.suspendIfInactive()) return;
       controller.layoutVersion++;
       controller.paddingStyleDirty = true;
       controller.preservePaddingScrollPosition();
@@ -401,7 +432,11 @@ module.exports = function createManager(DOMScrollbarController) {
         });
         this.roots.clear();
         for (const root of roots) this.scan(root);
-        const dirty = [...this.dirty];
+        // A retained pane's contents are skipped by Chromium. Reading an
+        // extent, or even a computed style, would force them back into layout.
+        // The visibility attribute above requests a fresh scan on return,
+        // even if the retained pane has exactly the same dimensions.
+        const dirty = [...this.dirty].filter((controller) => !controller.suspendIfInactive());
         for (const controller of dirty) controller.preservePaddingScrollPosition();
         for (const controller of dirty) controller.prepareRead();
         const measured = dirty.map((controller) => [controller, controller.read()]);

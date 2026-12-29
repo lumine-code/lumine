@@ -130,6 +130,95 @@ describe("Scrollbar event routing", () => {
     return fixture.controllers.map((controller) => testMocks.method(controller, "syncVisibility"));
   }
 
+  it("skips retained tab contents and discovers their latest scrollports on return", async (t) => {
+    const f = await fixture();
+    const host = f.node();
+    const { owner, element, content, controller } = f.port({ owner: host });
+    await f.flush();
+    assert.ok(controller.geometry.visible);
+    element.scrollTop = 90;
+    f.scroll(element);
+    const read = t.mock.method(controller, "read");
+    const style = t.mock.method(f.window, "getComputedStyle");
+    owner.setAttribute("data-pane-layout-inactive", "");
+    const extra = f.node(owner, "width:90px;height:60px;overflow:auto");
+    f.node(extra, "height:240px");
+    content.style.height = "600px";
+    f.manager.refresh();
+    await f.flush();
+    f.manager.resizePort(controller);
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(!style.mock.calls.some((call) => owner.contains(call.arguments[0])));
+    assert.ok(!f.manager.controllers.has(extra));
+    assert.ok(!f.manager.visibilityTargets.get(owner)?.has(controller));
+    assert.equal(controller.layer.style.display, "none");
+    owner.removeAttribute("data-pane-layout-inactive");
+    await f.flush();
+    assert.ok(f.manager.controllers.get(element) === controller);
+    assert.ok(f.manager.controllers.has(extra));
+    assert.equal(element.scrollTop, 90);
+    assert.equal(controller.geometry.scrollHeight, element.scrollHeight);
+    assert.ok(f.manager.visibilityTargets.get(owner)?.has(controller));
+    assert.notEqual(controller.layer.style.display, "none");
+  });
+
+  it("remeasures the known rail without scanning unchanged siblings on every tab switch", async (t) => {
+    const f = await fixture();
+    const { owner, controller } = f.port();
+    const unchanged = f.node(owner);
+    const newPort = f.node(owner);
+    await f.flush();
+    const computed = t.mock.method(f.window, "getComputedStyle");
+    const measured = t.mock.method(controller, "read");
+    for (const change of [false, true]) {
+      owner.setAttribute("data-pane-layout-inactive", "");
+      await f.flush();
+      if (change) {
+        newPort.style.cssText = "width:100px;height:40px;overflow:auto";
+        f.node(newPort, "height:200px");
+        await f.flush();
+      }
+      assert.ok(!f.manager.controllers.has(newPort));
+      owner.removeAttribute("data-pane-layout-inactive");
+      await f.flush();
+      assert.ok(measured.mock.callCount() > 0);
+      measured.mock.resetCalls();
+      assert.equal(f.manager.controllers.has(newPort), change);
+      assert.ok(!computed.mock.calls.some((call) => call.arguments[0] === unchanged));
+    }
+  });
+
+  it("ignores an already measured frame after its tab hides and releases removed ports", async () => {
+    const f = await fixture({ deferWrites: true });
+    const { owner, controller, element } = f.port();
+    await f.flush();
+    f.manager.invalidate(controller);
+    await f.flush({ writes: false });
+    owner.setAttribute("data-pane-layout-inactive", "");
+    f.drainWrites();
+    assert.equal(controller.layer.style.display, "none");
+    await f.flush();
+    element.remove();
+    await f.flush();
+    assert.equal(controller.destroyed, true);
+    assert.equal(f.manager.controllers.has(element), false);
+  });
+
+  it("reattaches a retained scrollport moved out of a hidden ancestor", async () => {
+    const f = await fixture();
+    const { owner, controller, element } = f.port({ autoOwner: true, owner: f.node() });
+    await f.flush();
+    owner.setAttribute("data-pane-layout-inactive", "");
+    await f.flush();
+    assert.equal(controller.layer.style.display, "none");
+    const next = f.node();
+    next.moveBefore(element, null);
+    await f.flush();
+    assert.ok(f.manager.controllers.get(element) === controller);
+    assert.ok(controller.geometry.visible);
+    assert.notEqual(controller.layer.style.display, "none");
+  });
+
   it("discovers editor popups without visiting rendered lines or embedded editor content", async (t) => {
     const { document, manager, node, flush } = await fixture();
     const items = node();
