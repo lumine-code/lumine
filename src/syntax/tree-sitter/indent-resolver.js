@@ -2,7 +2,7 @@ const { Emitter } = require("@lumine-code/event-kit");
 const Point = require("../../text/point");
 const captureQuery = require("./query/query-cache");
 const { resolveNodePosition } = require("./node-helpers");
-const { leadingIndentation, trimmedRange } = require("../../text/text-source");
+const { leadingIndentation, rangeIsBlank, trimmedRange } = require("../../text/text-source");
 const { scanSuggestedIndentation } = require("./indentation/stream");
 const {
   runQuery,
@@ -38,6 +38,10 @@ class IndentResolver {
 
   get queryBudget() {
     return this.languageMode?.queryBudget ?? {};
+  }
+
+  get maxRangeLength() {
+    return this.queryBudget.maxRangeLength ?? 65536;
   }
 
   resolveWithinBudget(callback) {
@@ -86,8 +90,7 @@ class IndentResolver {
   captureQuery(owner, query, tree, options) {
     const first = this.buffer.characterIndexForPosition(options.startPosition);
     const last = this.buffer.characterIndexForPosition(options.endPosition);
-    if (last - first > (this.queryBudget.maxRangeLength ?? 65536))
-      throw new QueryBudgetExceeded("range-limit");
+    if (last - first > this.maxRangeLength) throw new QueryBudgetExceeded("range-limit");
     if (first === last) return [];
     let reason;
     const captures = captureQuery(owner, query, tree, options, (query, node, options) => {
@@ -99,13 +102,13 @@ class IndentResolver {
     return captures;
   }
 
-  checkRowRange(row) {
+  exceedsRowBudget(row) {
     checkPredicateTextLength(0);
-    if (
-      this.languageMode &&
-      this.buffer.lineLengthForRow(row) > (this.queryBudget.maxRangeLength ?? 65536)
-    )
-      throw new QueryBudgetExceeded("range-limit");
+    return this.languageMode && this.buffer.lineLengthForRow(row) > this.maxRangeLength;
+  }
+
+  checkRowRange(row) {
+    if (this.exceedsRowBudget(row)) throw new QueryBudgetExceeded("range-limit");
   }
 
   hasRow(row) {
@@ -172,8 +175,13 @@ class IndentResolver {
     const existingIndent = options.preserveLeadingWhitespace
       ? this.indentLevelForBufferRow(row, tabLength, options.insertedIndentLengths?.get(row) ?? 0)
       : 0;
-    const comparisonRowIndent = this.comparisonIndentForRow(row, comparisonRow, tabLength, options);
     const controllingLayer = comparisonLayer(languageMode, this.buffer, comparisonRow);
+    // Structural reindent rules can decide the current row on their own.
+    // A long preceding statement need not fit the query budget in that case.
+    const currentFirst = controllingLayer && options.isReindenting && !options.skipDedentCheck;
+    let comparisonRowIndent = currentFirst
+      ? undefined
+      : this.comparisonIndentForRow(row, comparisonRow, tabLength, options);
     if (!controllingLayer) {
       const finalIndent = Math.max(0, comparisonRowIndent - existingIndent);
       if (!options.skipEvent)
@@ -192,7 +200,9 @@ class IndentResolver {
         ? null
         : this.deferIndentSuggestion(row, tabLength, rawOptions, {
             comparisonRow,
-            comparisonRowIndent,
+            comparisonRowIndent:
+              comparisonRowIndent ??
+              this.comparisonIndentForRow(row, comparisonRow, tabLength, options),
             controllingLayer,
           });
     const context = {
@@ -205,12 +215,8 @@ class IndentResolver {
     controllingLayer.scopeResolver.reset();
     const tree = comparisonTree(languageMode, controllingLayer, options);
     if (!tree) return unavailable();
-    const { indentDelta, matchNextResult } = comparisonIndent(
-      this,
-      controllingLayer,
-      tree,
-      context,
-    );
+    let comparison;
+    if (!currentFirst) comparison = comparisonIndent(this, controllingLayer, tree, context);
 
     // Check the row's text budget even if the caller only wants a baseline.
     const content = this.lineContent(row);
@@ -231,6 +237,12 @@ class IndentResolver {
       dedentDelta = result.dedentDelta;
     }
 
+    if (currentFirst) {
+      comparisonRowIndent = this.comparisonIndentForRow(row, comparisonRow, tabLength, options);
+      comparison = comparisonIndent(this, controllingLayer, tree, context);
+      controllingLayer.scopeResolver.reset();
+    }
+    const { indentDelta, matchNextResult } = comparison;
     const finalIndent = (matchNextResult ?? comparisonRowIndent) + indentDelta + dedentDelta;
     // Keep partial indentation already present when preserving whitespace.
     const adjustedIndent = Math.max(finalIndent - Math.floor(existingIndent), 0);
@@ -817,13 +829,22 @@ class IndentResolver {
     return finalIndent;
   }
 
-  getComparisonRow(row, { skipBlankLines = true } = {}) {
+  getComparisonRow(row, { skipBlankLines = true, isReindenting = false } = {}) {
     let comparisonRow = row - 1;
     if (skipBlankLines) {
       // It usually makes no sense to compare to a blank row, so we'll move
       // upward until we find a line with text on it.
       while (comparisonRow > 0) {
-        this.checkRowRange(comparisonRow);
+        if (this.exceedsRowBudget(comparisonRow)) {
+          // A bounded prefix can prove that this row is nonblank. A blank
+          // prefix proves nothing about the rest of an oversized line.
+          if (isReindenting) {
+            const source = this.buffer.getTextSnapshot();
+            const start = source.lineStart(comparisonRow);
+            if (!rangeIsBlank(source, start, start + this.maxRangeLength)) break;
+          }
+          throw new QueryBudgetExceeded("range-limit");
+        }
         if (!this.buffer.isRowBlank(comparisonRow)) break;
         comparisonRow--;
       }
