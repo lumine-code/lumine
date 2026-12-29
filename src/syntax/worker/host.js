@@ -22,6 +22,7 @@ const { FOLD_BUILTINS } = require("./host/analysis");
 const { openSession, initializeSession, INPUT_PARSE_PRIORITY } = require("./host/sessions");
 const { editDocument, appendDocument, receiveEdit } = require("./host/edits");
 const { validateInput, prepareCandidate } = require("./host/indentation");
+const lineMoveIndent = require("./host/line-move-indent");
 const preparedMove = require("../tree-sitter/input/prepared-move");
 const runQuery = require("./host/query");
 const OPTIONAL_PAINT_BUDGET_MS = 8;
@@ -269,6 +270,7 @@ class SyntaxWorkerHost {
   }
 
   abortJobs(session, configuration = false) {
+    lineMoveIndent.forget(this, session);
     preparedMove.discard(session.mode);
     for (const id of session.forks ?? []) this.closeSession(id);
     session.generation++;

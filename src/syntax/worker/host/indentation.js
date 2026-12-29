@@ -1,6 +1,7 @@
 "use strict";
 
 const { createInputSnapshot } = require("../../tree-sitter/input/snapshot");
+const lineMoveIndent = require("./line-move-indent");
 const preparedMove = require("../../tree-sitter/input/prepared-move");
 const { IndentationLevels } = require("../../tree-sitter/indentation/stream");
 const {
@@ -47,6 +48,19 @@ async function prepareCandidate(host, session, operation, data, { signal, emit }
       { session: target, beforeRevision: 0, revision: 1, changes: data.changes },
       { signal },
     );
+    signal?.throwIfAborted();
+    const key =
+      operation === "prepared-indent" && lineMoveIndent.identify(host, session, candidate, data);
+    const cached = key && lineMoveIndent.recall(host, session, key);
+    if (cached) {
+      preparedMove.discard(session.mode);
+      return {
+        revision: data.revision,
+        generation: session.generation,
+        syntaxReady: true,
+        value: { count: 1, levels: [[cached.row, cached.level]] },
+      };
+    }
     await host.dispatch(
       "initialize",
       {
@@ -82,8 +96,10 @@ async function prepareCandidate(host, session, operation, data, { signal, emit }
       !signal?.aborted &&
       session.revision === data.revision &&
       host.sessions.get(target) === candidate
-    )
+    ) {
       preparedMove.remember(session.mode, candidate.mode);
+      if (key) lineMoveIndent.remember(host, session, key, candidate.mode, result);
+    }
     return { ...result, revision: data.revision, generation: session.generation };
   } finally {
     host.closeSession(target);
