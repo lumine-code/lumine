@@ -1,6 +1,24 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 describe("shared HTML component palettes", () => {
+  it("keeps native table layout for columns and cells with grid classes", () => {
+    const table = document.createElement("table");
+    table.className = "table";
+    table.innerHTML =
+      '<colgroup><col class="col-md-6"></colgroup><thead><tr><th class="col-md-6">Name</th></tr></thead><tbody><tr><td class="col-md-6">Value</td></tr></tbody>';
+    globalThis.attachToDOM(table);
+    try {
+      for (const cell of table.querySelectorAll("col, th, td")) {
+        const style = getComputedStyle(cell);
+        assert.equal(style.display, cell.localName === "col" ? "table-column" : "table-cell");
+        assert.equal(style.position, "static");
+        assert.equal(style.cssFloat, "none");
+      }
+    } finally {
+      table.remove();
+    }
+  });
+
   it("uses theme roles for fields, help, navigation, alerts and table rows", () => {
     const host = document.createElement("div");
     host.style.cssText =
