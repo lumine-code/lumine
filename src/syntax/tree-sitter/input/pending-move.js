@@ -3,6 +3,9 @@
 const { sameRanges } = require("../parse-ranges");
 const MAX_MOVE_RANGES = 128;
 const MAX_MOVE_EDITS = 32;
+// A held key can produce a transfer and an indentation repair per step.
+// Keep at most 32 such steps, below the parser's bulk edit cutoff.
+const MAX_ROOT_MOVE_EDITS = 96;
 const MAX_MOVE_LAYERS = 32;
 
 // An intact line transfer has one deletion and one insertion of equal
@@ -33,10 +36,16 @@ function wholeLineMoves(edits) {
 // indentation repair, an incomplete journal or a change in language owners.
 function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
   const root = mode.rootLanguageLayer;
-  const previous = root?.backgroundTree;
+  const current = root?.backgroundTree;
+  const checkpoint = root?.backgroundHasErrors ? root.moveCheckpoint : null;
+  const previous = checkpoint?.previous ?? current;
   if (
     !previous ||
-    root.backgroundHasErrors !== false ||
+    !current ||
+    (root.backgroundHasErrors !== false &&
+      (!checkpoint ||
+        checkpoint.epoch !== epoch ||
+        checkpoint.generation !== root.grammarGeneration)) ||
     mode.lastTransactionParseError ||
     root.rootRangesRestricted ||
     root.childLayerMarkers.size > MAX_MOVE_LAYERS ||
@@ -53,15 +62,17 @@ function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
     const layer = marker.languageLayer;
     if (!layer || layer.destroyed || mode.grammarCanAffectIndentation(layer.grammar)) return null;
   }
-  const live = mode.document.capture(previous);
-  if (live.text !== source || live.previous !== previous || !wholeLineMoves(live.edits))
-    return null;
+  const live = mode.document.capture(current);
+  if (live.text !== source || live.previous !== current) return null;
+  if (live.edits.length && !wholeLineMoves(live.edits)) return null;
+  const edits = checkpoint ? [...checkpoint.edits, ...live.edits] : live.edits;
+  if (!moveJournal([...edits, ...changes])) return null;
   return {
     grammar: root.grammar,
     generation: root.grammarGeneration,
     draftRevision,
     previous,
-    edits: live.edits,
+    edits,
   };
 }
 
@@ -83,6 +94,106 @@ function captureMoveInput(mode, layer) {
     previous: seed.previous,
     edits: Object.freeze([...seed.edits, ...draft.edits]),
   };
+}
+
+// A committed move may adjust leading whitespace after the two transfers.
+// The journal, including any adjustment, always goes to the parser verbatim.
+function moveJournal(edits) {
+  if (!edits.length || edits.length > MAX_ROOT_MOVE_EDITS) return false;
+  let units = 0;
+  for (let i = 0; i < edits.length;) {
+    if (i + 1 === edits.length || !wholeLineMoves([edits[i], edits[i + 1]])) return false;
+    units += 2 * Math.abs(edits[i].newEndIndex - edits[i].oldEndIndex);
+    i += 2;
+    const next = edits[i];
+    if (
+      next?.startPosition &&
+      next.startPosition.row === next.oldEndPosition?.row &&
+      next.startPosition.row === next.newEndPosition?.row
+    ) {
+      const { startPosition, startIndex, oldEndIndex, newEndIndex, newText } = next;
+      if (
+        startPosition.column !== 0 ||
+        oldEndIndex - startIndex > 1024 ||
+        newEndIndex - startIndex > 1024 ||
+        newText?.length !== newEndIndex - startIndex ||
+        !/^[ \t]*$/.test(newText.slice(0, newText.length))
+      )
+        return false;
+      units += oldEndIndex - startIndex + (newEndIndex - startIndex);
+      i++;
+    }
+    if (units > 64 * 1024) return false;
+  }
+  return true;
+}
+
+// An erroneous tree cannot safely resume an incremental parse after the
+// first slice. Keep one clean root for a short run of line moves so a
+// private indentation draft need not start the entire document again.
+function rootMoveCheckpoint(layer, tree) {
+  const { languageMode: mode, backgroundTree, grammar, moveCheckpoint: base } = layer;
+  // A later keystroke at column zero can look exactly like the optional
+  // adjustment. A new transfer always arrives as at least two splices.
+  const count = mode.document.batches.at(-1)?.changes.length ?? 0;
+  if (
+    count < 2 ||
+    count > MAX_MOVE_EDITS ||
+    mode.indentationOnly ||
+    !mode.useAsyncParsing ||
+    layer.rootRangesRestricted ||
+    mode.hasExternalInjectionContent ||
+    layer.childLayerMarkers.size > MAX_MOVE_LAYERS ||
+    layer.grammarGeneration !== grammar.queryLoadGeneration ||
+    mode.grammarRegistry.rootLanguageRangesByBuffer.has(mode.buffer)
+  )
+    return null;
+  const epoch = mode.getSyntaxRequestEpoch();
+  const generation = grammar.queryLoadGeneration;
+  let previous = backgroundTree;
+  if (layer.backgroundHasErrors) {
+    if (!base || base.epoch !== epoch || base.generation !== generation) return null;
+    previous = base.previous;
+  }
+  if (
+    tree.language !== previous.language ||
+    tree.revision - previous.revision > MAX_ROOT_MOVE_EDITS ||
+    previous.rootNode.hasError
+  )
+    return null;
+  // Compose consecutive journals. A capture from the first revision
+  // can compact adjacent edits into a replacement and lose their boundaries.
+  const journal = mode.document.capture(backgroundTree);
+  if (!journal.previous || journal.revision !== tree.revision || !moveJournal(journal.edits))
+    return null;
+  const edits = layer.backgroundHasErrors
+    ? Object.freeze([...base.edits, ...journal.edits])
+    : journal.edits;
+  if (edits !== journal.edits && !moveJournal(edits)) return null;
+  return { epoch, generation, previous, edits };
+}
+
+function recoverRootMove(layer, capture, ranges) {
+  const { languageMode: mode, moveCheckpoint: base } = layer;
+  // Only use the hint restored with this draft's exact source snapshot.
+  // Live highlighting still compares against the intervening document.
+  if (
+    !mode.indentationOnly ||
+    !base ||
+    ranges?.length ||
+    !capture.previous ||
+    capture.previous !== layer.backgroundTree ||
+    capture.previous.language !== base.previous.language ||
+    base.epoch !== mode.getSyntaxRequestEpoch() ||
+    layer.grammar.queryLoadGeneration !== base.generation ||
+    mode.hasExternalInjectionContent ||
+    layer.rootRangesRestricted ||
+    !wholeLineMoves(capture.edits)
+  )
+    return null;
+  const edits = [...base.edits, ...capture.edits];
+  if (!moveJournal(edits)) return null;
+  return { ...capture, previous: base.previous, edits: Object.freeze(edits) };
 }
 
 // A temporarily misplaced line can leave a large combined child in error.
@@ -172,6 +283,8 @@ module.exports = {
   wholeLineMoves,
   pendingMoveInput,
   captureMoveInput,
+  rootMoveCheckpoint,
+  recoverRootMove,
   moveCheckpoint,
   recoverCombinedMove,
 };

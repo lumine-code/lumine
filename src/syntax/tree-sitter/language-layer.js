@@ -18,7 +18,7 @@ const {
   QueryBudgetExceeded,
 } = require("./query/query-budget");
 const TreeSitterParser = require("./parser");
-const { moveCheckpoint } = require("./input/pending-move");
+const { moveCheckpoint, rootMoveCheckpoint } = require("./input/pending-move");
 const treeReuse = require("./tree-reuse");
 const {
   LayerHighlightIterator,
@@ -1352,9 +1352,14 @@ class LanguageLayer {
 
   setBackgroundTree(tree) {
     if (this.depth === 1 && this.backgroundTree) this.moveCheckpoint = moveCheckpoint(this, tree);
+    if (this.depth === 0) {
+      const hasErrors = tree.rootNode.hasError;
+      if (this.backgroundTree)
+        this.moveCheckpoint = hasErrors ? rootMoveCheckpoint(this, tree) : null;
+      this.backgroundHasErrors = hasErrors;
+    }
     this.backgroundTree = tree;
     if (this.depth !== 0) return;
-    this.backgroundHasErrors = tree.rootNode.hasError;
     if (this.errorFreeTree?.language !== tree.language) this.errorFreeTree = null;
     if (!this.languageMode.isLargeBuffer()) {
       this.errorFreeTree = null;

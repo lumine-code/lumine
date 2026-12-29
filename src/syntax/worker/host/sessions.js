@@ -164,10 +164,16 @@ async function initializeSession(host, session, data, signal) {
     parentMode.rootLanguageLayer?.backgroundTree &&
     !parentMode.hasExternalInjectionContent &&
     (parentMode.transactionChangeCount > 0 || !parentMode.publicationPending);
-  if (refreshBaseline && !project && !session.inputBaseline && !data.singleUseInput)
-    session.initialMoveInput = pendingMoveInput(session.forkBase, changes);
+  // A current root can still be waiting for unrelated highlights. A valid
+  // input snapshot already supplies it. Only a missing snapshot needs a seed.
+  const move =
+    refreshBaseline &&
+    !project &&
+    !data.singleUseInput &&
+    pendingMoveInput(session.forkBase, changes);
+  if (move && !session.inputBaseline) session.initialMoveInput = move;
   let snapshot;
-  if (project || (refreshBaseline && !session.initialMoveInput)) {
+  if (project || (refreshBaseline && !move)) {
     const mode = await settleInputBaseline(host, session, signal, project ? undefined : warmRow);
     signal?.throwIfAborted();
     if (

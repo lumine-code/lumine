@@ -4,7 +4,7 @@ const runtime = require("./runtime");
 const TreeSitterParser = require("./parser");
 const parserScheduler = require("./scheduler");
 const waitWithSignal = require("../../base/wait-with-signal");
-const { captureMoveInput, recoverCombinedMove } = require("./input/pending-move");
+const { captureMoveInput, recoverCombinedMove, recoverRootMove } = require("./input/pending-move");
 const preparedMove = require("./input/prepared-move");
 
 // The snapshot, included ranges and compacted edits must refer to the same
@@ -113,7 +113,10 @@ async function parseAsync(
   }
   if (!fromCheckpoint) capture = captureInput(mode, previous, parseLayer);
   if (parseLayer?.moveCheckpoint && !extraEdits.length) {
-    const recovery = recoverCombinedMove(parseLayer, capture, includedRanges);
+    const recovery =
+      depth === 0
+        ? recoverRootMove(parseLayer, capture, includedRanges)
+        : recoverCombinedMove(parseLayer, capture, includedRanges);
     if (recovery) {
       capture = recovery;
       fromCheckpoint = true;
