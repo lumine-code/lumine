@@ -52,6 +52,7 @@ function receivePackets(mode, stamp, controller, current) {
 function requestOptions(mode, first, presentation) {
   return {
     ranges: [first.range],
+    typingRows: mode.session.typingRows,
     stream: true,
     follow: true,
     optional: first.optional,

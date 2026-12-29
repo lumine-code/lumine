@@ -397,6 +397,130 @@ describe("Atomic input indentation", () => {
     assert.ok(check());
   });
 
+  for (const scope of ["source.js", "source.ts", "source.tsx"]) {
+    it(`bounds the word proof to verified rows around many literals in ${scope}`, async (t) => {
+      if (scope !== "source.js") await lumine.packages.activatePackage("language-typescript");
+      const source = [
+        ...Array.from({ length: 360 }, (_, n) => "const v" + n + " = `value`;"),
+        "const raw = `first",
+        "    untyped",
+        "    ${`nested`}",
+        "final`;",
+        "function render() {",
+        "    const local = 1;",
+        "    return local;",
+        "}",
+        scope === "source.js"
+          ? "const next = `value`;"
+          : "type Key<T extends string> = `key_${T}`;",
+        "function later() {",
+        "    const outside = 2;",
+        "}",
+      ].join("\r\n");
+      const mode = await start(source, scope);
+      mode.requestHighlighting(editor, [[361, 368]], true, { prefetch: false });
+      await mode.refresh();
+      const check = (row, column, text) =>
+        mode.mayIndentEditedText(new Range([row, column], [row, column]), text);
+      assert.equal(check(361, 8, "x"), true);
+      assert.equal(check(362, 8, "x"), true);
+      assert.equal(check(365, 15, "x"), false);
+      assert.equal(check(365, 15, "`"), true);
+      assert.equal(check(370, 15, "x"), true);
+      editor.setCursorBufferPosition([365, 15]);
+      const prepare = t.mock.method(mode, "prepareInputIndentation");
+      await editor.insertText("x");
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getText(), source.replace("local", "localx"));
+      editor.undo();
+      assert.equal(editor.getText(), source);
+      editor.redo();
+      assert.equal(editor.getText(), source.replace("local", "localx"));
+    });
+  }
+
+  it("keeps a backtick in documentation local to the checked JavaScript statements", async () => {
+    const source = [
+      "// See `help`.",
+      ...Array.from({ length: 360 }, (_, n) => "const v" + n + " = 1;"),
+      "function f() {",
+      "    return value;",
+      "}",
+      "function g() {",
+      "    // See `other`.",
+      "    return other;",
+      "}",
+    ].join("\n");
+    const mode = await start(source, "source.js");
+    const check = async (row) => {
+      mode.requestHighlighting(editor, [[row, row]], true, { prefetch: false });
+      await mode.refresh();
+      return mode.mayIndentEditedText(new Range([row, 16], [row, 16]), "x");
+    };
+    assert.equal(await check(362), false);
+    // The second statement contains an unclassified delimiter above the
+    // requested row. Its enclosing declaration still needs verification.
+    assert.equal(await check(366), true);
+  });
+
+  it("uses only the delimiter-free prefix when an unrelated JavaScript statement is broken", async () => {
+    const source = [
+      "function f() {",
+      "    const value = 1;",
+      "    const label = `value`;",
+      "    return value;",
+      "}",
+      "function unfinished() {",
+    ].join("\n");
+    const mode = await start(source, "source.js");
+    mode.requestHighlighting(editor, [[0, 5]], true, { prefetch: false });
+    await mode.refresh();
+    const check = (row) => mode.mayIndentEditedText(new Range([row, 12], [row, 12]), "a");
+    assert.equal(check(1), false);
+    assert.equal(check(2), true);
+    assert.equal(check(3), true);
+  });
+
+  it("types in a visible Python cell with more than 128 other cells without claiming distant owners", async (t) => {
+    await lumine.packages.activatePackage("language-shellscript");
+    await lumine.packages.activatePackage("language-ipython");
+    const source = [
+      ...Array.from({ length: 180 }, (_, n) => [
+        "# %% Cell " + n,
+        "def score" + n + "(x):",
+        "    value = x * 2",
+        "    return value",
+      ]).flat(),
+      "# %% End",
+      "%%bash",
+      "echo ok",
+      "",
+    ].join("\r\n");
+    const mode = await start(source, "source.python.ipy");
+    // A minimap can be the next paint owner after the original viewport
+    // stream was interrupted. Settlement must work even before that paint.
+    await mode.refresh();
+    mode.requestHighlighting(editor, [[352, 390]], false, { prefetch: false });
+    mode.requestHighlighting({}, [[0, 72]], false, { priority: 2, prefetch: false });
+    await mode.atGrammarSettlement();
+    const check = (row) => mode.mayIndentEditedText(new Range([row, 9], [row, 9]), "x");
+    assert.equal(check(362), false);
+    assert.equal(check(10), true);
+    assert.equal(check(350), true);
+    assert.equal(check(394), true);
+    await mode.refresh();
+    assert.equal(check(362), false);
+    editor.setCursorBufferPosition([362, 9]);
+    const prepare = t.mock.method(mode, "prepareInputIndentation");
+    for (const text of "_długość") await editor.insertText(text);
+    assert.equal(prepare.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow(362), "    value_długość = x * 2");
+    const [tail] = await editor.getScopeDescriptorsForBufferPositions([[722, 1]]);
+    assert.ok(tail.getScopesArray().includes("source.shell"));
+    for (let n = 0; n < "_długość".length; n++) editor.undo();
+    assert.equal(editor.getText(), source);
+  });
+
   it("starts an ordinary word immediately after Enter in an interior IPython row", async (t) => {
     await lumine.packages.activatePackage("language-ipython");
     const original =

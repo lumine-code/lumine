@@ -1,12 +1,13 @@
 const filters = require("../indentation/typing-rules");
 const wordIndentation = require("./word-indentation");
+const MAX_INDEXED_MARKERS = 8192;
 const compare = (a, b) => a.row - b.row || a.column - b.column;
 const contains = (range, point) =>
   compare(range.start, point) <= 0 && compare(point, range.end) < 0;
 
 // The worker supplies ownership; a grammar-owned synchronous policy proves
 // that an edit preserves it. Never infer a stable language from stale colors.
-function capture(mode) {
+function capture(mode, rows) {
   if (mode.publicationPending) return null;
   const root = mode.rootLanguageLayer;
   const words = root?.grammar.queryPaths?.wordIndentation;
@@ -31,7 +32,7 @@ function capture(mode) {
       rootPolicies.add(point.contentEditPolicy);
     }
   }
-  const rootWords = words && !rootPolicies.size ? wordIndentation.capture(mode, words) : null;
+  const rootWords = words && !rootPolicies.size ? wordIndentation.capture(mode, words, rows) : null;
   if (rootWords && !rootWords.excludedRows) return rootWords;
   // Recovery can choose a different owner even when delimiter characters are
   // unchanged. Range-based policies need a complete parent tree.
@@ -41,13 +42,41 @@ function capture(mode) {
   const contexts = [];
   let count = 0;
   let layerCount = 0;
-  for (const marker of root.childLayerMarkers) {
-    if (++layerCount > 128) return null;
+  // Keep the existing transport bound for large forests. A combined
+  // parser can span hundreds of cells with only a few inside the view.
+  // Use the marker indexes only when owners bound all of their content.
+  const local =
+    rows &&
+    !mode.hasExternalInjectionContent &&
+    !root.rootRangesRestricted &&
+    !mode.grammarRegistry?.rootLanguageRangesByBuffer?.has(mode.buffer);
+  let contextRows;
+  let markers = root.childLayerMarkers;
+  if (markers.size > 128) {
+    if (!local || mode.injectionsMarkerLayer.getMarkerCount() > MAX_INDEXED_MARKERS)
+      return rootWords;
+    contextRows = rows;
+    markers = mode.injectionsMarkerLayer
+      .findMarkers({ intersectsRowRange: rows })
+      .filter((marker) => marker.parentLanguageLayer === root);
+  }
+  for (const marker of markers) {
+    if (++layerCount > 128) return rootWords;
     const layer = marker.languageLayer;
     if (!layer || layer.destroyed) return null;
     if (!canIndent(layer.grammar) && !layer.injectionPoint.contentEditPolicy) continue;
-    count += layer.currentRangesLayer.getMarkerCount();
-    if (count > 128) return null;
+    const size = layer.currentRangesLayer.getMarkerCount();
+    let ranges;
+    if (count + size <= 128) ranges = layer.getCurrentRanges();
+    else {
+      if (!local || size > MAX_INDEXED_MARKERS) return rootWords;
+      contextRows = rows;
+      const nearby = layer.currentRangesLayer.findMarkers({ intersectsRowRange: rows });
+      if (count + nearby.length > 128) return rootWords;
+      if (!nearby.length) continue;
+      ranges = nearby.map(require("../tree-sitter/parse-ranges").parserMarkerRange);
+    }
+    if (!ranges || (count += ranges.length) > 128) return rootWords;
     contexts.push({
       owner: root.grammar.scopeName,
       scopeName: layer.grammar.scopeName,
@@ -58,7 +87,7 @@ function capture(mode) {
         : (layer.injectionPoint.contentEditPolicy ?? null),
       rules: filters.forMode(mode, layer.grammar),
       controlsIndentation: filters.hasOwnIndentation(layer.grammar),
-      ranges: layer.getCurrentRanges().map(({ start, end }) => ({
+      ranges: ranges.map(({ start, end }) => ({
         start: { row: start.row, column: start.column },
         end: { row: end.row, column: end.column },
       })),
@@ -70,9 +99,15 @@ function capture(mode) {
         rootRules,
         rootOwner: root.grammar.scopeName,
         rootPolicies: [...rootPolicies],
+        contextRows,
         contexts,
       }
     : rootWords;
+}
+
+function coversContext(snapshot, row, followingRows = 0) {
+  const rows = snapshot.contextRows;
+  return !rows || (row >= rows[0] && row + followingRows <= rows[1]);
 }
 
 function policyAccepts(registry, owner, name, edit, method) {
@@ -119,7 +154,7 @@ function permits(
   }
   if (wordIndentation.covers(snapshot, range.start.row))
     return wordIndentation.permits(snapshot, registry, before, oldText, newText, nextLine);
-  if (!snapshot.contexts) return false;
+  if (!snapshot.contexts || !coversContext(snapshot, range.start.row)) return false;
   for (const name of snapshot.rootPolicies ?? [])
     if (!policyAccepts(registry, snapshot.rootOwner, name, edit)) return false;
   const first = oldLine.search(/\S/);
@@ -254,6 +289,7 @@ function appendsBlankRow(change, buffer, edits) {
 
 function interiorOwner(snapshot, row, followingRows = 0) {
   if (!snapshot.contexts || snapshot.rootPolicies?.length) return null;
+  if (!coversContext(snapshot, row, followingRows)) return null;
   let owner;
   for (const context of snapshot.contexts) {
     for (const part of context.ranges) {

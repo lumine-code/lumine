@@ -206,6 +206,55 @@ test("checks word triggers against the full edited line and current grammar sett
   assert.equal(check("x"), false);
 });
 
+test("Unicode word indentation requires grammar consent and still rejects triggers", () => {
+  const context = capture(wordMode("top\n    "));
+  const config = { get: () => false };
+  const append = (text, line = "    ") =>
+    permits(context, { config }, new Range([1, line.length], [1, line.length]), text, line);
+  assert.equal(append("ł"), false);
+  context.words.unicodeIdentifiers = true;
+  for (const word of ["ł", "π", "𐐀", "e\u0301", "样本_2"]) assert.ok(append(word), word);
+  assert.ok(append("\u0301", "    étoile"));
+  for (const token of ["😀", "\u0301", "\ud800", "\udc00", "x%", "α.", "α\nβ"])
+    assert.equal(append(token), false, token);
+  assert.equal(append("e", "    els"), false);
+  assert.equal(append("π", "    else "), false);
+  const line = "    const ćma = 1";
+  const rename = () => permits(context, { config }, new Range([1, 10], [1, 13]), "δ", line);
+  assert.equal(rename(), false);
+  context.words.allowAfterWord = true;
+  assert.ok(rename());
+  context.words.unicodeIdentifiers = false;
+  assert.equal(rename(), false);
+});
+
+test("comment words require an unchanged grammar-approved prefix", () => {
+  const mode = wordMode("top\n    // word");
+  const context = capture(mode);
+  const config = { get: () => false };
+  const check = (text, line = "    // word", from = line.length, end = from) =>
+    permits(context, { config }, new Range([1, from], [1, end]), text, line);
+  assert.equal(check("x"), false);
+  for (const invalid of ["", " ", "word", "123", "*".repeat(9), true]) {
+    context.words.lineCommentPrefix = invalid;
+    assert.equal(capture(mode), null);
+  }
+  context.words.lineCommentPrefix = "//";
+  assert.ok(capture(mode));
+  assert.ok(check("x"));
+  assert.ok(check("value", "    // word", 7, 11));
+  assert.equal(check("ł"), false);
+  context.words.unicodeIdentifiers = true;
+  assert.ok(check("ł"));
+  assert.equal(check("x", "    // word", 5, 5), false);
+  assert.equal(check("x", "    // word", 4, 11), false);
+  assert.equal(check("x", "    /word"), false);
+  assert.equal(check("%"), false);
+  assert.equal(check("x", "    // %"), false);
+  config.get = () => true;
+  assert.equal(check("x"), false);
+});
+
 test("keeps independent words in a single gap between verified template rows", () => {
   const context = capture(wordMode("top\n    name"));
   context.excludedRows = [
@@ -336,6 +385,42 @@ test("requires complete known nodes for every delimiter including template types
   types.pop();
   nodes.get(text.indexOf("%type%")).parent.lastChild.isMissing = true;
   mode.rootLanguageLayer.tree = { ...mode.rootLanguageLayer.tree };
+  assert.equal(capture(mode), null);
+});
+
+test("reuses only the most recent checked view of a dense template document", () => {
+  const text = "%x%\n".repeat(90) + "  name\n  other\n";
+  const mode = wordMode(text);
+  const { grammar } = mode.rootLanguageLayer;
+  grammar.queryPaths.wordIndentation.excludeNodeType = "quoted";
+  let probes = 0;
+  const root = {
+    hasError: false,
+    descendantForIndex(index) {
+      probes++;
+      if (text[index] !== "%") return { parent: root, startIndex: index };
+      return {
+        type: "%",
+        parent: {
+          type: "quoted",
+          startIndex: index,
+          endIndex: index + 3,
+          startPosition: { row: index / 4 },
+          endPosition: { row: index / 4 },
+          lastChild: { type: "%", startIndex: index + 2, endIndex: index + 3 },
+        },
+      };
+    },
+  };
+  mode.rootLanguageLayer.tree = { rootNode: root };
+  const local = capture(mode, [90, 90]);
+  assert.equal(probes, 65);
+  assert.deepEqual(capture(mode, [90, 90]), local);
+  assert.equal(probes, 65);
+  assert.notDeepEqual(capture(mode, [91, 91]), local);
+  assert.equal(probes, 66);
+  assert.deepEqual(capture(mode, [90, 90]), local);
+  assert.equal(probes, 67);
   assert.equal(capture(mode), null);
 });
 
@@ -622,6 +707,55 @@ test("capture bounds ownership and refuses a target-owned content filter", () =>
   assert.equal(capture(mode).contexts[0].policy, null);
   child.currentRangesLayer.getMarkerCount = () => 129;
   assert.equal(capture(mode), null);
+});
+
+test("local typing proofs reject uninspected neighbors of the same combined owner", () => {
+  const indexed = new Range([1, 0], [8, 0]);
+  const child = {
+    grammar: {
+      queryPaths: { indentsQuery: "empty.scm" },
+      queryCache: new Map([["indentsQuery", { typingIndentationRules: [] }]]),
+    },
+    injectionPoint: { contentEditPolicy: "words" },
+    currentRangesLayer: {
+      getMarkerCount: () => 2000,
+      findMarkers({ intersectsRowRange }) {
+        assert.deepEqual(intersectsRowRange, [2, 4]);
+        return [{ getRange: () => indexed }];
+      },
+    },
+    getCurrentRanges: () => assert.fail("walked all combined members"),
+  };
+  const root = {
+    tree: { rootNode: { hasError: false } },
+    grammar: { ...grammar, scopeName: "source.host", queryPaths: {} },
+    childLayerMarkers: new Set(Array.from({ length: 200 }, () => ({}))),
+  };
+  const mode = {
+    grammarForLanguageString: () => null,
+    rootLanguageLayer: root,
+    injectionsMarkerLayer: {
+      getMarkerCount: () => 200,
+      findMarkers({ intersectsRowRange }) {
+        assert.deepEqual(intersectsRowRange, [2, 4]);
+        return [{ languageLayer: child, parentLanguageLayer: root }];
+      },
+    },
+  };
+  const context = capture(mode, [2, 4]);
+  const line = "    value=";
+  const at = (row) => new Range([row, line.length], [row, line.length]);
+  assert.ok(permits(context, registry, at(2), "x", line));
+  assert.equal(permits(context, registry, at(5), "x", line), false);
+  assert.equal(permits(context, registry, at(5), "[", line), false);
+  const buffer = { lineForRow: () => line, lineLengthForRow: () => line.length };
+  assert.equal(permitsBatch(context, registry, [at(2), at(5)], "x", buffer, null, true), false);
+  assert.equal(capture(mode), null);
+  mode.hasExternalInjectionContent = true;
+  assert.equal(capture(mode, [2, 4]), null);
+  mode.hasExternalInjectionContent = false;
+  root.rootRangesRestricted = true;
+  assert.equal(capture(mode, [2, 4]), null);
 });
 
 test("a controlling child can reject indentation independently of opaque parent rules", () => {

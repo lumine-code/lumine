@@ -883,7 +883,7 @@ class SyntaxWorkerService {
       pending.promise = stamp.client
         .request(
           "settle",
-          { session: session.id, revision: stamp.revision },
+          { session: session.id, revision: stamp.revision, typingRows: session.typingRows },
           { signal: AbortSignal.any([controller.signal, session.controller.signal]) },
         )
         .finally(() => {

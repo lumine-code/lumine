@@ -104,6 +104,29 @@ function replacementAtRow(row) {
   return { oldRange: range, newRange: range, newText: "y" };
 }
 
+test("typing metadata follows primary views independently of prefetch and minimap requests", async (t) => {
+  const state = fixture({ maxBytes: 100000 });
+  t.after(() => state.dispose());
+  const { mode, service, request } = state;
+  const view = t.mock.method(service, "request");
+  const main = request([[300, 467]]);
+  const twin = request([
+    [650, 654],
+    [800, 816],
+  ]);
+  assert.deepEqual(mode.session.typingRows, [800, 816]);
+  request([], {}, twin);
+  assert.deepEqual(mode.session.typingRows, [320, 447]);
+  const minimap = request([[0, 130]], { priority: 2 });
+  await mode.refresh();
+  assert.deepEqual(view.mock.calls[0].arguments[2].typingRows, [320, 447]);
+  request([[870, 955]], { priority: 2 }, minimap);
+  await mode.refresh();
+  assert.deepEqual(view.mock.calls.at(-1).arguments[2].typingRows, [320, 447]);
+  request([], {}, main);
+  assert.equal(mode.session.typingRows, undefined);
+});
+
 test("a syntax edit batch merges its dirty rows with earlier intervals once", () => {
   const control = fixture();
   const batched = fixture();

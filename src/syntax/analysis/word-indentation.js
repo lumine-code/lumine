@@ -4,8 +4,34 @@
 // in a comment, a missing closer or an ambiguous parse cannot certify a
 // range. Do not locate delimiters by pairing characters heuristically.
 const checks = new WeakMap();
+const ascii = {
+  word: /^\w+$/,
+  leading: /^[\t ]+(\w+)/,
+  followedBySpace: /^[\t ]+\w+[\t ]/,
+};
+const unicode = {
+  word: /^\p{ID_Continue}+$/u,
+  leading: /^[\t ]+([\w\p{ID_Start}]\p{ID_Continue}*)/u,
+  followedBySpace: /^[\t ]+[\w\p{ID_Start}]\p{ID_Continue}*[\t ]/u,
+};
+const patterns = (words) => (words.unicodeIdentifiers === true ? unicode : ascii);
 
-function excludedRows(mode, policy) {
+function regionAt(root, offset, { excludeCharacter, types }) {
+  const open = root.descendantForIndex(offset, offset + 1);
+  const node = open?.parent;
+  const close = node?.lastChild;
+  return open?.type === excludeCharacter &&
+    types.includes(node?.type) &&
+    node.startIndex === offset &&
+    close?.type === excludeCharacter &&
+    !close.isMissing &&
+    close.startIndex > offset &&
+    close.endIndex === node.endIndex
+    ? node
+    : null;
+}
+
+function documentProof(mode, policy) {
   const { excludeCharacter, excludeNodeType } = policy;
   const types = Array.isArray(excludeNodeType)
     ? excludeNodeType
@@ -20,14 +46,16 @@ function excludedRows(mode, policy) {
   const cached = checks.get(key);
   if (
     cached?.excludeCharacter === excludeCharacter &&
+    cached.source === source &&
     cached.types.length === types.length &&
     cached.types.every((type, i) => type === types[i])
   )
-    return cached.rows;
-  const result = { excludeCharacter, types: types.slice(), rows: null };
+    return cached;
+  const result = { source, excludeCharacter, types: types.slice(), rows: null };
   checks.set(key, result);
   const rows = [];
-  let count = 0,
+  let root,
+    count = 0,
     start = 0,
     skip = 0;
   for (const chunk of source.chunks()) {
@@ -35,22 +63,22 @@ function excludedRows(mode, policy) {
     for (let at = Math.max(0, skip - start); at < chunk.length;) {
       const index = chunk.indexOf(excludeCharacter, at);
       if (index < 0) break;
-      if (!types.length || rows.length === 64 || tree?.rootNode.hasError !== false) return null;
+      if (!types.length || !tree) return null;
       const offset = start + index;
-      const open = tree.rootNode.descendantForIndex(offset, offset + 1);
-      const node = open?.parent;
-      const close = node?.lastChild;
-      if (
-        open?.type !== excludeCharacter ||
-        !node ||
-        !types.includes(node.type) ||
-        node.startIndex !== offset ||
-        close?.type !== excludeCharacter ||
-        close.isMissing ||
-        close.startIndex <= offset ||
-        close.endIndex !== node.endIndex
-      )
-        return null;
+      root ??= tree.rootNode;
+      if (!rows.length && root.hasError !== false) {
+        // Even a broken tree cannot put a row before the source's first
+        // delimiter inside a template. Never extend this past that row.
+        result.prefixEnd = source.positionAt(offset).row;
+        return result;
+      }
+      const node = rows.length < 64 ? regionAt(root, offset, result) : null;
+      if (!node) {
+        // A delimiter in an unrelated comment cannot certify the whole
+        // document. A clean top-level statement elsewhere can still qualify.
+        result.localOnly = true;
+        return result;
+      }
       rows.push([node.startPosition.row, node.endPosition.row]);
       skip = node.endIndex;
       at = skip - start;
@@ -58,22 +86,69 @@ function excludedRows(mode, policy) {
     start += chunk.length;
   }
   result.rows = rows;
+  return result;
+}
+
+// For a local check validate the visible rows only. Start at the enclosing
+// top-level node so a multiline literal already in progress, including a
+// nested interpolation, cannot masquerade as ordinary source at the edge.
+function localExclusions(mode, proof, [first, last]) {
+  const { source } = proof;
+  if (first < 0 || first > last || first >= source.lineCount || last - first >= 128) return null;
+  if (proof.prefixEnd > first) return [[proof.prefixEnd, source.lineCount]];
+  if (!proof.localOnly) return null;
+  // A settle request can follow paint for this same revision. Keep a
+  // single window per tree, including a bounded failed lookup.
+  if (proof.window?.first === first && proof.window.last === last) return proof.window.rows;
+  const view = (proof.window = { first, last, rows: null });
+  const root = mode.rootLanguageLayer.tree.rootNode;
+  let start = source.lineStart(first);
+  const end = last + 1 < source.lineCount ? source.lineStart(last + 1) : source.length;
+  if (start >= end) return null;
+  let node = root.descendantForIndex(start, start + 1);
+  if (!node) return null;
+  let depth = 0;
+  while (node) {
+    const parent = node.parent;
+    if (!parent) break;
+    if (++depth > 64) return null;
+    start = Math.min(start, node.startIndex);
+    node = parent;
+  }
+  if (end - start > 65536) return null;
+  const text = source.slice(start, end);
+  const rows = first ? [[0, first - 1]] : [];
+  for (let at = 0; at < text.length;) {
+    const index = text.indexOf(proof.excludeCharacter, at);
+    if (index < 0) break;
+    if (rows.length >= 64) return null;
+    const region = regionAt(root, start + index, proof);
+    if (!region) return null;
+    rows.push([region.startPosition.row, region.endPosition.row]);
+    at = region.endIndex - start;
+  }
+  if (last + 1 < source.lineCount) rows.push([last + 1, source.lineCount]);
+  view.rows = rows;
   return rows;
 }
 
-function capture(mode, words) {
+function capture(mode, words, windowRows) {
   const { excludeCharacter, triggers, disabledBy } = words;
   if (
     typeof excludeCharacter !== "string" ||
     excludeCharacter.length !== 1 ||
     !Array.isArray(triggers) ||
     !triggers.every((word) => typeof word === "string" && /^\w+$/.test(word)) ||
+    (words.lineCommentPrefix != null &&
+      (typeof words.lineCommentPrefix !== "string" ||
+        !/^[\p{Punctuation}\p{Symbol}]{1,8}$/u.test(words.lineCommentPrefix))) ||
     typeof disabledBy !== "string" ||
     !disabledBy ||
     mode.grammarRegistry?.rootLanguageRangesByBuffer?.has(mode.buffer)
   )
     return null;
-  const rows = excludedRows(mode, words);
+  const proof = documentProof(mode, words);
+  const rows = proof?.rows ?? (windowRows && proof && localExclusions(mode, proof, windowRows));
   if (!rows) return null;
   const context = { rootOwner: mode.rootLanguageLayer.grammar.scopeName, words };
   if (rows.length) context.excludedRows = rows;
@@ -101,14 +176,21 @@ function coversBatch(context, ranges, text) {
   return !context.excludedRows.some(([from, to]) => first <= to && last >= from);
 }
 
-// A name after a complete leading word can be erased and retyped without
-// changing the leading word or introducing a delimiter.
+function afterComment(words, before) {
+  const prefix = words.lineCommentPrefix;
+  if (!prefix) return false;
+  const at = before.indexOf(prefix);
+  return at > 0 && /^[\t ]+$/.test(before.slice(0, at));
+}
+
+// Keep the leading word or the comment marker unchanged across a rename.
 function editsLaterWord(words, before, oldText, newText) {
+  const { word, followedBySpace } = patterns(words);
   return (
-    words.allowAfterWord === true &&
-    /^[\t ]+\w+[\t ]/.test(before) &&
-    /^\w+$/.test(oldText) &&
-    /^\w*$/.test(newText)
+    ((words.allowAfterWord === true && followedBySpace.test(before)) ||
+      afterComment(words, before)) &&
+    word.test(oldText) &&
+    (!newText || word.test(newText))
   );
 }
 
@@ -117,7 +199,7 @@ function keepsWordRow(words, change, buffer) {
   const { row, column } = oldRange.start;
   const old = change.oldTextSource ?? Object.getOwnPropertyDescriptor(change, "oldText")?.value;
   if (
-    words.allowAfterWord !== true ||
+    (words.allowAfterWord !== true && !words.lineCommentPrefix) ||
     oldRange.end.row !== row ||
     !oldRange.start.isEqual(newRange.start) ||
     newRange.end.row !== row ||
@@ -141,15 +223,22 @@ function keepsWordRow(words, change, buffer) {
 
 function permits(context, registry, before, oldText, newText, nextLine) {
   const { triggers, excludeCharacter, disabledBy, allowAfterWord } = context.words;
+  const { word, leading } = patterns(context.words);
   if (nextLine.includes(excludeCharacter)) return false;
-  if (oldText) {
+  const first = leading.exec(nextLine)?.[1];
+  if (!first) {
+    if (
+      !afterComment(context.words, before) ||
+      !word.test(newText) ||
+      (oldText && !word.test(oldText))
+    )
+      return false;
+  } else if (oldText) {
     if (!newText || !editsLaterWord(context.words, before, oldText, newText)) return false;
-  } else if (!/^\w+$/.test(newText) && !(allowAfterWord === true && /^[\t ]+\w/.test(before)))
+  } else if (!word.test(newText) && !(allowAfterWord === true && leading.test(before)))
     return false;
-  const word = /^[\t ]+(\w+)/.exec(nextLine)?.[1];
   return Boolean(
-    word &&
-    !triggers.includes(word) &&
+    !triggers.includes(first) &&
     registry.config.get(disabledBy, { scope: [context.rootOwner] }) === false,
   );
 }

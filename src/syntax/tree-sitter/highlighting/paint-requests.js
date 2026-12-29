@@ -71,6 +71,32 @@ function getHighlightingStatus(mode) {
   };
 }
 
+// The worker can use a bounded portion of a primary view for indentation
+// metadata. Choose the widest contiguous fragment when folds hide rows.
+function typingRows(mode, request, ranges) {
+  if (!ranges.length) {
+    // One split can hide while another still displays this document.
+    for (const other of mode.requests) {
+      if (other === request || !primaryRequest(other) || !other.ranges.length) continue;
+      const owner = other.owner.deref();
+      if (!owner || owner.destroyed) continue;
+      ranges = other.ranges;
+      break;
+    }
+  }
+  if (!ranges.length) return;
+  let [first, last] = ranges[0];
+  for (let i = 1; i < ranges.length; i++) {
+    const [start, end] = ranges[i];
+    if (end - start > last - first) {
+      first = start;
+      last = end;
+    }
+  }
+  const start = first + Math.max(0, Math.floor((last - first + 1 - TILE_ROWS) / 2));
+  return [start, Math.min(last, start + TILE_ROWS - 1)];
+}
+
 function requestHighlighting(
   mode,
   owner,
@@ -104,6 +130,7 @@ function requestHighlighting(
   if (priority <= 1 && changed) {
     mode.warmupPaused = false;
     mode.service?.noteInteraction?.();
+    if (mode.session) mode.session.typingRows = typingRows(mode, request, ranges);
   }
   const previous = request.ranges[0]?.[0];
   const start = ranges[0]?.[0];

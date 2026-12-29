@@ -14,7 +14,7 @@ const { windowTile, rangeKey } = require("../painting/paint-window");
 const SyntaxPreview = require("./host/preview");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const { serialize } = require("../analysis/context");
-const { PAINT_PACKET_EVENTS } = require("./protocol");
+const { PAINT_PACKET_EVENTS, PAINT_TILE_ROWS } = require("./protocol");
 const Point = require("../../text/point");
 const Range = require("../../text/range");
 const { aborted, waitFor } = require("./host/request");
@@ -522,6 +522,20 @@ class SyntaxWorkerHost {
     if (operation === "open") return openSession(this, data);
     const session = this.sessions.get(data.session);
     if (!session) throw aborted("Syntax document was closed");
+    // A view can be cancelled after the colors arrive and resume with
+    // prefetch only. Keep the primary rows independent of the paint stream.
+    if ((operation === "view" || operation === "settle") && data.revision === session.revision) {
+      const rows = data.typingRows;
+      session.typingRows =
+        Array.isArray(rows) &&
+        rows.length === 2 &&
+        rows.every(Number.isSafeInteger) &&
+        rows[0] >= 0 &&
+        rows[1] >= rows[0] &&
+        rows[1] - rows[0] < PAINT_TILE_ROWS
+          ? rows
+          : undefined;
+    }
     if (operation === "input-indent") validateInput(data);
     if ((operation === "prepared-indent" || operation === "input-indent") && data.target != null)
       return prepareCandidate(this, session, operation, data, { signal, emit });
@@ -591,7 +605,7 @@ class SyntaxWorkerHost {
       softTabs: session.softTabs,
       syntaxReady: !mode.publicationPending,
       typingIndentationRules: require("../indentation/typing-rules").forMode(mode),
-      typingContext: require("../analysis/typing-context").capture(mode),
+      typingContext: require("../analysis/typing-context").capture(mode, session.typingRows),
       typingContextRevision: session.revision,
       usesSyntaxIndentation: require("../indentation/typing-rules").usesSyntaxIndentation(mode),
     };
