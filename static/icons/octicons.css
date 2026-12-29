@@ -1,9 +1,4 @@
-/*
- * Native-CSS build of octicons.less (flat expansion of the octicon mixins and
- * the octicon-utf-codes table from static/variables). Generated with the less
- * compiler; contains only font-face declarations and per-icon ::before rules.
- */
-
+/* The bundled fonts share a family. Preserve their order for overlapping glyphs. */
 @font-face {
   font-family: "Octicons Regular";
   src: url("icons/octicons-2.1.2.woff") format("woff");
@@ -25,3139 +20,250 @@
   font-style: normal;
   font-display: block;
 }
-.icon-type-array::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e900";
-}
-.icon-type-boolean::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e901";
-}
-.icon-type-class::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e902";
-}
-.icon-type-constant::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e903";
-}
-.icon-type-constructor::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e904";
-}
-.icon-type-enum::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e905";
-}
-.icon-type-field::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e906";
-}
-.icon-type-file::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e907";
-}
-.icon-type-function::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e908";
-}
-.icon-type-interface::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e909";
-}
-.icon-type-method::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90a";
-}
-.icon-type-module::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90b";
-}
-.icon-type-namespace::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90c";
-}
-.icon-type-number::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90d";
-}
-.icon-type-package::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90e";
-}
-.icon-type-property::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e90f";
-}
-.icon-type-string::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e910";
-}
-.icon-type-variable::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\e911";
-}
-.icon-alert::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02d";
-}
-.icon-alignment-align::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08a";
-}
-.icon-alignment-aligned-to::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08e";
-}
-.icon-alignment-unalign::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08b";
-}
-.icon-arrow-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03f";
-}
-.icon-arrow-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f040";
-}
-.icon-arrow-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03e";
-}
-.icon-arrow-small-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a0";
-}
-.icon-arrow-small-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a1";
-}
-.icon-arrow-small-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f071";
-}
-.icon-arrow-small-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f09f";
-}
-.icon-arrow-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03d";
-}
-.icon-beaker::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0dd";
-}
-.icon-beer::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f069";
-}
-.icon-bell::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0de";
-}
-.icon-bold::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e2";
-}
-.icon-book::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f007";
-}
-.icon-bookmark::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f07b";
-}
-.icon-briefcase::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d3";
-}
-.icon-broadcast::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f048";
-}
-.icon-browser::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c5";
-}
-.icon-bug::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f091";
-}
-.icon-calendar::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f068";
-}
-.icon-check::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03a";
-}
-.icon-checklist::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f076";
-}
-.icon-chevron-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a3";
-}
-.icon-chevron-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a4";
-}
-.icon-chevron-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f078";
-}
-.icon-chevron-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a2";
-}
-.icon-circle-slash::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f084";
-}
-.icon-circuit-board::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d6";
-}
-.icon-clippy::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f035";
-}
-.icon-clock::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f046";
-}
-.icon-cloud-download::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f00b";
-}
-.icon-cloud-upload::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f00c";
-}
-.icon-code::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05f";
-}
-.icon-color-mode::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f065";
-}
-.icon-comment::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02b";
-}
-.icon-comment-add::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02b";
-}
-.icon-comment-discussion::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04f";
-}
-.icon-credit-card::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f045";
-}
-.icon-dash::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0ca";
-}
-.icon-dashboard::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f07d";
-}
-.icon-database::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f096";
-}
-.icon-desktop-download::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0dc";
-}
-.icon-device-camera::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f056";
-}
-.icon-device-camera-video::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f057";
-}
-.icon-device-desktop::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f27c";
-}
-.icon-device-mobile::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f038";
-}
-.icon-diff::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04d";
-}
-.icon-diff-added::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06b";
-}
-.icon-diff-ignored::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f099";
-}
-.icon-diff-modified::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06d";
-}
-.icon-diff-removed::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06c";
-}
-.icon-diff-renamed::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06e";
-}
-.icon-ellipses::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f101";
-}
-.icon-ellipsis::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f09a";
-}
-.icon-eye::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04e";
-}
-.icon-eye-unwatch::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04e";
-}
-.icon-eye-watch::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04e";
-}
-.icon-file::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f102";
-}
-.icon-file-add::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05d";
-}
-.icon-file-binary::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f094";
-}
-.icon-file-code::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f010";
-}
-.icon-file-directory::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f016";
-}
-.icon-file-directory-create::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05d";
-}
-.icon-file-media::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f012";
-}
-.icon-file-pdf::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f014";
-}
-.icon-file-submodule::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f017";
-}
-.icon-file-symlink-directory::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0b1";
-}
-.icon-file-symlink-file::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0b0";
-}
-.icon-file-text::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f011";
-}
-.icon-file-zip::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f013";
-}
-.icon-flame::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d2";
-}
-.icon-fold::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0cc";
-}
-.icon-gear::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02f";
-}
-.icon-gift::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f042";
-}
-.icon-gist::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f00e";
-}
-.icon-gist-fork::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f002";
-}
-.icon-gist-new::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05d";
-}
-.icon-gist-private::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06a";
-}
-.icon-gist-secret::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08c";
-}
-.icon-git-branch::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f020";
-}
-.icon-git-branch-create::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f020";
-}
-.icon-git-branch-delete::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f020";
-}
-.icon-git-commit::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f01f";
-}
-.icon-git-compare::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0ac";
-}
-.icon-git-fork-private::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06a";
-}
-.icon-git-merge::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f023";
-}
-.icon-git-pull-request::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f009";
-}
-.icon-git-pull-request-abandoned::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f009";
-}
-.icon-globe::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0b6";
-}
-.icon-grabber::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f103";
-}
-.icon-graph::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f043";
-}
-.icon-heart::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\2665";
-}
-.icon-history::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f07e";
-}
-.icon-home::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08d";
-}
-.icon-horizontal-rule::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f070";
-}
-.icon-hourglass::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f09e";
-}
-.icon-hubot::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f09d";
-}
-.icon-inbox::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0cf";
-}
-.icon-info::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f059";
-}
-.icon-issue-closed::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f028";
-}
-.icon-issue-opened::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f026";
-}
-.icon-issue-reopened::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f027";
-}
-.icon-italic::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e4";
-}
-.icon-jersey::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f019";
-}
-.icon-jump-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f072";
-}
-.icon-jump-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a5";
-}
-.icon-jump-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a6";
-}
-.icon-jump-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f073";
-}
-.icon-key::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f049";
-}
-.icon-keyboard::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f00d";
-}
-.icon-law::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d8";
-}
-.icon-light-bulb::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f000";
-}
-.icon-link::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05c";
-}
-.icon-link-external::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f07f";
-}
-.icon-list-ordered::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f062";
-}
-.icon-list-unordered::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f061";
-}
-.icon-location::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f060";
-}
-.icon-lock::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06a";
-}
-.icon-log-in::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f036";
-}
-.icon-log-out::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f032";
-}
-.icon-logo-gist::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0ad";
-}
-.icon-logo-github::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f092";
-}
-.icon-mail::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03b";
-}
-.icon-mail-read::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f03c";
-}
-.icon-mail-reply::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f051";
-}
-.icon-mark-github::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f00a";
-}
-.icon-markdown::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c9";
-}
-.icon-megaphone::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f077";
-}
-.icon-mention::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0be";
-}
-.icon-microscope::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f089";
-}
-.icon-milestone::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f075";
-}
-.icon-mirror::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f024";
-}
-.icon-mirror-private::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f06a";
-}
-.icon-mirror-public::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f024";
-}
-.icon-mortar-board::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d7";
-}
-.icon-move-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a8";
-}
-.icon-move-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f074";
-}
-.icon-move-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a9";
-}
-.icon-move-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0a7";
-}
-.icon-mute::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f080";
-}
-.icon-no-newline::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f09c";
-}
-.icon-octoface::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f008";
-}
-.icon-organization::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f037";
-}
-.icon-package::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c4";
-}
-.icon-paintcan::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d1";
-}
-.icon-pencil::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f058";
-}
-.icon-person::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f018";
-}
-.icon-person-add::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f018";
-}
-.icon-person-follow::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f018";
-}
-.icon-pin::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f041";
-}
-.icon-playback-fast-forward::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0bd";
-}
-.icon-playback-pause::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0bb";
-}
-.icon-playback-play::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0bf";
-}
-.icon-playback-rewind::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0bc";
-}
-.icon-plug::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d4";
-}
-.icon-plus::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05d";
-}
-.icon-plus-small::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f104";
-}
-.icon-podium::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0af";
-}
-.icon-primitive-dot::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f052";
-}
-.icon-primitive-square::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f053";
-}
-.icon-pulse::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f085";
-}
-.icon-puzzle::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c0";
-}
-.icon-question::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02c";
-}
-.icon-quote::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f063";
-}
-.icon-radio-tower::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f030";
-}
-.icon-remove-close::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f081";
-}
-.icon-reply::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f105";
-}
-.icon-repo::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f001";
-}
-.icon-repo-clone::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04c";
-}
-.icon-repo-create::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05d";
-}
-.icon-repo-delete::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f001";
-}
-.icon-repo-force-push::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f04a";
-}
-.icon-repo-forked::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f002";
-}
-.icon-repo-pull::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f006";
-}
-.icon-repo-push::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f005";
-}
-.icon-repo-sync::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f087";
-}
-.icon-rocket::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f033";
-}
-.icon-rss::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f034";
-}
-.icon-ruby::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f047";
-}
-.icon-screen-full::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f066";
-}
-.icon-screen-normal::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f067";
-}
-.icon-search::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02e";
-}
-.icon-search-save::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02e";
-}
-.icon-server::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f097";
-}
-.icon-settings::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f07c";
-}
-.icon-shield::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e1";
-}
-.icon-sign-in::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f036";
-}
-.icon-sign-out::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f032";
-}
-.icon-smiley::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e7";
-}
-.icon-split::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c6";
-}
-.icon-squirrel::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0b2";
-}
-.icon-star::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02a";
-}
-.icon-star-add::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02a";
-}
-.icon-star-delete::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f02a";
-}
-.icon-steps::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c7";
-}
-.icon-stop::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f08f";
-}
-.icon-sync::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f087";
-}
-.icon-tag::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f015";
-}
-.icon-tag-add::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f015";
-}
-.icon-tag-remove::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f015";
-}
-.icon-tasklist::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e5";
-}
-.icon-telescope::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f088";
-}
-.icon-terminal::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0c8";
-}
-.icon-text-size::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e3";
-}
-.icon-three-bars::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05e";
-}
-.icon-thumbsdown::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0db";
-}
-.icon-thumbsup::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0da";
-}
-.icon-tools::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f031";
-}
-.icon-trashcan::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0d0";
-}
-.icon-triangle-down::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05b";
-}
-.icon-triangle-left::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f044";
-}
-.icon-triangle-right::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f05a";
-}
-.icon-triangle-up::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0aa";
-}
-.icon-unfold::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f039";
-}
-.icon-unmute::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0ba";
-}
-.icon-unverified::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e8";
-}
-.icon-verified::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e6";
-}
-.icon-versions::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f064";
-}
-.icon-watch::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f0e0";
-}
-.icon-x::before {
-  font-family: "Octicons Regular";
-  font-weight: normal;
-  font-style: normal;
-  display: inline-block;
-  line-height: 1;
-  -webkit-font-smoothing: antialiased;
-  text-decoration: none;
-  font-size: 16px;
-  width: 16px;
-  height: 16px;
-  content: "\f081";
-}
+
+/* Keep the standalone glyph box on these classes only. The later .icon::before
+   rule supplies theme sizing when a control also carries .icon. */
+.icon-type-array::before,
+.icon-type-boolean::before,
+.icon-type-class::before,
+.icon-type-constant::before,
+.icon-type-constructor::before,
+.icon-type-enum::before,
+.icon-type-field::before,
+.icon-type-file::before,
+.icon-type-function::before,
+.icon-type-interface::before,
+.icon-type-method::before,
+.icon-type-module::before,
+.icon-type-namespace::before,
+.icon-type-number::before,
+.icon-type-package::before,
+.icon-type-property::before,
+.icon-type-string::before,
+.icon-type-variable::before,
+.icon-alert::before,
+.icon-alignment-align::before,
+.icon-alignment-aligned-to::before,
+.icon-alignment-unalign::before,
+.icon-arrow-down::before,
+.icon-arrow-left::before,
+.icon-arrow-right::before,
+.icon-arrow-small-down::before,
+.icon-arrow-small-left::before,
+.icon-arrow-small-right::before,
+.icon-arrow-small-up::before,
+.icon-arrow-up::before,
+.icon-beaker::before,
+.icon-beer::before,
+.icon-bell::before,
+.icon-bold::before,
+.icon-book::before,
+.icon-bookmark::before,
+.icon-briefcase::before,
+.icon-broadcast::before,
+.icon-browser::before,
+.icon-bug::before,
+.icon-calendar::before,
+.icon-check::before,
+.icon-checklist::before,
+.icon-chevron-down::before,
+.icon-chevron-left::before,
+.icon-chevron-right::before,
+.icon-chevron-up::before,
+.icon-circle-slash::before,
+.icon-circuit-board::before,
+.icon-clippy::before,
+.icon-clock::before,
+.icon-cloud-download::before,
+.icon-cloud-upload::before,
+.icon-code::before,
+.icon-color-mode::before,
+.icon-comment::before,
+.icon-comment-add::before,
+.icon-comment-discussion::before,
+.icon-credit-card::before,
+.icon-dash::before,
+.icon-dashboard::before,
+.icon-database::before,
+.icon-desktop-download::before,
+.icon-device-camera::before,
+.icon-device-camera-video::before,
+.icon-device-desktop::before,
+.icon-device-mobile::before,
+.icon-diff::before,
+.icon-diff-added::before,
+.icon-diff-ignored::before,
+.icon-diff-modified::before,
+.icon-diff-removed::before,
+.icon-diff-renamed::before,
+.icon-ellipses::before,
+.icon-ellipsis::before,
+.icon-eye::before,
+.icon-eye-unwatch::before,
+.icon-eye-watch::before,
+.icon-file::before,
+.icon-file-add::before,
+.icon-file-binary::before,
+.icon-file-code::before,
+.icon-file-directory::before,
+.icon-file-directory-create::before,
+.icon-file-media::before,
+.icon-file-pdf::before,
+.icon-file-submodule::before,
+.icon-file-symlink-directory::before,
+.icon-file-symlink-file::before,
+.icon-file-text::before,
+.icon-file-zip::before,
+.icon-flame::before,
+.icon-fold::before,
+.icon-gear::before,
+.icon-gift::before,
+.icon-gist::before,
+.icon-gist-fork::before,
+.icon-gist-new::before,
+.icon-gist-private::before,
+.icon-gist-secret::before,
+.icon-git-branch::before,
+.icon-git-branch-create::before,
+.icon-git-branch-delete::before,
+.icon-git-commit::before,
+.icon-git-compare::before,
+.icon-git-fork-private::before,
+.icon-git-merge::before,
+.icon-git-pull-request::before,
+.icon-git-pull-request-abandoned::before,
+.icon-globe::before,
+.icon-grabber::before,
+.icon-graph::before,
+.icon-heart::before,
+.icon-history::before,
+.icon-home::before,
+.icon-horizontal-rule::before,
+.icon-hourglass::before,
+.icon-hubot::before,
+.icon-inbox::before,
+.icon-info::before,
+.icon-issue-closed::before,
+.icon-issue-opened::before,
+.icon-issue-reopened::before,
+.icon-italic::before,
+.icon-jersey::before,
+.icon-jump-down::before,
+.icon-jump-left::before,
+.icon-jump-right::before,
+.icon-jump-up::before,
+.icon-key::before,
+.icon-keyboard::before,
+.icon-law::before,
+.icon-light-bulb::before,
+.icon-link::before,
+.icon-link-external::before,
+.icon-list-ordered::before,
+.icon-list-unordered::before,
+.icon-location::before,
+.icon-lock::before,
+.icon-log-in::before,
+.icon-log-out::before,
+.icon-logo-gist::before,
+.icon-logo-github::before,
+.icon-mail::before,
+.icon-mail-read::before,
+.icon-mail-reply::before,
+.icon-mark-github::before,
+.icon-markdown::before,
+.icon-megaphone::before,
+.icon-mention::before,
+.icon-microscope::before,
+.icon-milestone::before,
+.icon-mirror::before,
+.icon-mirror-private::before,
+.icon-mirror-public::before,
+.icon-mortar-board::before,
+.icon-move-down::before,
+.icon-move-left::before,
+.icon-move-right::before,
+.icon-move-up::before,
+.icon-mute::before,
+.icon-no-newline::before,
+.icon-octoface::before,
+.icon-organization::before,
+.icon-package::before,
+.icon-paintcan::before,
+.icon-pencil::before,
+.icon-person::before,
+.icon-person-add::before,
+.icon-person-follow::before,
+.icon-pin::before,
+.icon-playback-fast-forward::before,
+.icon-playback-pause::before,
+.icon-playback-play::before,
+.icon-playback-rewind::before,
+.icon-plug::before,
+.icon-plus::before,
+.icon-plus-small::before,
+.icon-podium::before,
+.icon-primitive-dot::before,
+.icon-primitive-square::before,
+.icon-pulse::before,
+.icon-puzzle::before,
+.icon-question::before,
+.icon-quote::before,
+.icon-radio-tower::before,
+.icon-remove-close::before,
+.icon-reply::before,
+.icon-repo::before,
+.icon-repo-clone::before,
+.icon-repo-create::before,
+.icon-repo-delete::before,
+.icon-repo-force-push::before,
+.icon-repo-forked::before,
+.icon-repo-pull::before,
+.icon-repo-push::before,
+.icon-repo-sync::before,
+.icon-rocket::before,
+.icon-rss::before,
+.icon-ruby::before,
+.icon-screen-full::before,
+.icon-screen-normal::before,
+.icon-search::before,
+.icon-search-save::before,
+.icon-server::before,
+.icon-settings::before,
+.icon-shield::before,
+.icon-sign-in::before,
+.icon-sign-out::before,
+.icon-smiley::before,
+.icon-split::before,
+.icon-squirrel::before,
+.icon-star::before,
+.icon-star-add::before,
+.icon-star-delete::before,
+.icon-steps::before,
+.icon-stop::before,
+.icon-sync::before,
+.icon-tag::before,
+.icon-tag-add::before,
+.icon-tag-remove::before,
+.icon-tasklist::before,
+.icon-telescope::before,
+.icon-terminal::before,
+.icon-text-size::before,
+.icon-three-bars::before,
+.icon-thumbsdown::before,
+.icon-thumbsup::before,
+.icon-tools::before,
+.icon-trashcan::before,
+.icon-triangle-down::before,
+.icon-triangle-left::before,
+.icon-triangle-right::before,
+.icon-triangle-up::before,
+.icon-unfold::before,
+.icon-unmute::before,
+.icon-unverified::before,
+.icon-verified::before,
+.icon-versions::before,
+.icon-watch::before,
+.icon-x::before,
 .icon-zap::before {
   font-family: "Octicons Regular";
   font-weight: normal;
@@ -3169,5 +275,731 @@
   font-size: 16px;
   width: 16px;
   height: 16px;
+}
+
+.icon-type-array::before {
+  content: "\e900";
+}
+.icon-type-boolean::before {
+  content: "\e901";
+}
+.icon-type-class::before {
+  content: "\e902";
+}
+.icon-type-constant::before {
+  content: "\e903";
+}
+.icon-type-constructor::before {
+  content: "\e904";
+}
+.icon-type-enum::before {
+  content: "\e905";
+}
+.icon-type-field::before {
+  content: "\e906";
+}
+.icon-type-file::before {
+  content: "\e907";
+}
+.icon-type-function::before {
+  content: "\e908";
+}
+.icon-type-interface::before {
+  content: "\e909";
+}
+.icon-type-method::before {
+  content: "\e90a";
+}
+.icon-type-module::before {
+  content: "\e90b";
+}
+.icon-type-namespace::before {
+  content: "\e90c";
+}
+.icon-type-number::before {
+  content: "\e90d";
+}
+.icon-type-package::before {
+  content: "\e90e";
+}
+.icon-type-property::before {
+  content: "\e90f";
+}
+.icon-type-string::before {
+  content: "\e910";
+}
+.icon-type-variable::before {
+  content: "\e911";
+}
+.icon-alert::before {
+  content: "\f02d";
+}
+.icon-alignment-align::before {
+  content: "\f08a";
+}
+.icon-alignment-aligned-to::before {
+  content: "\f08e";
+}
+.icon-alignment-unalign::before {
+  content: "\f08b";
+}
+.icon-arrow-down::before {
+  content: "\f03f";
+}
+.icon-arrow-left::before {
+  content: "\f040";
+}
+.icon-arrow-right::before {
+  content: "\f03e";
+}
+.icon-arrow-small-down::before {
+  content: "\f0a0";
+}
+.icon-arrow-small-left::before {
+  content: "\f0a1";
+}
+.icon-arrow-small-right::before {
+  content: "\f071";
+}
+.icon-arrow-small-up::before {
+  content: "\f09f";
+}
+.icon-arrow-up::before {
+  content: "\f03d";
+}
+.icon-beaker::before {
+  content: "\f0dd";
+}
+.icon-beer::before {
+  content: "\f069";
+}
+.icon-bell::before {
+  content: "\f0de";
+}
+.icon-bold::before {
+  content: "\f0e2";
+}
+.icon-book::before {
+  content: "\f007";
+}
+.icon-bookmark::before {
+  content: "\f07b";
+}
+.icon-briefcase::before {
+  content: "\f0d3";
+}
+.icon-broadcast::before {
+  content: "\f048";
+}
+.icon-browser::before {
+  content: "\f0c5";
+}
+.icon-bug::before {
+  content: "\f091";
+}
+.icon-calendar::before {
+  content: "\f068";
+}
+.icon-check::before {
+  content: "\f03a";
+}
+.icon-checklist::before {
+  content: "\f076";
+}
+.icon-chevron-down::before {
+  content: "\f0a3";
+}
+.icon-chevron-left::before {
+  content: "\f0a4";
+}
+.icon-chevron-right::before {
+  content: "\f078";
+}
+.icon-chevron-up::before {
+  content: "\f0a2";
+}
+.icon-circle-slash::before {
+  content: "\f084";
+}
+.icon-circuit-board::before {
+  content: "\f0d6";
+}
+.icon-clippy::before {
+  content: "\f035";
+}
+.icon-clock::before {
+  content: "\f046";
+}
+.icon-cloud-download::before {
+  content: "\f00b";
+}
+.icon-cloud-upload::before {
+  content: "\f00c";
+}
+.icon-code::before {
+  content: "\f05f";
+}
+.icon-color-mode::before {
+  content: "\f065";
+}
+.icon-comment::before {
+  content: "\f02b";
+}
+.icon-comment-add::before {
+  content: "\f02b";
+}
+.icon-comment-discussion::before {
+  content: "\f04f";
+}
+.icon-credit-card::before {
+  content: "\f045";
+}
+.icon-dash::before {
+  content: "\f0ca";
+}
+.icon-dashboard::before {
+  content: "\f07d";
+}
+.icon-database::before {
+  content: "\f096";
+}
+.icon-desktop-download::before {
+  content: "\f0dc";
+}
+.icon-device-camera::before {
+  content: "\f056";
+}
+.icon-device-camera-video::before {
+  content: "\f057";
+}
+.icon-device-desktop::before {
+  content: "\f27c";
+}
+.icon-device-mobile::before {
+  content: "\f038";
+}
+.icon-diff::before {
+  content: "\f04d";
+}
+.icon-diff-added::before {
+  content: "\f06b";
+}
+.icon-diff-ignored::before {
+  content: "\f099";
+}
+.icon-diff-modified::before {
+  content: "\f06d";
+}
+.icon-diff-removed::before {
+  content: "\f06c";
+}
+.icon-diff-renamed::before {
+  content: "\f06e";
+}
+.icon-ellipses::before {
+  content: "\f101";
+}
+.icon-ellipsis::before {
+  content: "\f09a";
+}
+.icon-eye::before {
+  content: "\f04e";
+}
+.icon-eye-unwatch::before {
+  content: "\f04e";
+}
+.icon-eye-watch::before {
+  content: "\f04e";
+}
+.icon-file::before {
+  content: "\f102";
+}
+.icon-file-add::before {
+  content: "\f05d";
+}
+.icon-file-binary::before {
+  content: "\f094";
+}
+.icon-file-code::before {
+  content: "\f010";
+}
+.icon-file-directory::before {
+  content: "\f016";
+}
+.icon-file-directory-create::before {
+  content: "\f05d";
+}
+.icon-file-media::before {
+  content: "\f012";
+}
+.icon-file-pdf::before {
+  content: "\f014";
+}
+.icon-file-submodule::before {
+  content: "\f017";
+}
+.icon-file-symlink-directory::before {
+  content: "\f0b1";
+}
+.icon-file-symlink-file::before {
+  content: "\f0b0";
+}
+.icon-file-text::before {
+  content: "\f011";
+}
+.icon-file-zip::before {
+  content: "\f013";
+}
+.icon-flame::before {
+  content: "\f0d2";
+}
+.icon-fold::before {
+  content: "\f0cc";
+}
+.icon-gear::before {
+  content: "\f02f";
+}
+.icon-gift::before {
+  content: "\f042";
+}
+.icon-gist::before {
+  content: "\f00e";
+}
+.icon-gist-fork::before {
+  content: "\f002";
+}
+.icon-gist-new::before {
+  content: "\f05d";
+}
+.icon-gist-private::before {
+  content: "\f06a";
+}
+.icon-gist-secret::before {
+  content: "\f08c";
+}
+.icon-git-branch::before {
+  content: "\f020";
+}
+.icon-git-branch-create::before {
+  content: "\f020";
+}
+.icon-git-branch-delete::before {
+  content: "\f020";
+}
+.icon-git-commit::before {
+  content: "\f01f";
+}
+.icon-git-compare::before {
+  content: "\f0ac";
+}
+.icon-git-fork-private::before {
+  content: "\f06a";
+}
+.icon-git-merge::before {
+  content: "\f023";
+}
+.icon-git-pull-request::before {
+  content: "\f009";
+}
+.icon-git-pull-request-abandoned::before {
+  content: "\f009";
+}
+.icon-globe::before {
+  content: "\f0b6";
+}
+.icon-grabber::before {
+  content: "\f103";
+}
+.icon-graph::before {
+  content: "\f043";
+}
+.icon-heart::before {
+  content: "\2665";
+}
+.icon-history::before {
+  content: "\f07e";
+}
+.icon-home::before {
+  content: "\f08d";
+}
+.icon-horizontal-rule::before {
+  content: "\f070";
+}
+.icon-hourglass::before {
+  content: "\f09e";
+}
+.icon-hubot::before {
+  content: "\f09d";
+}
+.icon-inbox::before {
+  content: "\f0cf";
+}
+.icon-info::before {
+  content: "\f059";
+}
+.icon-issue-closed::before {
+  content: "\f028";
+}
+.icon-issue-opened::before {
+  content: "\f026";
+}
+.icon-issue-reopened::before {
+  content: "\f027";
+}
+.icon-italic::before {
+  content: "\f0e4";
+}
+.icon-jersey::before {
+  content: "\f019";
+}
+.icon-jump-down::before {
+  content: "\f072";
+}
+.icon-jump-left::before {
+  content: "\f0a5";
+}
+.icon-jump-right::before {
+  content: "\f0a6";
+}
+.icon-jump-up::before {
+  content: "\f073";
+}
+.icon-key::before {
+  content: "\f049";
+}
+.icon-keyboard::before {
+  content: "\f00d";
+}
+.icon-law::before {
+  content: "\f0d8";
+}
+.icon-light-bulb::before {
+  content: "\f000";
+}
+.icon-link::before {
+  content: "\f05c";
+}
+.icon-link-external::before {
+  content: "\f07f";
+}
+.icon-list-ordered::before {
+  content: "\f062";
+}
+.icon-list-unordered::before {
+  content: "\f061";
+}
+.icon-location::before {
+  content: "\f060";
+}
+.icon-lock::before {
+  content: "\f06a";
+}
+.icon-log-in::before {
+  content: "\f036";
+}
+.icon-log-out::before {
+  content: "\f032";
+}
+.icon-logo-gist::before {
+  content: "\f0ad";
+}
+.icon-logo-github::before {
+  content: "\f092";
+}
+.icon-mail::before {
+  content: "\f03b";
+}
+.icon-mail-read::before {
+  content: "\f03c";
+}
+.icon-mail-reply::before {
+  content: "\f051";
+}
+.icon-mark-github::before {
+  content: "\f00a";
+}
+.icon-markdown::before {
+  content: "\f0c9";
+}
+.icon-megaphone::before {
+  content: "\f077";
+}
+.icon-mention::before {
+  content: "\f0be";
+}
+.icon-microscope::before {
+  content: "\f089";
+}
+.icon-milestone::before {
+  content: "\f075";
+}
+.icon-mirror::before {
+  content: "\f024";
+}
+.icon-mirror-private::before {
+  content: "\f06a";
+}
+.icon-mirror-public::before {
+  content: "\f024";
+}
+.icon-mortar-board::before {
+  content: "\f0d7";
+}
+.icon-move-down::before {
+  content: "\f0a8";
+}
+.icon-move-left::before {
+  content: "\f074";
+}
+.icon-move-right::before {
+  content: "\f0a9";
+}
+.icon-move-up::before {
+  content: "\f0a7";
+}
+.icon-mute::before {
+  content: "\f080";
+}
+.icon-no-newline::before {
+  content: "\f09c";
+}
+.icon-octoface::before {
+  content: "\f008";
+}
+.icon-organization::before {
+  content: "\f037";
+}
+.icon-package::before {
+  content: "\f0c4";
+}
+.icon-paintcan::before {
+  content: "\f0d1";
+}
+.icon-pencil::before {
+  content: "\f058";
+}
+.icon-person::before {
+  content: "\f018";
+}
+.icon-person-add::before {
+  content: "\f018";
+}
+.icon-person-follow::before {
+  content: "\f018";
+}
+.icon-pin::before {
+  content: "\f041";
+}
+.icon-playback-fast-forward::before {
+  content: "\f0bd";
+}
+.icon-playback-pause::before {
+  content: "\f0bb";
+}
+.icon-playback-play::before {
+  content: "\f0bf";
+}
+.icon-playback-rewind::before {
+  content: "\f0bc";
+}
+.icon-plug::before {
+  content: "\f0d4";
+}
+.icon-plus::before {
+  content: "\f05d";
+}
+.icon-plus-small::before {
+  content: "\f104";
+}
+.icon-podium::before {
+  content: "\f0af";
+}
+.icon-primitive-dot::before {
+  content: "\f052";
+}
+.icon-primitive-square::before {
+  content: "\f053";
+}
+.icon-pulse::before {
+  content: "\f085";
+}
+.icon-puzzle::before {
+  content: "\f0c0";
+}
+.icon-question::before {
+  content: "\f02c";
+}
+.icon-quote::before {
+  content: "\f063";
+}
+.icon-radio-tower::before {
+  content: "\f030";
+}
+.icon-remove-close::before {
+  content: "\f081";
+}
+.icon-reply::before {
+  content: "\f105";
+}
+.icon-repo::before {
+  content: "\f001";
+}
+.icon-repo-clone::before {
+  content: "\f04c";
+}
+.icon-repo-create::before {
+  content: "\f05d";
+}
+.icon-repo-delete::before {
+  content: "\f001";
+}
+.icon-repo-force-push::before {
+  content: "\f04a";
+}
+.icon-repo-forked::before {
+  content: "\f002";
+}
+.icon-repo-pull::before {
+  content: "\f006";
+}
+.icon-repo-push::before {
+  content: "\f005";
+}
+.icon-repo-sync::before {
+  content: "\f087";
+}
+.icon-rocket::before {
+  content: "\f033";
+}
+.icon-rss::before {
+  content: "\f034";
+}
+.icon-ruby::before {
+  content: "\f047";
+}
+.icon-screen-full::before {
+  content: "\f066";
+}
+.icon-screen-normal::before {
+  content: "\f067";
+}
+.icon-search::before {
+  content: "\f02e";
+}
+.icon-search-save::before {
+  content: "\f02e";
+}
+.icon-server::before {
+  content: "\f097";
+}
+.icon-settings::before {
+  content: "\f07c";
+}
+.icon-shield::before {
+  content: "\f0e1";
+}
+.icon-sign-in::before {
+  content: "\f036";
+}
+.icon-sign-out::before {
+  content: "\f032";
+}
+.icon-smiley::before {
+  content: "\f0e7";
+}
+.icon-split::before {
+  content: "\f0c6";
+}
+.icon-squirrel::before {
+  content: "\f0b2";
+}
+.icon-star::before {
+  content: "\f02a";
+}
+.icon-star-add::before {
+  content: "\f02a";
+}
+.icon-star-delete::before {
+  content: "\f02a";
+}
+.icon-steps::before {
+  content: "\f0c7";
+}
+.icon-stop::before {
+  content: "\f08f";
+}
+.icon-sync::before {
+  content: "\f087";
+}
+.icon-tag::before {
+  content: "\f015";
+}
+.icon-tag-add::before {
+  content: "\f015";
+}
+.icon-tag-remove::before {
+  content: "\f015";
+}
+.icon-tasklist::before {
+  content: "\f0e5";
+}
+.icon-telescope::before {
+  content: "\f088";
+}
+.icon-terminal::before {
+  content: "\f0c8";
+}
+.icon-text-size::before {
+  content: "\f0e3";
+}
+.icon-three-bars::before {
+  content: "\f05e";
+}
+.icon-thumbsdown::before {
+  content: "\f0db";
+}
+.icon-thumbsup::before {
+  content: "\f0da";
+}
+.icon-tools::before {
+  content: "\f031";
+}
+.icon-trashcan::before {
+  content: "\f0d0";
+}
+.icon-triangle-down::before {
+  content: "\f05b";
+}
+.icon-triangle-left::before {
+  content: "\f044";
+}
+.icon-triangle-right::before {
+  content: "\f05a";
+}
+.icon-triangle-up::before {
+  content: "\f0aa";
+}
+.icon-unfold::before {
+  content: "\f039";
+}
+.icon-unmute::before {
+  content: "\f0ba";
+}
+.icon-unverified::before {
+  content: "\f0e8";
+}
+.icon-verified::before {
+  content: "\f0e6";
+}
+.icon-versions::before {
+  content: "\f064";
+}
+.icon-watch::before {
+  content: "\f0e0";
+}
+.icon-x::before {
+  content: "\f081";
+}
+.icon-zap::before {
   content: "\26A1";
 }

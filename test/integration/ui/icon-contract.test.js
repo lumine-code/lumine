@@ -79,6 +79,22 @@ describe("icon geometry contract", () => {
     assert.ok(style.fontFamily.includes("Octicons Regular"));
   });
 
+  it("preserves standalone glyph sizing and resolves overlapping names in sheet order", () => {
+    const symbol = beforeStyle(probe("icon-type-array"));
+    const zap = beforeStyle(probe("icon-zap"));
+    for (const style of [symbol, zap]) {
+      assert.ok(style.fontFamily.includes("Octicons Regular"));
+      assert.equal(style.display, "inline-block");
+      assert.equal(style.fontSize, "16px");
+      assert.equal(style.width, "16px");
+      assert.equal(style.height, "16px");
+      assert.notEqual(style.content, "none");
+    }
+    assert.notEqual(symbol.content, zap.content);
+    assert.equal(beforeStyle(probe("icon-zap icon-type-array")).content, zap.content);
+    assert.equal(beforeStyle(probe("icon-zap-extra")).content, "none");
+  });
+
   it("keeps the same box inside a list row", () => {
     const style = beforeStyle(
       probe("name icon icon-file-text", {
