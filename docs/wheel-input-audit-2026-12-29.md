@@ -34,6 +34,24 @@ At gain 0.5 an odd physical position can project to a half pixel. In the origina
 
 The initial Windows sweep exercised 720 two-axis positions, including large documents. There were 347 shifts before the correction and zero after it. Another 1344 positions covered further zoom factors and gains. A separate full-window check compared text and gutter geometry and luminance displacement in 67 pairs of captured frames. The comparison used the same settled native offset before and after releasing the animations. Images, private fixtures and traces stay outside the repository.
 
+## Chromium's scroll delta limit
+
+Keep Chromium's default `LimitScrollDeltaToScrollerSize` for the whole application. The [feature declaration](https://chromium.googlesource.com/chromium/src/+/HEAD/ui/base/ui_base_features.cc#258) enables the limit. The [input handler](https://chromium.googlesource.com/chromium/src/+/HEAD/cc/input/input_handler.cc#1793) caps each affected component separately. It excludes direct manipulation, inertial phases, scrollbar input and page or document steps.
+
+Three fresh Windows Electron 45.8.2 processes using Chromium 156.0.8078.159 compared the default, explicitly enabled and disabled settings with the same trusted wheel inputs. The editor control below bypassed Lumine's large-step handling in the diagnostic process only. The table gives final displacements in CSS pixels. Every target had room to scroll.
+
+| Target                                         | Input          | Default        | Disabled       |
+| ---------------------------------------------- | -------------- | -------------- | -------------- |
+| Editor control, 550 × 360, gain 1              | X 1200, Y 1200 | X 550, Y 360   | X 1200, Y 1200 |
+| Lumine editor, same viewport and gain          | X 1200, Y 1200 | X 1200, Y 1200 | X 1200, Y 1200 |
+| Lumine editor, gain 0.5                        | Y 1200         | 600            | 600            |
+| Managed list, 85 high                          | Y 120          | 85             | 120            |
+| Jupyter result, 100 high                       | Y 800          | 100            | 800            |
+| Same result, six discrete impulses 25 ms apart | 6 × Y 120      | 700            | 720            |
+| DOM viewport, 130 high, precise pixel input    | Y 700          | 700            | 700            |
+
+The observed cap affected the start of a discrete gesture. A burst can extend an existing trajectory beyond a single viewport. Global disabling would let one impulse skip several screens in compact lists and outputs. The editor already preserves the full requested distance. The setting does not address release alignment or the cost of blocking listeners. Timing two scrolls covering different distances does not measure a rendering speedup.
+
 ## Reproduction
 
 Run these commands from the editor repository with the local environment described in [Writing specs](writing-specs.md). The last command requires a desktop where Chromium interpolates discrete wheel input. It deliberately checks for an intermediate frame. The functional tests set the notification order directly so they can run independently of refresh rate.
