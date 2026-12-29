@@ -389,6 +389,7 @@ describe("PaneContainerElement", function () {
           bubbles: true,
           button: 0,
           buttons: 0,
+          clientX,
         }),
       );
     };
@@ -410,6 +411,26 @@ describe("PaneContainerElement", function () {
       containerElement.querySelectorAll("lumine-pane-resize-handle")[i];
 
     const getPaneElement = (i) => containerElement.querySelectorAll("lumine-pane")[i];
+
+    it("ends a split resize when a control consumes the final mouseup", () => {
+      container.getActivePane().splitRight();
+      const handle = getResizeElement(0);
+      const x = handle.getBoundingClientRect().left;
+      handle.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: x, buttons: 1 }));
+      try {
+        assert.ok(handle.layoutDrag);
+        handle.dispatchEvent(
+          new MouseEvent("mouseup", { bubbles: true, clientX: x, button: 2, buttons: 1 }),
+        );
+        assert.ok(handle.layoutDrag);
+        handle.addEventListener("mouseup", (event) => event.stopPropagation(), { once: true });
+        handle.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x }));
+        assert.ok(!handle.layoutDrag);
+        assert.equal(handle.querySelector(".lumine-pane-cursor-overlay"), null);
+      } finally {
+        handle.resizeStopped(false);
+      }
+    });
 
     it("adds and removes panes in the direction that the pane is being dragged", async function () {
       const leftPane = container.getActivePane();
@@ -496,13 +517,33 @@ describe("PaneContainerElement", function () {
       });
 
       it("unsubscribes from mouse events", function () {
-        globalThis.assertCalledWith(document.addEventListener, "mousemove", element.resizePane);
-        globalThis.assertCalledWith(document.addEventListener, "mouseup", element.resizeStopped);
+        globalThis.assertCalledWith(
+          document.addEventListener,
+          "mousemove",
+          element.resizePane,
+          true,
+        );
+        globalThis.assertCalledWith(
+          document.addEventListener,
+          "mouseup",
+          element.resizeStopped,
+          true,
+        );
         assert.equal(element.resizeStopped.mock.callCount(), 0);
         container.destroy();
         assert.equal(element.resizeStopped.mock.callCount(), 1);
-        globalThis.assertCalledWith(document.removeEventListener, "mousemove", element.resizePane);
-        globalThis.assertCalledWith(document.removeEventListener, "mouseup", element.resizeStopped);
+        globalThis.assertCalledWith(
+          document.removeEventListener,
+          "mousemove",
+          element.resizePane,
+          true,
+        );
+        globalThis.assertCalledWith(
+          document.removeEventListener,
+          "mouseup",
+          element.resizeStopped,
+          true,
+        );
         assert.equal(element.layoutDrag, null);
       });
     });

@@ -222,6 +222,17 @@ describe("workspace drop preview rendering", () => {
     assert.equal(document.activeElement, controls);
   });
 
+  it("preserves the drop preview across a control blur until the window loses focus", () => {
+    controls.focus();
+    showFullPreview();
+    assert.equal(manager.overlay.matches(":popover-open"), true);
+    controls.dispatchEvent(new FocusEvent("blur", { relatedTarget: item }));
+    assert.equal(manager.overlay.matches(":popover-open"), true);
+    window.dispatchEvent(new FocusEvent("blur"));
+    assert.equal(manager.overlay.matches(":popover-open"), false);
+    assert.equal(manager.activeClaim, null);
+  });
+
   it("removes the preview from the top layer when a drag ends", () => {
     const { dataTransfer } = showFullPreview();
     assert.equal(manager.overlay.matches(":popover-open"), true);

@@ -51,13 +51,15 @@ module.exports = class WorkspaceDropSurface {
     const dragLeave = (event) => this.handleDragLeave(event);
     const drop = (event) => void this.handleDrop(event).catch((error) => console.error(error));
     const dragEnd = () => this.clearActiveClaim();
-    const blur = () => this.clearActiveClaim();
+    const blur = (event) => {
+      if (event.target === window) this.clearActiveClaim();
+    };
     this.element.addEventListener("dragenter", dragEnter, true);
     this.element.addEventListener("dragover", dragOver, true);
     this.element.addEventListener("dragleave", dragLeave, true);
     this.element.addEventListener("drop", drop, true);
     window.addEventListener("dragend", dragEnd, true);
-    window.addEventListener("blur", blur, true);
+    window.addEventListener("blur", blur);
     const boundElement = this.element;
     this.domSubscriptions.add(
       new Disposable(() => {
@@ -66,7 +68,7 @@ module.exports = class WorkspaceDropSurface {
         boundElement.removeEventListener("dragleave", dragLeave, true);
         boundElement.removeEventListener("drop", drop, true);
         window.removeEventListener("dragend", dragEnd, true);
-        window.removeEventListener("blur", blur, true);
+        window.removeEventListener("blur", blur);
       }),
     );
   }

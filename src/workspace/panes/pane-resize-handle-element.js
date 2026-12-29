@@ -56,6 +56,7 @@ class PaneResizeHandleElement extends HTMLElement {
     const origin = previous.getBoundingClientRect();
     // The hit area extends to either side of the actual divider. Use the
     // same content-box dimensions as the ratio calculation throughout.
+    this.lastResizeCoordinate = this.isHorizontal ? e.clientX : e.clientY;
     this.resizeGrabOffset = this.isHorizontal
       ? previous.clientWidth - (e.clientX - origin.left)
       : previous.clientHeight - (e.clientY - origin.top);
@@ -69,8 +70,8 @@ class PaneResizeHandleElement extends HTMLElement {
       this.overlay.classList.add(this.isHorizontal ? "horizontal" : "vertical");
       this.appendChild(this.overlay);
     }
-    this.resizeDocument.addEventListener("mousemove", this.resizePane);
-    this.resizeDocument.addEventListener("mouseup", this.resizeStopped);
+    this.resizeDocument.addEventListener("mousemove", this.resizePane, true);
+    this.resizeDocument.addEventListener("mouseup", this.resizeStopped, true);
     this.layoutFocusSubscription = onDidLoseLayoutFocus(this.resizeDocument, this.resizeStopped);
     this.layoutDrag = beginLayoutDrag(this.resizeDocument);
   }
@@ -78,12 +79,16 @@ class PaneResizeHandleElement extends HTMLElement {
   resizeStopped(eventOrFlush = true) {
     if (eventOrFlush?.button > 0 && eventOrFlush.buttons & 1) return;
     const layoutDrag = this.layoutDrag;
+    if (layoutDrag && eventOrFlush?.type === "mouseup" && eventOrFlush.button === 0) {
+      const position = this.isHorizontal ? eventOrFlush.clientX : eventOrFlush.clientY;
+      if (position !== this.lastResizeCoordinate) this.pendingResizePosition = position;
+    }
     if (eventOrFlush !== false) this.flushPendingResize();
     if (layoutDrag !== this.layoutDrag) return;
     this.resizeFrame.cancel();
     this.pendingResizePosition = null;
-    this.resizeDocument?.removeEventListener("mousemove", this.resizePane);
-    this.resizeDocument?.removeEventListener("mouseup", this.resizeStopped);
+    this.resizeDocument?.removeEventListener("mousemove", this.resizePane, true);
+    this.resizeDocument?.removeEventListener("mouseup", this.resizeStopped, true);
     this.layoutFocusSubscription?.dispose();
     this.layoutFocusSubscription = null;
     this.resizeDockSubscription?.dispose();
@@ -124,7 +129,8 @@ class PaneResizeHandleElement extends HTMLElement {
       return this.resizeStopped();
     }
     if (!this.layoutDrag) return;
-    this.pendingResizePosition = this.isHorizontal ? clientX : clientY;
+    this.lastResizeCoordinate = this.isHorizontal ? clientX : clientY;
+    this.pendingResizePosition = this.lastResizeCoordinate;
     this.resizeFrame.schedule(this.resizeWindow, this.flushPendingResize);
   }
 

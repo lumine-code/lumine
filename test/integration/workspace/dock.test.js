@@ -1001,7 +1001,7 @@ describe("Dock", () => {
           new MouseEvent("mousedown", { clientX: bounds.left, clientY: bounds.top, buttons: 1 }),
         );
         window.dispatchEvent(new MouseEvent("mousemove", { ...position, buttons: 1 }));
-        window.dispatchEvent(new MouseEvent("mouseup"));
+        window.dispatchEvent(new MouseEvent("mouseup", position));
       }
 
       left.setState({ visible: true, size: 150 });
@@ -1110,6 +1110,31 @@ describe("Dock", () => {
       return target;
     }
 
+    it("ends a dock resize when a control consumes the final mouseup", async () => {
+      const dock = getDock("left");
+      dock.getActivePane().activateItem(copyableElement("div", ["left"]));
+      await showDock(dock);
+      const divider = dock.getElement().querySelector(".lumine-dock-resize-handle");
+      const bounds = divider.getBoundingClientRect();
+      const clientX = bounds.left + bounds.width / 2;
+      const clientY = bounds.top + bounds.height / 4;
+      await waitForHit(divider, clientX, clientY);
+      assert.equal(pressAt(clientX, clientY), divider);
+      try {
+        assert.ok(dock.layoutDrag);
+        divider.dispatchEvent(
+          new MouseEvent("mouseup", { bubbles: true, clientX, clientY, button: 2, buttons: 1 }),
+        );
+        assert.ok(dock.layoutDrag);
+        divider.addEventListener("mouseup", (event) => event.stopPropagation(), { once: true });
+        divider.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX, clientY }));
+        assert.ok(!dock.layoutDrag);
+        assert.equal(dock.state.resizing, false);
+      } finally {
+        dock.cancelResize();
+      }
+    });
+
     it("keeps the left dock grip usable after closing the first of three center panes", async () => {
       const dock = getDock("left");
       dock.getActivePane().activateItem(copyableElement("div", ["left"]));
@@ -1138,7 +1163,7 @@ describe("Dock", () => {
       window.dispatchEvent(
         new MouseEvent("mousemove", { clientX: x + 50, clientY: y, buttons: 1 }),
       );
-      window.dispatchEvent(new MouseEvent("mouseup"));
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x + 50, clientY: y }));
       assert.equal(dock.getElement().getBoundingClientRect().width, width + 50);
     });
 
@@ -1203,7 +1228,14 @@ describe("Dock", () => {
           assert.equal(target === grip, onGrip);
           if (offset === -3.5) assert.equal(target, item);
           assert.equal(Boolean(dock.layoutDrag), onGrip);
-          window.dispatchEvent(new MouseEvent("mouseup"));
+          window.dispatchEvent(
+            new MouseEvent(
+              "mouseup",
+              location === "bottom"
+                ? { clientX: cross, clientY: position }
+                : { clientX: position, clientY: cross },
+            ),
+          );
         }
       });
     }
@@ -1305,12 +1337,12 @@ describe("Dock", () => {
           assert.ok(Math.abs(insideTrack - dividerX) > 2.5);
           assert.equal(pressAt(adjacent, y), divider);
           assert.notEqual(dock.layoutDrag, null);
-          window.dispatchEvent(new MouseEvent("mouseup"));
+          window.dispatchEvent(new MouseEvent("mouseup", { clientX: adjacent, clientY: y }));
 
           await waitForHit(track, insideTrack, y);
           assert.equal(track.contains(pressAt(insideTrack, y)), true);
           assert.equal(dock.layoutDrag, null);
-          window.dispatchEvent(new MouseEvent("mouseup"));
+          window.dispatchEvent(new MouseEvent("mouseup", { clientX: insideTrack, clientY: y }));
         }
       });
 
@@ -1329,7 +1361,7 @@ describe("Dock", () => {
         const y = (trackBounds.top + trackBounds.bottom) / 2;
         assert.equal(pressAt(x, y), grip);
         assert.notEqual(dock.layoutDrag, null);
-        window.dispatchEvent(new MouseEvent("mouseup"));
+        window.dispatchEvent(new MouseEvent("mouseup", { clientX: x, clientY: y }));
       });
     }
 
@@ -1342,14 +1374,14 @@ describe("Dock", () => {
       const x = (rect.left + rect.right) / 2;
       assert.equal(pressAt(x, rect.bottom - 1), divider);
       assert.notEqual(dock.layoutDrag, null);
-      window.dispatchEvent(new MouseEvent("mouseup"));
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x, clientY: rect.bottom - 1 }));
 
       const y = rect.bottom - 4;
       await waitForHit(track, x, y);
       const target = pressAt(x, y);
       assert.equal(track.contains(target), true);
       assert.equal(dock.layoutDrag, null);
-      window.dispatchEvent(new MouseEvent("mouseup"));
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x, clientY: y }));
     });
 
     for (const location of ["left", "right"]) {
@@ -1371,7 +1403,7 @@ describe("Dock", () => {
         await waitForHit(scrollport, x, y);
         assert.equal(pressAt(x, y), scrollport);
         assert.equal(dock.layoutDrag, null);
-        window.dispatchEvent(new MouseEvent("mouseup"));
+        window.dispatchEvent(new MouseEvent("mouseup", { clientX: x, clientY: y }));
       });
     }
   });

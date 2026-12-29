@@ -395,6 +395,7 @@ module.exports = class Dock {
     if (this.destroyed || this.layoutDrag || !this.state.visible || this.state.restoring) return;
     const element = this.getElement();
     if (!element.isConnected || !element.ownerDocument.defaultView) return;
+    this.lastResizeCoordinate = event && this.resizeCoordinate(event);
     this.resizeGrabOffset = 0;
     // Keep the grabbed point under the pointer, including presses off the line.
     if (event) {
@@ -403,8 +404,8 @@ module.exports = class Dock {
     }
     this.resizeDocument = element.ownerDocument;
     this.resizeWindow = this.resizeDocument.defaultView;
-    this.resizeWindow.addEventListener("mousemove", this.handleMouseMove);
-    this.resizeWindow.addEventListener("mouseup", this.handleMouseUp);
+    this.resizeWindow.addEventListener("mousemove", this.handleMouseMove, true);
+    this.resizeWindow.addEventListener("mouseup", this.handleMouseUp, true);
     this.layoutFocusSubscription = onDidLoseLayoutFocus(this.resizeDocument, this.handleMouseUp);
     this.layoutDrag = beginLayoutDrag(this.resizeDocument);
     this.setResizing(true);
@@ -529,6 +530,7 @@ module.exports = class Dock {
     }
 
     if (!this.layoutDrag) return;
+    this.lastResizeCoordinate = this.resizeCoordinate(event);
     const position = (this.pendingResizePosition ??= {});
     position.clientX = event.clientX;
     position.clientY = event.clientY;
@@ -553,6 +555,10 @@ module.exports = class Dock {
     this.setState({ size: Math.min(this.maximumSize(), Math.max(MINIMUM_SIZE, size)) });
   }
 
+  resizeCoordinate(event) {
+    return this.location === "bottom" ? event.clientY : event.clientX;
+  }
+
   resizeSizeAt(rect, { clientX, clientY }) {
     switch (this.location) {
       case "left":
@@ -571,6 +577,15 @@ module.exports = class Dock {
 
   handleMouseUp(event) {
     if (!this.layoutDrag || (event?.button > 0 && event.buttons & 1)) return;
+    // The release can overtake a coalesced move. An unchanged coordinate
+    // must not turn a simple click into a resize or force a layout read.
+    if (
+      event?.type === "mouseup" &&
+      event.button === 0 &&
+      this.lastResizeCoordinate != null &&
+      this.resizeCoordinate(event) !== this.lastResizeCoordinate
+    )
+      this.pendingResizePosition = event;
     // Ending the layout drag flushes deferred editor measurements, so settle
     // the last queued pointer position before notifying those subscribers.
     const layoutDrag = this.layoutDrag;
@@ -578,8 +593,8 @@ module.exports = class Dock {
     if (layoutDrag !== this.layoutDrag) return;
     this.resizeFrame.cancel();
     this.pendingResizePosition = null;
-    this.resizeWindow?.removeEventListener("mousemove", this.handleMouseMove);
-    this.resizeWindow?.removeEventListener("mouseup", this.handleMouseUp);
+    this.resizeWindow?.removeEventListener("mousemove", this.handleMouseMove, true);
+    this.resizeWindow?.removeEventListener("mouseup", this.handleMouseUp, true);
     this.layoutFocusSubscription?.dispose();
     this.layoutFocusSubscription = null;
     this.layoutDrag = null;

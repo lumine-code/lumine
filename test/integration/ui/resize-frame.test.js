@@ -11,9 +11,11 @@ const {
 } = require("../../../src/workspace/layout/layout-drag");
 
 describe("frame-bound layout resizing", () => {
+  let dockPointer, dividerPointer;
   let frames, nextFrameId, docks, dividers, fixtures, subscriptions;
 
   beforeEach((t) => {
+    dockPointer = dividerPointer = undefined;
     frames = new Map();
     nextFrameId = 1;
     docks = [];
@@ -89,11 +91,12 @@ describe("frame-bound layout resizing", () => {
     const rect = dock.element.getBoundingClientRect();
     const clientX = dock.location === "right" ? rect.right - size : rect.left + size;
     const clientY = dock.location === "bottom" ? rect.bottom - size : rect.top + 10;
-    window.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, buttons, button: 0 }));
+    dockPointer = { clientX, clientY };
+    window.dispatchEvent(new MouseEvent("mousemove", { ...dockPointer, buttons, button: 0 }));
   }
 
   function releaseDock() {
-    window.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { ...dockPointer, button: 0 }));
   }
 
   function makeSide() {
@@ -142,6 +145,7 @@ describe("frame-bound layout resizing", () => {
 
   function startDivider({ handle }, offset = 0) {
     const rect = handle.getBoundingClientRect();
+    dividerPointer = { clientX: rect.left + offset, clientY: rect.top + offset };
     handle.dispatchEvent(
       new MouseEvent("mousedown", {
         button: 0,
@@ -155,11 +159,12 @@ describe("frame-bound layout resizing", () => {
   function moveDivider({ horizontal, origin }, size, buttons = 1) {
     const clientX = origin.left + (horizontal ? size : 10);
     const clientY = origin.top + (horizontal ? 10 : size);
-    document.dispatchEvent(new MouseEvent("mousemove", { clientX, clientY, buttons, button: 0 }));
+    dividerPointer = { clientX, clientY };
+    document.dispatchEvent(new MouseEvent("mousemove", { ...dividerPointer, buttons, button: 0 }));
   }
 
   function releaseDivider() {
-    document.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+    document.dispatchEvent(new MouseEvent("mouseup", { ...dividerPointer, button: 0 }));
   }
 
   function previousSize({ previous, horizontal }) {
@@ -168,6 +173,19 @@ describe("frame-bound layout resizing", () => {
 
   describe("docks", () => {
     for (const location of ["left", "right", "bottom"]) {
+      it("uses the release position before the next " + location + " dock frame", () => {
+        const dock = makeDock(location);
+        dock.handleResizeHandleDragStart();
+        moveDock(dock, 220);
+        const delta = location === "left" ? 30 : -30;
+        dockPointer[location === "bottom" ? "clientY" : "clientX"] += delta;
+        releaseDock();
+        assert.equal(dockSize(dock), 250);
+        advanceFrame();
+        assert.equal(dockSize(dock), 250);
+        assert.equal(isLayoutDragActive(), false);
+      });
+
       it(`commits only the latest ${location} dock size in a pointer burst`, (t) => {
         const dock = makeDock(location);
         dock.handleResizeHandleDragStart();
@@ -444,6 +462,25 @@ describe("frame-bound layout resizing", () => {
 
   describe("pane dividers", () => {
     for (const horizontal of [true, false]) {
+      it(
+        "settles the " +
+          (horizontal ? "horizontal" : "vertical") +
+          " split at release after a painted move",
+        () => {
+          const divider = makeDivider(horizontal);
+          startDivider(divider);
+          moveDivider(divider, 170);
+          advanceFrame();
+          assert.equal(previousSize(divider), 170);
+          dividerPointer[horizontal ? "clientX" : "clientY"] += 30;
+          releaseDivider();
+          assert.equal(previousSize(divider), 200);
+          advanceFrame();
+          assert.equal(previousSize(divider), 200);
+          assert.equal(isLayoutDragActive(), false);
+        },
+      );
+
       it(`keeps the grabbed edge of the ${horizontal ? "horizontal" : "vertical"} grip under the pointer`, () => {
         const divider = makeDivider(horizontal);
         const initial = previousSize(divider);
