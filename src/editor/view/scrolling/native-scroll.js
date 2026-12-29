@@ -423,13 +423,15 @@ class NativeScroll {
   updateLayer(layer, animation) {
     const height = this.view.getPhysicalScrollHeight() + "px";
     if (layer.style.height !== height) layer.style.height = height;
+    // A layer bound during the scroll callback can paint before its
+    // ScrollTimeline is sampled. Give it the same underlying position as
+    // the text and gutter. The active animation replaces this transform.
+    layer.style.transform = this.directTransform();
     if (!this.verticalActive || !this.frames) {
       if (animation.effect.target) animation.effect.target = null;
-      layer.style.transform = this.directTransform();
     } else {
       animation.effect.setKeyframes(this.frames);
       if (!animation.effect.target) animation.effect.target = layer;
-      layer.style.transform = "";
     }
   }
 
@@ -439,6 +441,9 @@ class NativeScroll {
     // the same two stops and pixel steps onto the thumb's shorter track.
     const rail = this.view.refs.verticalScrollbar.scrollbar;
     if (!this.verticalActive || !this.frames || !rail.maximum) return rail.follow(null);
+    // Match the first text position even before Blink samples the new
+    // timeline. Later positions are published by the animation until release.
+    if (!rail.motion) rail.updatePosition(this.view.getScrollTop());
     const ratio = rail.travel / rail.maximum;
     rail.follow(
       this.timeline,

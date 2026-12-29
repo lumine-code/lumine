@@ -341,6 +341,7 @@ class TextEditorElement extends HTMLElement {
    * Bind an empty positioning layer to the vertical motion of the rendered
    * lines. Place children relative to this layer's top, including mounted
    * rows outside the viewport. The editor owns its transform and height.
+   * Read {@link #getVerticalScrollLayerLayout} after the lines are laid out.
    * Clip the layer to the editor in its parent. Dispose before removing it.
    * @param {HTMLElement} layer
    * @returns {Disposable}
@@ -354,6 +355,45 @@ class TextEditorElement extends HTMLElement {
     return new Disposable(() => {
       this.verticalScrollLayers.delete(layer);
       this.component?.nativeScroll?.removeLayer(layer);
+    });
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Get the geometry of a layer bound by {@link #bindVerticalScrollLayer}.
+   * Read it in {@link #onDidLayoutVisibleLines} to use the mounted rows of
+   * that frame. Subtract `origin` from the row's document pixel position to
+   * place a child. The origin can change as the editor moves through a file.
+   * For an unbound viewport overlay use `renderedScrollTop` and
+   * `renderedScrollLeft`. Both offsets follow the displayed device pixels,
+   * including the last sample when the animation ends.
+   *
+   * @returns {Object|null} Frozen snapshot with inclusive `firstScreenRow` and
+   *   `lastScreenRow`, the rendered offsets, pixel `origin` and `animated`
+   *   indicating whether the layer currently follows Chromium's vertical
+   *   scroll timeline. Returns null without a visible, mounted layout.
+   * @category Scrolling
+   */
+  getVerticalScrollLayerLayout() {
+    const view = this.component;
+    const scroll = view?.nativeScroll;
+    if (
+      !view?.visible ||
+      !view.attached ||
+      view.mountedTileStartRow == null ||
+      view.mountedTileEndRow == null ||
+      view.mountedTileEndRow <= view.mountedTileStartRow
+    )
+      return null;
+    return Object.freeze({
+      firstScreenRow: view.mountedTileStartRow,
+      lastScreenRow: view.mountedTileEndRow - 1,
+      renderedScrollTop: view.renderedScrollTop,
+      renderedScrollLeft: view.renderedScrollLeft,
+      origin: scroll?.origin ?? view.renderedScrollTop,
+      animated: Boolean(scroll?.verticalActive && scroll.frames),
     });
   }
 

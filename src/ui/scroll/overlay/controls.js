@@ -129,11 +129,13 @@ module.exports = function createControls() {
       onScroll,
       onDragChange = () => {},
       stretchTrack = false,
+      timelineOwnsPosition = false,
     }) {
       this.orientation = orientation;
       this.onScroll = onScroll;
       this.onDragChange = onDragChange;
       this.stretchTrack = stretchTrack;
+      this.timelineOwnsPosition = timelineOwnsPosition;
       this.element = document.createElement("div");
       this.element.className = `lumine-scrollbar ${orientation}`;
       this.element.dataset.scrollbarChrome = "";
@@ -214,6 +216,15 @@ module.exports = function createControls() {
       const offset = this.maximum ? (this.metrics.position / this.maximum) * this.travel : 0;
       if (offset === this.lastOffset) return;
       this.lastOffset = offset;
+      // The editor samples its own scroll timeline on both axes. Updating
+      // the underlying CSS as well dirties style before it measures a
+      // selection. Keep the logical position live for pointer takeover.
+      if (this.motion && this.timelineOwnsPosition) return;
+      this.writeOffset();
+    }
+
+    writeOffset() {
+      const offset = this.lastOffset;
       this.thumb.style.transform =
         this.orientation === "horizontal" ? `translateX(${offset}px)` : `translateY(${offset}px)`;
     }
@@ -237,11 +248,11 @@ module.exports = function createControls() {
       ]);
     }
 
-    // Keep the inline position current for hit testing and for instant
-    // handoff to a drag. During a gesture Blink samples the same timeline
-    // as the content, even between two renderer notifications.
+    // Install the final position before cancelling the compositor effect,
+    // including a drag or a keyboard command in the middle of a gesture.
     follow(timeline, frames) {
       if (!timeline || this.drag) {
+        if (this.motion && this.timelineOwnsPosition) this.writeOffset();
         this.motion?.cancel();
         this.motion = null;
       } else if (this.motion?.timeline === timeline) {

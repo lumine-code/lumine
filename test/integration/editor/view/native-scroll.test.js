@@ -1836,6 +1836,133 @@ describe("Native document scrolling", () => {
     assertRow(view, 401, 20);
   });
 
+  it("exposes the mounted window and its rebased origin to a synchronized layer", (t) => {
+    const { editor, element, view, port } = mount(t, {}, 32000);
+    const layer = document.createElement("div");
+    const mark = document.createElement("div");
+    layer.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    mark.style.cssText = "position:absolute;height:1px;width:1px";
+    layer.append(mark);
+    view.refs.scrollContainer.append(layer);
+    const binding = element.bindVerticalScrollLayer(layer);
+    t.after(() => binding.dispose());
+    const verify = (active) => {
+      const layout = element.getVerticalScrollLayerLayout();
+      assert.ok(Object.isFrozen(layout));
+      assert.equal(layout.animated, active);
+      assert.equal(layout.renderedScrollTop, view.renderedScrollTop);
+      assert.equal(layout.renderedScrollLeft, view.renderedScrollLeft);
+      assert.equal(layout.firstScreenRow, view.mountedTileStartRow);
+      assert.equal(layout.lastScreenRow, view.mountedTileEndRow - 1);
+      const row = element.getFirstVisibleScreenRow() + 2;
+      assert.ok(layout.firstScreenRow <= row && row <= layout.lastScreenRow);
+      const offset = element.pixelPositionAfterBlocksForScreenRow(row) - layout.origin;
+      mark.style.top = offset + "px";
+      const line = view.lineComponentForRow(row).element;
+      assert.ok(Math.abs(line.getBoundingClientRect().top - mark.getBoundingClientRect().top) < 1);
+      return layout;
+    };
+    const first = verify(false);
+    element.setScrollTop(525000);
+    const last = verify(false);
+    assert.ok(last.origin > first.origin);
+    const snapshots = [];
+    const subscription = element.onDidLayoutVisibleLines(() => {
+      snapshots.push(element.getVerticalScrollLayerLayout());
+    });
+    t.after(() => subscription.dispose());
+    port.scrollTop += 128;
+    port.dispatchEvent(new Event("scroll"));
+    assert.deepEqual(verify(true), snapshots.at(-1));
+    port.dispatchEvent(new Event("scrollend"));
+    verify(false);
+    view.didHide();
+    assert.equal(element.getVerticalScrollLayerLayout(), null);
+    view.didShow();
+    verify(false);
+    editor.update({ nativeScrolling: false });
+    const direct = verify(false);
+    assert.equal(direct.origin, direct.renderedScrollTop);
+  });
+
+  it("positions a new layer before its scroll timeline has been sampled", (t) => {
+    const { element, view, port } = mount(t);
+    element.setScrollTop(3600);
+    port.scrollTop += 5;
+    port.dispatchEvent(new Event("scroll"));
+    const layer = document.createElement("div");
+    layer.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    view.refs.scrollContainer.append(layer);
+    const binding = element.bindVerticalScrollLayer(layer);
+    t.after(() => binding.dispose());
+    const { origin } = element.getVerticalScrollLayerLayout();
+    const fallback = `translateY(${origin - view.renderedScrollTop}px)`;
+    // The animation may remain pending until the next rendering step.
+    // Its underlying position must already match the two editor bands.
+    for (const surface of [layer, ...view.nativeScroll.bands]) {
+      assert.equal(surface.style.transform, fallback);
+      assert.equal(surface.getAnimations()[0].timeline, view.nativeScroll.timeline);
+    }
+  });
+
+  it("keeps a dormant element passive when reading scroll layer geometry", () => {
+    const element = document.createElement("lumine-text-editor");
+    assert.equal(element.component == null, true);
+    assert.equal(element.getVerticalScrollLayerLayout(), null);
+    assert.equal(element.component == null, true);
+  });
+
+  for (const axis of ["vertical", "horizontal"]) {
+    it(`hands the latest ${axis} position from the timeline to the thumb without rewriting it each frame`, (t) => {
+      const { editor, element, view, port } = mount(t);
+      editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+      view.updateSync();
+      const vertical = axis === "vertical";
+      const rail = (vertical ? view.refs.verticalScrollbar : view.refs.horizontalScrollbar)
+        .scrollbar;
+      const advance = (pixels) => {
+        if (vertical) port.scrollTop = pixels;
+        else port.scrollLeft = pixels;
+        port.dispatchEvent(new Event("scroll"));
+        assert.ok(rail.motion);
+        assert.equal(
+          rail.metrics.position,
+          vertical ? element.getScrollTop() : element.getScrollLeft(),
+        );
+      };
+      advance(20);
+      const initial = rail.thumb.style.transform;
+      const start = new DOMMatrix(initial);
+      assert.ok(Math.abs((vertical ? start.m42 : start.m41) - rail.lastOffset) < 0.001);
+      for (const position of [40, 100, 60]) advance(position);
+      assert.equal(rail.thumb.style.transform, initial);
+      const expected = (rail.metrics.position / rail.maximum) * rail.travel;
+      port.dispatchEvent(new Event("scrollend"));
+      assert.equal(rail.motion, null);
+      const physical = () => {
+        const key = vertical ? "top" : "left";
+        return rail.thumb.getBoundingClientRect()[key] - rail.element.getBoundingClientRect()[key];
+      };
+      assert.ok(Math.abs(physical() - expected) < 1);
+      advance(180);
+      const target = (rail.metrics.position / rail.maximum) * rail.travel;
+      const rect = rail.thumb.getBoundingClientRect();
+      rail.thumb.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          pointerId: 7,
+          clientX: rect.left + 2,
+          clientY: rect.top + 2,
+        }),
+      );
+      assert.ok(rail.drag);
+      assert.equal(rail.motion, null);
+      assert.ok(Math.abs(physical() - target) < 1);
+      rail.endDrag();
+    });
+  }
+
   it("releases a synchronized layer without cancelling either editor band", async (t) => {
     const { host, element, view } = mount(t);
     const layer = document.createElement("div");

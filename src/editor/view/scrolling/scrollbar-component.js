@@ -8,6 +8,7 @@ module.exports = class EditorScrollbarComponent {
     this.scrollbar = new OverlayScrollbar({
       document: props.document,
       orientation: props.orientation,
+      timelineOwnsPosition: true,
       onScroll: (position, { jump }) => {
         this.props[this.props.orientation === "horizontal" ? "scrollLeft" : "scrollTop"] = position;
         this.props.didScroll({ orientation: this.props.orientation, position, jump });
