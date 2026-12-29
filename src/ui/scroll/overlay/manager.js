@@ -305,10 +305,10 @@ module.exports = function createManager(DOMScrollbarController) {
       this.roots.add(root);
     }
 
-    attach(element, options = {}) {
+    attach(element, options = {}, initial) {
       let controller = this.controllers.get(element);
       if (!controller) {
-        controller = new DOMScrollbarController(this, element, options);
+        controller = new DOMScrollbarController(this, element, options, initial);
         this.controllers.set(element, controller);
       } else {
         Object.assign(controller.options, options);
@@ -339,7 +339,7 @@ module.exports = function createManager(DOMScrollbarController) {
       for (const root of roots) if (host.contains(root)) this.addRoot(root);
     }
 
-    scan(root) {
+    scan(root, additions) {
       if (!root?.isConnected || root.closest(excluded)) return;
       const host = root.closest(`[${inactive}]`);
       if (host) return this.deferScan(host, root);
@@ -354,7 +354,10 @@ module.exports = function createManager(DOMScrollbarController) {
           return;
         }
         const style = this.window.getComputedStyle(element);
-        if (/(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`)) this.attach(element);
+        if (/(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`)) {
+          if (additions) additions.push([element, DOMScrollbarController.initialState(element)]);
+          else this.attach(element);
+        }
       };
       if (root.matches(candidates)) inspect(root);
       const { NodeFilter } = this.window;
@@ -431,7 +434,25 @@ module.exports = function createManager(DOMScrollbarController) {
           return true;
         });
         this.roots.clear();
-        for (const root of roots) this.scan(root);
+        // Adding scrollbar classes changes native gutter space. Collect
+        // every new port's offsets before the first write, including ports
+        // inserted as separate roots by the same panel update.
+        const additions = [];
+        for (const root of roots) this.scan(root, additions);
+        for (const [element, initial] of additions) {
+          // A preceding attachment can synchronously close or move a view.
+          if (this.destroyed) return;
+          if (
+            !element.isConnected ||
+            element.ownerDocument !== this.document ||
+            this.controllers.has(element) ||
+            element.closest(excluded)
+          )
+            continue;
+          const host = element.closest(`[${inactive}]`);
+          if (host) this.deferScan(host, element);
+          else this.attach(element, {}, initial);
+        }
         // A retained pane's contents are skipped by Chromium. Reading an
         // extent, or even a computed style, would force them back into layout.
         // The visibility attribute above requests a fresh scan on return,

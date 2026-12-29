@@ -130,6 +130,63 @@ describe("Scrollbar event routing", () => {
     return fixture.controllers.map((controller) => testMocks.method(controller, "syncVisibility"));
   }
 
+  it("reads initial offsets for a group of new ports before writing any scrollbar classes", async (t) => {
+    const f = await fixture();
+    const host = f.node();
+    await f.flush();
+    const ports = Array.from({ length: 12 }, (_, i) => {
+      const port = f.node(host, "width:110px;height:60px;overflow:auto");
+      f.node(port, "width:350px;height:350px");
+      port.scrollTop = 50 + i;
+      port.scrollLeft = 20 + i;
+      return port;
+    });
+    const early = [];
+    for (const element of ports) {
+      for (const key of ["scrollTop", "scrollLeft"]) {
+        const read = Object.getOwnPropertyDescriptor(f.window.Element.prototype, key).get;
+        let first = true;
+        t.mock.getter(element, key, () => {
+          if (first && !ports.some((port) => port.classList.contains("lumine-scrollport")))
+            early.push(key);
+          first = false;
+          return read.call(element);
+        });
+      }
+    }
+    await f.flush();
+    assert.equal(early.length, 2 * ports.length);
+    for (const [i, port] of ports.entries()) {
+      const controller = f.manager.controllers.get(port);
+      assert.equal(controller.scrollTop, 50 + i);
+      assert.equal(controller.scrollLeft, 20 + i);
+      assert.ok(controller.geometry.visible);
+    }
+  });
+
+  it("skips a new port removed by an earlier attachment in the same scan", async () => {
+    const f = await fixture();
+    const host = f.node();
+    const retired = f.node(host, "width:120px;height:60px;overflow:auto");
+    f.window.customElements.define(
+      "test-scroll-owner",
+      class extends f.window.HTMLElement {
+        static observedAttributes = ["class"];
+        attributeChangedCallback() {
+          if (this.classList.contains("lumine-scrollport")) retired.remove();
+        }
+      },
+    );
+    const first = f.document.createElement("test-scroll-owner");
+    first.style.cssText = "display:block;width:120px;height:60px;overflow:auto";
+    first.dataset.scrollbarKind = "panel";
+    host.prepend(first);
+    await f.flush();
+    assert.ok(f.manager.controllers.has(first));
+    assert.equal(f.manager.controllers.has(retired), false);
+    assert.ok(!retired.classList.contains("lumine-scrollport"));
+  });
+
   it("skips retained tab contents and discovers their latest scrollports on return", async (t) => {
     const f = await fixture();
     const host = f.node();

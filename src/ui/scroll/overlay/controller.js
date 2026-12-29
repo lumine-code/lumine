@@ -12,12 +12,20 @@ module.exports = function createController({
   let nextAnchorId = 0;
 
   class DOMScrollbarController {
-    constructor(manager, element, options = {}) {
+    static initialState(element) {
+      return {
+        scrollTop: element.scrollTop,
+        scrollLeft: element.scrollLeft,
+        layout: scrollbarPresentation(element).layout,
+      };
+    }
+
+    constructor(manager, element, options = {}, initial) {
       // Capture the initial native offsets before chrome changes styles. This
       // distinguishes a real first movement from a delayed duplicate event,
       // including a scrollport restored to a nonzero offset before attaching.
-      this.scrollTop = element.scrollTop;
-      this.scrollLeft = element.scrollLeft;
+      this.scrollTop = initial?.scrollTop ?? element.scrollTop;
+      this.scrollLeft = initial?.scrollLeft ?? element.scrollLeft;
       this.positionVersion = 0;
       this.layoutVersion = 0;
       this.navigationVersion = 0;
@@ -50,7 +58,7 @@ module.exports = function createController({
       this.previousScrollbarWidth = element.style.scrollbarWidth;
       element.classList.add("lumine-scrollport");
       element.style.scrollbarWidth = "none";
-      this.layout = scrollbarPresentation(element, options).layout;
+      this.layout = initial?.layout ?? scrollbarPresentation(element, options).layout;
       element.classList.toggle("lumine-scrollport-gutter", this.layout === "gutter");
       const create = (orientation) =>
         new OverlayScrollbar({
