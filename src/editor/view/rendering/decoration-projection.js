@@ -5,6 +5,166 @@ const Point = require("../../../text/point");
 const Range = require("../../../text/range");
 const TextEditor = require("../../text-editor");
 
+// A drag changes the selection on nearly every frame. When the remaining
+// decorations are plain text classes, keep a single projection of their
+// current window. Check them *after* processing the preceding decorations:
+// a cursor or overlay callback can move a later marker synchronously.
+const textWindows = new WeakMap();
+
+function splitTextSuffix(view, decorations) {
+  const display = view.props.model.displayLayer;
+  if (decorations.size < 32 || decorations.size > 4096) {
+    textWindows.delete(display);
+    return;
+  }
+  const previous = textWindows.get(display);
+  const revision = display.buffer.getTextRevision();
+  // The first pass of a new edit cannot reuse screen positions. Only
+  // allocate new stamps if that revision actually gets another pass.
+  if (previous && previous.revision !== revision) {
+    textWindows.set(display, { revision });
+    return;
+  }
+  if (
+    !display.hasStandardCharacterWidth() ||
+    !display.hasStandardWrapBoundary() ||
+    view.renderedScreenLines.some((line) => line.startScreenColumn != null)
+  )
+    return;
+
+  const prefix = new Map();
+  const suffix = new Map();
+  for (const [marker, props] of decorations) {
+    if (props.length === 1 && props[0].type === "text") {
+      if (props[0].style || props[0].cursorAnchor) return;
+      suffix.set(marker, props);
+    } else {
+      if (
+        suffix.size ||
+        prefix.size >= 32 ||
+        props.some(({ type }) => type === "text" || Array.isArray(type))
+      )
+        return;
+      prefix.set(marker, props);
+    }
+  }
+  if (suffix.size >= 32) return { prefix, suffix };
+}
+
+function textWindow(view, decorations) {
+  const display = view.props.model.displayLayer;
+  if (
+    view.textDecorationState.boundaries.length ||
+    !display.hasStandardCharacterWidth() ||
+    !display.hasStandardWrapBoundary() ||
+    view.renderedScreenLines.some((line) => line.startScreenColumn != null)
+  )
+    return;
+  const start = view.getRenderedStartRow();
+  const end = view.getRenderedEndRow();
+  const revision = display.buffer.getTextRevision();
+  const previous = textWindows.get(display);
+  let matches =
+    previous &&
+    previous.start === start &&
+    previous.end === end &&
+    previous.count === decorations.size &&
+    previous.layout === display.layoutState &&
+    previous.mapping === display.mappingGeneration &&
+    previous.atomic === display.atomicSoftTabs &&
+    previous.ratio === display.ratioForCharacter &&
+    previous.wrap === display.isWrapBoundary &&
+    previous.revision === revision;
+
+  let index = 0;
+  for (const [marker, [props]] of decorations) {
+    if (
+      marker.hasChangeObservers ||
+      marker.layer.projectionOptions ||
+      marker.isDestroyed() ||
+      props.type !== "text" ||
+      props.cursorAnchor ||
+      props.style ||
+      typeof props.class !== "string"
+    )
+      return;
+    if (matches) {
+      const old = previous.markers.get(marker);
+      matches =
+        old?.index === index &&
+        old.className === props.class &&
+        old.marker === marker.bufferMarker.positionGeneration &&
+        old.buffer === marker.layer.bufferMarkerPositionGeneration &&
+        old.screen === marker.layer.screenPositionGeneration;
+    }
+    index++;
+  }
+  if (matches) return previous;
+
+  // A bulk layer clear must not keep retired markers alive. Stamp before
+  // requesting any range so that reentrant geometry changes miss on reuse.
+  const markers = new WeakMap();
+  index = 0;
+  for (const [marker, [props]] of decorations) {
+    markers.set(marker, {
+      index: index++,
+      className: props.class,
+      marker: marker.bufferMarker.positionGeneration,
+      buffer: marker.layer.bufferMarkerPositionGeneration,
+      screen: marker.layer.screenPositionGeneration,
+    });
+  }
+  return {
+    start,
+    end,
+    revision,
+    count: decorations.size,
+    markers,
+    layout: display.layoutState,
+    mapping: display.mappingGeneration,
+    atomic: display.atomicSoftTabs,
+    ratio: display.ratioForCharacter,
+    wrap: display.isWrapBoundary,
+  };
+}
+
+function projectDecorations(view, projected) {
+  const { model } = view.props;
+  const batch = view.getUnobservedDecorationScreenRanges(projected);
+
+  projected.forEach((decorations, marker) => {
+    const selectionMarker = view.columnPreview && marker.layer === model.selectionsMarkerLayer;
+    const entry = batch?.ranges.get(marker);
+    const displayLayer = view.props.model.displayLayer;
+    const canUseBatch =
+      entry &&
+      !marker.hasChangeObservers &&
+      !marker.isDestroyed() &&
+      displayLayer.mappingGeneration === batch.mappingGeneration &&
+      displayLayer.layoutState === batch.layoutState &&
+      displayLayer.ratioForCharacter === batch.ratioForCharacter &&
+      displayLayer.isWrapBoundary === batch.isWrapBoundary &&
+      displayLayer.atomicSoftTabs === batch.atomicSoftTabs &&
+      marker.layer.screenPositionGeneration === entry.screenGeneration &&
+      marker.layer.bufferMarkerPositionGeneration === entry.bufferGeneration &&
+      marker.bufferMarker.positionGeneration === entry.markerGeneration;
+    const screenRange = canUseBatch ? entry.range : marker.getScreenRange();
+    const reversed = marker.isReversed();
+    for (let i = 0; i < decorations.length; i++) {
+      const decoration = decorations[i];
+      if (selectionMarker) {
+        if (decoration.type === "line" && decoration.class === "cursor-line") continue;
+        if (
+          decoration.type === "cursor" ||
+          (decoration.type === "highlight" && decoration.class === "selection")
+        )
+          continue;
+      }
+      view.addDecorationToRender(decoration.type, decoration, marker, screenRange, reversed);
+    }
+  });
+}
+
 function constrainRangeToRows(range, startRow, endRow) {
   if (range.start.row < startRow || range.end.row >= endRow) {
     range = range.copy();
@@ -47,39 +207,13 @@ module.exports = {
         view.getRenderedStartRow(),
         view.getRenderedEndRow(),
       );
-    const batch = view.getUnobservedDecorationScreenRanges(decorationsByMarker);
-
-    decorationsByMarker.forEach((decorations, marker) => {
-      const selectionMarker = view.columnPreview && marker.layer === model.selectionsMarkerLayer;
-      const entry = batch?.ranges.get(marker);
-      const displayLayer = view.props.model.displayLayer;
-      const canUseBatch =
-        entry &&
-        !marker.hasChangeObservers &&
-        !marker.isDestroyed() &&
-        displayLayer.mappingGeneration === batch.mappingGeneration &&
-        displayLayer.layoutState === batch.layoutState &&
-        displayLayer.ratioForCharacter === batch.ratioForCharacter &&
-        displayLayer.isWrapBoundary === batch.isWrapBoundary &&
-        displayLayer.atomicSoftTabs === batch.atomicSoftTabs &&
-        marker.layer.screenPositionGeneration === entry.screenGeneration &&
-        marker.layer.bufferMarkerPositionGeneration === entry.bufferGeneration &&
-        marker.bufferMarker.positionGeneration === entry.markerGeneration;
-      const screenRange = canUseBatch ? entry.range : marker.getScreenRange();
-      const reversed = marker.isReversed();
-      for (let i = 0; i < decorations.length; i++) {
-        const decoration = decorations[i];
-        if (selectionMarker) {
-          if (decoration.type === "line" && decoration.class === "cursor-line") continue;
-          if (
-            decoration.type === "cursor" ||
-            (decoration.type === "highlight" && decoration.class === "selection")
-          )
-            continue;
-        }
-        view.addDecorationToRender(decoration.type, decoration, marker, screenRange, reversed);
-      }
-    });
+    const groups = splitTextSuffix(view, decorationsByMarker);
+    let projection;
+    if (groups) {
+      projectDecorations(view, groups.prefix);
+      projection = textWindow(view, groups.suffix);
+      if (!projection?.text) projectDecorations(view, groups.suffix);
+    } else projectDecorations(view, decorationsByMarker);
 
     if (view.columnPreview) {
       let index = 0;
@@ -107,7 +241,14 @@ module.exports = {
       view.decorationsToRender.overlays.sort((a, b) => a.priority - b.priority || a.id - b.id);
     }
 
-    renderTextDecorations(view);
+    if (projection?.text) view.decorationsToRender.text = projection.text;
+    else {
+      renderTextDecorations(view);
+      if (projection) {
+        projection.text = view.decorationsToRender.text;
+        textWindows.set(model.displayLayer, projection);
+      }
+    }
   },
 
   getUnobservedDecorationScreenRanges(view, decorationsByMarker) {

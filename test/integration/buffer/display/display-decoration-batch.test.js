@@ -51,6 +51,124 @@ describe("Decoration screen-range batches", () => {
     return ranges;
   }
 
+  function textMarkers() {
+    build(0, "abcdefghij\n".repeat(90));
+    const layer = editor.addMarkerLayer();
+    const style = { type: "text", class: "word" };
+    const decoration = editor.decorateMarkerLayer(layer, style);
+    const markers = Array.from({ length: 60 }, (_, row) =>
+      layer.markBufferRange([
+        [row, 1],
+        [row, 4],
+      ]),
+    );
+    const project = () => {
+      component.queryDecorationsToRender();
+      return component.decorationsToRender.text;
+    };
+    return { markers, decoration, style, layer, project };
+  }
+
+  it("reuses stable text classes during selection and reprojects moved or restyled words", (t) => {
+    const { markers, decoration, style, layer, project } = textMarkers();
+    const initial = project();
+    const read = t.mock.method(markers[1], "getScreenRange");
+    editor.setSelectedBufferRange(
+      [
+        [0, 3],
+        [42, 4],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    const drag = project();
+    assert.ok(drag === initial);
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(component.decorationsToMeasure.highlights.some((d) => d.className === "selection"));
+    markers[1].setBufferRange([
+      [1, 2],
+      [1, 5],
+    ]);
+    assert.equal(project()[1][0].column, 2);
+    style.class = "renamed";
+    assert.equal(project()[1][0].className, "renamed");
+    decoration.setPropertiesForMarker(markers[2], { type: "text", class: "special" });
+    assert.equal(project()[2][0].className, "special");
+    markers[1].destroy();
+    layer.markBufferRange([
+      [1, 4],
+      [1, 6],
+    ]);
+    assert.equal(project()[1][0].column, 4);
+    layer.clear();
+    assert.deepEqual(project(), []);
+  });
+
+  it("checks fresh geometry, styles, anchors and observation before reusing text classes", (t) => {
+    const { markers, decoration, project } = textMarkers();
+    const original = project();
+    editor.displayLayer.reset({ softWrapColumn: 5 });
+    const wrapped = project();
+    assert.ok(wrapped !== original);
+    assert.equal(wrapped[2][0].className, "word");
+    const rows = component.getRenderedEndRow();
+    component.getRenderedEndRow.mock.mockImplementation(() => rows - 10);
+    assert.ok(project() !== wrapped);
+    const sub = markers[1].onDidChange(() => {});
+    const read = t.mock.method(markers[1], "getScreenRange");
+    project();
+    project();
+    assert.ok(read.mock.callCount() >= 2);
+    sub.dispose();
+    decoration.setPropertiesForMarker(markers[0], {
+      type: "text",
+      class: "anchored",
+      style: { color: "red" },
+      cursorAnchor: "end",
+    });
+    const first = project();
+    assert.equal(first[0][0].style.color, "red");
+    assert.equal(first[0][1].cursorAnchor, "end");
+    assert.ok(project() !== first);
+  });
+
+  it("does not reindex the first frame of each edit or reuse a previous buffer revision", () => {
+    const { project } = textMarkers();
+    const first = project();
+    assert.ok(project() === first);
+    buffer.insert([0, 0], "xy");
+    const changed = project();
+    assert.ok(changed !== first);
+    assert.equal(changed[0][0].column, 3);
+    const warm = project();
+    assert.deepEqual(warm, changed);
+    assert.ok(warm !== changed);
+    assert.ok(project() === warm);
+    buffer.undo();
+    assert.deepEqual(project(), first);
+  });
+
+  it("uses a move from an earlier cursor callback in the same selection frame", (t) => {
+    const { markers, project } = textMarkers();
+    const initial = project();
+    assert.ok(project() === initial);
+    const original = component.addDecorationToRender.bind(component);
+    let updated = false;
+    t.mock.method(component, "addDecorationToRender", (type, ...args) => {
+      if (!updated && type === "cursor") {
+        updated = true;
+        markers[7].setBufferRange([
+          [7, 3],
+          [7, 6],
+        ]);
+      }
+      return original(type, ...args);
+    });
+    const fresh = project();
+    assert.ok(updated);
+    assert.equal(fresh[7][0].column, 3);
+    assert.equal(fresh[7][1].column, 6);
+  });
+
   it("batches uncached decorations while retaining observed marker getters", (t) => {
     const markers = build();
     const observed = markers.slice(0, 4);
