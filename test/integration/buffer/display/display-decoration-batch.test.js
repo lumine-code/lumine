@@ -51,8 +51,9 @@ describe("Decoration screen-range batches", () => {
     return ranges;
   }
 
-  function textMarkers() {
+  function textMarkers(setup) {
     build(0, "abcdefghij\n".repeat(90));
+    setup?.();
     const layer = editor.addMarkerLayer();
     const style = { type: "text", class: "word" };
     const decoration = editor.decorateMarkerLayer(layer, style);
@@ -68,6 +69,71 @@ describe("Decoration screen-range batches", () => {
     };
     return { markers, decoration, style, layer, project };
   }
+
+  it("reuses fixed hints while still projecting mixed diagnostic and gutter markers", (t) => {
+    let diagnostic;
+    const text = { type: "text", class: "warning" };
+    const number = { type: "line-number", class: "dot" };
+    const { markers, decoration, project } = textMarkers(() => {
+      const layer = editor.addMarkerLayer();
+      editor.decorateMarkerLayer(layer, text);
+      editor.decorateMarkerLayer(layer, number);
+      diagnostic = layer.markBufferRange([
+        [65, 1],
+        [65, 3],
+      ]);
+    });
+    const hint = { type: "text", class: "hint", style: Object.freeze({ color: "red" }) };
+    decoration.setPropertiesForMarker(markers[4], hint);
+    const first = project();
+    assert.equal(first[65][0].className, "warning");
+    assert.equal(first[4][0].style.color, "red");
+    const read = t.mock.method(markers[5], "getScreenRange");
+    number.class = "changed";
+    assert.ok(project() === first);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(component.decorationsToRender.lineNumbers.get("line-number")[65], "changed");
+    text.class = "error";
+    const second = project();
+    assert.equal(second[65][0].className, "error");
+    assert.ok(project() === second);
+    diagnostic.setBufferRange([
+      [66, 2],
+      [66, 4],
+    ]);
+    const moved = project();
+    assert.equal(moved[65], undefined);
+    assert.equal(moved[66][0].column, 2);
+    assert.equal(moved[66][0].className, "error");
+    diagnostic.destroy();
+    assert.equal(project()[66], undefined);
+  });
+
+  it("rechecks a changed style object, mutable values and frozen getters", () => {
+    const { markers, decoration, project } = textMarkers();
+    const set = (style) =>
+      decoration.setPropertiesForMarker(markers[8], { type: "text", class: "hint", style });
+    set(Object.freeze({ color: "red" }));
+    const fixed = project();
+    assert.ok(project() === fixed);
+    set(Object.freeze({ color: "blue" }));
+    assert.equal(project()[8][0].style.color, "blue");
+    const style = { color: "lime" };
+    set(style);
+    assert.equal(project()[8][0].style.color, "lime");
+    style.color = "purple";
+    assert.equal(project()[8][0].style.color, "purple");
+    set(
+      Object.freeze({
+        get color() {
+          return style.color;
+        },
+      }),
+    );
+    assert.equal(project()[8][0].style.color, "purple");
+    style.color = "olive";
+    assert.equal(project()[8][0].style.color, "olive");
+  });
 
   it("reuses stable text classes during selection and reprojects moved or restyled words", (t) => {
     const { markers, decoration, style, layer, project } = textMarkers();

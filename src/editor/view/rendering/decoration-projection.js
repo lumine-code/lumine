@@ -6,10 +6,25 @@ const Range = require("../../../text/range");
 const TextEditor = require("../../text-editor");
 
 // A drag changes the selection on nearly every frame. When the remaining
-// decorations are plain text classes, keep a single projection of their
+// decorations are stable text styles, keep a single projection of their
 // current window. Check them *after* processing the preceding decorations:
 // a cursor or overlay callback can move a later marker synchronously.
 const textWindows = new WeakMap();
+
+const stableStyles = new WeakSet();
+
+// Reuse only immutable CSS data. Even a frozen accessor can return a new
+// value on every paint. Mutable declarations must still be read each time.
+function stableStyle(style) {
+  if (stableStyles.has(style)) return true;
+  if (typeof style !== "object" || !Object.isFrozen(style)) return false;
+  for (const key of Reflect.ownKeys(style)) {
+    const { value } = Object.getOwnPropertyDescriptor(style, key);
+    if (typeof value !== "string" && typeof value !== "number") return false;
+  }
+  stableStyles.add(style);
+  return true;
+}
 
 function splitTextSuffix(view, decorations) {
   const display = view.props.model.displayLayer;
@@ -36,15 +51,10 @@ function splitTextSuffix(view, decorations) {
   const suffix = new Map();
   for (const [marker, props] of decorations) {
     if (props.length === 1 && props[0].type === "text") {
-      if (props[0].style || props[0].cursorAnchor) return;
+      if (props[0].cursorAnchor) return;
       suffix.set(marker, props);
     } else {
-      if (
-        suffix.size ||
-        prefix.size >= 32 ||
-        props.some(({ type }) => type === "text" || Array.isArray(type))
-      )
-        return;
+      if (suffix.size || prefix.size >= 32 || props.some(({ type }) => Array.isArray(type))) return;
       prefix.set(marker, props);
     }
   }
@@ -54,7 +64,7 @@ function splitTextSuffix(view, decorations) {
 function textWindow(view, decorations) {
   const display = view.props.model.displayLayer;
   if (
-    view.textDecorationState.boundaries.length ||
+    view.textDecorationState.cursorAnchors.size ||
     !display.hasStandardCharacterWidth() ||
     !display.hasStandardWrapBoundary() ||
     view.renderedScreenLines.some((line) => line.startScreenColumn != null)
@@ -76,28 +86,49 @@ function textWindow(view, decorations) {
     previous.wrap === display.isWrapBoundary &&
     previous.revision === revision;
 
+  // Diagnostics can decorate a single marker as both text and a gutter
+  // number. They have already been projected in source order. Check their
+  // actual endpoints too, since earlier callbacks can move them.
+  const { boundaries, byMarker } = view.textDecorationState;
+  if (boundaries.length !== 2 * byMarker.size) return;
+  matches = matches && previous.prefixSize === byMarker.size;
+  const groups = [byMarker, decorations];
   let index = 0;
-  for (const [marker, [props]] of decorations) {
-    if (
-      marker.hasChangeObservers ||
-      marker.layer.projectionOptions ||
-      marker.isDestroyed() ||
-      props.type !== "text" ||
-      props.cursorAnchor ||
-      props.style ||
-      typeof props.class !== "string"
-    )
-      return;
-    if (matches) {
-      const old = previous.markers.get(marker);
-      matches =
-        old?.index === index &&
-        old.className === props.class &&
-        old.marker === marker.bufferMarker.positionGeneration &&
-        old.buffer === marker.layer.bufferMarkerPositionGeneration &&
-        old.screen === marker.layer.screenPositionGeneration;
+  for (const group of groups) {
+    for (const [marker, properties] of group) {
+      const props = properties[0];
+      if (
+        properties.length !== 1 ||
+        marker.hasChangeObservers ||
+        marker.layer.projectionOptions ||
+        marker.isDestroyed() ||
+        props.type !== "text" ||
+        props.cursorAnchor ||
+        (props.style && !stableStyle(props.style)) ||
+        typeof props.class !== "string"
+      )
+        return;
+      if (matches) {
+        const old = previous.markers.get(marker);
+        matches =
+          old?.index === index &&
+          old.className === props.class &&
+          old.style === props.style &&
+          old.marker === marker.bufferMarker.positionGeneration &&
+          old.buffer === marker.layer.bufferMarkerPositionGeneration &&
+          old.screen === marker.layer.screenPositionGeneration;
+        if (matches && group === byMarker) {
+          const left = boundaries[index * 2].position;
+          const right = boundaries[index * 2 + 1].position;
+          matches =
+            old.startRow === left.row &&
+            old.startColumn === left.column &&
+            old.endRow === right.row &&
+            old.endColumn === right.column;
+        }
+      }
+      index++;
     }
-    index++;
   }
   if (matches) return previous;
 
@@ -105,20 +136,34 @@ function textWindow(view, decorations) {
   // requesting any range so that reentrant geometry changes miss on reuse.
   const markers = new WeakMap();
   index = 0;
-  for (const [marker, [props]] of decorations) {
-    markers.set(marker, {
-      index: index++,
-      className: props.class,
-      marker: marker.bufferMarker.positionGeneration,
-      buffer: marker.layer.bufferMarkerPositionGeneration,
-      screen: marker.layer.screenPositionGeneration,
-    });
+  for (const group of groups) {
+    for (const [marker, [props]] of group) {
+      const stamp = {
+        index,
+        className: props.class,
+        style: props.style,
+        marker: marker.bufferMarker.positionGeneration,
+        buffer: marker.layer.bufferMarkerPositionGeneration,
+        screen: marker.layer.screenPositionGeneration,
+      };
+      if (group === byMarker) {
+        const left = boundaries[index * 2].position;
+        const right = boundaries[index * 2 + 1].position;
+        stamp.startRow = left.row;
+        stamp.startColumn = left.column;
+        stamp.endRow = right.row;
+        stamp.endColumn = right.column;
+      }
+      markers.set(marker, stamp);
+      index++;
+    }
   }
   return {
     start,
     end,
     revision,
     count: decorations.size,
+    prefixSize: byMarker.size,
     markers,
     layout: display.layoutState,
     mapping: display.mappingGeneration,
