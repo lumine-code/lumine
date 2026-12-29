@@ -19,7 +19,10 @@ function watch(window) {
   let modified = false;
   let deadline = retiredUntil.get(window) ?? 0;
   const remaining = deadline - window.performance.now();
-  let owner = remaining > 0 ? retired : null;
+  // A new clock origin cannot inherit a deadline expressed in the old
+  // window's time. A live handoff never has more than its full gap left.
+  let owner = remaining > 0 && remaining <= RETIRE_MS ? retired : null;
+  if (!owner) retiredUntil.delete(window);
   let outsideOwner = owner === retired;
   let timer = owner ? window.setTimeout(expire, remaining) : null;
 
