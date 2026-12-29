@@ -8,11 +8,7 @@ const frame = () => new Promise(requestAnimationFrame);
 const lines = (text) => Array(150).fill(text).join("\n");
 
 function mount(t, options = {}, text = lines("a".repeat(75))) {
-  const media = window.matchMedia.bind(window);
-  const preference = Object.assign(new EventTarget(), { matches: false });
-  t.mock.method(window, "matchMedia", (query) =>
-    query === "(prefers-reduced-motion: reduce)" ? preference : media(query),
-  );
+  require("../../../../spec/helpers/enable-scroll-motion")(t);
   const editor = new TextEditor({
     autoHeight: false,
     autoWidth: false,
@@ -36,13 +32,17 @@ function mount(t, options = {}, text = lines("a".repeat(75))) {
   const view = element.getComponent();
   view.updateSync();
   const port = view.refs.clientContainer;
-  const maximum = view.getMaxScrollLeft();
-  assert.ok(maximum > 30);
+  const estimate = view.getMaxScrollLeft();
+  assert.ok(estimate > 30);
   if (view.nativeScroll) {
     port.scrollLeft = port.scrollWidth;
     port.dispatchEvent(new Event("scroll"));
     port.dispatchEvent(new Event("scrollend"));
-  } else element.setScrollLeft(maximum);
+  } else element.setScrollLeft(estimate);
+  // A windowed line measures its final glyphs only after the pan. Its
+  // initial character-width estimate can differ from that measured extent.
+  const maximum = view.getMaxScrollLeft();
+  assert.ok(maximum > 30);
   assert.equal(element.getScrollLeft(), maximum);
   return { editor, element, view, maximum };
 }
@@ -169,6 +169,7 @@ describe("Horizontal scroll bounds after layout changes", () => {
     );
     assert.ok(view.renderOriginLeft > 0);
     assert.ok(view.renderedScreenLineForRow(0).startScreenColumn > 0);
+    checkBounds(view);
     editor.getBuffer().setTextInRange(
       [
         [0, 24000],

@@ -170,6 +170,7 @@ describe("Shifted text tiles", () => {
   });
 
   it("keeps a contiguous window across edits and bounded native wheel reversals", (t) => {
+    require("../../../../spec/helpers/enable-scroll-motion")(t);
     const editor = new TextEditor({
       autoHeight: false,
       autoWidth: false,

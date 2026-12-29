@@ -1,6 +1,7 @@
 "use strict";
 
-const { describe, it } = require("node:test");
+const { beforeEach, describe, it } = require("node:test");
+const enableScrollMotion = require("../../../../spec/helpers/enable-scroll-motion");
 const assert = require("node:assert/strict");
 const TextEditor = require("../../../../src/editor/text-editor");
 const { conditionPromise } = require("../../../../spec/helpers/async-spec-helpers");
@@ -45,6 +46,8 @@ function pulse(scroll, altKey = false) {
 }
 
 describe("Native scroll state in background tabs", () => {
+  beforeEach((t) => enableScrollMotion(t));
+
   it("resumes a tab restored before the visibility observers see it leave", async (t) => {
     const { editor, other, view, element } = documents();
     const pane = lumine.workspace.paneForItem(editor);
@@ -254,6 +257,7 @@ describe("Native scroll state in background tabs", () => {
     const { editor, element, view, port, switchAway } = documents();
     const extra = await lumine.workspace.openEditorWindow({ show: false });
     t.after(() => lumine.workspace.discardEditorWindows());
+    enableScrollMotion(t, extra.getDOMWindow());
     const targetPane = extra.getEditorContainer().getActivePane();
     element.setScrollTop(2000);
     const { track } = view.nativeScroll;

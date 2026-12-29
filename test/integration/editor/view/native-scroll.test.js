@@ -1,6 +1,7 @@
 "use strict";
 
-const { describe, it } = require("node:test");
+const { beforeEach, describe, it } = require("node:test");
+const enableScrollMotion = require("../../../../spec/helpers/enable-scroll-motion");
 const assert = require("node:assert/strict");
 const TextEditor = require("../../../../src/editor/text-editor");
 const { conditionPromise } = require("../../../../spec/helpers/async-spec-helpers");
@@ -93,6 +94,8 @@ function assertThumb(view, top) {
 }
 
 describe("Native document scrolling", () => {
+  beforeEach((t) => enableScrollMotion(t));
+
   for (const action of ["scrollToBottom", "thumb", "native"])
     it(`reaches the exact wrapped end via ${action} before background indexing finishes`, (t) => {
       const { editor, element, view, port } = narrowDocument(t);

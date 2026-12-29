@@ -1,4 +1,5 @@
-const { describe, afterEach, it } = require("node:test");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const enableScrollMotion = require("../../../../spec/helpers/enable-scroll-motion");
 const assert = require("node:assert/strict");
 const TextEditor = require("../../../../src/editor/text-editor");
 
@@ -6,6 +7,8 @@ describe("Keyboard scrolling", () => {
   const FRAME = 1000 / 60;
   const wheelScrollMultiplier = 0.3;
   const editors = [];
+
+  beforeEach((t) => enableScrollMotion(t));
 
   afterEach(() => {
     for (const editor of editors) editor.destroy();
