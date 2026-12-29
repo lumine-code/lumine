@@ -209,6 +209,7 @@ class WorkspaceElement extends HTMLElement {
         this.cancelDockReveal();
         this.paneContainer.removeEventListener("mouseenter", this.handleCenterEnter);
         this.paneContainer.removeEventListener("mouseleave", this.handleCenterLeave);
+        window.removeEventListener("mousedown", this.handleEdgesMouseMove, true);
         window.removeEventListener("mousemove", this.handleEdgesMouseMove);
         window.removeEventListener("dragend", this.handleDockDragEnd);
         window.removeEventListener("dragstart", this.handleDragStart);
@@ -231,6 +232,8 @@ class WorkspaceElement extends HTMLElement {
     this.addEventListener("focus", this.handleFocus.bind(this));
 
     window.addEventListener("dragstart", this.handleDragStart);
+    // Cancel a pending reveal even when an editor captures a stationary press.
+    window.addEventListener("mousedown", this.handleEdgesMouseMove, true);
     window.addEventListener("mousemove", this.handleEdgesMouseMove);
 
     this.panelContainers = {
@@ -384,16 +387,22 @@ class WorkspaceElement extends HTMLElement {
     window.removeEventListener("dragend", this.handleDockDragEnd);
   }
 
-  handleEdgesMouseMove({ clientX: x, clientY: y, target }) {
-    // The toggle overlaps the middle of the rail. Cancel a pending reveal
-    // immediately so its timer cannot cover the thumb before the next frame.
+  handleEdgesMouseMove({ clientX: x, clientY: y, target, type, buttons }) {
+    // Selection, divider and scrollbar drags already own the pointer. Neither
+    // measure the workspace nor slide a toggle under an active gesture.
     if (
+      type === "mousedown" ||
+      buttons ||
       target?.hasAttribute?.("data-scrollbar-chrome") ||
       target?.parentElement?.hasAttribute("data-scrollbar-chrome")
     ) {
       this.hoverFrame.cancel();
       this.cancelDockReveal();
-      this.hoveredDock?.setHovered(false);
+      if (this.hoveredDock) {
+        const toggle = target?.closest?.(".lumine-dock-toggle-button");
+        if (!toggle || !this.hoveredDock.getElement().contains(toggle))
+          this.hoveredDock.setHovered(false);
+      }
       return;
     }
     // Sample the final pointer position before paint. Crossing an edge and

@@ -22,6 +22,7 @@ describe("WorkspaceElement", () => {
       "pane-container",
       "pane-resize-handle",
       "panel-container",
+      "dock",
       "styles",
     ]) {
       assert.notEqual(window.customElements.get(`lumine-${name}`), undefined);
@@ -813,6 +814,55 @@ describe("WorkspaceElement", () => {
         );
       });
     }
+
+    it("cancels a pending dock reveal when pressing in the editor without moving", async () => {
+      const dock = lumine.workspace.getRightDock();
+      await moveMouseInViewport({ clientX: 595, clientY: 150 });
+      assert.ok(workspaceElement.pendingDockReveal);
+      workspaceElement.paneContainer.dispatchEvent(
+        new MouseEvent("mousedown", { clientX: 595, clientY: 150, bubbles: true, buttons: 1 }),
+      );
+      specClock.tick(250);
+      expectToggleButtonHidden(dock);
+    });
+
+    it("skips edge measurements during a held selection and still accepts a toggle click", async (t) => {
+      const dock = lumine.workspace.getRightDock();
+      const point = { clientX: 595, clientY: 150 };
+      const hover = t.mock.method(workspaceElement, "updateHoveredDock");
+      for (const buttons of [1, 3]) {
+        await moveMouseInViewport({ ...point, target: workspaceElement.paneContainer, buttons });
+        specClock.tick(250);
+        expectToggleButtonHidden(dock);
+      }
+      assert.equal(hover.mock.callCount(), 0);
+      await moveMouseInViewport(point);
+      specClock.tick(250);
+      expectToggleButtonVisible(dock, "icon-chevron-left");
+      const button = dock.refs.toggleButton.refs.innerElement;
+      button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, buttons: 1 }));
+      await moveMouseInViewport({ ...point, target: button.firstElementChild, buttons: 1 });
+      expectToggleButtonVisible(dock, "icon-chevron-left");
+      button.click();
+      assert.equal(dock.isVisible(), true);
+    });
+
+    it("keeps a tab drag's drop target available while suppressing pointer hover", async () => {
+      const dock = lumine.workspace.getRightDock();
+      const tab = document.createElement("div");
+      tab.setAttribute("is", "tabs-tab");
+      tab.item = { element: tab, getDefaultLocation: () => "right" };
+      workspaceElement.handleDragStart({ target: tab });
+      try {
+        await moveMouseInViewport({ clientX: 595, clientY: 150, target: tab, buttons: 1 });
+        expectToggleButtonVisible(dock, "icon-chevron-left");
+        dock.handleToggleButtonDragEnter();
+        assert.ok(dock.refs.innerElement.classList.contains("lumine-dock-open"));
+      } finally {
+        workspaceElement.handleDragEnd();
+      }
+      assert.ok(!dock.refs.innerElement.classList.contains("lumine-dock-open"));
+    });
 
     it("shows only the last dock reached before paint without rendering the entire dock", async (t) => {
       const left = lumine.workspace.getLeftDock();
