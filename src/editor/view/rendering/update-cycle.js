@@ -3,7 +3,7 @@
 const { UPDATE_MODE_NORMAL, UPDATE_MODE_SCROLL_TILES } = require("../component-helpers");
 const { originForOffset } = require("../scrolling/scroll-coordinate-space");
 const AnimationFrame = require("../../../ui/animation-frame");
-const selectionClassIsUnused = require("./selection-styles");
+const rootClassIsUnused = require("./selection-styles");
 
 // The document scheduler used to batch DOM reads and writes across editor
 // updates. In a Lumine window this is the view registry (`lumine.views`),
@@ -613,7 +613,7 @@ module.exports = {
     if (className === view.shapingClassName) return false;
     const previous = view.shapingClassName;
     view.shapingClassName = className;
-    if (!selectionClassIsUnused(view, previous, className)) view.queueMountedShapingUpdates();
+    if (!rootClassIsUnused(view, previous, className)) view.queueMountedShapingUpdates();
     return view.shapingUpdates.size > 0;
   },
 };

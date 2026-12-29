@@ -6,10 +6,22 @@
 // which work to try and has no bearing on whether a selector can match.
 const DENSE_TAG_COUNT = 16384;
 const MAX_RULES = 16384;
-const SELECTION = " has-selection";
 
-function selectionClassIsUnused(view, before, after) {
-  if (!before || (after !== before + SELECTION && before !== after + SELECTION)) return false;
+function rootClassIsUnused(view, before, after) {
+  if (!before || !after) return false;
+  // Packages also append command and keymap context classes. Only consider
+  // a single trailing token. Focus and mini changes can coincide with other
+  // styling inputs such as :focus-within or the mini attribute.
+  const [shorter, longer] = before.length < after.length ? [before, after] : [after, before];
+  if (!longer.startsWith(shorter + " ")) return false;
+  const token = longer.slice(shorter.length + 1);
+  if (
+    token === "is-focused" ||
+    token === "mini" ||
+    token === "editor" ||
+    !/^[a-zA-Z_][\w-]*$/.test(token)
+  )
+    return false;
   let tags = 0;
   for (const line of view.renderedScreenLines ?? []) {
     tags += line.tags.length;
@@ -26,8 +38,14 @@ function selectionClassIsUnused(view, before, after) {
   }
   let remaining = MAX_RULES;
   let oldClass, newClass;
+  // CSSOM serializes simple class names without escapes. A longer name
+  // like .hover-active-parameter does not depend on .hover-active.
+  const classSelector = new RegExp(
+    "\\." + token + "(?![\\w-])",
+    doc.compatMode === "BackCompat" ? "i" : "",
+  );
   function dependsOnClass(selector) {
-    if (selector.includes("has-selection")) return true;
+    if (classSelector.test(selector)) return true;
     if (!selector.includes("[")) return false;
     // Attribute selectors can notice an appended token without naming it.
     // Ask Blink to evaluate the class test, including substring matching.
@@ -45,11 +63,20 @@ function selectionClassIsUnused(view, before, after) {
     return false;
   }
   function needsCheck(rules) {
-    for (const rule of rules) {
-      // Imported sheets and @scope introduce additional selector contexts.
-      if (--remaining < 0 || "styleSheet" in rule || "start" in rule) return true;
-      if (rule.selectorText && dependsOnClass(rule.selectorText)) return true;
-      if (rule.cssRules?.length && needsCheck(rule.cssRules)) return true;
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      if (--remaining < 0 || "styleSheet" in rule) return true;
+      const selector = rule.selectorText;
+      if (selector && dependsOnClass(selector)) return true;
+      // Scope boundaries are selectors in their own right. An unrelated
+      // scoped sheet can stay open while editing another pane.
+      if ("start" in rule) {
+        if (!(rule instanceof doc.defaultView.CSSScopeRule)) return true;
+        if (rule.start && dependsOnClass(rule.start)) return true;
+        if (rule.end && dependsOnClass(rule.end)) return true;
+      }
+      const nested = rule.cssRules;
+      if (nested?.length && needsCheck(nested)) return true;
     }
     return false;
   }
@@ -66,4 +93,4 @@ function selectionClassIsUnused(view, before, after) {
   }
 }
 
-module.exports = selectionClassIsUnused;
+module.exports = rootClassIsUnused;
