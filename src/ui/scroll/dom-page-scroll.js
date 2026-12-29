@@ -116,6 +116,7 @@ module.exports = class DOMPageScroll extends PageScroll {
   scrollTo(options) {
     if (this.listeners.signal.aborted) return;
     this.interrupt();
+    if (!this.wheel) require("./dom-wheel-scroll").forPort(this.viewport)?.cancel();
     const scroll = (target) => {
       const request = this.viewport.scrollTo(target);
       this.nativeScroll = request;
@@ -188,6 +189,9 @@ module.exports = class DOMPageScroll extends PageScroll {
   applyStep(step, page) {
     this.cancel();
     if (!step || !this.viewport.clientHeight) return;
+    // A declarative wheel can own this viewport separately. A dispatched
+    // command has no physical keydown to retire that wheel for us.
+    if (!this.wheel) require("./dom-wheel-scroll").forPort(this.viewport)?.cancel();
     this.options.onStart?.();
     const top = this.viewport.scrollTop;
     if (top !== this.published) this.position = top;

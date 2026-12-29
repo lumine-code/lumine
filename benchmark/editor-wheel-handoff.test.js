@@ -8,6 +8,64 @@ const TextEditor = require("../src/editor/text-editor");
 const frame = () => new Promise(requestAnimationFrame);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test("a caret reveal interrupts a declarative nested wheel before another frame", async (t) => {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    t.skip("A discrete wheel animation requires motion to be enabled");
+    return;
+  }
+  lumine.config.set("core.smoothScrolling", true);
+  lumine.config.set("core.wheelScrollMultiplier", 1);
+  lumine.config.set("core.wheelScrollDuration", 120);
+  const outer = document.createElement("div");
+  outer.style.cssText =
+    "position:fixed;left:40px;top:40px;z-index:10000;width:400px;height:240px;overflow:auto";
+  const port = document.createElement("div");
+  port.setAttribute("data-scroll-wheel", "");
+  port.style.cssText = "width:300px;height:120px;overflow:auto;overscroll-behavior-y:contain";
+  const content = document.createElement("div");
+  content.style.height = "2000px";
+  port.append(content);
+  outer.append(port, content.cloneNode());
+  globalThis.attachToDOM(outer);
+  const controller = lumine.scrollbars.attach(port);
+  t.after(() => {
+    controller.dispose();
+    outer.remove();
+  });
+  await frame();
+  await frame();
+  await globalThis.waitForFrames(() => port.getAttribute("data-lumine-scrollable")?.includes("y"), {
+    description: "the nested port to report vertical overflow",
+  });
+  const rect = port.getBoundingClientRect();
+  const point = { x: Math.round(rect.left + 40), y: Math.round(rect.top + 50) };
+  await ipcRenderer.invoke("lumine:window", "sendInputEvent", { type: "mouseMove", ...point });
+  await globalThis.waitForFrames(() => port.matches(":hover"), {
+    description: "the nested port to receive pointer input",
+  });
+  await ipcRenderer.invoke("lumine:window", "sendInputEvent", {
+    type: "mouseWheel",
+    ...point,
+    deltaY: -120,
+    deltaX: 0,
+    canScroll: true,
+  });
+  await globalThis.waitForFrames(() => port.scrollTop > 0, {
+    description: "the nested port to start scrolling",
+  });
+  const partial = port.scrollTop;
+  assert.ok(partial < 120, "An intermediate discrete frame was not sampled");
+  lumine.scrollbars.interrupt(port);
+  port.scrollTop = 950;
+  await frame();
+  lumine.scrollbars.interrupt(port);
+  port.scrollTo({ top: 30, behavior: "instant" });
+  await wait(340);
+  assert.equal(port.scrollTop, 30);
+  assert.equal(outer.scrollTop, 0);
+  console.log(JSON.stringify({ partial, final: port.scrollTop, parent: outer.scrollTop }));
+});
+
 // Run separately from functional CI. A mouseWheel sent by Electron exercises
 // Chromium's discrete scrolling curve. CDP can apply the full step at once.
 test("typing takes over a wheel selection before the last compositor frame", async (t) => {

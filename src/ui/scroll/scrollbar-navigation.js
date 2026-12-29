@@ -152,7 +152,7 @@ function bindNavigation(
         isAvailable: ({ target }) => ownsTarget(manager, element, target, viewport),
         didDispatch(event) {
           event.stopPropagation();
-          scroller.interrupt();
+          manager.interrupt(viewport);
           // Adoption can precede the destination's scheduled layout scan.
           // Retire the old document's chrome before reading native positions.
           const controller = manager.documents
@@ -202,7 +202,9 @@ function bindNavigation(
     active: { get: () => scroller.active },
     finished: { get: () => scroller.finished },
   });
-  subscriptions.interrupt = () => scroller.interrupt();
+  subscriptions.interrupt = () => {
+    if (!subscriptions.disposed) manager.interrupt(viewport);
+  };
   return subscriptions;
 }
 

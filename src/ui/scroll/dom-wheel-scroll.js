@@ -386,13 +386,21 @@ module.exports = class DOMWheelScroll {
   }
 
   cancel() {
-    if (this.retired) this.correctPosition();
+    if (this.retired) {
+      // One command can interrupt the keyboard binding, move the port
+      // and then reveal its declarative scrollbar in the same turn.
+      // Keep that write instead of treating it as a late browser frame.
+      if (this.retired.writing) this.rememberPosition();
+      else this.correctPosition();
+    }
     this.retireNative();
     if (this.animator.isAnimating()) this.animator.cancel();
-    if (this.retired) {
+    if (this.retired && !this.retired.writing) {
       const state = this.retired;
+      state.writing = true;
       // An interrupting caller can write its destination in the same turn.
       queueMicrotask(() => {
+        state.writing = false;
         if (this.retired === state) this.rememberPosition();
       });
     }

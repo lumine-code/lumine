@@ -51,10 +51,7 @@ module.exports = class ScrollbarManager {
       manager = new DOMScrollbarManager({
         document,
         bindWheel: (port) => this.createPageScroller(port, { wheel: true }),
-        interruptNavigation: (port) => {
-          const owners = this.pageScrollersByPort.get(port);
-          if (owners) for (const owner of owners) owner.interrupt();
-        },
+        interruptNavigation: (port) => this.interrupt(port),
         bindPanel: (controller) => {
           const port = controller.element;
           const binding = bindModifiedWheel(
@@ -123,6 +120,22 @@ module.exports = class ScrollbarManager {
     if (element.matches("lumine-text-editor"))
       return element.getComponent?.()?.revealScrollbars() ?? false;
     return this.documents.get(element.ownerDocument)?.reveal(element) ?? false;
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
+   * Interrupt managed wheel and keyboard movement on one DOM scrollport.
+   * Call immediately before writing its new position, including on a
+   * data-scroll-wheel surface without an explicit navigation handle.
+   * @param {HTMLElement} viewport - The scrolling element itself.
+   * @returns {void}
+   * @category DOM Surfaces
+   */
+  interrupt(viewport) {
+    const owners = this.pageScrollersByPort.get(viewport);
+    if (owners) for (const owner of owners) owner.interrupt();
   }
 
   /**

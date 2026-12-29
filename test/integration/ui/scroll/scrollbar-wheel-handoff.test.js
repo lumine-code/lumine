@@ -86,6 +86,65 @@ describe("Wheel input on a managed DOM scrollport", () => {
   for (const declarative of [false, true]) {
     const kind = declarative ? "declarative" : "explicit";
 
+    it("stops " + kind + " wheel input on a dispatched edge command", async (t) => {
+      const fixture = mount(t, { declarative });
+      start(fixture);
+      const { port, navigation } = fixture;
+      await lumine.commands.dispatch(port, "core:move-to-top");
+      assert.equal(navigation.active, false);
+      assert.equal(port.scrollTop, 0);
+      tail(port, 0, 215);
+    });
+
+    it(
+      "interrupts " + kind + " wheel input from a navigation binding on the same port",
+      async (t) => {
+        const fixture = mount(t, { declarative });
+        start(fixture);
+        const { port, navigation, binding } = fixture;
+        binding.interrupt();
+        port.scrollTop = 500;
+        assert.equal(navigation.active, false);
+        await Promise.resolve();
+        tail(port, 500, 215);
+      },
+    );
+
+    it("preserves a reveal through late " + kind + " wheel input on both axes", async (t) => {
+      const parent = mount(t);
+      const child = mount(t, { declarative, parent: parent.content, behavior: "contain" });
+      const { port, navigation, binding } = child;
+      publish(parent.port, 257, 215);
+      start(child);
+      // Only one native wheel can own the gesture. Use the independent
+      // keyboard controller to verify that interrupt stays on this port.
+      await lumine.commands.dispatch(parent.port, "core:scroll-up");
+      assert.equal(parent.binding.active, true);
+      const finished = navigation.finished;
+      lumine.scrollbars.interrupt(port);
+      port.scrollTop = 950;
+      lumine.scrollbars.interrupt(port);
+      assert.equal(port.scrollTop, 950);
+      assert.equal(parent.binding.active, true);
+      parent.binding.interrupt();
+      await finished;
+      assert.equal(navigation.active, false);
+      tail(port, 950, 215);
+      lumine.scrollbars.interrupt(port);
+      port.scrollTo({ top: 30, left: 16, behavior: "instant" });
+      await Promise.resolve();
+      tail(port, 30, 16);
+      await lumine.commands.dispatch(port, "core:scroll-down");
+      assert.ok(binding.active);
+      lumine.scrollbars.interrupt(port);
+      port.scrollTop = 67;
+      await binding.finished;
+      assert.equal(binding.active, false);
+      tail(port, 67, 16);
+      assert.deepEqual([parent.port.scrollTop, parent.port.scrollLeft], [257, 215]);
+      assert.doesNotThrow(() => lumine.scrollbars.interrupt(document.createElement("div")));
+    });
+
     it("keeps a grabbed thumb at rest after " + kind + " wheel input ends", async (t) => {
       const fixture = mount(t, { declarative });
       const { port, controller, navigation, wheel } = fixture;
@@ -153,6 +212,15 @@ describe("Wheel input on a managed DOM scrollport", () => {
     publish(port, 370);
     assert.equal(port.scrollTop, 370);
     assert.equal(DOMWheelScroll.forPort(port), undefined);
+  });
+
+  it("keeps a replacement gesture independent of a retired navigation handle", (t) => {
+    const fixture = mount(t, { declarative: true });
+    const { binding, navigation } = fixture;
+    binding.dispose();
+    start(fixture);
+    binding.interrupt();
+    assert.equal(navigation.active, true);
   });
 
   it("drops the retired motion when the port leaves its document", (t) => {
