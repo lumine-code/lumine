@@ -737,6 +737,31 @@ describe("PaneElement", function () {
       assert.equal(document.activeElement, item);
     });
 
+    it("leaves focus with an external field chosen while activating the item", (t) => {
+      const field = document.createElement("input");
+      const item = copyableElement("div");
+      pane.activateItem(item);
+      globalThis.attachToDOM(paneElement);
+      globalThis.attachToDOM(field);
+      const focus = t.mock.method(item, "focus", () => field.focus());
+      paneElement.focusActiveView();
+      assert.equal(focus.mock.callCount(), 1);
+      assert.ok(document.activeElement === field);
+    });
+
+    it("restores normal focus handling after a view throws during activation", (t) => {
+      const item = copyableElement("div");
+      pane.activateItem(item);
+      globalThis.attachToDOM(paneElement);
+      const failure = new Error("failed focus");
+      t.mock.method(item, "focus", () => {
+        throw failure;
+      });
+      const previous = paneElement.isActivating;
+      assert.throws(() => paneElement.activated(), failure);
+      assert.equal(paneElement.isActivating, previous);
+    });
+
     it("falls back to the pane when the active view cannot take focus from its tab bar", function () {
       const item = copyableElement("div");
       pane.activateItem(item);

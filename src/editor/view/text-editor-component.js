@@ -1574,7 +1574,21 @@ module.exports = class TextEditorComponent {
   // Called by TextEditorElement so that focus events can be handled before
   // the element is attached to the DOM.
   didFocus() {
-    if (!this.visible) this.didShow();
+    if (!this.visible) {
+      // A visibility observer can deliberately focus another field or
+      // switch documents before this event reaches the editor input.
+      const { model } = this.props;
+      const root = this.element.getRootNode();
+      const redirecting = root.activeElement === this.element;
+      this.didShow();
+      if (
+        this.props.model !== model ||
+        model.isDestroyed() ||
+        this.element.component !== this ||
+        (redirecting && root.activeElement !== this.element)
+      )
+        return;
+    }
 
     if (!this.focused) {
       this.focused = true;

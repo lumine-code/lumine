@@ -188,23 +188,35 @@ class PaneElement extends HTMLElement {
   // this pane, which silently drops focus on `body`, and a no-op `view.focus()`
   // would leave it there: no element in the workspace focused, no keymap
   // context beyond `body`. The pane element itself (tabindex -1) is what keeps
-  // keystrokes in this pane, so take it whenever the view did not take focus.
+  // keystrokes in this pane. A view can also move focus to a separate field.
   focusActiveView() {
     const view = this.getActiveView();
     if (view) {
+      const document = this.ownerDocument;
+      const previous = document.activeElement;
       view.focus();
-      if (view.contains(this.ownerDocument.activeElement)) return;
+      const current = document.activeElement;
+      if (
+        view.contains(current) ||
+        (current &&
+          current !== previous &&
+          current !== document.body &&
+          current !== document.documentElement)
+      )
+        return;
     }
     this.focus();
   }
 
   activated() {
+    const previous = this.isActivating;
     this.isActivating = true;
-    if (!this.hasFocus()) {
+    try {
       // Don't steal focus from children.
-      this.focusActiveView();
+      if (!this.hasFocus()) this.focusActiveView();
+    } finally {
+      this.isActivating = previous;
     }
-    this.isActivating = false;
   }
 
   activeStatusChanged(active) {

@@ -62,6 +62,29 @@ describe("TextEditorComponent", () => {
       assert.equal(document.activeElement, component.refs.cursorsAndInput.refs.hiddenInput);
     });
 
+    it("respects the focus chosen by a visibility observer during the first reveal", (t) => {
+      const { component, element } = buildComponent({ attach: false });
+      const field = document.createElement("input");
+      globalThis.attachToDOM(field);
+      element.style.display = "none";
+      globalThis.attachToDOM(element);
+      const wasFocused = component.focused;
+      const visibility = element.onDidChangeVisibility((visible) => {
+        if (visible) field.focus();
+      });
+      t.after(() => visibility.dispose());
+      element.style.display = "block";
+      element.focus();
+      assert.ok(document.activeElement === field, "reveal stole focus from the new field");
+      assert.equal(component.focused, wasFocused);
+      assert.equal(element.matches(":focus-within"), false);
+      assert.ok(!component.cursorsBlinking);
+      visibility.dispose();
+      element.focus();
+      assert.ok(document.activeElement === component.getHiddenInput());
+      assert.equal(component.focused, true);
+    });
+
     it("gracefully handles a focus event that occurs prior to detecting the element has become visible", async () => {
       const { component, element } = buildComponent({ attach: false });
       element.style.display = "none";
