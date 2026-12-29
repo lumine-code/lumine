@@ -21,6 +21,21 @@ describe("Auto-indent plans", () => {
     return editor;
   }
 
+  // Query-capture overrides, resolver events and the deferred marker paste
+  // path belong to the in-process language mode. Worker paste has its own
+  // atomic preparation and cancellation tests in prepared-paste.test.js.
+  async function buildInline(...args) {
+    const previous = lumine.grammars.syntaxExecution;
+    lumine.grammars.syntaxExecution = "inline";
+    try {
+      const editor = await build(...args);
+      assert.notEqual(editor.getBuffer().getLanguageMode().asynchronousSyntax, true);
+      return editor;
+    } finally {
+      lumine.grammars.syntaxExecution = previous;
+    }
+  }
+
   it("carries preceding indentation through a sparse plain-text plan", async () => {
     const editor = lumine.workspace.buildTextEditor();
     editors.push(editor);
@@ -36,7 +51,9 @@ describe("Auto-indent plans", () => {
   it("carries absolute indentation between rows while returning additive hints", async () => {
     const editor = await build("if (ok) {\n    foo();\nbar();\n}");
     const mode = editor.getBuffer().getLanguageMode();
-    const levels = mode.suggestedIndentForBufferRows(1, 2, 4, { preserveLeadingWhitespace: true });
+    const levels = await mode.suggestedIndentForBufferRows(1, 2, 4, {
+      preserveLeadingWhitespace: true,
+    });
     assert.deepEqual(
       [...levels],
       [
@@ -44,7 +61,7 @@ describe("Auto-indent plans", () => {
         [2, 1],
       ],
     );
-    editor.autoIndentBufferRows(1, 2, { preserveLeadingWhitespace: true });
+    await editor.autoIndentBufferRows(1, 2, { preserveLeadingWhitespace: true });
     assert.equal(editor.getText(), "if (ok) {\n    foo();\n    bar();\n}");
     editor.undo();
     assert.equal(editor.getText(), "if (ok) {\n    foo();\nbar();\n}");
@@ -59,7 +76,7 @@ describe("Auto-indent plans", () => {
         [0, column],
       ]),
     );
-    editor.insertNewline();
+    await editor.insertNewline();
     await editor.whenGrammarSettled();
     assert.equal(editor.getText(), "if (ok) {\n    foo();\n    bar();}");
     editor.undo();
@@ -80,7 +97,7 @@ describe("Auto-indent plans", () => {
       ),
     );
     t.mock.method(editor, "suggestedIndentForBufferRow", () => null);
-    editor.autoIndentBufferRows(0, 1);
+    await editor.autoIndentBufferRows(0, 1);
     assert.equal(editor.getText(), "    first\n        second");
   });
 
@@ -95,14 +112,14 @@ describe("Auto-indent plans", () => {
     for (const hint of [null, undefined, NaN, Infinity, -1, "2"]) {
       suggest.mock.mockImplementation(() => hint);
       dedent.mock.mockImplementation(() => hint);
-      editor.autoIndentBufferRow(0);
-      editor.autoDecreaseIndentForBufferRow(0);
+      await editor.autoIndentBufferRow(0);
+      await editor.autoDecreaseIndentForBufferRow(0);
       assert.equal(editor.getText(), "    value();");
     }
   });
 
   it("continues to typing dedent rules when a reindent-only capture does not apply", async (t) => {
-    const editor = await build("if (ok) {\n    }");
+    const editor = await buildInline("if (ok) {\n    }");
     const mode = editor.getBuffer().getLanguageMode();
     mode.ensureQueriesForLayersSync("indentsQuery");
     const query = mode.rootLanguageLayer.queries.indentsQuery;
@@ -126,7 +143,7 @@ describe("Auto-indent plans", () => {
   it("uses resulting tab-stop columns rather than adding indentation levels arithmetically", async () => {
     const source = "      if (ok) {\n\tfoo();\nbar();\n}";
     const editor = await build(source);
-    editor.autoIndentBufferRows(1, 2, { preserveLeadingWhitespace: true });
+    await editor.autoIndentBufferRows(1, 2, { preserveLeadingWhitespace: true });
     assert.equal(editor.indentationForBufferRow(1), 2);
     assert.equal(editor.indentationForBufferRow(2), 2);
   });
@@ -140,7 +157,7 @@ describe("Auto-indent plans", () => {
           [row, 9],
         ]),
       );
-      editor.insertText("\r\n");
+      await editor.insertText("\r\n");
       await editor.whenGrammarSettled();
       assert.equal(editor.getText(), "if (ok) {\r\n    x();}\r\n".repeat(count));
     }
@@ -150,7 +167,7 @@ describe("Auto-indent plans", () => {
     const editor = await build("if (ok) {\nfoo();\n}\n".repeat(100));
     const original = editor.getText();
     const layout = t.mock.method(editor.getBuffer(), "updateDisplayLayersForChange");
-    editor.autoIndentBufferRows(0, editor.getLastBufferRow());
+    await editor.autoIndentBufferRows(0, editor.getLastBufferRow());
     assert.equal(editor.getText(), "if (ok) {\n    foo();\n}\n".repeat(100));
     assert.equal(layout.mock.callCount(), 1);
     editor.undo();
@@ -161,19 +178,19 @@ describe("Auto-indent plans", () => {
     const editor = await build("if (ok) {\n    foo();\n}");
     editor.setCursorBufferPosition([1, 2]);
     const revision = editor.getBuffer().getTextRevision();
-    editor.autoIndentBufferRows(1, 1);
+    await editor.autoIndentBufferRows(1, 1);
     assert.deepEqual(editor.getCursorBufferPosition().serialize(), [1, 2]);
     assert.equal(editor.getBuffer().getTextRevision(), revision);
   });
 
   it("discards a plan when an indent observer changes the buffer during planning", async () => {
-    const editor = await build("if (ok) {\nfoo();\n}");
+    const editor = await buildInline("if (ok) {\nfoo();\n}");
     const resolver = editor.getBuffer().getLanguageMode().indentResolver;
     const subscription = resolver.onDidSuggestIndent(() => {
       subscription.dispose();
       editor.getBuffer().append("\n// later");
     });
-    editor.autoIndentBufferRows(0, 2);
+    await editor.autoIndentBufferRows(0, 2);
     assert.equal(editor.getText(), "if (ok) {\nfoo();\n}\n// later");
   });
 
@@ -227,7 +244,7 @@ describe("Auto-indent plans", () => {
   it("owns each deferred paste range and releases markers on completion or cancellation", async (t) => {
     for (const stale of [false, true]) {
       const original = "if (one) {\n\n}\nif (two) {\n\n}\n";
-      const editor = await build(original);
+      const editor = await buildInline(original);
       const mode = editor.getBuffer().getLanguageMode();
       t.mock.method(mode, "shouldParseSynchronously", () => false);
       editor.setSelectedBufferRanges([
@@ -291,7 +308,7 @@ describe("Auto-indent plans", () => {
           [1, 4],
         ],
       ]);
-      editor.insertNewline();
+      await editor.insertNewline();
       await editor.whenGrammarSettled();
       assert.equal(editor.getText(), "\n    \n\n    ");
       editor.undo();
@@ -308,13 +325,12 @@ describe("Auto-indent plans", () => {
     it(`matches sequential indentation across blank lines in ${scope}`, async () => {
       const batch = await build(text, scope),
         scalar = await build(text, scope);
-      scalar.transact(() => {
-        for (let row = 0; row <= scalar.getLastBufferRow(); row++) scalar.autoIndentBufferRow(row);
-      });
-      batch.autoIndentBufferRows(0, batch.getLastBufferRow());
+      for (let row = 0; row <= scalar.getLastBufferRow(); row++)
+        await scalar.autoIndentBufferRow(row);
+      await batch.autoIndentBufferRows(0, batch.getLastBufferRow());
       assert.equal(batch.getText(), scalar.getText());
       const once = batch.getText();
-      batch.autoIndentBufferRows(0, batch.getLastBufferRow());
+      await batch.autoIndentBufferRows(0, batch.getLastBufferRow());
       assert.equal(batch.getText(), once);
     });
   }

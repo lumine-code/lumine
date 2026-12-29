@@ -37,13 +37,13 @@ describe("TextEditor", () => {
   describe("editor.autoIndent", () => {
     describe("when editor.autoIndent is false (default)", () => {
       describe("when `indent` is triggered", () => {
-        it("does not auto-indent the line", () => {
+        it("does not auto-indent the line", async () => {
           editor.setCursorBufferPosition([1, 30]);
-          editor.insertText("\n ");
+          await editor.insertText("\n ");
           assert.equal(editor.lineTextForBufferRow(2), " ");
 
           editor.update({ autoIndent: false });
-          editor.indent();
+          await editor.indent();
           assert.equal(editor.lineTextForBufferRow(2), "  ");
         });
       });
@@ -55,72 +55,72 @@ describe("TextEditor", () => {
       });
 
       describe("when `indent` is triggered", () => {
-        it("auto-indents the line", () => {
+        it("auto-indents the line", async () => {
           editor.setCursorBufferPosition([1, 30]);
-          editor.insertText("\n ");
+          await editor.insertText("\n ");
           assert.equal(editor.lineTextForBufferRow(2), " ");
 
           editor.update({ autoIndent: true });
-          editor.indent();
+          await editor.indent();
           assert.equal(editor.lineTextForBufferRow(2), "    ");
         });
       });
 
       describe("when a newline is added", () => {
         describe("when the line preceding the newline adds a new level of indentation", () => {
-          it("indents the newline to one additional level of indentation beyond the preceding line", () => {
+          it("indents the newline to one additional level of indentation beyond the preceding line", async () => {
             editor.setCursorBufferPosition([1, Infinity]);
-            editor.insertText("\n");
+            await editor.insertText("\n");
             assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
           });
         });
 
         describe("when the line preceding the newline doesn't add a level of indentation", () => {
-          it("indents the new line to the same level as the preceding line", () => {
+          it("indents the new line to the same level as the preceding line", async () => {
             editor.setCursorBufferPosition([5, 14]);
-            editor.insertText("\n");
+            await editor.insertText("\n");
             assert.equal(editor.indentationForBufferRow(6), editor.indentationForBufferRow(5));
           });
         });
 
         describe("when the line preceding the newline is a comment", () => {
-          it("maintains the indent of the commented line", () => {
+          it("maintains the indent of the commented line", async () => {
             editor.setCursorBufferPosition([0, 0]);
-            editor.insertText("    //");
+            await editor.insertText("    //");
             editor.setCursorBufferPosition([0, Infinity]);
-            editor.insertText("\n");
+            await editor.insertText("\n");
             assert.equal(editor.indentationForBufferRow(1), 2);
           });
         });
 
         describe("when the line preceding the newline contains only whitespace", () => {
-          it("bases the new line's indentation on only the preceding line", () => {
+          it("bases the new line's indentation on only the preceding line", async () => {
             editor.setCursorBufferPosition([6, Infinity]);
-            editor.insertText("\n  ");
+            await editor.insertText("\n  ");
             assert.deepEqual(editor.getCursorBufferPosition().serialize(), [7, 2]);
 
-            editor.insertNewline();
+            await editor.insertNewline();
             assert.equal(editor.lineTextForBufferRow(8), "  ");
           });
         });
 
-        it("does not indent the line preceding the newline", () => {
+        it("does not indent the line preceding the newline", async () => {
           editor.setCursorBufferPosition([2, 0]);
-          editor.insertText("  var this-line-should-be-indented-more\n");
+          await editor.insertText("  var this-line-should-be-indented-more\n");
           assert.equal(editor.indentationForBufferRow(1), 1);
 
           editor.update({ autoIndent: true });
           editor.setCursorBufferPosition([2, Infinity]);
-          editor.insertText("\n");
+          await editor.insertText("\n");
           assert.equal(editor.indentationForBufferRow(1), 1);
           assert.equal(editor.indentationForBufferRow(2), 1);
         });
 
         describe("when the cursor is before whitespace", () => {
-          it("retains the whitespace following the cursor on the new line", () => {
+          it("retains the whitespace following the cursor on the new line", async () => {
             editor.setText("  var sort = function() {}");
             editor.setCursorScreenPosition([0, 12]);
-            editor.insertNewline();
+            await editor.insertNewline();
 
             assert.equal(buffer.lineForRow(0), "  var sort =");
             assert.equal(buffer.lineForRow(1), "   function() {}");
@@ -131,47 +131,47 @@ describe("TextEditor", () => {
 
       describe("when inserted text begins with a closing brace", () => {
         describe("when the preceding line opens the block", () => {
-          it("decreases the indentation to match that of the preceding line", () => {
+          it("decreases the indentation to match that of the preceding line", async () => {
             editor.setCursorBufferPosition([1, Infinity]);
-            editor.insertText("\n");
+            await editor.insertText("\n");
             assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
-            editor.insertText("}");
+            await editor.insertText("}");
             assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1));
           });
         });
 
         describe("when the preceding line does not open the block", () => {
-          it("decreases the indentation to be one level below that of the preceding line", () => {
+          it("decreases the indentation to be one level below that of the preceding line", async () => {
             editor.setCursorBufferPosition([3, Infinity]);
-            editor.insertText("\n    ");
+            await editor.insertText("\n    ");
             assert.equal(editor.indentationForBufferRow(4), editor.indentationForBufferRow(3));
-            editor.insertText("}");
+            await editor.insertText("}");
             assert.equal(editor.indentationForBufferRow(4), editor.indentationForBufferRow(3) - 1);
           });
 
-          it("doesn't break when decreasing the indentation on a row that has no indentation", () => {
+          it("doesn't break when decreasing the indentation on a row that has no indentation", async () => {
             editor.setCursorBufferPosition([12, Infinity]);
-            editor.insertText("\n}; # too many closing brackets!");
+            await editor.insertText("\n}; # too many closing brackets!");
             assert.equal(editor.lineTextForBufferRow(13), "}; # too many closing brackets!");
           });
         });
       });
 
       describe("when inserted text does not begin a dedented syntax node", () => {
-        it("does not decrease the indentation", () => {
+        it("does not decrease the indentation", async () => {
           editor.setCursorBufferPosition([12, 0]);
-          editor.insertText("  ");
+          await editor.insertText("  ");
           assert.equal(editor.lineTextForBufferRow(12), "  };");
-          editor.insertText("\t\t");
+          await editor.insertText("\t\t");
           assert.equal(editor.lineTextForBufferRow(12), "  \t\t};");
         });
       });
 
       describe("when the current line does not contain a dedented syntax node", () => {
-        it("leaves the line unchanged", () => {
+        it("leaves the line unchanged", async () => {
           editor.setCursorBufferPosition([2, 4]);
           assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
-          editor.insertText("foo");
+          await editor.insertText("foo");
           assert.equal(editor.indentationForBufferRow(2), editor.indentationForBufferRow(1) + 1);
         });
       });
