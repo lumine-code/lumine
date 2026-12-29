@@ -150,6 +150,24 @@ test("recognizes binary fields in previous JSON encodings on read and update", a
   assert.deepEqual((await store.load("old")).payload[0], Buffer.from([10, 9]));
 });
 
+test("sharing strings during capture leaves medium session values inline on disk", async (t) => {
+  const { store } = fixture(t);
+  const strings = [65535, 65536, 65537, 256 * 1024 - 1].map(
+    (length) => "x".repeat(length - 1) + "\ud800",
+  );
+  const value = { strings, nested: { output: strings[1] } };
+  await store.save("inline", value);
+  for (let i = 0; i < 2; i++) {
+    const restored = await store.load("inline");
+    assert.deepEqual(restored, value);
+    await store.save("inline", restored, { promoteRepeatedStrings: true });
+    assert.deepEqual(store.readValue("inline"), value);
+    assert.deepEqual(store.loadSync("inline"), value);
+    assert.equal(store.textSnapshots.repeatedStringSources.size, 0);
+    assert.equal(store.textSnapshots.stringSources.size, 0);
+  }
+});
+
 test("large package strings use durable chunks without expanding the session JSON", async (t) => {
   const { store } = fixture(t);
   const text = '\u0000"\\\ud800😀\r\n'.repeat(150000);

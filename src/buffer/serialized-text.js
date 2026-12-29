@@ -2,6 +2,10 @@ const { PieceTree } = require("../text/model/text-model");
 const { isDeepStrictEqual } = require("node:util");
 
 const INLINE_TEXT_LIMIT = 1024 * 1024;
+// In-memory capture can share immutable strings without constructing a
+// tree or writing snapshot nodes. Keep SQL admission independent so one-off
+// medium strings still use the ordinary session record.
+const REFERENCE_STRING_LENGTH = 64 * 1024;
 
 function isSegmentedText(value) {
   return value?.type === "LumineText" && value.version === 1;
@@ -24,7 +28,7 @@ function cloneSessionSnapshot(state) {
     // Use the value already read by JSON, including a package's toJSON
     // result. Reading the property again can consume a different text root.
     if (typeof value === "string") {
-      if (value.length < INLINE_TEXT_LIMIT) return value;
+      if (value.length < REFERENCE_STRING_LENGTH) return value;
     } else {
       if (!value || typeof value !== "object") return value;
       if (isSegmentedText(value)) value = deserializeText(value);

@@ -81,6 +81,25 @@ test("restores nested binary data, large strings and immutable roots without rev
   assert.throws(() => cloneSessionSnapshot([{ type: "Buffer" }]), TypeError);
 });
 
+test("cloning medium strings preserves JSON values across the reference boundary", () => {
+  const suffix = "\ud800\r\n\0\udc00";
+  for (const length of [65535, 65536, 65537]) {
+    const text = "ł".repeat(length - suffix.length) + suffix;
+    const value = {
+      text,
+      nested: [{ "lumine-snapshot-0": 0, toString: text }, [text]],
+      binary: Buffer.from([255, 0]),
+      other: { type: "LumineText", version: 2, payload: text },
+    };
+    assert.equal(cloneSessionSnapshot(text), text);
+    for (const copy of [cloneSessionSnapshot(value), portableSessionSnapshot(value)]) {
+      assert.deepEqual(copy, value);
+      assert.notEqual(copy.nested[0], value.nested[0]);
+      assert.notEqual(copy.binary, value.binary);
+    }
+  }
+});
+
 test("nested pane drafts survive serialization without exposing private text roots", () => {
   const text = new PieceTree("unsaved\r\n😀");
   const state = { panes: [{ items: [{ text }] }] };
