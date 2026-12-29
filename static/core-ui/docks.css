@@ -296,13 +296,15 @@ lumine-dock {
   min-height: 0;
   overflow: hidden;
 
-  &.horizontal > :not(:last-child) {
+  /* The orientation classes are also used by live editor splits. Limit
+     invalidation to the loading sections that actually own a separator. */
+  &.horizontal > .dock-loading-layout:not(:last-child) {
     border-right: 1px solid var(--pane-item-border-color);
   }
   &.vertical {
     flex-direction: column;
 
-    > :not(:last-child) {
+    > .dock-loading-layout:not(:last-child) {
       border-bottom: 1px solid var(--pane-item-border-color);
     }
   }
@@ -479,8 +481,10 @@ lumine-workspace-axis.vertical:has(
   ):not(:has(> lumine-panel-container.bottom > lumine-panel:not([data-panel-hidden])))
   > lumine-pane-container
   lumine-pane:not(
-    lumine-pane-axis.vertical > :not(:last-child),
-    lumine-pane-axis.vertical > :not(:last-child) lumine-pane
+    lumine-pane-axis.vertical > :where(lumine-pane):not(:last-child),
+    lumine-pane-axis.vertical
+      > :where(lumine-pane, lumine-pane-axis, .pane-presentation-slot):not(:last-child)
+      lumine-pane
   ) {
   border-bottom-width: 0;
 

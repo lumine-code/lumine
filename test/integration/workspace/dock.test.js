@@ -1243,6 +1243,14 @@ describe("Dock", () => {
       assert.equal(bottomBorder(lower), "0px");
       assert.equal(bottomBorder(lowerRight), "0px");
 
+      const presentation = upperPane.getContainer().presentPane(upperPane);
+      try {
+        assert.equal(bottomBorder(upper), "1px");
+        assert.equal(bottomBorder(lower), "0px");
+      } finally {
+        presentation.dispose();
+      }
+
       const panel = workspace.addBottomPanel({
         item: document.createElement("div"),
         visible: false,
@@ -1681,6 +1689,19 @@ describe("Dock", () => {
       assert.equal(second.left - first.right, 1);
       assert.equal(top.left - second.right, 1);
       assert.equal(bottom.top - top.bottom, 1);
+      // Only sibling sections own dividers. An unrelated child must never
+      // match the orientation selector, even in a deeply nested split.
+      for (const [direction, edge] of [
+        ["horizontal", "borderRightWidth"],
+        ["vertical", "borderBottomWidth"],
+      ]) {
+        const layout = element.querySelector(`.dock-loading-layout.${direction}`);
+        const other = document.createElement("span");
+        layout.prepend(other);
+        assert.equal(getComputedStyle(other)[edge], "0px");
+        assert.equal(getComputedStyle(other.nextElementSibling)[edge], "1px");
+        other.remove();
+      }
       assert.equal(getComputedStyle(project.getElement()).visibility, "hidden");
       dock.endInitialRestore();
       assert.equal(element.querySelector(".dock-loading-layout"), null);
