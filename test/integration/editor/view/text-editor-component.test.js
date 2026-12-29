@@ -366,6 +366,45 @@ describe("TextEditorComponent", () => {
       }
     });
 
+    it("sizes text independently of the widest row while keeping full-width line decorations", () => {
+      const { component, editor } = buildComponent({
+        text: "abcdefgh  \n\n" + "x".repeat(100),
+        width: 280,
+        height: 130,
+        softWrapped: false,
+      });
+      const marker = editor.markBufferPosition([0, 0]);
+      editor.decorateMarker(marker, { type: "line", class: "decorated-row" });
+      component.updateSync();
+      const row = lineNodeForScreenRow(component, 0);
+      const text = row.firstElementChild;
+      const node = text.firstChild;
+      const width = text.getBoundingClientRect().width;
+      const original = row.getBoundingClientRect().width;
+      const end = component.pixelPositionForScreenPosition(Point(0, 10));
+      assert.equal(getComputedStyle(text).display, "inline-block");
+      assertPixels(width, end.left);
+      assert.ok(width < original);
+      const check = () => {
+        assert.equal(lineNodeForScreenRow(component, 0), row);
+        assert.ok(row.classList.contains("decorated-row"));
+        assert.equal(text.firstChild, node);
+        assert.equal(text.textContent, "abcdefgh  ");
+        assert.equal(text.getBoundingClientRect().width, width);
+        assertPixels(row.getBoundingClientRect().width, component.getScrollWidth());
+        assertPixels(lineNodeForScreenRow(component, 1).offsetHeight, component.getLineHeight());
+        assert.deepEqual(component.screenPositionForPixelPosition(end).serialize(), [0, 10]);
+      };
+      editor.getBuffer().insert(Point(2, 100), "x".repeat(40));
+      component.updateSync();
+      assert.ok(row.getBoundingClientRect().width > original);
+      check();
+      editor.undo();
+      component.updateSync();
+      assert.equal(row.getBoundingClientRect().width, original);
+      check();
+    });
+
     it("re-renders lines when their height changes", async () => {
       const { component, element } = buildComponent({
         rowsPerTile: 3,

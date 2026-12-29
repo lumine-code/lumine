@@ -14,6 +14,16 @@ The [development fleet comparison](editor-interactions-2026-12-28.md) covers hel
 
 The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) covers 12 commands with LF and CRLF documents in the syntax worker, plus Git patch publication, navigation, scrolling, file loading and notebook returns. It includes the measured command, layout, syntax and history costs and the inputs for repeating the comparison.
 
+### Accessibility during line resizing
+
+Use an isolated Electron window with the same theme, font, zoom, wrapping and package set for each run. To exercise native accessibility even without a connected screen reader, pass `--force-renderer-accessibility` to that test process only. Leave system accessibility preferences alone. Allow the initial document and syntax to settle and record the number of mounted rows and syntax spans.
+
+Generate 2,400 JavaScript rows, each declaring an object with a numbered identifier, a string and an array of 28 integers. Disable wrapping in the fixture and type 18 letters into the identifier on row 1,201 so each insertion extends the widest row. Repeat with a longer line at the end of the document to hold the layout width fixed. Compare plain text with the same contents. Measure idle, typing and wheel reversal separately.
+
+In a Chromium trace with the `accessibility` category, inspect `LocalFrameView::RunAccessibilitySteps` and its nested `SerializeLifecycleStage` on the renderer thread. On the browser thread check `BrowserAccessibilityManager::OnAccessibilityEvents` and, on Windows, `NotifyWinEvent`. Nested times overlap. Record keyboard input delay, event handling and presentation delay separately. A slow accessibility update alone cannot establish the cause of an individual interaction delay.
+
+The outer line must still cover the full scroll width for decorations. Its first span keeps the intrinsic text width so changing the widest line does not reflow the text in unrelated rows. Compare accessible text, roles and focus in a separate run, including empty lines, trailing spaces, tabs, combining characters and bidirectional text. Check caret hit testing and the horizontal range after growing and shrinking the widest row.
+
 ## Workspace navigation
 
 Run `npm run benchmark:navigation` from the editor repository with installed dependencies. The benchmark loads the bundled One Night appearance and tab bar in Electron. It opens six independent 60,000-line text editors at different scroll positions and adds same-named pane items to reach 180 and 600 tabs. Each size exercises 60 switches with production frame scheduling, alternating dock changes and scrolling. It checks the current model, tab, visible text, row and retained scroll position on the first frame and again after each six switches.

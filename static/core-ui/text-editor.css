@@ -176,6 +176,15 @@ lumine-text-editor {
     }
   }
 
+  /* Keep the row full-width for decorations, but give its text an independent
+     inline layout. Otherwise widening the longest row rebuilds accessible
+     text boxes across all mounted rows. The row already offsets long slices. */
+  .lines .line[data-screen-row] > span:first-child {
+    display: inline-block;
+    width: max-content;
+    text-indent: 0;
+  }
+
   /* The text and line numbers scroll behind a fixed highlight during a
      repeated vertical cursor movement. Keep embedded editors independent. */
   .pinned-cursor-line,
