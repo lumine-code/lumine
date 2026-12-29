@@ -153,13 +153,19 @@ The standard line-number gutter marks the primary cursor's buffer row with `.act
 
 ```css
 lumine-text-editor:not([mini], [input]) {
-  .gutter[gutter-name="line-number"] .line-number.active-line-number {
+  .gutter[gutter-name="line-number"] .active-line-number.line-number {
     color: var(--syntax-gutter-text-color-selected);
   }
 }
 ```
 
 The editor also exposes `.is-focused`, so a theme can style focused and unfocused selections by changing `--syntax-selection-color` on the editor element. Keep mini editors and `[input]` fields separate: their selection colors belong to the UI theme.
+
+### Limit style recalculation
+
+When focus or the active pane changes, Chromium can use the first class of a compound selector to find descendants to restyle. Put the more selective class first. For example, `.is-focused .cursor-line.line` matches the same elements with the same specificity as `.is-focused .line.cursor-line`, but lets Chromium look for cursor lines instead of checking every mounted line. The effect can reach an editor even when the selector belongs to a closed panel.
+
+Use `.line[data-editor-line]` for editor rows. Their `data-screen-row` changes after an insertion or deletion above them. Even a selector that only tests for the attribute's presence can invalidate unchanged tokens. Keep changing geometry on the box that uses it. For a pseudo-element, register the custom property with `inherits: false` and explicitly inherit it on the pseudo-element, as the [pinned gutter highlight](../static/core-ui/text-editor.css) does.
 
 ## A bar tile is the element the bar marks
 

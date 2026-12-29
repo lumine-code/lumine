@@ -14,6 +14,58 @@ The [development fleet comparison](editor-interactions-2026-12-28.md) covers hel
 
 The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) covers 12 commands with LF and CRLF documents in the syntax worker, plus Git patch publication, navigation, scrolling, file loading and notebook returns. It includes the measured command, layout, syntax and history costs and the inputs for repeating the comparison.
 
+### Measuring stylesheet invalidation
+
+Use the [isolated development window](editor-interactions.md) with all package styles active. In a Chromium trace with `devtools.timeline` and `blink.user_timing`, bracket each group of changes with `performance.mark()`. Count `UpdateLayoutTree` elements and `Layout` events separately. Force the same computed color read on a mounted token after each change. Keep those reads out of the input benchmark.
+
+On Windows with Electron 45.8.2, Node 24.24.0, One Day and 253 active packages, the 724 × 1276 editor mounted 168 unwrapped rows. Each of the 610 JavaScript rows declared a numbered constant with an array containing six repetitions of `8,12,23,54,` followed by `3`. The caret was on buffer row 310. The comparison swapped the original and updated stylesheets in the same window in A B B A order. Each pass warmed up four times and measured 24 changes per case. The counts below are mean elements per change. The times are the range of the two runs' medians through the computed style read, including any synchronous layout.
+
+| Change                               | Original elements | Updated elements | Original ms | Updated ms |
+| ------------------------------------ | ----------------: | ---------------: | ----------: | ---------: |
+| Toggle editor focus class            |               340 |                3 |   3.70–3.85 |  0.57–0.59 |
+| Toggle pane focus class              |               348 |               11 |   3.87–3.93 |  0.71–0.72 |
+| Pin and release the gutter highlight |               538 |              5.5 |   4.74–4.77 |       0.39 |
+| Move the Autocomplete anchor         |               885 |                4 |   5.96–6.01 |       0.56 |
+| Move the Hover anchor                |               180 |               20 |   2.43–2.45 |  0.66–0.67 |
+
+The pin case toggled the gutter attribute together with a 315 px top and 21 px height. Each overlay contained 80 synthetic rows of ten labels. The arrow positions agreed before and after the change. See [theme authoring](developing-a-theme.md#limit-style-recalculation) for selector order and custom property inheritance.
+
+The effect depends on the gesture. In a separate [interaction run](editor-interactions.md) with wrapping enabled on 12000-row files, the regular wheel moved 1200.5 px after reversal in both versions. The median callback interval in JavaScript was 6.07 ms and p95 was 12.11–12.13 ms across all four runs. The full sequence, including suggestions, missed an estimated 356, 355, 349 and 334 callbacks in A B B A order. These data show no consistent improvement in overall frame cadence.
+
+After the full gesture sequence, JavaScript input-to-layout p95 increased from 12.19–15.43 ms to 22.41–29.08 ms. Six further JavaScript trials with the preceding gestures yielded 11.45–11.58 ms originally and 11.61–13.60 ms after the change. Twelve typing-only trials on the same document gave 7.89–13.92 ms originally and 7.90–8.66 ms after the change. Keep both the preceding gestures and a typing-only control when investigating slow inputs.
+
+#### First edit after scrolling wrapped text
+
+A follow-up trace found that the two sides of a soft wrap included the same source character. The [display layer](../src/buffer/display/display-layer.js) reported 35 overlapping ranges for one continuous region. Semantic Tokens treated the breaks as gaps, as it would for folded source. After scrolling, the first edit rebuilt decorations on 56 extra rows. Merging overlapping windows keeps genuine gaps and lets the package retain its usual bounded reserve. In this fixture it held 343 markers instead of 104 before typing, out of 21000 classifications. A separate diagnostic counted eight computed style reads on the first input, down from 564.
+
+The [interaction benchmark](editor-interactions.md) used the 12000-row JavaScript fixture with wrapping in a 525 × 1276 viewport, 253 active packages and a 6.06–6.07 ms idle cadence. Six trials alternated the previous and updated window calculation in A B B A B A order in the same renderer. Each cell gives the range across three trials. Use `--samples` to distinguish the first edit from the 28th character, which added a wrapped row and still took 11.69–14.89 ms after the change.
+
+| Metric                                               |    Previous |     Updated |
+| ---------------------------------------------------- | ----------: | ----------: |
+| First input to visible layout, ms                    | 30.37–46.35 |   5.86–6.78 |
+| Median input to visible layout, ms                   |   6.01–8.53 |   5.16–6.25 |
+| Input to visible layout p95, ms                      | 12.69–40.38 |   7.45–8.91 |
+| Longest frame interval during typing, ms             | 30.38–48.54 | 12.08–12.18 |
+| Estimated missed callbacks during typing             |        5–22 |         1–2 |
+| Final vertical displacement after wheel reversal, px |      1200.5 |      1200.5 |
+
+The separate panel navigation benchmark still exceeded its 50 ms first-switch target. With the same installed dependencies and package sources, first readiness ranged from 46.2 to 63.0 ms on the previous Core code and 42.7 to 62.2 ms on the updated code. Two of three trials exceeded the target in each group. All six second switches took less than 50 ms. Three further runs on the working trees gave a first-switch median of 59.6 ms. Treat this as a separate unresolved cost.
+
+#### Panel reveal and Python completions
+
+On a return to an evicted tab, the first render now covers the viewport and one extra tile on each side. The first native scroll restores the normal margin, and an idle editor grows its reserve gradually. With 18 documents, three side-panel views and project find, the final Windows run of `lem perf panels --check` reported 46.6 ms and 34.2 ms for the first two transitions and zero notebook scroll drift. This is a single passing run. The earlier variation warrants repeating it on the target machine.
+
+For Python, repeat the 12000-row `--suggestions --samples` trial with a document-symbol lookup pending when typing starts. A warm symbol tree can hide the cost. In a paired diagnostic with Basedpyright, the original cursor observer requested a fresh document outline for each of the 24 keys. The revised observer waited for the registry's settled invalidation. The server still received all 24 incremental text changes. Input-to-layout p95 was 17.76 ms originally and 9.12 ms with the revised observer. This isolates the pending-symbol case and does not guarantee a maximum latency for other providers.
+
+#### Package styles
+
+Separate checks isolated package work.
+
+- In a dense view with 168 rows, toggling a command context such as `autocomplete-active` or `hover-active` triggered 8736 calls to `getComputedStyle` when checking text shaping. The editor now checks live selectors on dense rows and skips those reads when the class is unused. It also checks both boundaries of `@scope` so opening a PDF with an unrelated scoped stylesheet no longer forces the full pass on selection changes. Adding a custom rule that recolors tokens restored all 8736 reads.
+- In a Git patch fixture with three gutters of 168 rows, moving focus between the patch and an outside button recalculated 507 elements originally and six after putting the selected-line class first. Selected colors agreed in both states. In Color Picker, moving the opaque gradient endpoint from the dialog to its alpha input lowered the count from 36 to four during a hue change.
+- With the pointer over a token in the dense document, switching the Hyperclick class and reading the cursor took about 82 ms originally and 2.8–2.9 ms with a stable text cursor on unhovered rows. Chromium recalculated 9417–9473 and 233–234 elements respectively. A separate Alt press, pointer movement and release verified the cursor and link decoration.
+- Color Inline published 3000 background markers on a connected view with a stub decoration sink. The measurement ended at the first correct computed background color. Two warmups preceded seven samples per pass. The original implementation created 3000 stylesheets. The updated view created one sheet and shared rules by exact color. With eight colors, median time fell from 198–201 ms to 0.73–0.93 ms. With 3000 different colors, it fell from 206 ms to 7.39–7.47 ms. Changing one of those distinct colors took 2.96–3.01 ms originally and 1.22–1.24 ms after the change. The measurement excludes scanning, editor decoration projection and paint.
+
 ### Accessibility during line resizing
 
 Use an isolated Electron window with the same theme, font, zoom, wrapping and package set for each run. To exercise native accessibility even without a connected screen reader, pass `--force-renderer-accessibility` to that test process only. Leave system accessibility preferences alone. Allow the initial document and syntax to settle and record the number of mounted rows and syntax spans.
