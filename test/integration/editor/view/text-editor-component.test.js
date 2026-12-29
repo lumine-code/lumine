@@ -405,6 +405,33 @@ describe("TextEditorComponent", () => {
       check();
     });
 
+    it("sizes only editor-owned text even when an embedded block has numbered lines", () => {
+      const { component, editor } = buildComponent({ text: "one\ntwo\nthree", height: 240 });
+      const block = document.createElement("section");
+      const foreign = document.createElement("div");
+      foreign.className = "line";
+      foreign.dataset.screenRow = "19";
+      const label = document.createElement("span");
+      label.textContent = "widget line";
+      foreign.append(label);
+      block.append(foreign);
+      editor.decorateMarker(editor.markBufferPosition([1, 0]), {
+        type: "block",
+        position: "after",
+        item: block,
+      });
+      component.updateSync();
+      assert.ok(label.isConnected);
+      assert.equal(getComputedStyle(label).display, "inline");
+      const content = component.lineComponentForRow(1).element.firstElementChild;
+      assert.equal(getComputedStyle(content).display, "inline-block");
+      editor.getBuffer().insert([0, 0], "inserted\n");
+      component.updateSync();
+      assert.equal(getComputedStyle(label).display, "inline");
+      const moved = component.lineComponentForRow(2).element.firstElementChild;
+      assert.equal(getComputedStyle(moved).display, "inline-block");
+    });
+
     it("re-renders lines when their height changes", async () => {
       const { component, element } = buildComponent({
         rowsPerTile: 3,

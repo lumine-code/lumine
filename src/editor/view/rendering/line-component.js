@@ -61,6 +61,7 @@ module.exports = class LineComponent {
     this.props = props;
     this.element = nodePool.getElement("DIV", this.buildClassName(), null);
     elementOwners.set(this.element, this);
+    this.element.dataset.editorLine = "";
     this.element.dataset.screenRow = screenRow;
     this.cachedTextNodes = null;
     this.updateHorizontalPosition(props);
@@ -339,8 +340,9 @@ module.exports = class LineComponent {
     return (
       this.ownsElement() &&
       this.element.className === this.buildClassName() &&
+      this.element.hasAttribute("data-editor-line") &&
       [...this.element.attributes].every(({ name }) =>
-        ["class", "style", "data-screen-row"].includes(name),
+        ["class", "style", "data-screen-row", "data-editor-line"].includes(name),
       ) &&
       (this.element.style.length === 0 ||
         (this.element.style.length === 1 && this.element.style.item(0) === "text-indent"))
