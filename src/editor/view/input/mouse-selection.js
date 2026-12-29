@@ -351,6 +351,16 @@ function handleMouseDragUntilMouseUp(
       // The port can move before Blink dispatches the last scroll event.
       view.nativeScroll?.onScroll();
       if (view.stopDragging !== stop) return;
+      // The window can coalesce the last move into the release. Only an
+      // existing drag or scroll can extend the selection on mouseup.
+      if (
+        pointer &&
+        current() &&
+        Number.isFinite(event.clientX) &&
+        Number.isFinite(event.clientY) &&
+        (event.clientX !== pointer.clientX || event.clientY !== pointer.clientY)
+      )
+        pointer = event;
     }
     view.stopDragging = null;
     if (extend) {

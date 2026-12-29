@@ -44,10 +44,8 @@ function roundToPhysicalPixelBoundary(
   virtualPixelPosition,
   devicePixelRatio = window.devicePixelRatio,
 ) {
-  const virtualPixelsPerPhysicalPixel = 1 / devicePixelRatio;
-  return (
-    Math.round(virtualPixelPosition / virtualPixelsPerPhysicalPixel) * virtualPixelsPerPhysicalPixel
-  );
+  const pixels = virtualPixelPosition * devicePixelRatio;
+  return Math.round(pixels + Math.abs(pixels) * Number.EPSILON) / devicePixelRatio;
 }
 
 function ceilToPhysicalPixelBoundary(

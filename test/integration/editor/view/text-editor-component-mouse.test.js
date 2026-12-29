@@ -1859,7 +1859,9 @@ describe("TextEditorComponent", () => {
         if (gutter) component.didMouseDownOnLineNumberGutter(start);
         else component.didMouseDownOnContent(start);
         window.dispatchEvent(end);
-        window.dispatchEvent(new MouseEvent("mouseup"));
+        // Release at the queued point. Omitting both coordinates would
+        // move the pointer all the way to the window origin on mouseup.
+        window.dispatchEvent(new MouseEvent("mouseup", end));
         assert.equal(component.stopDragging, null);
         assert.equal(component.getScrollTop(), 0);
         assert.ok(editor.getLastSelection().isReversed());

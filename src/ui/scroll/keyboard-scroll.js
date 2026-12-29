@@ -23,7 +23,7 @@ module.exports = class KeyboardScroll extends PageScroll {
     return this.pin != null;
   }
   get smoothScrolling() {
-    return this.model.getSmoothScrolling();
+    return this.model.getSmoothScrolling() && !this.component.scrollPreferences?.motion.matches;
   }
   get stepDuration() {
     return this.model.getCommandScrollDuration();
@@ -81,7 +81,7 @@ module.exports = class KeyboardScroll extends PageScroll {
       press &&
       press === this.press &&
       press.key === (direction > 0 ? "ArrowDown" : "ArrowUp") &&
-      this.model.getSmoothScrolling() &&
+      this.smoothScrolling &&
       !this.model.hasMultipleCursors() &&
       this.model.getLastSelection().isEmpty();
     if (repeat && this.pin?.press === press) {
@@ -104,7 +104,7 @@ module.exports = class KeyboardScroll extends PageScroll {
   followCursor(request, row) {
     const { component } = this;
     const top = request.animatedTop;
-    if (!request.direction || !this.press || !this.model.getSmoothScrolling()) {
+    if (!request.direction || !this.press || !this.smoothScrolling) {
       component.setScrollTop(top);
       return;
     }
@@ -130,7 +130,7 @@ module.exports = class KeyboardScroll extends PageScroll {
       // The scroll limit is rounded to whole CSS pixels, row offsets are not.
       (pin.direction > 0 ? Math.round(target) >= component.getMaxScrollTop() : target <= 0) ||
       model.hasPendingTextInput() ||
-      !model.getSmoothScrolling() ||
+      !this.smoothScrolling ||
       model.hasMultipleCursors()
     )
       return null;

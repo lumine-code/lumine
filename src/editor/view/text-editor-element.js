@@ -342,7 +342,8 @@ class TextEditorElement extends HTMLElement {
 
   setScrollTop(scrollTop) {
     const component = this.getComponent();
-    if (scrollTop != null && !Number.isNaN(scrollTop)) component.takeOverScroll();
+    if (scrollTop != null && !Number.isNaN(scrollTop))
+      component.takeOverScroll({ verticalOnly: true });
     component.setScrollTop(scrollTop);
     component.scheduleUpdate();
   }
@@ -353,9 +354,10 @@ class TextEditorElement extends HTMLElement {
 
   setScrollBottom(scrollBottom) {
     const component = this.getComponent();
-    if (scrollBottom !== undefined && !Number.isNaN(scrollBottom)) component.takeOverScroll();
+    const request = scrollBottom !== undefined && !Number.isNaN(scrollBottom);
+    if (request) component.takeOverScroll({ verticalOnly: true });
     const changed = component.setScrollBottom(scrollBottom);
-    if (changed) component.scheduleUpdate();
+    if (changed || (request && component.nativeScroll)) component.scheduleUpdate();
     return changed;
   }
 
@@ -365,6 +367,7 @@ class TextEditorElement extends HTMLElement {
 
   setScrollLeft(scrollLeft) {
     const component = this.getComponent();
+    if (scrollLeft != null && !Number.isNaN(scrollLeft)) component.nativeScroll?.overrideAxis(true);
     component.setScrollLeft(scrollLeft);
     component.scheduleUpdate();
   }
@@ -375,8 +378,10 @@ class TextEditorElement extends HTMLElement {
 
   setScrollRight(scrollRight) {
     const component = this.getComponent();
+    const request = scrollRight !== undefined && !Number.isNaN(scrollRight);
+    if (request) component.nativeScroll?.overrideAxis(true);
     const changed = component.setScrollRight(scrollRight);
-    if (changed) component.scheduleUpdate();
+    if (changed || (request && component.nativeScroll)) component.scheduleUpdate();
     return changed;
   }
 
@@ -600,18 +605,37 @@ class TextEditorElement extends HTMLElement {
    * @public
    * @status experimental
    *
-   * Advance drag scrolling before resolving the pointer, then flush the
-   * combined update if scrolling moved the viewport.
+   * Publish pending native motion before resolving the drag pointer. Edge
+   * scrolling waits for an explicit wheel or animated movement to finish.
    * @param {MouseEvent} event - Most recent drag event.
-   * @param {Function} update - Synchronous callback receiving whether the viewport moved.
+   * @param {Function} update - Receives whether the viewport moved, unless another input or editor took over.
+   * @param {Object} [options]
+   * @param {Boolean} [options.autoscroll=true] - Set to false on release to resolve without an edge step.
+   * @param {Number} [options.elapsed] - Milliseconds since the previous edge frame.
    * @returns {Boolean} Whether another scroll frame is needed.
    */
-  updateDragScroll(event, update) {
+  updateDragScroll(event, update, { autoscroll = true, elapsed } = {}) {
     const component = this.getComponent();
-    const moved = component.autoscrollOnMouseDrag(event);
-    update(moved);
-    if (moved && this.component === component) component.updateSync();
-    return moved;
+    const { model } = component.props;
+    const owner = component.window;
+    const current = () =>
+      this.component === component &&
+      component.props.model === model &&
+      component.window === owner &&
+      component.attached &&
+      component.visible &&
+      !model.isDestroyed();
+    // Both the native publication and a drag step notify observers
+    // synchronously. A replacement editor owns its own selection and paint.
+    const pending = component.nativeScroll?.onScroll();
+    if (pending === false || !current()) return false;
+    const driven =
+      pending || component.nativeScroll?.active || component.scrollAnimator.isAnimating();
+    const moved = autoscroll && !driven && component.autoscrollOnMouseDrag(event, false, elapsed);
+    if (!current()) return false;
+    update(Boolean(pending || moved));
+    if (moved && current()) component.updateSync();
+    return Boolean(autoscroll && (moved || driven) && current());
   }
 
   screenPositionForPixelPosition(pixelPosition) {

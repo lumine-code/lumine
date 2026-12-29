@@ -20,6 +20,9 @@ const JUMP_TILES = 0;
 const GROW_INTERVAL = 48;
 const RESERVE_IDLE = 180;
 const GESTURE_GAP = 160;
+// The same tie break on either side of the layer handoff. A round trip
+// through the timeline percentage can put 42549.5 just below the half.
+const HALF_PIXEL = 0.5 + 1e-8;
 
 function verticalFrame(offset, translation) {
   return { offset, transform: `translateY(${translation}px)` };
@@ -41,25 +44,55 @@ function physicalRange(maximum, gain, scale) {
 function logicalOffset(value, range, maximum, scale) {
   if (value <= 0) return 0;
   if (range - value <= 0.5 / scale + 1 / 64) return maximum;
-  return (value * maximum) / range;
+  // Blink exposes its device-pixel offset through a single-precision CSS
+  // value. Recover the actual ScrollTimeline fraction before applying gain.
+  return (Math.round(value * scale) * maximum) / Math.round(range * scale);
 }
 
 function keyframes(start, end, maximum, scale, from = 0, to = start - end, frame = verticalFrame) {
-  const span = end - start;
-  const steps = Math.round(span * scale);
+  const firstPixel = Math.round(start * scale);
+  const lastPixel = Math.round(end * scale);
+  const steps = lastPixel - firstPixel;
   if (steps <= 0 || !maximum) return [frame(0, from), frame(1, from)];
-  // Keep integer samples away from the boundary of each step. A half-pixel
-  // bias can round up again when Blink converts a long timeline to ticks.
-  const bias = 0.25 / scale;
-  const first = Math.max(0, (start - bias) / maximum);
-  const last = Math.min(1, (end - bias) / maximum);
-  const frames = [];
-  if (first > 0) frames.push(frame(0, from));
-  const motion = frame(first, from);
-  motion.easing = `steps(${steps}, end)`;
-  frames.push(motion, frame(last, to));
-  if (last < 1) frames.push(frame(1, to));
+  // Match the resting transform's nearest physical pixel. Place exact
+  // half pixels just inside the upper step when Blink rounds timeline ticks.
+  const offset = (pixel) => Math.min(1, (pixel - HALF_PIXEL) / (maximum * scale));
+  const frames = [frame(0, from)];
+  if (firstPixel > 0) {
+    frames.push(frame(offset(firstPixel), from));
+  } else {
+    // At zero the notional previous step begins outside the timeline.
+    // Clamping its start to zero would stretch every boundary in the band.
+    frames[0].easing = "step-end";
+    frames.push(frame(offset(1), from + (to - from) / steps));
+  }
+  const remaining = firstPixel ? steps : steps - 1;
+  if (remaining) {
+    frames.at(-1).easing = `steps(${remaining}, end)`;
+    frames.push(frame(offset(lastPixel), to));
+  }
+  if (frames.at(-1).offset < 1) frames.push(frame(1, to));
   return frames;
+}
+
+// At fractional zoom ScrollTimeline can advance a fraction of a device
+// pixel less or more than the rounded DOM readback. Preserve its last painted
+// pixel across release only if it represents the same physical input sample.
+// An unsampled scroll, a reveal or a newer geometry still owns its position.
+function lastPaintedPixel(timeline, physical, range, maximum, logical, scale) {
+  if (!range || !logical) return;
+  const fraction = timeline.currentTime?.value / 100;
+  const offset = fraction * maximum * scale;
+  // Beyond 2^23 device pixels a float readback has lost the subpixel bit.
+  // Never reuse a sample more than half an output pixel behind the view.
+  if (!Number.isFinite(offset) || Math.abs(offset - logical * scale) > HALF_PIXEL) return;
+  if (
+    range * scale < 2 ** 23 &&
+    Math.round(fraction * range * scale) !== Math.round(physical * scale)
+  )
+    return;
+  const pixel = Math.floor(offset + HALF_PIXEL) / scale;
+  if (pixel !== roundToPhysicalPixelBoundary(logical, scale)) return { logical, pixel, scale };
 }
 
 function insertWrapper(element, className) {
@@ -115,6 +148,7 @@ class NativeScroll {
       model.getAutoHeight() ||
       !model.getSmoothScrolling() ||
       model.getWheelScrollDuration() !== 120 ||
+      view.scrollPreferences?.motion.matches ||
       !view.window.ScrollTimeline ||
       !view.element.moveBefore
     )
@@ -163,7 +197,7 @@ class NativeScroll {
     port.removeEventListener("scroll", this.onScroll);
     port.removeEventListener("scrollend", this.onEnd);
     if (this.wheelTimer != null) this.window.clearTimeout(this.wheelTimer);
-    this.wheel?.dispose();
+    this.wheel?.dispose({ retire: view.props.model.isDestroyed() && this.hasNativeInput() });
     view.element.addEventListener("wheel", view.didMouseWheel, { passive: false });
     if (this.reserveTimer != null) this.window.clearTimeout(this.reserveTimer);
     for (const layer of this.layers.keys()) this.removeLayer(layer);
@@ -212,11 +246,117 @@ class NativeScroll {
     return true;
   }
 
+  // Chromium can deliver more scroll offsets after an instant write or
+  // a scrollend. Keep the port in sync with the current renderer-owned
+  // position until the previous native gesture has actually gone quiet.
+  holdWheel() {
+    this.fixedAxis = null;
+    if (this.wheelTimer == null) {
+      this.port.style.overflow = "hidden";
+      this.wheel.dispose();
+      this.wheel = null;
+      this.view.element.addEventListener("wheel", this.view.didMouseWheel, { passive: false });
+    } else this.window.clearTimeout(this.wheelTimer);
+    const timer = this.window.setTimeout(() => {
+      if (this.wheelTimer !== timer || this.view.nativeScroll !== this) return;
+      const { keyboardScroll, scrollAnimator } = this.view;
+      if (!keyboardScroll.active && !keyboardScroll.trackingCursor) scrollAnimator.finish();
+      if (this.wheelTimer !== timer || this.view.nativeScroll !== this) return;
+      this.wheelTimer = null;
+      this.port.style.overflow = "auto";
+      this.bindWheel();
+    }, GESTURE_GAP);
+    this.wheelTimer = timer;
+  }
+
+  rememberWheel(x, y, continuing) {
+    const { view } = this;
+    const top = view.getScrollTop();
+    const left = view.getScrollLeft();
+    const dx = x * this.gain;
+    const dy = y * this.gain;
+    const baseTop = continuing && (this.targetTop - top) * dy > 0 ? this.targetTop : top;
+    const baseLeft = continuing && (this.targetLeft - left) * dx > 0 ? this.targetLeft : left;
+    this.targetTop = Math.max(0, Math.min(this.maximum, baseTop + dy));
+    this.targetLeft = Math.max(0, Math.min(this.right, baseLeft + dx));
+    this.fixedAxis = null;
+    this.wheelX = !!x;
+    this.wheelY = !!y;
+    this.nativeDeadline = this.window.performance.now() + RESERVE_IDLE;
+  }
+
+  hasNativeInput() {
+    return (
+      this.nativeDeadline != null &&
+      (this.active || this.window.performance.now() < this.nativeDeadline)
+    );
+  }
+
+  // An explicit DOM write can arrive before scroll. Mark only its own
+  // coordinate dirty, even if the logical position already matches. A
+  // pending pulse on the other axis must still reach a held selection.
+  overrideAxis(horizontal) {
+    if (horizontal) this.left = null;
+    else this.top = null;
+    if (!(horizontal ? this.wheelX : this.wheelY)) return;
+    if (horizontal) this.targetLeft = undefined;
+    else this.targetTop = undefined;
+    const axis = horizontal ? "x" : "y";
+    if (this.wheelX && this.wheelY && (!this.fixedAxis || this.fixedAxis === axis)) {
+      // A diagonal pulse can still be advancing the independent axis.
+      // Keep that timeline live until the next gesture or a full takeover.
+      if (this.hasNativeInput()) this.fixedAxis = axis;
+    } else this.interruptWheel();
+  }
+
+  interruptWheel() {
+    if (!this.hasNativeInput()) return;
+    this.nativeDeadline = null;
+    this.holdWheel();
+    this.verticalActive = false;
+    this.stopHorizontalMotion();
+    this.view.refs.verticalScrollbar?.scrollbar.follow(null);
+    this.publishDirectPosition();
+  }
+
+  takeWheel(x, y) {
+    if (this.wheelTimer == null && this.onScroll() === false) return;
+    const { view } = this;
+    const intent = view.scrollIntentVersion;
+    if (this.hasNativeInput()) {
+      // Preserve unfinished distance only for a continuation on that axis.
+      // Reversing direction starts from the actual reading position.
+      const dy = this.targetTop - view.getScrollTop();
+      const dx = this.targetLeft - view.getScrollLeft();
+      if (y * dy > 0) y += dy;
+      if (x * dx > 0) x += dx;
+    }
+    this.nativeDeadline = null;
+    this.holdWheel();
+    this.onEnd();
+    if (view.nativeScroll === this && view.scrollIntentVersion === intent) return { x, y };
+  }
+
+  correctWheelTail(axis) {
+    const { port } = this;
+    const y = axis !== "x" && this.nativeTop != null && port.scrollTop !== this.nativeTop;
+    const x = axis !== "y" && this.nativeLeft != null && port.scrollLeft !== this.nativeLeft;
+    if (!x && !y) return;
+    port.scrollTo({
+      top: y ? this.nativeTop : undefined,
+      left: x ? this.nativeLeft : undefined,
+      behavior: "instant",
+    });
+    if (y) this.nativeTop = port.scrollTop;
+    if (x) this.nativeLeft = port.scrollLeft;
+    if (!axis) this.holdWheel();
+  }
+
   // An individual input larger than a screen is already a jump. Chromium
   // can cap the first animated wheel step at the height of its scrollport.
   // Let the editor accumulate these bursts, keeping the native offset for
   // programmatic writes only until this gesture has gone quiet.
-  wheelMode(event) {
+  wheelMode(event, blocking = true) {
     if (!event.isTrusted || !this.port.contains(event.target)) return "editor";
     const modified = event.altKey || event.ctrlKey || event.metaKey;
     // A renderer stall can coalesce an entire sequence of precision events
@@ -224,27 +364,28 @@ class NativeScroll {
     const continuing = event.timeStamp - this.lastWheelTime < GESTURE_GAP;
     this.lastWheelTime = event.timeStamp;
     const first = this.wheelTimer == null;
-    if (first) {
-      if (
-        !modified &&
-        (continuing || event.shiftKey || event.deltaMode || Math.abs(event.deltaY) <= this.height)
-      )
-        return this.wheel.claim() ? "native" : "editor";
-      if (!modified) this.resizeReserve(JUMP_TILES);
-      this.port.style.overflow = "hidden";
-      this.wheel.dispose();
-      this.wheel = null;
-      this.view.element.addEventListener("wheel", this.view.didMouseWheel, { passive: false });
-    } else this.window.clearTimeout(this.wheelTimer);
-    this.wheelTimer = this.window.setTimeout(() => {
-      this.wheelTimer = null;
-      this.port.style.overflow = "auto";
-      this.bindWheel();
-    }, GESTURE_GAP);
+    const shift = event.shiftKey && !event.deltaX && this.view.getPlatform() !== "darwin";
+    const x = shift ? event.deltaY : event.deltaX || 0;
+    const y = shift ? 0 : event.deltaY || 0;
+    const jump =
+      first &&
+      !modified &&
+      !continuing &&
+      !event.deltaMode &&
+      (Math.abs(y) > this.height || (x && Math.abs(x) > this.view.getClientContainerWidth()));
+    if (first && !modified && !jump && this.wheel.claim()) {
+      this.rememberWheel(x, y, continuing);
+      return "native";
+    }
+    // A native child can still chain a passive pulse to this document.
+    // Hiding the parent port here would swallow the browser's default action.
+    if (!jump && !blocking) return "editor";
+    if (jump) this.resizeReserve(JUMP_TILES);
+    this.holdWheel();
     this.onEnd();
     // The compositor may already have advanced the first step before its
     // passive event reaches us. Easing from the old position would rewind it.
-    if (first && !modified) return "jump";
+    if (jump) return "jump";
     // Blink may combine the first few pulses into a screen-sized jump,
     // then deliver smaller pulses separately. Keep the whole burst direct
     // so reversing it cannot discard the unfinished part of a glide.
@@ -594,7 +735,14 @@ class NativeScroll {
       this.direct = this.extra === JUMP_TILES;
       this.frames = this.direct
         ? null
-        : keyframes(this.base, end, maximum, scale, this.origin - this.base, this.origin - end);
+        : keyframes(
+            this.base,
+            end,
+            maximum,
+            scale,
+            this.origin - this.base,
+            this.origin - roundToPhysicalPixelBoundary(end, scale),
+          );
       this.updateLayers();
     }
     this.syncPosition();
@@ -606,7 +754,7 @@ class NativeScroll {
   // glyphs in grayscale even when the scroll timeline is stationary.
   // Programmatic jumps must also be measurable in the same JavaScript turn.
   directTransform() {
-    const offset = this.origin - roundToPhysicalPixelBoundary(this.view.getScrollTop(), this.scale);
+    const offset = this.origin - this.view.pixelScrollTop();
     return `translateY(${offset}px)`;
   }
 
@@ -628,6 +776,8 @@ class NativeScroll {
     if (this.top === top && this.left === left) return;
     const y = this.top !== top,
       x = this.left !== left;
+    if (y) this.lastPaintedTop = null;
+    if (x) this.lastPaintedLeft = null;
     this.top = top;
     this.left = left;
     port.scrollTo({
@@ -635,8 +785,10 @@ class NativeScroll {
       left: x && this.right ? (left * this.rangeX) / this.right : undefined,
       behavior: "instant",
     });
-    this.nativeTop = port.scrollTop;
-    this.nativeLeft = port.scrollLeft;
+    // A write to one axis cannot acknowledge a still-undelivered scroll
+    // on the other.
+    if (y) this.nativeTop = port.scrollTop;
+    if (x) this.nativeLeft = port.scrollLeft;
     if (this.active && (y || this.horizontalMotion)) this.onEnd();
   }
 
@@ -657,8 +809,11 @@ class NativeScroll {
     // display:none resets the browser offset before the visibility observer
     // retires a covered tab. Its logical reading position must survive.
     if (!y && !x && (!port.clientHeight || !port.clientWidth)) return;
-    const vertical = y !== this.nativeTop && this.rangeY > 0 && view.getScrollTop() === this.top;
-    const horizontal = x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === left;
+    const fixed = this.fixedAxis && this.hasNativeInput() ? this.fixedAxis : null;
+    const vertical =
+      fixed !== "y" && y !== this.nativeTop && this.rangeY > 0 && view.getScrollTop() === this.top;
+    const horizontal =
+      fixed !== "x" && x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === left;
     if (!vertical && !horizontal) return;
     // The port still has its last painted range. An edit may already
     // have changed the logical extent while its new track is pending.
@@ -671,32 +826,54 @@ class NativeScroll {
   }
 
   onScroll() {
+    if (this.view.nativeScroll !== this || !this.view.visible) return;
+    if (this.wheelTimer != null) {
+      this.correctWheelTail();
+      return;
+    }
+    if (this.fixedAxis) {
+      if (this.hasNativeInput()) this.correctWheelTail(this.fixedAxis);
+      else this.fixedAxis = null;
+    }
     const pending = this.pendingPosition();
     if (!pending) return;
     const { view, left } = this;
-    const { x, y, top } = pending;
+    const { x, y } = pending;
+    let { top } = pending;
     const vertical = top != null;
     const horizontal = pending.left != null;
     if (this.shapingPending) view.updateShapingBoundaries();
     this.nativeTop = y;
     this.nativeLeft = x;
-    if (!view.interruptScrollForInput("keyboard") || view.nativeScroll !== this) return;
-    view.takeOverScroll({ horizontalOnly: !vertical });
+    if (!view.interruptScrollForInput("keyboard") || view.nativeScroll !== this) return false;
+    let rebase = 0;
+    if (vertical && (view.pendingScrollAnchor || view.pendingReflowScrollAnchor)) {
+      const previous = this.top;
+      if (!view.settleScrollAnchor() || view.nativeScroll !== this) return false;
+      rebase = view.getScrollTop() - previous;
+      top += rebase;
+      if (this.targetTop != null) this.targetTop += rebase;
+    }
+    view.takeOverScroll({ horizontalOnly: !vertical, native: true });
+    const intent = view.scrollIntentVersion;
     if (vertical) {
+      this.lastPaintedTop = null;
       // The display layer may have refined a wrapped line count since the
       // last paint. The physical end still means the current document end.
-      this.top = top;
-      view.setScrollTop(y > 0 && top === this.maximum ? Infinity : top);
-      if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
+      // A delta from the old layout needs a new physical position, too.
+      this.top = rebase ? null : top;
+      view.setScrollTop(y > 0 && pending.top === this.maximum ? Infinity : top);
+      if (view.nativeScroll !== this || view.props.model.isDestroyed()) return false;
     }
     // A vertical scroll observer can reveal a different column synchronously.
     // Its logical offset may already have reached the port, or still be pending.
     if (horizontal && this.nativeLeft === x && view.getScrollLeft() === left) {
       if (!vertical) this.time = this.window.performance.now();
+      this.lastPaintedLeft = null;
       this.left = pending.left;
       view.setScrollLeft(x > 0 && this.left === this.right ? Infinity : this.left);
     }
-    if (view.nativeScroll !== this || view.props.model.isDestroyed()) return;
+    if (view.nativeScroll !== this || view.props.model.isDestroyed()) return false;
     if (vertical && !this.verticalActive) {
       this.verticalActive = true;
       this.updateLayers();
@@ -710,7 +887,7 @@ class NativeScroll {
       view.updateScrollAnimationFrame({ horizontal, vertical });
     if (horizontal && this.active && !this.horizontalMotion && view.nativeScroll === this)
       this.updateHorizontalMotion();
-    return true;
+    return view.nativeScroll === this && view.scrollIntentVersion === intent;
   }
 
   onEnd() {
@@ -720,6 +897,30 @@ class NativeScroll {
     }
     if (!this.active) return;
     this.active = false;
+    if (this.view.nativeScroll === this && !this.wheelTimer && !this.direct && this.view.visible) {
+      if (this.verticalActive)
+        this.lastPaintedTop = lastPaintedPixel(
+          this.timeline,
+          this.nativeTop,
+          this.rangeY,
+          this.maximum,
+          this.top,
+          this.scale,
+        );
+      if (this.horizontalMotion)
+        this.lastPaintedLeft = lastPaintedPixel(
+          this.horizontalMotion.animation.timeline,
+          this.nativeLeft,
+          this.rangeX,
+          this.right,
+          this.left,
+          this.scale,
+        );
+      if (this.lastPaintedTop || this.lastPaintedLeft) {
+        this.view.updateContentScrollTransform();
+        if (this.view.overlayComponents.size) this.view.scheduleUpdate();
+      }
+    }
     if (this.shapingPending && this.view.nativeScroll === this) this.view.updateShapingBoundaries();
     this.clearRecentTiles();
     this.verticalActive = false;

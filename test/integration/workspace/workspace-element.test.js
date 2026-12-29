@@ -1438,6 +1438,43 @@ describe("WorkspaceElement", () => {
       );
     });
 
+    it("leaves empty and already consumed gestures out of pane synchronization", (t) => {
+      const apply = t.mock.method(component2, "applyWheelScroll");
+      const source = editor1.getElement();
+      for (const deltaY of [0, 100]) {
+        const event = new WheelEvent("wheel", {
+          bubbles: true,
+          cancelable: true,
+          deltaY,
+          ctrlKey: true,
+        });
+        if (deltaY) event.preventDefault();
+        source.dispatchEvent(event);
+      }
+      assert.equal(apply.mock.callCount(), 0);
+    });
+
+    it("lets a scrolling result decide what to do with Ctrl wheel", (t) => {
+      const apply = t.mock.method(component2, "applyWheelScroll");
+      const port = document.createElement("div");
+      port.className = "lumine-scrollport";
+      port.dataset.lumineScrollable = "y";
+      component1.refs.content.appendChild(port);
+      t.after(() => port.remove());
+      const consume = t.mock.fn((event) => event.stopPropagation());
+      port.addEventListener("wheel", consume);
+      port.dispatchEvent(
+        new WheelEvent("wheel", {
+          ctrlKey: true,
+          deltaY: 80,
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+      assert.equal(consume.mock.callCount(), 1);
+      assert.equal(apply.mock.callCount(), 0);
+    });
+
     it("scrolls all visible center-pane editors together", (t) => {
       const scroll1 = t.mock.method(component1, "applyWheelScroll");
       const scroll2 = t.mock.method(component2, "applyWheelScroll");

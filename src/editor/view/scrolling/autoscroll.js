@@ -37,7 +37,9 @@ module.exports = {
     return options?.reversed === false ? screenRange?.end : screenRange?.start;
   },
 
-  takeOverScroll(view, { horizontalOnly = false } = {}) {
+  takeOverScroll(view, { horizontalOnly = false, native = false, verticalOnly = false } = {}) {
+    if (verticalOnly) view.nativeScroll?.overrideAxis(false);
+    else if (!native && !view.props.model.isDestroyed()) view.nativeScroll?.interruptWheel();
     view.clearPendingAutoscroll();
     if (horizontalOnly) {
       view.pendingScrollLeftColumn = null;

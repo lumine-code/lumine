@@ -6,6 +6,31 @@ const { updateOverlaysToRender } = require("./overlay-layout");
 const OverlayComponent = require("./overlay-component");
 
 module.exports = {
+  // A fixed overlay is a sibling of the native scrollport. Chromium cannot
+  // chain a wheel into that sibling. The original path survives a tooltip
+  // dismissing itself during capture. Leave controls and inner lists alone.
+  overlayWheelTarget(view, event) {
+    const path = event.composedPath?.();
+    if (!path) return;
+    const overlay = path.indexOf(view.element) - 1;
+    if (path[overlay]?.localName !== "lumine-overlay") return;
+    for (let i = 0; i < overlay; i++) {
+      const node = path[i];
+      if (!node.matches) continue;
+      if (node.matches("[data-lumine-scrollable], input, textarea, select, [contenteditable=true]"))
+        return false;
+      // Custom content may have no shared scrollbar or may still be awaiting
+      // its first measurement. Only inspect CSS if something overflows.
+      const x = node.scrollWidth > node.clientWidth;
+      const y = node.scrollHeight > node.clientHeight;
+      if (!x && !y) continue;
+      const style = view.window.getComputedStyle(node);
+      if ((x && /auto|scroll/.test(style.overflowX)) || (y && /auto|scroll/.test(style.overflowY)))
+        return false;
+    }
+    return true;
+  },
+
   updateAbsolutePositionedDecorations(view) {
     view.updateHighlightsToRender();
     view.updateCursorsToRender();

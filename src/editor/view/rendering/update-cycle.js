@@ -66,6 +66,14 @@ function canDeferLineWidth(view) {
   );
 }
 
+// The logical offset can outlive horizontal overflow after an edit, resize
+// or font change. Clamp after resolving the new extent. When wrapping fits,
+// the viewport supplies it without forcing a deferred width measurement.
+function clampScrollLeft(view) {
+  const left = view.getScrollLeft();
+  if (left > 0) view.setScrollLeft(left);
+}
+
 function cancelOffscreenSyntax(view) {
   const queue = view.syntaxQueue;
   if (!queue) return;
@@ -300,6 +308,7 @@ module.exports = {
     // must be exact even though none of its lines needs to paint yet.
     model.getScreenLineCount();
     view.derivedDimensionsCache = {};
+    clampScrollLeft(view);
     view.updateRootElement();
     view.updateClientContainerElement();
     view.updateScrollContainerElement();
@@ -441,10 +450,7 @@ module.exports = {
     } else {
       view.measureLongestLineWidth();
     }
-    // Fixed/minimum wrapping can outlive the horizontal overflow that allowed
-    // scrolling. A wider viewport need not reset its unchanged text geometry.
-    if (view.props.model.isSoftWrapped() && view.getScrollLeft() > 0)
-      view.setScrollLeft(view.getScrollLeft());
+    clampScrollLeft(view);
     view.measureHorizontalPositions();
     view.updateAbsolutePositionedDecorations();
 

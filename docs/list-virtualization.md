@@ -6,6 +6,14 @@ Lists and panels read `core.smoothScrolling`, `core.wheelScrollDuration`, `core.
 
 For a native document viewport with custom zoom or acceleration, use `lumine.scrollbars.bindWheelInput(viewport, (event, canCancel) => { … })`. Leave ordinary input to Chromium. Check `canCancel` before taking over a modified gesture or calling `preventDefault()`. A cancelable event may still be delivered to a passive listener. Dispose the binding on teardown and rebind it when moving the view to another window.
 
+## Nested scrolling
+
+The scrollbar controller publishes measured overflow as `data-lumine-scrollable` on its viewport. The value is a space-separated list of axes (`x`, `y` or `x y`). The attribute disappears when the content fits or the controller is disposed. Treat it as read-only. Keep outer wheel input passive over fitting results. A listener that can cancel a wheel event delays delivery even if its handler immediately returns.
+
+When an embedded reading surface should retain vertical input at its edges, use `.result[data-lumine-scrollable~="y"] { overscroll-behavior-y: contain; }`. The selector releases the parent when the content shrinks. For a floating panel that owns both axes whenever it overflows, use `[data-lumine-scrollable]` on the specific scrolling surface. Stopping propagation alone cannot suppress Chromium's native scroll chaining. A button or resize control outside the scrollport can call the attached controller's `routeWheel(event)` from its own listener. Keep that listener local to the control and remove it when there is no inner scrolling.
+
+Observe actual positions through `onScroll`. A pulse at a boundary can move a parent without moving the child. Interrupt the controller before changing its position programmatically. Check both axes after `finished` and after any outstanding compositor frames. See the [wheel input audit](wheel-input-audit-2026-12-29.md) for reproduction cases.
+
 ## Rendering a large collection
 
 `ListViewport` owns the children of a dedicated body. The scrolling element can also be the body. Constrain its height in layout. Give the controller a flat sequence in visual order, excluding filtered entries and descendants of collapsed branches. Keep commands, selection, search, hierarchy, drag payloads and accessibility state in the owning view.

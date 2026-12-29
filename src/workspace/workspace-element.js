@@ -322,8 +322,11 @@ class WorkspaceElement extends HTMLElement {
   // Holding ctrl while wheel scrolling over a center-pane text editor scrolls
   // every visible center-pane text editor together.
   handleCtrlWheel(event) {
-    if (!event.ctrlKey) return;
+    if (!event.ctrlKey || event.defaultPrevented || (!event.deltaX && !event.deltaY)) return;
     if (!this.config.get("editor.ctrlWheelScrollsAllPanes")) return;
+    // A scrollable result must receive the pulse before pane synchronization.
+    // The listener runs in capture, before a child can stop propagation.
+    if (event.target.closest?.("[data-lumine-scrollable], [data-scrollbar-chrome]")) return;
     if (!this.paneContainer) return;
     const sourceEditorElement =
       event.target.closest && event.target.closest("lumine-text-editor:not([mini])");

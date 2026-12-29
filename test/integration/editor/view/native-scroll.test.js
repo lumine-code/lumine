@@ -1808,6 +1808,105 @@ describe("Native document scrolling", () => {
     }
   });
 
+  for (const axis of ["horizontal", "vertical"]) {
+    it(`retains a pending ${axis} native offset when the other axis is written`, (t) => {
+      const { view, port, editor, element } = mount(t, { wheelScrollMultiplier: 1 });
+      editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+      element.setScrollTop(2000);
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      if (axis === "vertical") {
+        port.scrollTop = 2100;
+        view.setScrollLeft(60);
+      } else {
+        port.scrollLeft = 60;
+        view.setScrollTop(2100);
+      }
+      view.nativeScroll.syncPosition();
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollLeft(), 60);
+      assert.equal(view.getScrollTop(), 2100);
+      assert.equal(port.scrollLeft, 60);
+      assert.equal(port.scrollTop, 2100);
+    });
+  }
+
+  it("applies pending native motion before taking over a modified wheel", (t) => {
+    const { editor, element, port, view } = mount(t, { wheelScrollMultiplier: 1 });
+    t.mock.method(editor, "getAltWheelScrollMultiplier", () => 1);
+    element.setScrollTop(2000);
+    const animator = manualFrames(view);
+    port.scrollTop = 2100;
+    const preventDefault = t.mock.fn();
+    view.didMouseWheel({
+      target: port,
+      isTrusted: true,
+      cancelable: true,
+      altKey: true,
+      deltaY: 100,
+      deltaX: 0,
+      deltaMode: 0,
+      timeStamp: animator.now(),
+      preventDefault,
+    });
+    animator.finish();
+    assert.equal(preventDefault.mock.callCount(), 1);
+    assert.equal(view.getScrollTop(), 2200);
+    assert.equal(port.scrollTop, 2200);
+  });
+
+  it("keeps both pulses when a competing editor closes before the next animation frame", (t) => {
+    const first = mount(t);
+    const { view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const animator = manualFrames(view);
+    const wheel = { isTrusted: true, deltaY: 100, deltaX: 0, deltaMode: 0, timeStamp: 0 };
+    assert.equal(first.view.nativeScroll.wheelMode({ ...wheel, target: first.port }), "native");
+    for (let i = 0; i < 2; i++) {
+      const preventDefault = t.mock.fn();
+      view.didMouseWheel({ ...wheel, target: port, cancelable: true, preventDefault });
+      if (!preventDefault.mock.callCount()) {
+        port.scrollTop += 100;
+        port.dispatchEvent(new Event("scroll"));
+      }
+      if (!i) first.view.didHide();
+    }
+    animator.finish();
+    assert.equal(view.getScrollTop(), 200);
+    assert.equal(port.scrollTop, 200);
+  });
+
+  it("ignores empty pulses before taking a wheel gesture or priming a large jump", (t) => {
+    const { view, port } = mount(t);
+    const next = mount(t);
+    const pulse = {
+      target: port,
+      isTrusted: true,
+      cancelable: true,
+      deltaX: 0,
+      deltaY: 0,
+      deltaMode: 0,
+      timeStamp: 1,
+    };
+    view.didMouseWheel(pulse);
+    assert.equal(next.view.nativeScroll.wheel.blocking, false);
+    assert.equal(view.nativeScroll.wheelMode({ ...pulse, deltaY: 2000, timeStamp: 25 }), "jump");
+  });
+
+  it("expires the previous wheel owner even when the idle timer has not run", (t) => {
+    const first = mount(t),
+      second = mount(t);
+    let time = performance.now();
+    t.mock.method(window.performance, "now", () => time);
+    assert.equal(first.view.nativeScroll.wheel.claim(), true);
+    assert.equal(second.view.nativeScroll.wheel.blocking, true);
+    time += 350;
+    assert.equal(second.view.nativeScroll.wheel.claim(), true);
+    assert.equal(first.view.nativeScroll.wheel.blocking, true);
+    window.dispatchEvent(new Event("blur"));
+    assert.equal(first.view.nativeScroll.wheel.blocking, false);
+    assert.equal(second.view.nativeScroll.wheel.blocking, false);
+  });
+
   it("keeps new wheel input over the second pane out of the first compositor gesture", async (t) => {
     const first = mount(t),
       second = mount(t);
@@ -1824,11 +1923,336 @@ describe("Native document scrolling", () => {
     assert.equal(pulse(first, 50), "native");
     assert.equal(pulse(second, 80), "editor");
     await conditionPromise(
-      () => !second.view.nativeScroll.wheel.blocking,
+      () => second.view.nativeScroll.wheel?.blocking === false,
       "release native wheel ownership",
     );
     assert.equal(pulse(second, 400), "native");
   });
+
+  for (const delta of [-55, 55]) {
+    it(`commits a release ${delta}px from the last pointer after wheel selection`, (t) => {
+      const { editor, element, port, view } = mount(t);
+      element.setScrollTop(2000);
+      const rect = view.refs.contentViewport.getBoundingClientRect();
+      const press = { clientX: rect.left + 24, clientY: rect.top + 154 };
+      const release = { clientX: press.clientX + 16, clientY: press.clientY + delta };
+      const anchor = view.screenPositionForMouseEvent(press);
+      view.didMouseDownOnContent({ ...press, button: 0, detail: 1 });
+      t.after(() => view.stopDragging?.());
+      port.scrollTop += 240;
+      port.dispatchEvent(new Event("scroll"));
+      const target = view.screenPositionForMouseEvent(release);
+      assert.notDeepEqual(editor.getCursorScreenPosition(), target);
+      const top = view.getScrollTop();
+      window.dispatchEvent(new MouseEvent("mouseup", release));
+      assert.deepEqual(editor.getCursorScreenPosition(), target);
+      assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+      assert.equal(view.getScrollTop(), top);
+    });
+  }
+
+  it("does not turn a click into a drag based on the release position alone", (t) => {
+    const { editor, view } = mount(t);
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const at = { clientX: rect.left + 24, clientY: rect.top + 100 };
+    view.didMouseDownOnContent({ ...at, detail: 1, button: 0 });
+    window.dispatchEvent(new MouseEvent("mouseup", { ...at, clientY: at.clientY + 40 }));
+    assert.ok(editor.getLastSelection().isEmpty());
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(at));
+  });
+
+  it("forwards a passive wheel over a fitting overlay, including after synchronous dismissal", (t) => {
+    const { editor, element, view } = mount(t, { wheelScrollMultiplier: 1 });
+    const item = document.createElement("div");
+    item.style.cssText = "width:200px;height:40px;overflow:auto";
+    const content = document.createElement("div");
+    content.style.height = "20px";
+    item.appendChild(content);
+    element.setScrollTop(2000);
+    const marker = editor.markBufferPosition([106, 1]);
+    const decoration = editor.decorateMarker(marker, { type: "overlay", item });
+    view.updateSync();
+    const layer = item.parentNode;
+    assert.equal(layer.localName, "lumine-overlay");
+    const animator = manualFrames(view);
+    const pulse = (target, defaultPrevented = false) => {
+      view.didMouseWheel(
+        {
+          target,
+          defaultPrevented,
+          isTrusted: true,
+          cancelable: false,
+          deltaY: 120,
+          timeStamp: performance.now(),
+          composedPath: () => [target, item, layer, element],
+          preventDefault: () => assert.fail("passive wheel must not be canceled"),
+        },
+        false,
+      );
+      animator.finish();
+    };
+    pulse(content, true);
+    assert.equal(element.getScrollTop(), 2000);
+    content.style.height = "200px";
+    pulse(content);
+    assert.equal(element.getScrollTop(), 2000);
+    content.style.height = "20px";
+    pulse(content);
+    assert.equal(element.getScrollTop(), 2120);
+    decoration.destroy();
+    view.updateSync();
+    pulse(layer);
+    assert.equal(element.getScrollTop(), 2240);
+  });
+
+  for (const zoom of [1, 1.25, 1.35]) {
+    it(`keeps both axes on the painted pixels when the text layers retire at zoom ${zoom}`, async (t) => {
+      const { webFrame } = require("electron");
+      const previous = webFrame.getZoomFactor();
+      t.after(() => webFrame.setZoomFactor(previous));
+      webFrame.setZoomFactor(zoom);
+      await frame();
+      const { view, port, editor, element } = mount(t, { wheelScrollMultiplier: 0.5 });
+      editor.setText(("0123456789".repeat(16) + "\n").repeat(4000));
+      editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      const native = view.nativeScroll;
+      const scale = window.devicePixelRatio;
+      const hold = (event) => event.stopImmediatePropagation();
+      // Keep scrollend and the idle fallback from ending the gesture before
+      // the compositor samples the half-pixel position.
+      const time = performance.now();
+      t.mock.method(window.performance, "now", () => time);
+      const read = () => {
+        const rect = view.refs.content.getBoundingClientRect();
+        return [rect.top, rect.left, native.bands[1].getBoundingClientRect().top];
+      };
+      for (const [top, left] of [
+        [3, 5],
+        [85199, 13],
+        [85099, 51],
+      ]) {
+        port.addEventListener("scrollend", hold, true);
+        port.scrollTo({ top: top / scale, left: left / scale, behavior: "instant" });
+        port.dispatchEvent(new Event("scroll"));
+        await frame();
+        await frame();
+        const active = read();
+        const logical = [element.getScrollTop(), element.getScrollLeft()];
+        assert.ok(native.verticalActive);
+        assert.ok(native.horizontalMotion);
+        port.removeEventListener("scrollend", hold, true);
+        port.dispatchEvent(new Event("scrollend"));
+        assert.equal(native.active, false);
+        assert.equal(native.horizontalMotion, null);
+        assert.equal(native.layers.get(native.bands[0]).effect.target, null);
+        assert.deepEqual([element.getScrollTop(), element.getScrollLeft()], logical);
+        view.updateSync();
+        await frame();
+        for (const [i, value] of read().entries()) {
+          const delta = (value - active[i]) * scale;
+          assert.ok(Math.abs(delta) < 0.25, `coordinate ${i} moved ${delta}px at ${top}`);
+        }
+      }
+    });
+  }
+
+  function beginWheel(view, port, deltaY, deltaX = 0) {
+    const event = {
+      target: port,
+      isTrusted: true,
+      deltaX,
+      deltaY,
+      deltaMode: 0,
+      timeStamp: performance.now(),
+      cancelable: false,
+    };
+    view.didMouseWheel(event, false);
+  }
+
+  it("keeps a top command ahead of a pending offset even at the current logical position", (t) => {
+    const { element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setUpdatedSynchronously(false);
+    port.scrollTop = 90;
+    element.scrollToTop();
+    view.updateSync();
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.getScrollTop(), 0);
+    assert.equal(port.scrollTop, 0);
+  });
+
+  for (const kind of ["type", "reveal", "scrollToTop", "explicit"]) {
+    it(`ignores the rest of the preceding wheel after ${kind}`, (t) => {
+      const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+      editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      beginWheel(view, port, 240);
+      port.scrollTop = 70;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollTop(), 70);
+      if (kind === "type") editor.insertText("x");
+      if (kind === "reveal") editor.scrollToBufferPosition([500, 2], { mode: "center" });
+      if (kind === "scrollToTop") element.scrollToTop();
+      if (kind === "explicit") element.setScrollTop(5000);
+      // The port can move both before the requested frame and after scrollend.
+      port.scrollTop = 90;
+      port.dispatchEvent(new Event("scroll"));
+      view.updateSync();
+      const intended = element.getScrollTop();
+      for (const delta of [30, 70, 120]) {
+        port.dispatchEvent(new Event("scrollend"));
+        port.scrollTop = intended + delta;
+        port.dispatchEvent(new Event("scroll"));
+        assert.equal(view.getScrollTop(), intended);
+        assert.equal(port.scrollTop, intended);
+      }
+      if (kind === "reveal")
+        assert.ok(view.getFirstVisibleRow() <= 500 && view.getLastVisibleRow() >= 500);
+      else assert.equal(intended, kind === "explicit" ? 5000 : 0);
+      if (kind === "type") assert.ok(editor.getText().startsWith("x"));
+    });
+  }
+
+  for (const change of [120, -120]) {
+    it(`transfers native motion to a renderer wheel of ${change}px exactly once`, (t) => {
+      const { view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+      element.setScrollTop(2000);
+      const animator = manualFrames(view);
+      beginWheel(view, port, 120);
+      port.scrollTop = 2035;
+      view.applyWheelScroll(0, change, performance.now());
+      animator.finish();
+      const target = change > 0 ? 2240 : 1915;
+      assert.equal(element.getScrollTop(), target);
+      port.scrollTop = 2120;
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(element.getScrollTop(), target);
+      assert.equal(port.scrollTop, target);
+    });
+  }
+
+  for (const axis of ["X", "Y"]) {
+    it(`overrides only axis ${axis} while a wheel is advancing the other axis`, (t) => {
+      const { view, port, element, editor } = mount(t, { wheelScrollMultiplier: 0.5 });
+      editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+      element.setUpdatedSynchronously(false);
+      element.setScrollTop(2000);
+      element.setScrollLeft(100);
+      view.updateSync();
+      const x = axis === "X";
+      beginWheel(view, port, x ? 120 : 0, x ? 0 : 120);
+      if (x) {
+        port.scrollTop += 120;
+        element.setScrollLeft(40);
+      } else {
+        port.scrollLeft += 120;
+        element.setScrollTop(1900);
+      }
+      view.updateSync();
+      port.dispatchEvent(new Event("scroll"));
+      assert.equal(view.getScrollTop(), x ? 2060 : 1900);
+      assert.equal(view.getScrollLeft(), x ? 40 : 160);
+    });
+  }
+
+  it("protects the new column when a horizontal wheel keeps moving after a reveal", (t) => {
+    const { view, port, element, editor } = mount(t, { wheelScrollMultiplier: 1 });
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    element.setScrollLeft(100);
+    beginWheel(view, port, 0, 120);
+    port.scrollLeft = 120;
+    port.dispatchEvent(new Event("scroll"));
+    element.setScrollLeft(300);
+    view.updateSync();
+    port.scrollLeft = 395;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.getScrollLeft(), 300);
+    assert.equal(port.scrollLeft, 300);
+  });
+
+  for (const wrapping of [true, false]) {
+    it(`applies the next native delta to the reflowed anchor when wrapping becomes ${wrapping}`, (t) => {
+      const { view, port, element, editor } = mount(t, {
+        wheelScrollMultiplier: 1,
+        softWrapped: !wrapping,
+      });
+      editor.setText(("0123456789".repeat(13) + "\n").repeat(600));
+      editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+      element.setScrollTop(2000);
+      element.setUpdatedSynchronously(false);
+      view.updateSync();
+      const before = element.getScrollTop();
+      editor.setSoftWrapped(wrapping);
+      // The horizontal scrollbar changes the midpoint. Use the actual buffer
+      // anchor captured during the reset with its updated viewport height.
+      const anchor = view.pendingReflowScrollAnchor;
+      assert.ok(anchor);
+      const row = editor.screenPositionForBufferPosition(anchor.bufferPosition).row;
+      const expected = view.pixelPositionForRowEdge(row, anchor.rowEdge) - anchor.offset + 65;
+      port.scrollTop = before + 65;
+      port.dispatchEvent(new Event("scroll"));
+      view.updateSync();
+      assert.equal(view.pendingReflowScrollAnchor, null);
+      assert.equal(view.getScrollTop(), expected);
+      assert.equal(port.scrollTop, expected);
+    });
+  }
+
+  for (const [dx, dy, shiftKey] of [
+    [1200, 0, false],
+    [1200, 100, false],
+    [0, 1200, true],
+  ]) {
+    it(`does not cap an initial wheel of ${dx}/${dy} at the viewport width`, (t) => {
+      const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+      editor.setText(("0123456789".repeat(48) + "\n").repeat(400));
+      element.setScrollTop(2000);
+      view.props.platform = "win32";
+      const event = {
+        target: port,
+        isTrusted: true,
+        cancelable: false,
+        deltaX: dx,
+        deltaY: dy,
+        deltaMode: 0,
+        shiftKey,
+        timeStamp: performance.now(),
+      };
+      view.didMouseWheel(event, false);
+      view.updateSync();
+      assert.equal(view.getScrollLeft(), 1200);
+      assert.equal(view.getScrollTop(), 2000 + (shiftKey ? 0 : dy));
+    });
+  }
+
+  for (const horizontal of [false, true]) {
+    it(`preserves the independent part of diagonal motion after a ${horizontal ? "horizontal" : "vertical"} write`, (t) => {
+      const { view, port, editor, element } = mount(t, { wheelScrollMultiplier: 0.5 });
+      editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+      element.setScrollTop(2000);
+      element.setScrollLeft(100);
+      element.setUpdatedSynchronously(false);
+      beginWheel(view, port, 120, 120);
+      port.scrollTo({ top: 4060, left: 260, behavior: "instant" });
+      if (horizontal) element.setScrollLeft(40);
+      else element.setScrollTop(1900);
+      view.updateSync();
+      port.dispatchEvent(new Event("scroll"));
+      assert.deepEqual(
+        [element.getScrollTop(), element.getScrollLeft()],
+        horizontal ? [2030, 40] : [1900, 130],
+      );
+      port.scrollTo({ top: 4120, left: 320, behavior: "instant" });
+      port.dispatchEvent(new Event("scroll"));
+      assert.deepEqual(
+        [element.getScrollTop(), element.getScrollLeft()],
+        horizontal ? [2060, 40] : [1900, 160],
+      );
+      assert.deepEqual([port.scrollTop, port.scrollLeft], horizontal ? [4120, 80] : [3800, 320]);
+    });
+  }
 
   it("uses a single editor gesture for repeated Alt-wheel input regardless of cancelability", (t) => {
     const { view, port } = mount(t);

@@ -30,6 +30,7 @@ const WheelInput = require("../../ui/scroll/wheel-input");
 const KeyboardScroll = require("../../ui/scroll/keyboard-scroll");
 const { originForOffset, physicalExtent } = require("./scrolling/scroll-coordinate-space");
 const NativeScroll = require("./scrolling/native-scroll");
+const observeScrollPreferences = require("./scrolling/scroll-preferences");
 const { idleDisposals } = require("../../base/idle-disposal-queue");
 const NodePool = require("./rendering/node-pool");
 const EditorScrollbarComponent = require("./scrolling/scrollbar-component");
@@ -941,17 +942,27 @@ module.exports = class TextEditorComponent {
     }
   }
 
+  pixelScrollTop(top = this.getScrollTop()) {
+    const scale = this.window.devicePixelRatio;
+    const sample = this.nativeScroll?.lastPaintedTop;
+    return sample?.logical === top && sample.scale === scale
+      ? sample.pixel
+      : roundToPhysicalPixelBoundary(top, scale);
+  }
+
+  pixelScrollLeft(left = this.getScrollLeft()) {
+    const scale = this.window.devicePixelRatio;
+    const sample = this.nativeScroll?.lastPaintedLeft;
+    return sample?.logical === left && sample.scale === scale
+      ? sample.pixel
+      : roundToPhysicalPixelBoundary(left, scale);
+  }
+
   updateContentScrollTransform() {
     if (this.hasInitialMeasurements) {
       const cache = this.contentCache;
-      const scrollLeft = roundToPhysicalPixelBoundary(
-        this.getScrollLeft(),
-        this.window.devicePixelRatio,
-      );
-      const scrollTop = roundToPhysicalPixelBoundary(
-        this.getScrollTop(),
-        this.window.devicePixelRatio,
-      );
+      const scrollLeft = this.pixelScrollLeft();
+      const scrollTop = this.pixelScrollTop();
       const offset = this.nativeScroll?.origin ?? scrollTop;
       const transform = `translate(${(this.renderOriginLeft || 0) - scrollLeft}px, ${(this.renderOriginTop || 0) - offset}px)`;
       if (transform !== cache.transform) {
@@ -1341,6 +1352,7 @@ module.exports = class TextEditorComponent {
   didAttach() {
     if (!this.attached) {
       this.attached = true;
+      this.scrollPreferences = observeScrollPreferences(this);
       this.updateScrollbarPresentation();
       if (this.blockDecorationWindow !== this.window) {
         this.blockDecorationResizeObserver.disconnect();
@@ -1456,6 +1468,8 @@ module.exports = class TextEditorComponent {
     if (model.isDestroyed()) this.takeOverScroll();
     this.disposeScrollbarActivity();
     if (this.attached) {
+      this.scrollPreferences?.remove(this);
+      this.scrollPreferences = null;
       this.scrollAnimator.cancel();
       this.endScrollbarDrags();
       this.highlightsComponent?.cancelFlashes();
@@ -1599,9 +1613,23 @@ module.exports = class TextEditorComponent {
   }
 
   didMouseWheel(event, blocking = true) {
-    if (event.defaultPrevented) return;
-    const { nativeScroll, scrollIntentVersion } = this;
-    const mode = nativeScroll?.wheelMode(event);
+    if (event.defaultPrevented || (!event.deltaX && !event.deltaY)) return;
+    const { nativeScroll } = this;
+    // A cancellable blocking pulse has not moved the port yet. Consume any
+    // earlier native offset before a modified or competing gesture takes over.
+    if (
+      nativeScroll &&
+      blocking &&
+      event.isTrusted &&
+      event.cancelable &&
+      nativeScroll.port.contains(event.target) &&
+      nativeScroll.onScroll() === false
+    ) {
+      event.preventDefault();
+      return;
+    }
+    const { scrollIntentVersion } = this;
+    const mode = nativeScroll?.wheelMode(event, blocking);
     // Taking over a native gesture can synchronously publish scroll-end.
     // A replacement viewport or a reveal from that observer owns the next frame.
     if (
@@ -1611,12 +1639,13 @@ module.exports = class TextEditorComponent {
       if (blocking && event.cancelable !== false) event.preventDefault();
       return;
     }
-    if (!blocking && mode === "editor") return;
+    if (mode === "editor" || (!nativeScroll && this.overlayComponents.size)) {
+      const overlay = decorationLayout.overlayWheelTarget(this, event);
+      if (overlay === false || (!blocking && !overlay)) return;
+    }
     if (mode === "native") {
-      if (event.deltaX || event.deltaY) {
-        this.keyboardScroll.interrupt();
-        idleDisposals.didInteract();
-      }
+      this.keyboardScroll.interrupt();
+      idleDisposals.didInteract();
       return;
     }
     // Visibility notifications are asynchronous. Input on the live editor
@@ -1640,7 +1669,7 @@ module.exports = class TextEditorComponent {
   }
 
   // Converts a `wheel` event into pixel deltas, applying
-  // delta-mode normalization, the non-darwin shift swap, and the alt speed
+  // delta-mode normalization, Shift redirection of vertical input outside macOS, and the alt speed
   // multiplier. Both axes are preserved so diagonal trackpad gestures pan
   // smoothly instead of locking to the dominant axis per event. distanceScale
   // records the gain already applied to those deltas for animation timing.
@@ -1676,7 +1705,15 @@ module.exports = class TextEditorComponent {
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();
     const smooth = !jump && model.getSmoothScrolling() && !model.isMini();
-    return this.applyScrollDelta(x * wheelScrollMultiplier, y * wheelScrollMultiplier, {
+    let dx = x * wheelScrollMultiplier;
+    let dy = y * wheelScrollMultiplier;
+    if (this.nativeScroll && !jump && (dx || dy)) {
+      const transfer = this.nativeScroll.takeWheel(dx, dy);
+      if (!transfer || this.props.model !== model || model.isDestroyed()) return true;
+      dx = transfer.x;
+      dy = transfer.y;
+    }
+    return this.applyScrollDelta(dx, dy, {
       smooth,
       duration: smooth
         ? WheelInput.durationFor(model.getWheelScrollDuration(), x, y, distanceScale)
@@ -1712,18 +1749,28 @@ module.exports = class TextEditorComponent {
     this.derivedDimensionsCache = {};
   }
 
+  // A delta belongs to the reading position in the new geometry. Restoring
+  // an anchor may synchronously trigger a newer reveal or replace the view.
+  settleScrollAnchor() {
+    const {
+      scrollIntentVersion,
+      props: { model },
+    } = this;
+    if (this.pendingScrollAnchor) this.flushPendingCopyScrollAnchor();
+    else this.flushPendingReflowScrollAnchor();
+    return this.isCurrentScrollIntent(model, scrollIntentVersion);
+  }
+
   applyScrollDelta(x, y, { smooth, page, ...animation }) {
     if (x === 0 && y === 0) return false;
     if (page && this.scrollAnimator.isAnimating() && !this.interruptScrollForInput("animation"))
       return true;
-    if (y !== 0 && (this.pendingScrollAnchor || this.pendingReflowScrollAnchor)) {
-      // The delta is relative to the reading position in the new geometry.
-      // Settle that position before taking over from the pending anchor.
-      const intent = this.scrollIntentVersion;
-      if (this.pendingScrollAnchor) this.flushPendingCopyScrollAnchor();
-      else this.flushPendingReflowScrollAnchor();
-      if (intent !== this.scrollIntentVersion) return true;
-    }
+    if (
+      y !== 0 &&
+      (this.pendingScrollAnchor || this.pendingReflowScrollAnchor) &&
+      !this.settleScrollAnchor()
+    )
+      return true;
     if (smooth) {
       const request = this.pendingAutoscroll;
       const intent = this.scrollIntentVersion;
@@ -2032,29 +2079,24 @@ module.exports = class TextEditorComponent {
     // transform, or already have advanced before its scroll event. Project
     // the pointer once from the stationary viewport into document pixels.
     if (nativeMotion) {
-      const scale = this.window.devicePixelRatio;
       const pending = this.nativeScroll.pendingPosition();
       return {
         top:
           clientY -
           scrollContainerRect.top +
-          roundToPhysicalPixelBoundary(pending?.top ?? this.getScrollTop(), scale),
+          this.pixelScrollTop(pending?.top ?? this.getScrollTop()),
         left:
           clientX -
           scrollContainerRect.left +
-          roundToPhysicalPixelBoundary(pending?.left ?? this.getScrollLeft(), scale),
+          this.pixelScrollLeft(pending?.left ?? this.getScrollLeft()),
       };
     }
     const linesRect = this.refs.lineTiles.getBoundingClientRect();
     // Drag autoscroll mutates the logical viewport before its caller updates
     // the DOM. Project through that pending movement on the same physical-pixel
     // grid as the content transform so hit-testing already sees the new viewport.
-    const pendingScrollLeft =
-      roundToPhysicalPixelBoundary(this.getScrollLeft(), this.window.devicePixelRatio) -
-      this.renderedScrollLeft;
-    const pendingScrollTop =
-      roundToPhysicalPixelBoundary(this.getScrollTop(), this.window.devicePixelRatio) -
-      this.renderedScrollTop;
+    const pendingScrollLeft = this.pixelScrollLeft() - this.renderedScrollLeft;
+    const pendingScrollTop = this.pixelScrollTop() - this.renderedScrollTop;
     return {
       top: clientY - linesRect.top + pendingScrollTop + this.renderOriginTop,
       left: clientX - linesRect.left + pendingScrollLeft + (this.renderOriginLeft || 0),
