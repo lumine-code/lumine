@@ -12,6 +12,7 @@ const MAX_EXTENT = 4_000_000;
 // A small initial band keeps its edges close to the rasterized viewport.
 // Expand it for bursts that could exhaust this reserve in a single long task.
 const DEFAULT_TILES = 3;
+const REVEAL_TILES = 1;
 const FOCUSED_TILES = 8;
 const FAST_TILES = 16;
 const FAST_SPEED = 6; // CSS pixels per millisecond
@@ -166,7 +167,9 @@ class NativeScroll {
     this.timeline = new this.window.ScrollTimeline({ source: port, axis: "block" });
     this.recentTiles = new Map();
     this.active = false;
-    this.extra = DEFAULT_TILES;
+    // An evicted tab must lay out its tokens again. Cover the viewport and
+    // one tile on either side first. Retained tabs keep the normal reserve.
+    this.extra = view.pendingPaneReveal ? REVEAL_TILES : DEFAULT_TILES;
     this.base = 0;
     this.origin = 0;
     // Blink can reveal the focused input when we wrap it in a scrollport,
@@ -516,7 +519,7 @@ class NativeScroll {
       return;
     }
 
-    if (this.extra === JUMP_TILES) this.resizeReserve(DEFAULT_TILES);
+    if (this.extra < DEFAULT_TILES) this.resizeReserve(DEFAULT_TILES);
     const direction = Math.sign(to - from);
     if (!this.gesture || elapsed >= GESTURE_GAP)
       this.gesture = { time, top: to, direction, turn: from };
@@ -608,7 +611,7 @@ class NativeScroll {
       const target = this.restingTiles();
       if (target === this.extra) return;
       if (this.view.updateScheduled) return this.scheduleReserve(RESERVE_IDLE);
-      const grow = this.extra >= DEFAULT_TILES && this.extra < target;
+      const grow = this.extra > JUMP_TILES && this.extra < target;
       this.resizeReserve(grow ? this.extra + 1 : target);
       if (grow) this.scheduleReserve(GROW_INTERVAL);
       this.view.scheduleUpdate();

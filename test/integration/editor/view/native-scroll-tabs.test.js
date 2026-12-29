@@ -204,7 +204,8 @@ describe("Native scroll state in background tabs", () => {
       focusStates.length > 0 && focusStates.every(Boolean),
       "Focus styling blinked during reveal",
     );
-    assert.equal(view.nativeScroll.extra, 3);
+    assert.equal(view.nativeScroll.extra, 1);
+    assert.equal(view.mountedTileStartRow, view.tileStartRowForRow(first) - view.getRowsPerTile());
     assert.ok(view.mountedTileStartRow > start, "The leading gutter tiles must retire");
     // The idle timer can grow the reserve again before a slow second frame.
     const survivors = Array.from(gutter.tilesById.values());
@@ -242,6 +243,34 @@ describe("Native scroll state in background tabs", () => {
           );
       }
     }
+  });
+
+  it("restores the wheel reserve on the first scroll after a cold reveal", async () => {
+    const { editor, element, view, port, show, switchAway, build } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    element.setScrollTop(2000);
+    switchAway();
+    for (let i = 0; i < 10; i++) pane.activateItem(build(), { activatePane: true });
+    assert.equal(element.clientHeight, 0);
+    show();
+    const scroll = view.nativeScroll;
+    assert.equal(scroll.extra, 1);
+    const initial = port.scrollTop;
+    for (const delta of [80, -40, 0]) {
+      port.scrollTop = initial + delta;
+      scroll.onScroll();
+      assert.ok(scroll.extra >= 3, "the native gesture needs its normal margin");
+      assert.equal(element.getScrollTop(), 2000 + delta);
+      for (const row of [view.getFirstVisibleRow(), view.getLastVisibleRow()]) {
+        const line = view.lineComponentForRow(row);
+        assert.ok(line.element.isConnected, "scroll exposed a missing line");
+        assert.equal(line.element.textContent, editor.lineTextForBufferRow(row));
+      }
+    }
+    scroll.onEnd();
+    await conditionPromise(() => scroll.extra === 8, "restore focused reserve at idle");
+    assert.equal(element.getScrollTop(), 2000);
+    assert.ok(document.activeElement === view.getHiddenInput(), "scroll stole editor focus");
   });
 
   it("releases the evicted view before paint while the search field keeps focus", async (t) => {
