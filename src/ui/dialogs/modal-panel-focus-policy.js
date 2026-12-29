@@ -35,8 +35,9 @@ module.exports = class ModalPanelFocusPolicy {
     this.windowBlur = () => this.departureFrame.cancel();
     this.active = false;
     if (!this.element.hasAttribute("tabindex")) this.element.tabIndex = -1;
-    this.focusTrap = trapFocus
-      ? createFocusTrap(this.element, {
+    this.focusTrap = null;
+    this.trapOptions = trapFocus
+      ? {
           document: this.document,
           fallbackFocus: this.element,
           ...(initialFocus ? { initialFocus } : {}),
@@ -58,14 +59,13 @@ module.exports = class ModalPanelFocusPolicy {
           allowOutsideClick: (event) => this.isAllowedOutsideTarget(event.target),
           delayInitialFocus: false,
           returnFocusOnDeactivate: false,
-        })
+        }
       : null;
     this.pointerDown = (event) => this.didPointerDown(event);
     this.focusOut = (event) => this.didLoseFocus(event);
     this.mouseDown = (event) => this.didMouseDownOnElement(event);
-    this.portalSubscription = this.contextViews?.onDidChangeActive(() => {
-      if (this.active) this.updateContainers();
-    });
+    this.portalSubscription = null;
+    this.updateContainers = this.updateContainers.bind(this);
   }
 
   owns(target) {
@@ -89,42 +89,57 @@ module.exports = class ModalPanelFocusPolicy {
     );
   }
 
+  containers() {
+    return [this.element, ...(this.contextViews?.getOwnedSurfaces(this.element) ?? [])];
+  }
+
   updateContainers() {
-    this.focusTrap?.updateContainerElements([
-      this.element,
-      ...(this.contextViews?.getOwnedSurfaces(this.element) ?? []),
-    ]);
+    this.focusTrap?.updateContainerElements(this.containers());
   }
 
   activate() {
     if (this.active) return;
+    const trap = this.trapOptions ? createFocusTrap(this.containers(), this.trapOptions) : null;
+    this.focusTrap = trap;
     this.active = true;
     this.window.addEventListener("blur", this.windowBlur);
     this.document.addEventListener("mousedown", this.pointerDown, true);
     this.document.addEventListener("touchstart", this.pointerDown, true);
     this.document.addEventListener("focusout", this.focusOut, true);
     this.element.addEventListener("mousedown", this.mouseDown);
-    this.updateContainers();
-    this.focusTrap?.activate();
-    if (this.isPending()) this.focusTrap?.pause();
+    try {
+      if (trap)
+        this.portalSubscription = this.contextViews?.onDidChangeActive(this.updateContainers);
+      trap?.activate();
+      if (this.focusTrap === trap && this.isPending()) trap?.pause();
+    } catch (error) {
+      if (this.focusTrap === trap) this.deactivate();
+      throw error;
+    }
   }
 
   deactivate() {
+    // focus-trap retains the pre-activation node even with focus return
+    // disabled. A reusable hidden picker must not keep its old editor alive.
+    const trap = this.focusTrap;
+    this.focusTrap = null;
     this.active = false;
     this.departureFrame.cancel();
+    this.portalSubscription?.dispose();
+    this.portalSubscription = null;
     this.window.removeEventListener("blur", this.windowBlur);
-    this.focusTrap?.deactivate();
     this.document.removeEventListener("mousedown", this.pointerDown, true);
     this.document.removeEventListener("touchstart", this.pointerDown, true);
     this.document.removeEventListener("focusout", this.focusOut, true);
     this.element.removeEventListener("mousedown", this.mouseDown);
-    this.contextViews?.hideOwnedBy(this.element, { cancelled: true, restoreFocus: false });
+    trap?.deactivate();
+    if (!this.active)
+      this.contextViews?.hideOwnedBy(this.element, { cancelled: true, restoreFocus: false });
   }
 
   dispose() {
     this.departureFrame.dispose();
     this.deactivate();
-    this.portalSubscription?.dispose();
   }
 
   isCurrent() {

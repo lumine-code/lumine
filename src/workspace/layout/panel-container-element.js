@@ -70,6 +70,7 @@ class PanelContainerElement extends HTMLElement {
         panel.onDidDestroy(() => focusPolicy.dispose());
       }
       const updateVisibility = (visible) => {
+        if (visible !== panel.isVisible()) return;
         if (visible) {
           this.hideAllPanelsExcept(panel);
           // A dismissal callback can synchronously close the incoming modal.
@@ -77,8 +78,10 @@ class PanelContainerElement extends HTMLElement {
           if (panel.restoreFocus) this.capturePriorFocus();
           focusPolicy?.activate();
         } else {
-          if (panel.restoreFocus) this.restorePriorFocus(panelElement);
           focusPolicy?.deactivate();
+          // A breadcrumb transition hides the old step before showing the
+          // new one. Keep the original opener without focusing it in between.
+          if (!panel.flowTransition) this.restorePriorFocus(panel.restoreFocus);
         }
       };
       panel.onDidChangeVisible(updateVisibility);
@@ -104,31 +107,51 @@ class PanelContainerElement extends HTMLElement {
     }
   }
 
-  restorePriorFocus(panelElement) {
+  getModalOpener() {
+    const document = this.ownerDocument;
+    const active = document.activeElement;
+    if (active && active !== document.body && !this.contains(active)) return active;
+    return this.priorFocus?.isConnected && this.priorFocus.ownerDocument === document
+      ? this.priorFocus
+      : document.body;
+  }
+
+  restorePriorFocus(restore) {
     if (!this.priorFocus) return;
 
     // another modal took over — keep the prior focus for when it closes
     if (this.model.getPanels().some((panel) => panel.isVisible())) return;
 
+    // Drop the reference on every final dismissal, even if a different
+    // control took focus or focusing the opener launches another dialog.
+    const prior = this.priorFocus;
+    this.priorFocus = null;
+    if (!restore) return;
+
     // the user moved focus elsewhere themselves — don't steal it back
     const document = this.ownerDocument;
     const active = document.activeElement;
-    if (active && active !== document.body && !panelElement.contains(active)) return;
+    if (active && active !== document.body && !this.contains(active)) return;
 
-    if (this.priorFocus.isConnected && this.priorFocus.ownerDocument === document) {
-      this.priorFocus.focus();
-    } else if (typeof lumine !== "undefined") {
+    if (prior.isConnected && prior.ownerDocument === document) {
+      prior.focus({ preventScroll: true });
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && !this.contains(focused)) return;
+      if (this.model.getPanels().some((panel) => panel.isVisible())) return;
+    }
+
+    // A connected control can also have become hidden, inert or disabled.
+    if (this.isConnected && typeof lumine !== "undefined") {
       const pane = lumine.workspace.getWindowForElement(this)?.getEditorContainer().getActivePane();
       if (pane && !pane.isDestroyed()) pane.activate();
     }
-    this.priorFocus = null;
   }
 
   hideAllPanelsExcept(excludedPanel) {
-    for (let panel of this.model.getPanels()) {
-      if (panel !== excludedPanel) {
-        panel.hide();
-      }
+    for (const panel of this.model.getPanels()) {
+      // Dismissing a dialog can synchronously open a replacement of its own.
+      if (!excludedPanel.isVisible() || excludedPanel.destroyed) break;
+      if (panel !== excludedPanel && panel.isVisible()) panel.hide();
     }
   }
 }

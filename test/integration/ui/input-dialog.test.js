@@ -667,6 +667,89 @@ describe("InputDialog", () => {
       opener.remove();
     });
 
+    for (const close of ["hide", "cancel", "destroy", "panel destruction"]) {
+      it(`releases the opener and deactivated focus trap on ${close}`, async () => {
+        createHostedInputDialog();
+        const opener = document.createElement("button");
+        lumine.workspace.getElement().appendChild(opener);
+        opener.focus();
+        await host.show();
+        const captured = host.getActionContext("command");
+        const trap = host.focusPolicy.focusTrap;
+        assert.ok(trap?.active);
+        await host.show();
+        host.focusPolicy.updateContainers();
+        assert.ok(host.focusPolicy.focusTrap === trap);
+        opener.remove();
+
+        if (close === "panel destruction") host.getPanel().destroy();
+        else await host[close]();
+
+        assert.ok(captured.opener === opener);
+        assert.ok(host.getOpenerElement() === null);
+        assert.ok(host.pendingOpenerElement === null);
+        assert.ok(host.focusPolicy.focusTrap === null);
+        assert.equal(trap.active, false);
+      });
+    }
+
+    it("does not capture an opener when show options are rejected", () => {
+      createHostedInputDialog();
+      const opener = document.createElement("button");
+      lumine.workspace.getElement().appendChild(opener);
+      opener.focus();
+      assert.throws(() => host.show({ crumb: 5 }), /crumb option/);
+      assert.ok(host.getOpenerElement() === null && host.pendingOpenerElement === null);
+      assert.ok(host.focusPolicy.focusTrap === null);
+    });
+
+    it("keeps the opener of a session started by a hide listener", async () => {
+      createHostedInputDialog();
+      const first = document.createElement("button");
+      const next = document.createElement("button");
+      lumine.workspace.getElement().append(first, next);
+      first.focus();
+      await host.show();
+      const hiding = host.onDidHide(() => {
+        hiding.dispose();
+        next.focus();
+        host.show();
+      });
+      host.hide();
+      assert.ok(host.getActionContext("command").opener === next);
+      assert.ok(host.focusPolicy.focusTrap?.active);
+      host.hide();
+      assert.ok(host.getActionContext("command").opener === null);
+    });
+
+    it("keeps an in-flight command's captured opener after its host hides", async () => {
+      const gate = Promise.withResolvers();
+      let context;
+      createHostedInputDialog({
+        commands: {
+          "spec:delayed": ({ detail }) => {
+            context = detail;
+            return gate.promise;
+          },
+        },
+        actions: [{ command: "spec:delayed", context: "dialog", disposition: "stay" }],
+      });
+      const opener = document.createElement("button");
+      lumine.workspace.getElement().appendChild(opener);
+      opener.focus();
+      await host.show();
+      const pending = host.runAction("spec:delayed");
+      try {
+        await conditionPromise(() => context != null, "command dispatch");
+        host.hide();
+        assert.ok(host.getActionContext("command").opener === null);
+        assert.ok(context.opener === opener);
+      } finally {
+        gate.resolve();
+        await pending;
+      }
+    });
+
     it("selects a query seeded on show, so a keystroke still replaces it", () => {
       createHostedInputDialog({});
 
@@ -717,6 +800,76 @@ describe("InputDialog", () => {
         await stepHost.destroy();
       }
     });
+
+    it("keeps the suspended opener until the step is popped or the flow ends", async () => {
+      createHostedInputDialog({}, { crumb: "Root" });
+      const step = lumine.workspace.addInputDialog({});
+      const opener = document.createElement("button");
+      lumine.workspace.getElement().appendChild(opener);
+      try {
+        opener.focus();
+        await host.show();
+        await step.show({ crumb: "Next" });
+        assert.ok(host.getActionContext("command").opener === opener);
+        assert.ok(host.focusPolicy.focusTrap === null);
+        assert.ok(step.getActionContext("command").opener === opener);
+        assert.equal(lumine.workspace.popModal(), true);
+        assert.ok(step.getActionContext("command").opener === null);
+        assert.ok(host.getActionContext("command").opener === opener);
+        assert.ok(host.focusPolicy.focusTrap?.active);
+        await step.show({ crumb: "Next" });
+        step.cancel();
+        assert.ok(step.getActionContext("command").opener === null);
+        assert.ok(host.getActionContext("command").opener === null);
+      } finally {
+        await step.destroy();
+      }
+    });
+
+    for (const close of ["hide", "cancel"]) {
+      it(`keeps the original opener without refocusing it before ${close}`, async (t) => {
+        createHostedInputDialog({}, { crumb: "Root" });
+        const opener = document.createElement("button");
+        lumine.workspace.getElement().appendChild(opener);
+        const stepHost = lumine.workspace.addInputDialog({});
+        try {
+          opener.focus();
+          const restore = t.mock.method(opener, "focus");
+          await host.show();
+          await stepHost.show({ crumb: "Step" });
+          assert.ok(stepHost.getActionContext().opener === opener);
+          assert.equal(restore.mock.callCount(), 0);
+          stepHost[close]();
+          assert.equal(restore.mock.callCount(), 1);
+          assert.ok(document.activeElement === opener);
+        } finally {
+          await stepHost.destroy();
+          opener.remove();
+        }
+      });
+    }
+
+    for (const change of ["removed", "disabled"]) {
+      it(`returns focus to the active editor when the original control is ${change}`, async () => {
+        const editor = await lumine.workspace.open();
+        createHostedInputDialog({}, { crumb: "Root" });
+        const opener = document.createElement("button");
+        lumine.workspace.getElement().appendChild(opener);
+        const stepHost = lumine.workspace.addInputDialog({});
+        try {
+          opener.focus();
+          await host.show();
+          await stepHost.show({ crumb: "Step" });
+          if (change === "removed") opener.remove();
+          else opener.disabled = true;
+          stepHost.cancel();
+          assert.ok(editor.getElement().contains(document.activeElement));
+        } finally {
+          await stepHost.destroy();
+          opener.remove();
+        }
+      });
+    }
 
     it("lets a breadcrumb navigate while the current dialog traps focus", async () => {
       let rootCancellations = 0;

@@ -163,8 +163,10 @@ describe("PanelContainerElement", () => {
             lumine.views,
           ),
         );
+        assert.equal(listeners(), initialListeners);
         panel.show();
         panel.hide();
+        assert.equal(listeners(), initialListeners);
         element.remove();
         testContent.appendChild(element);
         panel.show();
@@ -193,6 +195,44 @@ describe("PanelContainerElement", () => {
       incoming.show();
       assert.equal(activate.mock.callCount(), 0);
       assert.deepEqual(container.getPanels(), [current]);
+    });
+
+    it("leaves a replacement opened by the outgoing modal's dismissal on screen", () => {
+      const add = (visible) =>
+        container.addPanel(
+          new Panel({ item: document.createElement("input"), visible }, lumine.views),
+        );
+      const current = add(true);
+      const incoming = add(false);
+      const replacement = add(false);
+      current.onDidChangeVisible((visible) => {
+        if (!visible) replacement.show();
+      });
+
+      incoming.show();
+
+      assert.equal(current.isVisible(), false);
+      assert.equal(incoming.isVisible(), false);
+      assert.equal(replacement.isVisible(), true);
+    });
+
+    it("keeps a modal's focus policy when an earlier listener reopens it", (t) => {
+      const panel = new Panel(
+        { item: document.createElement("input"), visible: false, autoFocus: true },
+        lumine.views,
+      );
+      t.after(() => panel.destroy());
+      panel.onDidChangeVisible((visible) => {
+        if (!visible && !panel.destroyed) panel.show();
+      });
+      container.addPanel(panel);
+      panel.show();
+      panel.hide();
+
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(press);
+      assert.equal(panel.isVisible(), true);
+      assert.equal(press.defaultPrevented, true);
     });
 
     it("allows only one panel to be visible at a time", () => {
@@ -381,6 +421,31 @@ describe("PanelContainerElement", () => {
         assert.equal(document.activeElement, outsideEl);
       });
 
+      it("restores focus once when a breadcrumb flow closes, never between its steps", (t) => {
+        globalThis.attachToDOM(lumine.workspace.getElement());
+        const step = (crumb) => {
+          const item = document.createElement("input");
+          const panel = lumine.workspace.addModalPanel({ item, crumb, visible: false });
+          t.after(() => panel.destroy());
+          return panel;
+        };
+        const root = step("Root");
+        const next = step("Next");
+        outsideEl.focus();
+        const restore = t.mock.method(outsideEl, "focus");
+        root.show();
+        root.getItem().focus();
+        next.show({ crumb: true });
+        next.getItem().focus();
+        assert.equal(restore.mock.callCount(), 0);
+        assert.equal(lumine.workspace.popModal(), true);
+        root.getItem().focus();
+        assert.equal(restore.mock.callCount(), 0);
+        root.hide();
+        assert.equal(restore.mock.callCount(), 1);
+        assert.ok(document.activeElement === outsideEl);
+      });
+
       it("does not steal focus when the user has already focused elsewhere", () => {
         const [panel, inputEl] = createPanel();
         const otherEl = document.createElement("input");
@@ -392,6 +457,11 @@ describe("PanelContainerElement", () => {
         panel.hide();
 
         assert.equal(document.activeElement, otherEl);
+        otherEl.remove();
+        panel.show();
+        inputEl.focus();
+        panel.hide();
+        assert.ok(document.activeElement !== outsideEl);
       });
 
       it("does nothing when restoreFocus is disabled", () => {

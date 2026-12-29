@@ -43,7 +43,6 @@ class InputDialogHost {
     );
     this.panelDisposables = null;
     this.panel = null;
-    this.focusTrap = null;
     this.pointerPolicyActive = false;
     this.boundPointerDown = (event) => this.didPointerDown(event);
     this.destroyed = false;
@@ -130,7 +129,6 @@ class InputDialogHost {
     }
     if (this.options.visible === true) {
       this.options.visible = false;
-      this.pendingOpenerElement = this.document.activeElement;
       panel.show();
     }
     return panel;
@@ -161,7 +159,6 @@ class InputDialogHost {
     this.model.inputs.validateOptions(options);
     this.options.visible = false;
     this.suspendedByFlow = false;
-    if (!this.isVisible()) this.pendingOpenerElement = this.document.activeElement;
     const panelOptions = {};
     this.openingInputProvided = "query" in options || "values" in options;
     this.selectOnOpen = options.selectQuery !== false;
@@ -515,6 +512,7 @@ class InputDialogHost {
   }
 
   didChangePanelVisible(visible) {
+    if (this.destroyed || this.panel?.isVisible() !== visible) return;
     const generation = ++this.panelLifecycleGeneration;
     if (visible) {
       this.didShowPanel(generation);
@@ -533,7 +531,12 @@ class InputDialogHost {
   }
 
   willShowPanel() {
-    if (!this.suspendedByFlow) this.pendingOpenerElement = this.document.activeElement;
+    if (this.suspendedByFlow) return;
+    // During a breadcrumb change the outgoing input may still be focused.
+    // Opener actions must continue to target the control that began the flow.
+    this.pendingOpenerElement = this.panel.flowKeeper?.transitioning
+      ? this.window.getPanelContainers().modal.getElement().getModalOpener()
+      : this.document.activeElement;
   }
 
   willHidePanel() {
@@ -575,10 +578,8 @@ class InputDialogHost {
   }
 
   didHidePanel({ visibilityChanged = true, generation = this.panelLifecycleGeneration } = {}) {
-    this.model.endSession();
-    this.lastDraft = this.model.inputs.snapshot();
-    this.model.cancelSource("dialog-hidden");
-    this.model.didChangeHostVisible(false);
+    this.finalizeSession("dialog-hidden");
+    if (!this.isCurrentPanelLifecycle(generation, false)) return;
     if (visibilityChanged) {
       this.emitter.emit("did-change-visible", { host: this, model: this.model, visible: false });
     }
@@ -587,11 +588,16 @@ class InputDialogHost {
   }
 
   finalizeSession(reason) {
+    // In-flight actions own their captured context. Release the host's DOM
+    // references before an abort or hide listener can open another session.
+    this.openerElement = null;
+    this.pendingOpenerElement = null;
     if (!this.model) return;
+    const generation = this.panelLifecycleGeneration;
     this.model.endSession();
     this.lastDraft = this.model.inputs.snapshot();
     this.model.cancelSource(reason);
-    this.model.didChangeHostVisible(false);
+    if (generation === this.panelLifecycleGeneration) this.model.didChangeHostVisible(false);
   }
 
   finalizeSuspendedHide() {
@@ -625,7 +631,6 @@ class InputDialogHost {
       canDismiss: () => true,
       dismiss: (reason) => this.cancel(reason),
     });
-    this.focusTrap = this.focusPolicy.focusTrap;
     this.panelDisposables.add(this.focusPolicy);
   }
 
@@ -638,11 +643,11 @@ class InputDialogHost {
   }
 
   pauseFocusTrap() {
-    if (this.isVisible()) this.focusTrap?.pause();
+    if (this.isVisible()) this.focusPolicy?.focusTrap?.pause();
   }
 
   resumeFocusTrap() {
-    if (this.isVisible() && !this.model.isActionPending()) this.focusTrap?.unpause();
+    if (this.isVisible() && !this.model.isActionPending()) this.focusPolicy?.focusTrap?.unpause();
   }
 
   didLoseFocus(event) {
