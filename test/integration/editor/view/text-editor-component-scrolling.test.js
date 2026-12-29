@@ -685,171 +685,30 @@ describe("TextEditorComponent", () => {
       }
     });
 
-    it("inverts deltaX and deltaY when holding shift on Windows and Linux", async () => {
-      const wheelScrollMultiplier = 0.6;
-      const { component } = buildComponent({
-        height: 50,
-        width: 50,
-        wheelScrollMultiplier,
-        // Pin the instant path: an unset param follows the global setting.
-        smoothScrolling: false,
+    for (const platform of ["linux", "win32", "darwin"]) {
+      it(`matches Chromium's Shift-wheel axes on ${platform}`, async () => {
+        const { component } = buildComponent({
+          height: 50,
+          width: 50,
+          wheelScrollMultiplier: 0.6,
+          smoothScrolling: false,
+        });
+        component.props.platform = platform;
+        for (const [deltaX, deltaY, shiftKey, left, top] of [
+          [0, 20, false, 0, 12],
+          platform === "darwin" ? [0, 20, true, 0, 12] : [0, 20, true, 12, 0],
+          [20, 0, true, 12, 0],
+          [10, 20, true, 6, 12],
+        ]) {
+          component.didMouseWheel({ deltaX, deltaY, shiftKey, deltaMode: 0, preventDefault() {} });
+          assert.equal(component.getScrollLeft(), left);
+          assert.equal(component.getScrollTop(), top);
+          assert.equal(component.refs.content.style.transform, `translate(${-left}px, ${-top}px)`);
+          await setScrollLeft(component, 0);
+          await setScrollTop(component, 0);
+        }
       });
-      // stub in place for Event.preventDefault()
-      const eventPreventDefaultStub = function () {};
-
-      component.props.platform = "linux";
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assertPixels(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      {
-        const expectedScrollLeft = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assertPixels(component.getScrollLeft(), expectedScrollLeft);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(-${expectedScrollLeft}px, 0px)`,
-        );
-        await setScrollLeft(component, 0);
-      }
-
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 20,
-          deltaY: 0,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      component.props.platform = "win32";
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      {
-        const expectedScrollLeft = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollLeft(), expectedScrollLeft);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(-${expectedScrollLeft}px, 0px)`,
-        );
-        await setScrollLeft(component, 0);
-      }
-
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 20,
-          deltaY: 0,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      component.props.platform = "darwin";
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      {
-        const expectedScrollTop = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 0,
-          deltaY: 20,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollTop(), expectedScrollTop);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(0px, -${expectedScrollTop}px)`,
-        );
-        await setScrollTop(component, 0);
-      }
-
-      {
-        const expectedScrollLeft = 20 * wheelScrollMultiplier;
-        component.didMouseWheel({
-          deltaX: 20,
-          deltaY: 0,
-          deltaMode: 0,
-          shiftKey: true,
-          preventDefault: eventPreventDefaultStub,
-        });
-        assert.equal(component.getScrollLeft(), expectedScrollLeft);
-        assert.equal(
-          component.refs.content.style.transform,
-          `translate(-${expectedScrollLeft}px, 0px)`,
-        );
-        await setScrollLeft(component, 0);
-      }
-    });
+    }
   });
 
   describe("smooth scrolling", () => {

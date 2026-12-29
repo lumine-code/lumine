@@ -25,6 +25,7 @@ module.exports = class ScrollbarManager {
     this.documents = new Map();
     this.observations = new Set();
     this.navigationBindings = new Map();
+    this.pageScrollersByPort = new WeakMap();
     this.nextNavigationId = 0;
   }
 
@@ -50,6 +51,10 @@ module.exports = class ScrollbarManager {
       manager = new DOMScrollbarManager({
         document,
         bindWheel: (port) => this.createPageScroller(port, { wheel: true }),
+        interruptNavigation: (port) => {
+          const owners = this.pageScrollersByPort.get(port);
+          if (owners) for (const owner of owners) owner.interrupt();
+        },
         bindPanel: (controller) => {
           const port = controller.element;
           const binding = bindModifiedWheel(
@@ -63,6 +68,7 @@ module.exports = class ScrollbarManager {
                 controller.wheelBinding ||
                 DOMWheelScroll.forPort(port) ||
                 !controller.geometry ||
+                !DOMWheelScroll.canHandleWheel(controller.geometry, event) ||
                 event.target.closest("lumine-text-editor,.lumine-scrollport") !== port
               )
                 return;
@@ -204,7 +210,18 @@ module.exports = class ScrollbarManager {
    */
   createPageScroller(element, options) {
     const DOMPageScroll = require("./dom-page-scroll");
-    return new DOMPageScroll(this, element, options);
+    const scroller = new DOMPageScroll(this, element, options);
+    // The focus owner and the viewport can differ. A single port can also
+    // have a declarative wheel binding and a separate keyboard controller.
+    const port = scroller.viewport;
+    let owners = this.pageScrollersByPort.get(port);
+    if (!owners) this.pageScrollersByPort.set(port, (owners = new Set()));
+    owners.add(scroller);
+    scroller.listeners.signal.addEventListener("abort", () => {
+      owners.delete(scroller);
+      if (!owners.size) this.pageScrollersByPort.delete(port);
+    });
+    return scroller;
   }
 
   /**

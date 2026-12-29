@@ -60,6 +60,15 @@ describe("Wheel input", () => {
     assert.equal(classify(100, 1001), false);
   });
 
+  it("restarts device classification when the pixel ratio changes during a gesture", () => {
+    assert.equal(classify(100, 0), false);
+    owner.devicePixelRatio = 1.1;
+    assert.equal(classify(100 / 1.1, 8), false);
+    assert.equal(classify(4, 16), true);
+    owner.devicePixelRatio = 1.25;
+    assert.equal(classify(80, 24), false);
+  });
+
   it("does not inherit a gesture after adoption or a time origin change", () => {
     assert.equal(classify(1, 100), true);
     owner = { ...owner };
@@ -68,12 +77,31 @@ describe("Wheel input", () => {
     assert.equal(classify(80, 0), false);
   });
 
+  for (const platform of ["win32", "linux", "darwin"]) {
+    it(`only redirects pure vertical Shift input when appropriate on ${platform}`, () => {
+      const port = { ownerDocument: { defaultView: owner } };
+      const axes = (deltaX, deltaY) => {
+        const { x, y } = input.read(
+          { deltaX, deltaY, shiftKey: true, timeStamp: 10 },
+          port,
+          18,
+          8,
+          platform,
+        );
+        return [x, y];
+      };
+      assert.deepEqual(axes(0, 120), platform === "darwin" ? [0, 120] : [120, 0]);
+      assert.deepEqual(axes(-120, 0), [-120, 0]);
+      assert.deepEqual(axes(80, 100), [80, 100]);
+    });
+  }
+
   it("classifies before applying gain and normalizes both axes against the source viewport", () => {
     const port = { ownerDocument: { defaultView: owner }, offsetWidth: 300, offsetHeight: 500 };
     const deltas = { deltaX: 1, deltaY: -2, altKey: true, shiftKey: true, timeStamp: 50 };
     assert.deepEqual(input.read(deltas, port, 18, 8, "win32"), {
-      x: -16,
-      y: 8,
+      x: 8,
+      y: -16,
       distanceScale: 8,
       direct: true,
     });
@@ -84,8 +112,8 @@ describe("Wheel input", () => {
       direct: false,
     });
     assert.deepEqual(input.read({ ...deltas, deltaMode: 2 }, port, 18, 8, "linux"), {
-      x: -8000,
-      y: 2400,
+      x: 2400,
+      y: -8000,
       distanceScale: 8,
       direct: false,
     });

@@ -4,6 +4,8 @@ const bindModifiedWheel = require("./modified-wheel");
 const activeScrolls = new WeakMap();
 const managedPorts = new WeakMap();
 const nativePulses = new WeakSet();
+const handledPulses = new WeakSet();
+const QUIET_MS = 240;
 
 // Keep exact subpixel positions between events even on a scrollport that
 // quantizes every write. External navigation always wins over a queued frame.
@@ -35,7 +37,10 @@ module.exports = class DOMWheelScroll {
     if (target !== port && target.contains(port)) return;
     managedPorts.set(port, this);
     const configure = () => {
+      if (signal.aborted) return;
+      if (this.retired && this.owner !== navigation.window) this.releaseRetired();
       const native =
+        !this.retired &&
         !options.getVerticalScale &&
         navigation.smoothScrolling &&
         navigation.setting("wheelScrollDuration") === 120 &&
@@ -46,7 +51,8 @@ module.exports = class DOMWheelScroll {
         this.motionQuery?.addEventListener?.("change", configure, { signal });
       }
       if (native === this.useNative && this.owner === navigation.window) return;
-      this.endNative();
+      if (this.native && this.owner === navigation.window) this.retireNative(false);
+      else this.endNative();
       this.binding?.dispose();
       port.removeEventListener("wheel", handle);
       this.owner = navigation.window;
@@ -66,12 +72,33 @@ module.exports = class DOMWheelScroll {
     port.addEventListener(
       "scroll",
       () => {
-        if (this.native) navigation.options.onScroll?.(port.scrollTop, port.scrollLeft);
+        if (this.retired) {
+          const retired = this.retired;
+          this.correctPosition();
+          if (this.retired === retired && retired.frame == null)
+            retired.frame = this.owner.requestAnimationFrame(() => {
+              retired.frame = null;
+              if (this.retired === retired) this.rememberPosition();
+            });
+          return;
+        }
+        if (this.native) {
+          this.nativeMoved = true;
+          this.awaitingScroll = false;
+          navigation.options.onScroll?.(port.scrollTop, port.scrollLeft);
+        }
       },
       { passive: true, signal },
     );
-    port.addEventListener("scrollend", () => this.endNative(), { signal });
+    port.addEventListener(
+      "scrollend",
+      () => {
+        if (!this.awaitingScroll) this.endNative();
+      },
+      { signal },
+    );
     signal.addEventListener("abort", () => {
+      this.releaseRetired();
       config.dispose();
       this.binding?.dispose();
       if (managedPorts.get(port) === this) managedPorts.delete(port);
@@ -83,9 +110,73 @@ module.exports = class DOMWheelScroll {
     return managedPorts.get(port);
   }
 
+  // A short output can pass under a stationary pointer during an outer
+  // scroll. Do not steal its wheel claim or measure the child on each pulse.
+  static canHandleWheel(geometry, event) {
+    if (!geometry) return true;
+    const shift = event.shiftKey && !event.deltaX && geometry.wheelShiftHorizontal;
+    return Boolean(
+      ((shift || event.deltaX) && (geometry.canScrollHorizontally || geometry.wheelContainX)) ||
+      (!shift && event.deltaY && (geometry.canScrollVertically || geometry.wheelContainY)),
+    );
+  }
+
+  // An instant DOM write does not stop Chromium's wheel animation. Keep
+  // its trailing scroll events off a new drag, command or wheel trajectory.
+  // During this handoff only, new wheel input uses the owned animator.
+  retireNative(rebind = true) {
+    if (!this.native) return;
+    this.endNative();
+    this.retired = {};
+    this.rememberPosition();
+    this.extendHandoff();
+    if (rebind) this.configure();
+  }
+
+  releaseRetired() {
+    if (!this.retired) return;
+    this.owner.clearTimeout(this.retired.timer);
+    if (this.retired.frame != null) this.owner.cancelAnimationFrame(this.retired.frame);
+    this.retired = null;
+  }
+
+  extendHandoff() {
+    const retired = this.retired;
+    this.owner.clearTimeout(retired.timer);
+    retired.timer = this.owner.setTimeout(() => {
+      if (this.retired !== retired) return;
+      this.releaseRetired();
+      this.configure();
+    }, QUIET_MS);
+  }
+
+  rememberPosition() {
+    const state = this.retired;
+    if (!state) return;
+    state.top = this.element.scrollTop;
+    state.left = this.element.scrollLeft;
+  }
+
+  correctPosition() {
+    const port = this.element;
+    if (!port.isConnected || this.owner !== this.navigation.window) {
+      this.releaseRetired();
+      this.configure();
+      return;
+    }
+    const { top, left } = this.retired;
+    if (top === port.scrollTop && left === port.scrollLeft) return;
+    port.scrollTo({ top, left, behavior: "instant" });
+    this.rememberPosition();
+    this.controller?.syncPosition(port.scrollTop, port.scrollLeft);
+    this.controller?.stopFollowing();
+  }
+
   endNative() {
     if (!this.native) return;
     this.native = false;
+    this.nativeMoved = false;
+    this.awaitingScroll = false;
     this.largestDelta = 0;
     this.distance = 0;
     this.elapsed = 0;
@@ -105,6 +196,7 @@ module.exports = class DOMWheelScroll {
   // An unrelated external movement still cancels it on the next frame.
   static restoreAnchor(port, previous, top) {
     port.scrollTop = top;
+    managedPorts.get(port)?.rememberPosition();
     const owner = activeScrolls.get(port);
     if (!owner || previous !== owner.publishedTop) return;
     owner.publishedTop = port.scrollTop;
@@ -145,6 +237,7 @@ module.exports = class DOMWheelScroll {
   prepareScrollFrame() {
     const port = this.element;
     if (!port.isConnected || !port.clientHeight || !port.clientWidth) return false;
+    if (this.retired) this.correctPosition();
     // Popups can place the vertical rail on the left with direction:rtl.
     // Normalize their negative scrollLeft for the animator's positive range.
     if (!this.active) {
@@ -177,6 +270,7 @@ module.exports = class DOMWheelScroll {
       left = port.scrollLeft;
     this.publishedTop = this.vertical ? top : 0;
     this.publishedLeft = this.horizontal ? this.sign * left : 0;
+    this.rememberPosition();
     // The native scroll notification may arrive next frame. Move the thumb
     // and pin hover before the owner can release any outgoing rows.
     this.controller?.syncPosition(top, left);
@@ -184,7 +278,8 @@ module.exports = class DOMWheelScroll {
   }
 
   handle(event, blocking = true) {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || nativePulses.has(event)) return;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || handledPulses.has(event))
+      return;
     if (!event.deltaX && !event.deltaY) return;
     // A managed child has already had the first chance to cancel the event.
     // Auto-height notebook editors and lists at an edge can hand off to us.
@@ -209,22 +304,21 @@ module.exports = class DOMWheelScroll {
         continue;
       if (
         node.matches?.(
-          ".lumine-scrollport:not([data-scroll-wheel]), input:not([type=checkbox],[type=radio]), textarea, select, [contenteditable=true]",
-        )
+          "input:not([type=checkbox],[type=radio]), textarea, select, [contenteditable=true]",
+        ) ||
+        (node.matches?.(".lumine-scrollport:not([data-scroll-wheel])") && !managedPorts.has(node))
       )
         return;
       if (node.localName === "lumine-text-editor" && !node.getModel?.()?.getAutoHeight?.()) return;
     }
     const nav = this.navigation;
     if (this.owner !== nav.window) this.configure?.();
-    if (
-      this.binding &&
-      event.currentTarget === this.element &&
-      event.isTrusted &&
-      !event.altKey &&
-      this.binding.claim()
-    ) {
+    const native =
+      this.binding && event.currentTarget === this.element && event.isTrusted && !event.altKey;
+    if (native && !DOMWheelScroll.canHandleWheel(this.controller?.geometry, event)) return;
+    if (native && (nativePulses.has(event) || this.binding.claim())) {
       nativePulses.add(event);
+      this.awaitingScroll = true;
       const shift = event.shiftKey && !event.deltaX && process.platform !== "darwin";
       const delta = shift ? 0 : Math.abs(event.deltaY);
       this.largestDelta = Math.max(this.largestDelta, delta);
@@ -234,18 +328,19 @@ module.exports = class DOMWheelScroll {
       if (!this.native) {
         if (this.animator.isAnimating()) this.animator.cancel();
         this.native = true;
-        this.controller?.followScroll(delta, shift || event.deltaX);
         nav.beginMotion();
       }
       // Reaching an edge can leave a wheel pulse without a scrollend.
       this.owner.clearTimeout(this.endTimer);
-      this.endTimer = this.owner.setTimeout(() => this.endNative(), 240);
+      this.endTimer = this.owner.setTimeout(() => this.endNative(), QUIET_MS);
       return;
     }
+    if (nativePulses.has(event)) return;
     // A passive pulse still belongs to Chromium. Starting the fallback
     // here would scroll twice, even if preventDefault were omitted.
-    if (!blocking || !event.cancelable) return;
-    this.endNative();
+    if ((!blocking || !event.cancelable) && !this.native && !this.retired) return;
+    this.retireNative();
+    if (this.retired) this.extendHandoff();
     if (!this.prepareScrollFrame()) {
       this.cancel();
       if (!this.prepareScrollFrame()) return;
@@ -273,12 +368,33 @@ module.exports = class DOMWheelScroll {
         duration,
         distanceScale,
       })
-    )
-      event.preventDefault();
+    ) {
+      if (blocking && event.cancelable) event.preventDefault();
+      else handledPulses.add(event);
+      return;
+    }
+
+    // Chromium enforces overscroll containment for native motion. Forwarded
+    // wheel events and custom gains go through this path instead. Consult the
+    // current policy only on an exhausted port, before a parent sees the event.
+    const style = this.element.ownerDocument.defaultView.getComputedStyle(this.element);
+    const blockX = x && this.horizontal && style.overscrollBehaviorX !== "auto";
+    const blockY = y && this.vertical && style.overscrollBehaviorY !== "auto";
+    if (!blockX && !blockY) return;
+    if ((!x || blockX) && (!y || blockY)) event.preventDefault();
+    else WheelInput.contain(event, blockX ? "x" : "y");
   }
 
   cancel() {
-    this.endNative();
+    if (this.retired) this.correctPosition();
+    this.retireNative();
     if (this.animator.isAnimating()) this.animator.cancel();
+    if (this.retired) {
+      const state = this.retired;
+      // An interrupting caller can write its destination in the same turn.
+      queueMicrotask(() => {
+        if (this.retired === state) this.rememberPosition();
+      });
+    }
   }
 };

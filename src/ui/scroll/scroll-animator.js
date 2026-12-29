@@ -30,6 +30,7 @@ function createCurve(position, velocity, target, maxDuration, timingDistance = t
     distance,
     timingDistance,
     initialVelocity: velocity,
+    maxDuration,
     duration,
     elapsed: 0,
     y1: duration === 0 ? 0 : clamp((CURVE_X1 * velocity * duration) / distance, 0, 1),
@@ -242,7 +243,7 @@ class ScrollAnimator {
     const previousTargetY = this.targetScrollTop;
     const previousVelocityX = this.velocityX;
     const previousVelocityY = this.velocityY;
-    const previousDuration = this.duration;
+    const retimeBoth = absolute && duration != null;
     const scale = Number.isFinite(distanceScale) && distanceScale > 0 ? distanceScale : 1;
     let timingDistanceX = remainingTimingDistance(this.pendingX(), this.curveX);
     let timingDistanceY = remainingTimingDistance(this.pendingY(), this.curveY);
@@ -279,28 +280,30 @@ class ScrollAnimator {
     this.targetScrollLeft = clamp(inputOriginX + x, 0, this.component.getMaxScrollLeft());
     this.targetScrollTop = clamp(inputOriginY + y, 0, this.component.getMaxScrollTop());
 
-    // A clamped or unchanged target keeps its segment and original deadline.
-    // Neither repeated events at an edge nor input on the other axis prolongs it.
+    // Wheel pulses can have different durations even with one configured
+    // setting. Only an explicit scrollTo duration can retime an unchanged axis.
     if (
       this.targetScrollLeft !== previousTargetX ||
       this.velocityX !== previousVelocityX ||
-      this.duration !== previousDuration
+      (retimeBoth && this.curveX?.maxDuration !== duration)
     ) {
       this.retargetX(
         absolute && this.targetScrollLeft !== previousTargetX
           ? this.pendingX()
           : timingDistanceX + (this.targetScrollLeft - inputOriginX) / scale,
+        this.duration,
       );
     }
     if (
       this.targetScrollTop !== previousTargetY ||
       this.velocityY !== previousVelocityY ||
-      this.duration !== previousDuration
+      (retimeBoth && this.curveY?.maxDuration !== duration)
     ) {
       this.retargetY(
         absolute && this.targetScrollTop !== previousTargetY
           ? this.pendingY()
           : timingDistanceY + (this.targetScrollTop - inputOriginY) / scale,
+        this.duration,
       );
     }
     if (this.pendingX() === 0 && this.pendingY() === 0) return false;
@@ -318,25 +321,17 @@ class ScrollAnimator {
   }
 
   requestDirectScroll(x, y, timestamp) {
-    this.translateAxis(x, true);
-    this.translateAxis(y, false);
-
-    // Momentum can have no unfinished distance but still need a frame: its
-    // accepted deltas update the virtual viewport without publishing to DOM.
-    if (
-      this.pendingX() === 0 &&
-      this.pendingY() === 0 &&
-      this.virtualScrollLeft === this.getInputScrollLeft() &&
-      this.virtualScrollTop === this.getInputScrollTop()
-    ) {
-      return false;
-    }
+    // Both pulses of a reversal are consumed even when they cancel out
+    // before the queued frame. Returning false would replay the last one.
+    const horizontal = this.translateAxis(x, true);
+    const vertical = this.translateAxis(y, false);
+    if (!horizontal && !vertical) return false;
     this.start(timestamp);
     return true;
   }
 
   translateAxis(delta, horizontal) {
-    if (delta === 0) return;
+    if (delta === 0) return false;
     const targetKey = horizontal ? "targetScrollLeft" : "targetScrollTop";
     const positionKey = horizontal ? "virtualScrollLeft" : "virtualScrollTop";
     const velocityKey = horizontal ? "velocityX" : "velocityY";
@@ -356,7 +351,9 @@ class ScrollAnimator {
 
     const target = clamp(this[targetKey] + delta, 0, maximum);
     const accepted = target - this[targetKey];
-    if (accepted === 0) return;
+    // A glide can still be approaching its clamped target. Once this axis
+    // reaches the edge, further outward movement belongs to the parent.
+    if (accepted === 0) return this[positionKey] !== this[targetKey];
     this[targetKey] = target;
     this[positionKey] += accepted;
 
@@ -368,25 +365,34 @@ class ScrollAnimator {
       curve.position += accepted;
       curve.target = target;
     }
+    return true;
   }
 
-  retargetX(timingDistance = remainingTimingDistance(this.pendingX(), this.curveX)) {
+  // A reflow can clamp an existing curve without new input on this axis.
+  // Reuse its original limit before applying the distance and velocity bounds.
+  retargetX(
+    timingDistance = remainingTimingDistance(this.pendingX(), this.curveX),
+    maxDuration = this.curveX?.maxDuration ?? this.duration,
+  ) {
     this.curveX = createCurve(
       this.virtualScrollLeft,
       this.velocityX,
       this.targetScrollLeft,
-      this.duration,
+      maxDuration,
       timingDistance,
     );
     this.velocityX = this.curveX?.initialVelocity ?? 0;
   }
 
-  retargetY(timingDistance = remainingTimingDistance(this.pendingY(), this.curveY)) {
+  retargetY(
+    timingDistance = remainingTimingDistance(this.pendingY(), this.curveY),
+    maxDuration = this.curveY?.maxDuration ?? this.duration,
+  ) {
     this.curveY = createCurve(
       this.virtualScrollTop,
       this.velocityY,
       this.targetScrollTop,
-      this.duration,
+      maxDuration,
       timingDistance,
     );
     this.velocityY = this.curveY?.initialVelocity ?? 0;

@@ -58,7 +58,10 @@ module.exports = function createController({
           orientation,
           stretchTrack: true,
           onScroll: (position) => {
-            this.wheelBinding?.interrupt();
+            // The rail is outside its port. A stationary thumb press cannot
+            // be detected by the port's pointer listener or offset readback.
+            if (manager.interruptNavigation) manager.interruptNavigation(element);
+            else this.wheelBinding?.interrupt();
             // A scrollbar gesture owns its position immediately, including a
             // thumb claim that cancels an authored smooth-scroll animation.
             if (orientation === "vertical")
@@ -386,18 +389,7 @@ module.exports = function createController({
           /auto|scroll/.test(overflowY) ||
           (viewport && overflowY !== "hidden" && overflowY !== "clip") ||
           (node === element && this.options.vertical === true);
-        if (horizontal || vertical)
-          wheelChain.push({
-            element: node,
-            horizontal,
-            vertical,
-            containX:
-              nodeStyle.overscrollBehaviorX === "contain" ||
-              nodeStyle.overscrollBehaviorX === "none",
-            containY:
-              nodeStyle.overscrollBehaviorY === "contain" ||
-              nodeStyle.overscrollBehaviorY === "none",
-          });
+        if (horizontal || vertical) wheelChain.push({ element: node, horizontal, vertical });
       }
       const nested = wheelChain.some(
         ({ element: ancestor }) =>
@@ -462,6 +454,8 @@ module.exports = function createController({
         layoutVersion: this.layoutVersion,
         navigationVersion: this.navigationVersion,
         wheelChain,
+        wheelContainX: x && style.overscrollBehaviorX !== "auto",
+        wheelContainY: y && style.overscrollBehaviorY !== "auto",
         wheelLineHeight: parseFloat(style.lineHeight) || 16,
         // Match native defaults: macOS preserves the delivered axes; other
         // platforms use Shift+Y for horizontal scrolling.
@@ -595,6 +589,28 @@ module.exports = function createController({
       }
       const old = this.geometry;
       this.geometry = snapshot;
+      // Let embedded views contain wheel input only on axes with a real
+      // scroll range. A short result must leave the parent usable.
+      if (
+        old?.canScrollHorizontally !== snapshot.canScrollHorizontally ||
+        old?.canScrollVertically !== snapshot.canScrollVertically
+      ) {
+        const axes = snapshot.canScrollHorizontally
+          ? snapshot.canScrollVertically
+            ? "x y"
+            : "x"
+          : snapshot.canScrollVertically
+            ? "y"
+            : "";
+        if (axes) this.element.dataset.lumineScrollable = axes;
+        else delete this.element.dataset.lumineScrollable;
+      }
+      this.panelBinding?.setPassThrough(
+        !snapshot.canScrollHorizontally &&
+          !snapshot.canScrollVertically &&
+          !snapshot.wheelContainX &&
+          !snapshot.wheelContainY,
+      );
       // An empty gutter contributes no controls. Keep the controller observing
       // size changes without inserting a hidden sibling after authored content.
       if (
@@ -813,11 +829,16 @@ module.exports = function createController({
             claimed = true;
           }
         }
-        if (pendingX && node.horizontal && node.containX) {
+        // A port can change its policy when overflow appears, independently
+        // of a resize. Read the live rule only at an exhausted boundary.
+        if (!pendingX && !pendingY) break;
+        if (!(pendingX && node.horizontal) && !(pendingY && node.vertical)) continue;
+        const style = node.element.ownerDocument.defaultView.getComputedStyle(node.element);
+        if (pendingX && node.horizontal && style.overscrollBehaviorX !== "auto") {
           pendingX = false;
           claimed = true;
         }
-        if (pendingY && node.vertical && node.containY) {
+        if (pendingY && node.vertical && style.overscrollBehaviorY !== "auto") {
           pendingY = false;
           claimed = true;
         }
@@ -877,6 +898,7 @@ module.exports = function createController({
       this.manager.retiredEndStyles.set(this.element, this.endStyles);
       this.restorePadding();
       this.clearAnchor();
+      delete this.element.dataset.lumineScrollable;
       this.element.classList.remove("lumine-scrollport");
       this.element.classList.remove("lumine-scrollport-gutter");
       if (this.element.style.scrollbarWidth === "none")

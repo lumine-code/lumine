@@ -487,6 +487,132 @@ describe("DOM scrollbar navigation", () => {
     assert.equal(send(content), true);
   });
 
+  for (const behavior of ["contain", "none"]) {
+    it(`respects ${behavior} on both axes at the edge of a nested list and its rails`, async () => {
+      binding.dispose();
+      lumine.config.set("core.smoothScrolling", false);
+      const outer = lumine.scrollbars.bindNavigation(element, { wheel: true });
+      const child = document.createElement("div");
+      child.style.cssText = `width:120px;height:60px;overflow:auto;overscroll-behavior:${behavior}`;
+      child.setAttribute("data-scroll-wheel", "");
+      const body = document.createElement("div");
+      body.style.cssText = "width:240px;height:120px";
+      child.append(body);
+      content.append(child);
+      const inner = lumine.scrollbars.attach(child);
+      try {
+        for (let pass = 0; pass < 3; pass++) inner.write(inner.read());
+        child.scrollTop = child.scrollHeight;
+        child.scrollLeft = child.scrollWidth;
+        const pulse = (target, deltaX, deltaY) => {
+          const event = new WheelEvent("wheel", {
+            bubbles: true,
+            cancelable: true,
+            deltaX,
+            deltaY,
+          });
+          target.dispatchEvent(event);
+          assert.equal(event.defaultPrevented, true);
+          assert.equal(outer.active, false);
+        };
+        pulse(body, 0, 12);
+        pulse(body, 12, 0);
+        pulse(inner.vertical.thumb, 0, 12);
+        pulse(inner.horizontal.thumb, 12, 0);
+        await outer.finished;
+        assert.equal(element.scrollTop, 0);
+        assert.equal(element.scrollLeft, 0);
+        pulse(body, 0, -12);
+        await inner.wheelBinding.finished;
+        assert.ok(child.scrollTop < child.scrollHeight - child.clientHeight);
+      } finally {
+        inner.dispose();
+        outer.dispose();
+      }
+    });
+  }
+
+  it("reports actual overflow axes on the scrollport and clears them on resize and disposal", () => {
+    const read = () => {
+      for (let pass = 0; pass < 3; pass++) controller.write(controller.read());
+      return element.getAttribute("data-lumine-scrollable");
+    };
+    assert.equal(read(), "x y");
+    content.style.width = "40px";
+    assert.equal(read(), "y");
+    content.style.height = "20px";
+    assert.equal(read(), null);
+    content.style.width = "700px";
+    assert.equal(read(), "x");
+    controller.dispose();
+    assert.equal(element.hasAttribute("data-lumine-scrollable"), false);
+  });
+
+  it("passes only the unrestricted component of a diagonal gesture through an exhausted list", async () => {
+    binding.dispose();
+    lumine.config.set("core.smoothScrolling", false);
+    lumine.config.set("core.wheelScrollMultiplier", 2);
+    const outer = lumine.scrollbars.bindNavigation(element, { wheel: true });
+    const child = document.createElement("div");
+    child.style.cssText = "width:120px;height:60px;overflow:auto;overscroll-behavior-y:contain";
+    child.setAttribute("data-scroll-wheel", "");
+    const body = document.createElement("div");
+    body.style.cssText = "width:220px;height:120px";
+    child.append(body);
+    content.append(child);
+    const inner = lumine.scrollbars.attach(child);
+    try {
+      for (let pass = 0; pass < 3; pass++) inner.write(inner.read());
+      child.scrollTop = child.scrollHeight;
+      child.scrollLeft = child.scrollWidth;
+      const send = async (target) => {
+        target.dispatchEvent(
+          new WheelEvent("wheel", { deltaX: 10, deltaY: 12, bubbles: true, cancelable: true }),
+        );
+        await outer.finished;
+      };
+      await send(body);
+      assert.equal(element.scrollLeft, 20);
+      assert.equal(element.scrollTop, 0);
+      child.style.overscrollBehavior = "none auto";
+      await send(inner.vertical.thumb);
+      assert.equal(element.scrollLeft, 20);
+      assert.equal(element.scrollTop, 24);
+    } finally {
+      inner.dispose();
+      outer.dispose();
+    }
+  });
+
+  it("uses the current CSS boundary when a plain native rail reverses direction", () => {
+    const child = document.createElement("div");
+    child.style.cssText = "width:120px;height:60px;overflow:auto";
+    const body = document.createElement("div");
+    body.style.height = "120px";
+    child.append(body);
+    content.append(child);
+    const inner = lumine.scrollbars.attach(child);
+    const send = (deltaY) =>
+      inner.vertical.thumb.dispatchEvent(
+        new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }),
+      );
+    try {
+      for (let pass = 0; pass < 3; pass++) inner.write(inner.read());
+      child.scrollTop = child.scrollHeight;
+      child.style.overscrollBehaviorY = "contain";
+      assert.equal(send(12), false);
+      assert.equal(element.scrollTop, 0);
+      assert.equal(send(-12), false);
+      assert.equal(child.scrollTop, 48);
+      child.scrollTop = child.scrollHeight;
+      child.style.overscrollBehaviorY = "auto";
+      assert.equal(send(12), false);
+      assert.equal(element.scrollTop, 12);
+    } finally {
+      inner.dispose();
+    }
+  });
+
   it("hands an exhausted list to its parent once, without scaling the gesture twice", async () => {
     binding.dispose();
     lumine.config.set("editor.wheelScrollMultiplier", 0.5);

@@ -10,10 +10,18 @@ module.exports = function createManager(DOMScrollbarController) {
     "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
 
   class DOMScrollbarManager {
-    constructor({ document, scheduleRead, scheduleWrite, bindWheel, bindPanel } = {}) {
+    constructor({
+      document,
+      scheduleRead,
+      scheduleWrite,
+      bindWheel,
+      bindPanel,
+      interruptNavigation,
+    } = {}) {
       this.document = document;
       this.bindWheel = bindWheel;
       this.bindPanel = bindPanel;
+      this.interruptNavigation = interruptNavigation;
       this.window = document.defaultView;
       this.scheduleRead =
         scheduleRead ||

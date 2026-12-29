@@ -58,7 +58,7 @@ module.exports = class DOMPageScroll extends PageScroll {
   }
 
   get active() {
-    return this.completion != null;
+    return this.completion != null && (!this.wheel?.native || this.wheel.nativeMoved === true);
   }
 
   get finished() {
@@ -138,6 +138,13 @@ module.exports = class DOMPageScroll extends PageScroll {
         return this.interrupt();
       this.pendingReveal = null;
       try {
+        // A new native smooth reveal replaces the old browser trajectory.
+        // Retiring its wheel corrections first lets the new frames advance.
+        const wheel = this.wheel ?? require("./dom-wheel-scroll").forPort(this.viewport);
+        if (wheel?.retired) {
+          wheel.releaseRetired();
+          wheel.configure();
+        }
         pending.resolve(scroll(target));
       } catch (error) {
         pending.reject(error);
@@ -174,6 +181,7 @@ module.exports = class DOMPageScroll extends PageScroll {
     this.position = Math.max(0, Math.min(top, maximum));
     port.scrollTo({ top: top >= maximum ? port.scrollHeight : top, behavior: "instant" });
     this.published = port.scrollTop;
+    (this.wheel ?? require("./dom-wheel-scroll").forPort(port))?.rememberPosition();
     this.options.onScroll?.(this.published, port.scrollLeft);
   }
 

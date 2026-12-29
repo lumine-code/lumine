@@ -6,6 +6,10 @@ const RAPID_INTERVAL = 40;
 const SMALL_DELTA = 16;
 const FULL_GLIDE_DELTA = 40;
 
+// A diagonal gesture can exhaust a child whose overscroll policy blocks
+// just one axis. Keep the original event, units and modifiers for ancestors.
+const containedAxis = new WeakMap();
+
 function integral(value) {
   return Math.abs(value - Math.round(value)) < 0.001;
 }
@@ -23,6 +27,10 @@ function sharedStep(a, b) {
 }
 
 module.exports = class WheelInput {
+  static contain(event, axis) {
+    containedAxis.set(event, axis);
+  }
+
   // Fade in the configured glide over short normalized steps. At 120 ms
   // a 17 px pulse takes 5 ms, while a 40 px detent keeps its whole curve.
   // Measure before editor gain and grid compression and undo the Alt boost.
@@ -48,8 +56,15 @@ module.exports = class WheelInput {
     const time = event.timeStamp ?? owner.performance.now();
     const elapsed = time - this.time;
     const sameWindow = this.owner?.deref() === owner;
+    const scale = owner.devicePixelRatio;
     const continuing =
-      sameWindow && elapsed >= 0 && elapsed < GESTURE_GAP && !this.momentum && this.unit != null;
+      sameWindow &&
+      this.scale === scale &&
+      elapsed >= 0 &&
+      elapsed < GESTURE_GAP &&
+      !this.momentum &&
+      this.unit != null;
+    this.scale = scale;
     this.momentum = event.momentum;
     if (!sameWindow) this.owner = new WeakRef(owner);
     this.time = time;
@@ -62,7 +77,7 @@ module.exports = class WheelInput {
     const step = continuing ? sharedStep(delta, this.unit) : delta;
     this.unit = step ?? delta;
     // Browser zoom can make even a discrete wheel step fractional.
-    const fractional = !integral(delta) && !integral(delta * owner.devicePixelRatio);
+    const fractional = !integral(delta) && !integral(delta * scale);
     const varying = continuing && elapsed < RAPID_INTERVAL && step == null;
     this.direct =
       !!event.momentum ||
@@ -85,7 +100,12 @@ module.exports = class WheelInput {
       x *= viewport.offsetWidth;
       y *= viewport.offsetHeight;
     }
-    if (platform !== "darwin" && event.shiftKey) [x, y] = [y, x];
+    // Chromium redirects Shift only when there is no horizontal input.
+    // Preserve native X and both components of diagonal trackpad gestures.
+    if (platform !== "darwin" && event.shiftKey && !x) [x, y] = [y, 0];
+    const blocked = containedAxis.get(event);
+    if (blocked === "x") x = 0;
+    if (blocked === "y") y = 0;
     const distanceScale = event.altKey ? altMultiplier : 1;
     return { x: x * distanceScale, y: y * distanceScale, distanceScale, direct };
   }
