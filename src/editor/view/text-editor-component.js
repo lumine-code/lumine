@@ -13,6 +13,7 @@ const {
   screenPositionForPixelPosition,
 } = require("./measurement/line-measurement");
 const {
+  allowMiddleClickScroll,
   didMouseDownOnContent,
   didMouseDownOnLineNumberGutter,
   handleMouseDragUntilMouseUp,
@@ -846,6 +847,9 @@ module.exports = class TextEditorComponent {
         this.refs.gutterContainer.update(gutterContainerProps);
       } else {
         const gutterContainerComponent = new GutterContainerComponent(gutterContainerProps);
+        gutterContainerComponent.element.addEventListener("mousedown", (event) => {
+          if (event.button === 1 && !event.defaultPrevented) allowMiddleClickScroll(this, event);
+        });
         this.refs.gutterContainer = gutterContainerComponent;
         this.refs.clientContainer.insertBefore(
           gutterContainerComponent.element,

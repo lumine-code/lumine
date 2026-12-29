@@ -76,7 +76,29 @@ function dragSelection(view, event, moved, extend, verticalOnly, elapsed) {
   return scrolled;
 }
 
+function allowMiddleClickScroll(view, event) {
+  // Cancelling mousedown suppresses native autoscroll without stopping propagation.
+  if (!lumine.config.get("editor.middleClickScroll")) return event.preventDefault();
+
+  // Chromium also focuses the editor by default. Keep the previous pane or
+  // notebook cell active without intercepting programmatic focus changes.
+  const { element, document, window } = view;
+  const previous = document.activeElement;
+  const source = event.sourceCapabilities;
+  if (!source || !previous || previous === document.body || element.contains(previous)) return;
+  const restore = (focus) => {
+    if (focus.target !== element) return;
+    element.removeEventListener("focus", restore, true);
+    if (focus.sourceCapabilities !== source || focus.relatedTarget !== previous) return;
+    previous.focus({ preventScroll: true });
+    if (document.activeElement !== element) focus.stopImmediatePropagation();
+  };
+  element.addEventListener("focus", restore, true);
+  window.setTimeout(() => element.removeEventListener("focus", restore, true), 0);
+}
+
 function didMouseDownOnContent(view, event) {
+  if (event.button === 1 && event.defaultPrevented) return;
   if (!view.interruptScrollForInput("keyboard")) return;
   const { model } = view.props;
   const dragWindow = view.window;
@@ -95,13 +117,19 @@ function didMouseDownOnContent(view, event) {
     }
   }
 
-  const screenPosition = view.screenPositionForMouseEvent(event);
-
   if (button === 1) {
-    model.setCursorScreenPosition(screenPosition, { autoscroll: false });
-
     if (
-      platform === "linux" &&
+      platform !== "linux" ||
+      !view.isInputEnabled() ||
+      !lumine.config.get("editor.selectionClipboard")
+    ) {
+      return allowMiddleClickScroll(view, event);
+    }
+
+    // Only PRIMARY paste needs a position. A package can claim the press in capture.
+    event.preventDefault?.();
+    model.setCursorScreenPosition(view.screenPositionForMouseEvent(event), { autoscroll: false });
+    if (
       view.props.model === model &&
       view.window === dragWindow &&
       !model.isDestroyed() &&
@@ -118,6 +146,7 @@ function didMouseDownOnContent(view, event) {
   // Ctrl-click brings up the context menu on macOS
   if (platform === "darwin" && ctrlKey) return;
 
+  const screenPosition = view.screenPositionForMouseEvent(event);
   if (target && target.matches(".fold-marker")) {
     const bufferPosition = model.bufferPositionForScreenPosition(screenPosition);
     model.destroyFoldsContainingBufferPositions([bufferPosition], false);
@@ -187,6 +216,7 @@ function didMouseDownOnContent(view, event) {
 }
 
 function didMouseDownOnLineNumberGutter(view, event) {
+  if (event.button === 1) return; // Handled on the common gutter container.
   if (!view.interruptScrollForInput("keyboard")) return;
   const { model } = view.props;
   const dragWindow = view.window;
@@ -451,6 +481,7 @@ function autoscrollOnMouseDrag(
 }
 
 module.exports = {
+  allowMiddleClickScroll,
   didMouseDownOnContent,
   didMouseDownOnLineNumberGutter,
   handleMouseDragUntilMouseUp,

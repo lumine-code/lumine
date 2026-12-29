@@ -30,120 +30,219 @@ describe("TextEditorComponent", () => {
   describe("mouse input", () => {
     describe("on the lines", () => {
       describe("when there is only one cursor", () => {
-        it("positions the cursor on single-click or when middle-clicking", async () => {
-          lumine.config.set("editor.selectionClipboard", false);
-          for (const button of [0, 1]) {
-            const { component, editor } = buildComponent();
-            const { lineHeight } = component.measurements;
+        it("positions the cursor on a primary click", async () => {
+          const { component, editor } = buildComponent();
+          const { lineHeight } = component.measurements;
 
-            editor.setCursorScreenPosition([Infinity, Infinity], {
-              autoscroll: false,
-            });
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX: clientLeftForCharacter(component, 0, 0) - 1,
-              clientY: clientTopForLine(component, 0) - 1,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
+          editor.setCursorScreenPosition([Infinity, Infinity], {
+            autoscroll: false,
+          });
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX: clientLeftForCharacter(component, 0, 0) - 1,
+            clientY: clientTopForLine(component, 0) - 1,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
 
-            const maxRow = editor.getLastScreenRow();
-            editor.setCursorScreenPosition([Infinity, Infinity], {
-              autoscroll: false,
-            });
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                clientLeftForCharacter(component, maxRow, editor.lineLengthForScreenRow(maxRow)) +
-                1,
-              clientY: clientTopForLine(component, maxRow) + 1,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
-              maxRow,
-              editor.lineLengthForScreenRow(maxRow),
-            ]);
+          const maxRow = editor.getLastScreenRow();
+          editor.setCursorScreenPosition([Infinity, Infinity], {
+            autoscroll: false,
+          });
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              clientLeftForCharacter(component, maxRow, editor.lineLengthForScreenRow(maxRow)) + 1,
+            clientY: clientTopForLine(component, maxRow) + 1,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+            maxRow,
+            editor.lineLengthForScreenRow(maxRow),
+          ]);
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX: clientLeftForCharacter(component, 0, editor.lineLengthForScreenRow(0)) + 1,
-              clientY: clientTopForLine(component, 0) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
-              0,
-              editor.lineLengthForScreenRow(0),
-            ]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX: clientLeftForCharacter(component, 0, editor.lineLengthForScreenRow(0)) + 1,
+            clientY: clientTopForLine(component, 0) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [
+            0,
+            editor.lineLengthForScreenRow(0),
+          ]);
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                (clientLeftForCharacter(component, 3, 0) +
-                  clientLeftForCharacter(component, 3, 1)) /
-                2,
-              clientY: clientTopForLine(component, 1) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 0]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              (clientLeftForCharacter(component, 3, 0) + clientLeftForCharacter(component, 3, 1)) /
+              2,
+            clientY: clientTopForLine(component, 1) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [1, 0]);
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                (clientLeftForCharacter(component, 3, 14) +
-                  clientLeftForCharacter(component, 3, 15)) /
-                2,
-              clientY: clientTopForLine(component, 3) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              (clientLeftForCharacter(component, 3, 14) +
+                clientLeftForCharacter(component, 3, 15)) /
+              2,
+            clientY: clientTopForLine(component, 3) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                (clientLeftForCharacter(component, 3, 14) +
-                  clientLeftForCharacter(component, 3, 15)) /
-                  2 +
-                1,
-              clientY: clientTopForLine(component, 3) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 15]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              (clientLeftForCharacter(component, 3, 14) +
+                clientLeftForCharacter(component, 3, 15)) /
+                2 +
+              1,
+            clientY: clientTopForLine(component, 3) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 15]);
 
-            editor.getBuffer().setTextInRange(
-              [
-                [3, 14],
-                [3, 15],
-              ],
-              "🐣",
-            );
-            await component.getNextUpdatePromise();
+          editor.getBuffer().setTextInRange(
+            [
+              [3, 14],
+              [3, 15],
+            ],
+            "🐣",
+          );
+          await component.getNextUpdatePromise();
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                (clientLeftForCharacter(component, 3, 14) +
-                  clientLeftForCharacter(component, 3, 16)) /
-                2,
-              clientY: clientTopForLine(component, 3) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              (clientLeftForCharacter(component, 3, 14) +
+                clientLeftForCharacter(component, 3, 16)) /
+              2,
+            clientY: clientTopForLine(component, 3) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 14]);
 
-            component.didMouseDownOnContent({
-              detail: 1,
-              button,
-              clientX:
-                (clientLeftForCharacter(component, 3, 14) +
-                  clientLeftForCharacter(component, 3, 16)) /
-                  2 +
-                1,
-              clientY: clientTopForLine(component, 3) + lineHeight / 2,
-            });
-            assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 16]);
+          component.didMouseDownOnContent({
+            detail: 1,
+            button: 0,
+            clientX:
+              (clientLeftForCharacter(component, 3, 14) +
+                clientLeftForCharacter(component, 3, 16)) /
+                2 +
+              1,
+            clientY: clientTopForLine(component, 3) + lineHeight / 2,
+          });
+          assert.deepEqual(editor.getCursorScreenPosition().serialize(), [3, 16]);
 
-            assert.equal(autoscrolled.has(editor), false);
-          }
+          assert.equal(autoscrolled.has(editor), false);
         });
+      });
+
+      for (const platform of ["win32", "darwin", "linux"]) {
+        it(`leaves middle presses to native scrolling or packages on ${platform}`, (t) => {
+          lumine.config.set("editor.selectionClipboard", false);
+          const { component, editor, element } = buildComponent({ platform });
+          const gutter = editor.addGutter({ name: "test-markers" });
+          const ranges = [
+            [
+              [0, 1],
+              [0, 4],
+            ],
+            [
+              [1, 2],
+              [1, 5],
+            ],
+          ];
+          editor.setSelectedBufferRanges(ranges, { reversed: true, autoscroll: false });
+          component.updateSync();
+          const hit = t.mock.method(component, "screenPositionForMouseEvent");
+          const observed = t.mock.fn();
+          element.addEventListener("mousedown", observed);
+          const targets = [
+            element.querySelector(".line[data-screen-row]"),
+            element.querySelector(".line-number[data-screen-row]"),
+            gutter.getElement(),
+          ];
+          assert.equal(lumine.config.get("editor.middleClickScroll"), true);
+          for (const enabled of [true, false, true]) {
+            lumine.config.set("editor.middleClickScroll", enabled);
+            for (const target of targets) {
+              const down = new MouseEvent("mousedown", {
+                button: 1,
+                buttons: 4,
+                bubbles: true,
+                cancelable: true,
+              });
+              target.dispatchEvent(down);
+              assert.equal(down.defaultPrevented, !enabled);
+              assert.deepEqual(
+                editor.getSelectedBufferRanges().map((r) => r.serialize()),
+                ranges,
+              );
+              assert.ok(editor.getSelections().every((selection) => selection.isReversed()));
+            }
+          }
+          assert.equal(observed.mock.callCount(), targets.length * 3);
+          assert.equal(hit.mock.callCount(), 0);
+          assert.equal(autoscrolled.has(editor), false);
+        });
+      }
+
+      it("keeps keyboard focus outside a middle-clicked editor", async () => {
+        lumine.config.set("editor.selectionClipboard", false);
+        const { component, element } = buildComponent({ height: 240 });
+        const previous = document.createElement("button");
+        globalThis.attachToDOM(previous);
+        previous.focus();
+        component.updateSync();
+        const line = element.querySelector(".line[data-screen-row]");
+        const rect = line.getBoundingClientRect();
+        const x = Math.round(rect.left + 10);
+        const y = Math.round(rect.top + rect.height / 2);
+        assert.ok(line.contains(document.elementFromPoint(x, y)));
+        let down;
+        element.addEventListener(
+          "mousedown",
+          (event) => {
+            down = event;
+          },
+          { once: true },
+        );
+        const send = (input) =>
+          electron.ipcRenderer.invoke("lumine:window", "sendInputEvent", input);
+        for (const type of ["mouseDown", "mouseUp"]) {
+          await send({ type, x, y, globalX: x, globalY: y, button: "middle", clickCount: 1 });
+        }
+        await conditionPromise(() => down, "middle press in the editor");
+        assert.equal(down.defaultPrevented, false);
+        assert.equal(document.activeElement, previous);
+        element.focus();
+        assert.ok(element.contains(document.activeElement));
+      });
+
+      it("lets a package claim the middle press before Linux PRIMARY paste", (t) => {
+        lumine.config.set("editor.selectionClipboard", true);
+        lumine.config.set("editor.middleClickScroll", false);
+        const { editor, element } = buildComponent({ platform: "linux" });
+        editor.setSelectedBufferRange([
+          [0, 0],
+          [0, 3],
+        ]);
+        const read = t.mock.method(TextEditor.clipboard, "readSelectionText", () => "paste");
+        element.addEventListener("mousedown", (event) => event.preventDefault(), { capture: true });
+        element
+          .querySelector(".line[data-screen-row]")
+          .dispatchEvent(
+            new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true }),
+          );
+        assert.equal(read.mock.callCount(), 0);
+        assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+          [0, 0],
+          [0, 3],
+        ]);
       });
 
       describe("when the input is for the primary mouse button", () => {
@@ -1318,6 +1417,7 @@ describe("TextEditorComponent", () => {
         // Ensure that the correct text was copied but not pasted
         assert.equal(TextEditor.clipboard.read(), "sort");
         assert.equal(editor.lineTextForBufferRow(10), "");
+        assert.equal(editor.getSelectedText(), "sort");
       });
     });
 

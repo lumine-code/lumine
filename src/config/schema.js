@@ -671,6 +671,13 @@ const configSchema = {
         default: true,
       },
       ...editorScrollSettings,
+      middleClickScroll: {
+        title: "Middle Click Scrolling",
+        description:
+          "Allow native autoscroll when you press the middle mouse button in an editor. Turn this off to use the button for package gestures.",
+        type: "boolean",
+        default: true,
+      },
       ctrlWheelScrollsAllPanes: {
         title: "Ctrl Wheel Scrolls All Panes",
         description:
@@ -911,7 +918,8 @@ if (process.platform === "darwin") {
 if (process.platform === "linux") {
   configSchema.editor.properties.selectionClipboard = {
     title: "Selection Clipboard",
-    description: "Enable pasting on middle mouse button click.",
+    description:
+      "Paste the primary selection on middle click in editable text. This takes precedence over middle click scrolling.",
     type: "boolean",
     default: true,
   };
