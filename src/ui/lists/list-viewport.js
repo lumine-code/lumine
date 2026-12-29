@@ -277,14 +277,14 @@ module.exports = class ListViewport {
     this.items = items;
     this.geometry = geometry;
     this.positions = positions;
-    this.update(true, top, box);
+    this.update(true, top, box, sameOrder && preserve && !jump);
     if (jump || !preserve || top !== box.top || top > 0) {
       if (box.height) this.port.scrollTop = top;
       else this.#deferScroll(top);
     }
   }
 
-  update(force = false, target, box) {
+  update(force = false, target, box, retainRange = false) {
     if (this.disposed || this.updating) return;
     this.observe();
     const count = this.items.length;
@@ -296,7 +296,10 @@ module.exports = class ListViewport {
     const { origin } = box;
     // A popup can acquire its height constraint only after mounting. A
     // range that covered the whole document can now be far too large.
-    if (this.lastHeight > size * 2 && count > this.threshold) force = true;
+    if (this.lastHeight > size * 2 && count > this.threshold) {
+      force = true;
+      retainRange = false;
+    }
     if (box.height) this.lastVisibleTop = target;
     this.lastTop = target;
     this.lastHeight = size;
@@ -312,16 +315,21 @@ module.exports = class ListViewport {
       geometry.estimate,
       minimum,
     );
-    if (
-      !force &&
+    const covered =
+      (!force || retainRange) &&
       (this.start === 0 || geometry.offset(this.start + reserve) <= top) &&
-      (this.end === count || geometry.offset(this.end - reserve) >= top + size)
-    )
-      return;
+      (this.end === count || geometry.offset(this.end - reserve) >= top + size);
+    if (!force && covered) return;
     this.updating = true;
     try {
-      let { start, end } =
-        count <= this.threshold ? { start: 0, end: count } : geometry.range(top, size, margin);
+      // Rebind data and reconcile pinned rows without introducing new,
+      // unmeasured rows above a stable window. Their height error would
+      // shift the first visible row until the next observer delivery.
+      let { start, end } = covered
+        ? this
+        : count <= this.threshold
+          ? { start: 0, end: count }
+          : geometry.range(top, size, margin);
       // When scanning back and forth, centering each refill on the new
       // leading edge repeatedly evicts the other end of the scan. Split
       // the movement on a short reversal only when a whole viewport

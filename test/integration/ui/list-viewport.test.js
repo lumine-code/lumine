@@ -139,6 +139,64 @@ describe("List geometry and viewport", () => {
     });
   }
 
+  it("keeps a measured window and its inset through a hidden refresh with the same keys", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:550px;height:474px;overflow:auto";
+    const header = document.createElement("div");
+    header.style.height = "213.90625px";
+    const body = document.createElement("div");
+    port.append(header, body);
+    attachToDOM(port);
+    const wheel = lumine.scrollbars.bindNavigation(port, { wheel: true });
+    const list = new ListViewport(port, body, {
+      estimate: 44,
+      key: (item) => item.key,
+      mount(item) {
+        const element = document.createElement("div");
+        element.style.height = "38.390625px";
+        const rebind = ({ label }) => (element.textContent = label);
+        rebind(item);
+        return { element, rebind };
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      wheel.dispose();
+      port.remove();
+    });
+    const items = (value) => Array.from({ length: 900 }, (_, key) => ({ key, label: value + key }));
+    const frame = () => new Promise(requestAnimationFrame);
+    list.setItems(items("old"));
+    await frame();
+    await frame();
+    list.reveal(702);
+    await frame();
+    await frame();
+    const scrollTop = port.scrollTop;
+    const index = list.geometry.indexAt(scrollTop - list.origin);
+    const row = list.elementAt(index);
+    const top = row.getBoundingClientRect().top;
+    assert.ok(index > 670 && index <= 702);
+    port.style.display = "none";
+    await frame();
+    await frame();
+    port.style.display = "";
+    await frame();
+    list.setItems(items("updated"));
+    for (let i = 0; i < 4; i++) {
+      assert.ok(row === list.elementAt(index));
+      assert.equal(row.textContent, "updated" + index);
+      assert.ok(Math.abs(row.getBoundingClientRect().top - top) <= 1, "row drift on frame " + i);
+      assert.ok(Math.abs(port.scrollTop - scrollTop) <= 1, "scroll drift on frame " + i);
+      await frame();
+    }
+    // A real navigation still overrides the retained window.
+    list.setItems(items("jumped"), { scrollTop: 0 });
+    assert.equal(port.scrollTop, 0);
+    assert.equal(list.elementAt(0).textContent, "jumped0");
+    assert.equal(row.isConnected, false);
+  });
+
   it("inserts new runs together on both sides of retained list rows", (t) => {
     const port = document.createElement("div");
     port.style.cssText = "width:320px;height:240px;overflow:auto";
