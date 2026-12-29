@@ -7,6 +7,40 @@ describe("Bounded tokens for auxiliary renderers", () => {
   });
   afterEach(() => editor.destroy());
 
+  it("reports wrapped text once and keeps gaps for folded source", () => {
+    const text = Array.from(
+      { length: 10 },
+      (_, n) => "    const item" + n + " = " + "word ".repeat(20) + ";",
+    ).join("\r\n");
+    editor.setText(text);
+    editor.update({ autoHeight: false, softWrapped: true, softWrapMaxColumn: 40 });
+    const element = editor.element;
+    element.style.cssText = "width:640px;height:1100px";
+    attachToDOM(element);
+    element.setUpdatedSynchronously(true);
+    const ranges = () => {
+      element.component.updateSync();
+      return editor.getRenderedBufferRanges().map((range) => range.serialize());
+    };
+    const end = editor.getBuffer().getEndPosition().toArray();
+    assert.ok(element.clientWidth > 0 && element.clientHeight > 0);
+    assert.ok(editor.getScreenLineCount() > editor.getLineCount());
+    assert.deepEqual(ranges(), [[[0, 0], end]]);
+    editor.foldBufferRange([
+      [2, 15],
+      [6, 12],
+    ]);
+    assert.deepEqual(ranges(), [
+      [
+        [0, 0],
+        [2, 15],
+      ],
+      [[6, 12], end],
+    ]);
+    editor.unfoldBufferRow(2);
+    assert.deepEqual(ranges(), [[[0, 0], end]]);
+  });
+
   it("exposes bounded rendered source ranges without creating a view for a background editor", () => {
     assert.equal(editor.component, undefined);
     assert.deepEqual(editor.getRenderedBufferRanges(), []);

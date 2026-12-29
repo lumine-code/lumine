@@ -1238,8 +1238,12 @@ class DisplayLayer {
     const add = (start, end) => {
       if (start.compare(end) >= 0) return;
       const previous = windows.at(-1);
-      if (previous && previous.end.isEqual(start)) previous.end = end;
-      else windows.push({ start, end });
+      // Opposite clipping directions can include the same source character
+      // on both sides of a soft wrap. Only a real gap (a fold or omitted
+      // columns) should split the highlighting request.
+      if (previous && previous.end.compare(start) >= 0) {
+        previous.end = Point.max(previous.end, end);
+      } else windows.push({ start, end });
     };
     for (let row = startRow; row < endRow; row++) {
       const length = this.lineLengthForScreenRow(row);
