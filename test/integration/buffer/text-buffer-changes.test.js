@@ -592,107 +592,82 @@ describe("TextBuffer", () => {
   describe("::onDidStopChanging(callback)", function () {
     let delay, didStopChangingCallback;
 
-    const wait = (milliseconds, callback) => setTimeout(callback, milliseconds);
-
     beforeEach(function (t) {
       const filePath = require.resolve("../../../spec/fixtures/sample.js");
       buffer = loadBufferSync(filePath);
       delay = buffer.stoppedChangingDelay;
       didStopChangingCallback = t.mock.fn();
       buffer.onDidStopChanging(didStopChangingCallback);
+      // The debounce checks elapsed wall time when its original timer fires.
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
     });
 
-    it("notifies observers after a delay passes following changes", async () => {
-      const finished = Promise.withResolvers();
-
+    it("notifies observers after a delay passes following changes", (t) => {
       buffer.insert([0, 0], "a");
       assert.equal(didStopChangingCallback.mock.callCount(), 0);
 
-      wait(delay / 2, function () {
-        buffer.transact(() =>
-          buffer.transact(function () {
-            buffer.insert([0, 0], "b");
-            buffer.insert([1, 0], "c");
-            buffer.insert([1, 1], "d");
-          }),
-        );
-        assert.equal(didStopChangingCallback.mock.callCount(), 0);
+      t.mock.timers.tick(delay / 2);
+      buffer.transact(() =>
+        buffer.transact(() => {
+          buffer.insert([0, 0], "b");
+          buffer.insert([1, 0], "c");
+          buffer.insert([1, 1], "d");
+        }),
+      );
+      assert.equal(didStopChangingCallback.mock.callCount(), 0);
+      t.mock.timers.tick(delay / 2);
+      assert.equal(didStopChangingCallback.mock.callCount(), 0);
+      t.mock.timers.tick(delay / 2 - 1);
+      assert.equal(didStopChangingCallback.mock.callCount(), 0);
+      t.mock.timers.tick(1);
+      assert.equal(didStopChangingCallback.mock.callCount(), 1);
+      const changes = [
+        {
+          oldRange: [
+            [0, 0],
+            [0, 0],
+          ],
+          newRange: [
+            [0, 0],
+            [0, 2],
+          ],
+          oldText: "",
+          newText: "ba",
+        },
+        {
+          oldRange: [
+            [1, 0],
+            [1, 0],
+          ],
+          newRange: [
+            [1, 0],
+            [1, 2],
+          ],
+          oldText: "",
+          newText: "cd",
+        },
+      ];
+      assertChangesEqual(didStopChangingCallback.mock.calls[0].arguments[0].changes, changes);
 
-        wait(delay / 2, function () {
-          assert.equal(didStopChangingCallback.mock.callCount(), 0);
-
-          wait(delay, function () {
-            assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
-            assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
-              {
-                oldRange: [
-                  [0, 0],
-                  [0, 0],
-                ],
-                newRange: [
-                  [0, 0],
-                  [0, 2],
-                ],
-                oldText: "",
-                newText: "ba",
-              },
-              {
-                oldRange: [
-                  [1, 0],
-                  [1, 0],
-                ],
-                newRange: [
-                  [1, 0],
-                  [1, 2],
-                ],
-                oldText: "",
-                newText: "cd",
-              },
-            ]);
-
-            didStopChangingCallback.mock.resetCalls();
-            buffer.undo();
-            buffer.undo();
-            wait(delay * 2, function () {
-              assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
-              assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
-                {
-                  oldRange: [
-                    [0, 0],
-                    [0, 2],
-                  ],
-                  newRange: [
-                    [0, 0],
-                    [0, 0],
-                  ],
-                  oldText: "ba",
-                  newText: "",
-                },
-                {
-                  oldRange: [
-                    [1, 0],
-                    [1, 2],
-                  ],
-                  newRange: [
-                    [1, 0],
-                    [1, 0],
-                  ],
-                  oldText: "cd",
-                  newText: "",
-                },
-              ]);
-              finished.resolve();
-            });
-          });
-        });
-      });
-
-      await finished.promise;
+      didStopChangingCallback.mock.resetCalls();
+      buffer.undo();
+      buffer.undo();
+      t.mock.timers.tick(delay - 1);
+      assert.equal(didStopChangingCallback.mock.callCount(), 0);
+      t.mock.timers.tick(1);
+      assert.equal(didStopChangingCallback.mock.callCount(), 1);
+      assertChangesEqual(
+        didStopChangingCallback.mock.calls[0].arguments[0].changes,
+        changes.map(({ oldRange, newRange, oldText, newText }) => ({
+          oldRange: newRange,
+          newRange: oldRange,
+          oldText: newText,
+          newText: oldText,
+        })),
+      );
     });
 
-    it("provides the correct changes when the buffer is mutated in the onDidChange callback", async () => {
-      const finished = Promise.withResolvers();
-
+    it("provides the correct changes when the buffer is mutated in the onDidChange callback", (t) => {
       buffer.onDidChange(function ({ changes }) {
         switch (changes[0].newText) {
           case "a":
@@ -709,26 +684,22 @@ describe("TextBuffer", () => {
 
       buffer.insert([0, 0], "a");
 
-      wait(delay * 2, function () {
-        assert.notEqual(didStopChangingCallback.mock.callCount(), 0);
-        assertChangesEqual(didStopChangingCallback.mock.calls.at(-1).arguments[0].changes, [
-          {
-            oldRange: [
-              [0, 0],
-              [0, 0],
-            ],
-            newRange: [
-              [0, 0],
-              [0, 4],
-            ],
-            oldText: "",
-            newText: "abcd",
-          },
-        ]);
-        finished.resolve();
-      });
-
-      await finished.promise;
+      t.mock.timers.tick(delay);
+      assert.equal(didStopChangingCallback.mock.callCount(), 1);
+      assertChangesEqual(didStopChangingCallback.mock.calls[0].arguments[0].changes, [
+        {
+          oldRange: [
+            [0, 0],
+            [0, 0],
+          ],
+          newRange: [
+            [0, 0],
+            [0, 4],
+          ],
+          oldText: "",
+          newText: "abcd",
+        },
+      ]);
     });
   });
 
