@@ -37,15 +37,48 @@ test("lazy translations and bounded queries agree with a flat coordinate list", 
             expected,
           );
       }
-      const overlapping = entries
-        .filter((e) => compare(e.end, start) >= 0 && compare(e.start, end) <= 0)
-        .map((e) => e.id);
-      assert.deepEqual([...index.findIntersecting(start, end)], overlapping);
+      const overlapping = entries.filter(
+        (e) => compare(e.end, start) >= 0 && compare(e.start, end) <= 0,
+      );
+      assert.deepEqual(
+        [...index.findIntersecting(start, end)],
+        overlapping.map((e) => e.id),
+      );
+      const ordered = overlapping.toSorted(
+        (a, b) => compare(a.start, b.start) || compare(b.end, a.end) || a.id - b.id,
+      );
+      assert.deepEqual(
+        index.findIntersectingInRangeOrder(start, end),
+        ordered.map((e) => e.id),
+      );
     }
     // Partial reads leave unresolved suffixes to exercise the lazy index.
     for (const id of [199, 1, 700, 50])
       assert.deepEqual(index.getRange(id), { start: entries[id].start, end: entries[id].end });
   }
+});
+
+test("viewport intersections keep closed endpoints and resolve ties by length and id", () => {
+  const index = new MarkerIndex();
+  for (const [id, start, end] of [
+    [22, 2, 6],
+    [9, 2, 7],
+    [7, 2, 3],
+    [2, 2, 6],
+    [4, 0, 2],
+    [5, 4, 4],
+    [33, 8, 8],
+  ])
+    index.insert(id, point(start), point(end));
+  const query = () => index.findIntersectingInRangeOrder(point(2), point(4));
+  assert.deepEqual(query(), [4, 9, 2, 22, 7, 5]);
+  assert.ok(index.moveWithinOrder(22, point(2), point(9)));
+  assert.deepEqual(query(), [4, 22, 9, 2, 7, 5]);
+  index.remove(22);
+  assert.deepEqual(query(), [4, 9, 2, 7, 5]);
+  assert.deepEqual(index.findIntersectingInRangeOrder(point(-5), point(0)), [4]);
+  assert.deepEqual(index.findIntersectingInRangeOrder(point(8), point(Infinity)), [33]);
+  assert.throws(() => index.findIntersectingInRangeOrder(point(NaN), point(4)), RangeError);
 });
 
 test("endpoint affinity and covering deletions follow the marker contract", () => {

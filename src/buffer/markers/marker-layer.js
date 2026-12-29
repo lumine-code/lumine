@@ -271,7 +271,14 @@ class MarkerLayer {
     // Range-based params are consumed by the index queries below; the rest are
     // matched against each candidate marker. The caller's object is not mutated.
     const markerParams = {};
-    for (let [key, value] of Object.entries(params)) {
+    const entries = Object.entries(params);
+    if (entries.length === 1 && entries[0][0] === "intersectsRange") {
+      const { start, end } = Range.fromObject(entries[0][1]);
+      return this.index
+        .findIntersectingInRangeOrder(start, end)
+        .map((id) => this.markersById.get(id));
+    }
+    for (let [key, value] of entries) {
       let start, end, position;
       switch (key) {
         case "startPosition":

@@ -477,6 +477,25 @@ class MarkerIndex {
   findIntersecting(start, end) {
     return this.#find(start, end, "intersects");
   }
+
+  // An editor queries intersecting decorations in spatial order. The
+  // interval tree already visits increasing starts, so only ties can be
+  // out of order. Avoid a sorted Set of ids and a second sort via lookups.
+  findIntersectingInRangeOrder(start, end) {
+    start = queryPoint(start);
+    end = queryPoint(end);
+    validate(start, true);
+    validate(end, true);
+    const matches = intersections(this.#root, start, end);
+    for (let i = 1; i < matches.length; i++) {
+      if (compare(matches[i - 1].start, matches[i].start) === 0) {
+        matches.sort((a, b) => compare(a.start, b.start) || compare(b.end, a.end) || a.id - b.id);
+        break;
+      }
+    }
+    return matches.map((node) => node.id);
+  }
+
   // A conservative closed-range test for an entire layer. Lazy suffix
   // translations already update the bounds at the root.
   boundsIntersect(start, end) {
