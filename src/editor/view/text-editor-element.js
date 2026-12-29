@@ -66,6 +66,11 @@ class TextEditorElement extends HTMLElement {
           if (newValue != null) {
             this.component.didHide();
           } else if (this.hasAttribute("data-active-pane-item")) {
+            // The covered frame can still deliver a clipped intersection
+            // after the reveal resize. Retire that observer so only a new
+            // sample can suspend this activation, including offscreen tabs.
+            this.component.intersectionObserver.disconnect();
+            this.component.observeVisibility();
             // The retained box may have exactly the same dimensions. Request
             // a pre-paint update even when focus stays in another pane.
             this.component.resizeObserver.unobserve(this);

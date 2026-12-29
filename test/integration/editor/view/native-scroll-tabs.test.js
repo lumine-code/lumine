@@ -194,6 +194,52 @@ describe("Native scroll state in background tabs", () => {
     assert.equal(element.isVisible(), true);
   });
 
+  it("ignores an old hidden intersection after reactivation and still hides offscreen", async (t) => {
+    const NativeObserver = window.IntersectionObserver;
+    const callbacks = new WeakMap();
+    t.mock.method(window, "IntersectionObserver", function (callback, options) {
+      const observer = new NativeObserver(callback, options);
+      callbacks.set(observer, callback);
+      return observer;
+    });
+    const { workspace, editor, other, element, view } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const button = document.createElement("button");
+    globalThis.attachToDOM(button);
+    button.focus();
+    const activate = (item) => pane.activateItem(item, { activatePane: false });
+    activate(other);
+    assert.ok(element.hasAttribute("data-pane-layout-inactive"));
+    assert.equal(view.visible, false);
+    const previous = view.intersectionObserver;
+    activate(editor);
+    await waitForFrames(() => view.visible, { description: "the retained editor to return" });
+
+    // A clipped intersection from the covered frame can arrive after the
+    // resize callback has already restored the correct rows.
+    callbacks.get(previous)(
+      [{ target: element, intersectionRect: { width: 0, height: 0 } }],
+      previous,
+    );
+    assert.equal(view.visible, true);
+    assert.ok(document.activeElement === button);
+
+    workspace.style.top = window.innerHeight + 20 + "px";
+    await waitForFrames(() => !view.visible, {
+      description: "the active editor to leave the viewport",
+    });
+    activate(other);
+    activate(editor);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.equal(view.visible, false);
+    workspace.style.top = "0px";
+    await waitForFrames(() => view.visible, {
+      description: "the active editor to reenter the viewport",
+    });
+    assert.ok(document.activeElement === button);
+  });
+
   it("resumes a tab restored before the visibility observers see it leave", async (t) => {
     const { editor, other, view, element } = documents();
     const pane = lumine.workspace.paneForItem(editor);

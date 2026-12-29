@@ -14,21 +14,31 @@ describe("Selection changes in a hidden wrapped editor", () => {
   let editor, foreground, cover, pane, component;
 
   beforeEach(async () => {
-    globalThis.attachToDOM(lumine.workspace.getElement());
+    // The test host has auto height. Size the clipping ancestor as well as
+    // the editor so both panes really intersect the viewport on first paint.
+    const workspace = lumine.workspace.getElement();
+    workspace.style.cssText =
+      "position: fixed; top: 0; left: 0; width: min(1200px, 100vw); height: 340px";
+    globalThis.attachToDOM(workspace);
     pane = lumine.workspace.getActivePane();
     const foregroundPane = pane.splitRight({ activate: false });
     const buffer = new TextBuffer(text);
     editor = new TextEditor({ buffer, softWrapped: true, autoHeight: false, scrollPastEnd: false });
+    const element = editor.getElement();
+    element.style.height = "300px";
+    element.style.width = "600px";
     await lumine.workspace.open(editor, { pane });
     foreground = editor.copy();
     await lumine.workspace.open(foreground, { pane: foregroundPane });
-    component = editor.getElement().getComponent();
-    component.element.style.height = "300px";
-    component.element.style.width = "600px";
-    await waitForFrames(() => {
-      component.didResize();
-      return component.visible && component.getScrollContainerClientHeight() > 0;
-    });
+    component = element.getComponent();
+    await waitForFrames(
+      () =>
+        component.visible &&
+        component.getScrollContainerClientHeight() > 0 &&
+        component.getScrollContainerClientWidth() > 0 &&
+        foreground.getElement().isVisible(),
+      { description: "both wrapped splits to be visible with a measured editor viewport" },
+    );
 
     editor.setSelectedBufferRange([selectionStart, selectionEnd], {
       reversed: true,
@@ -44,7 +54,9 @@ describe("Selection changes in a hidden wrapped editor", () => {
     assert.notEqual(cover, editor);
     assert.equal(pane.getActiveItem(), cover);
     assert.equal(foregroundPane.getActiveItem(), foreground);
-    await waitForFrames(() => !component.visible);
+    await waitForFrames(() => !component.visible, {
+      description: "the cover tab to hide the original wrapped editor",
+    });
   });
 
   afterEach(() => {
@@ -62,7 +74,9 @@ describe("Selection changes in a hidden wrapped editor", () => {
 
   async function reveal() {
     pane.activateItem(editor);
-    await waitForFrames(() => component.visible);
+    await waitForFrames(() => component.visible, {
+      description: "the original wrapped editor to become visible after reactivation",
+    });
     component.updateSync();
     const screenRow = component.getFirstVisibleRow();
     assert.deepEqual(editor.bufferPositionForScreenPosition([screenRow, 0]).serialize(), [
