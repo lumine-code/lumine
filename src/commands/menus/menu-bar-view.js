@@ -227,13 +227,24 @@ module.exports = class MenuBarView {
     this.popupGeneration = (this.popupGeneration ?? 0) + 1;
     this.popup?.close({ cancelled: true, restoreFocus: false });
     this.popup = null;
-    for (const button of [...this.buttons, this.overflowButton]) {
-      button.element.classList.remove("open", "focused");
-      button.element.setAttribute("aria-expanded", "false");
+    // The title bar also blurs an idle menu on tab switches. A no-op
+    // classList.remove or setAttribute still wakes document observers.
+    if (
+      this.activeButton ||
+      this.temporarilyVisible ||
+      this.element.classList.contains("focused")
+    ) {
+      for (const { element } of [...this.buttons, this.overflowButton]) {
+        element.classList.toggle("open", false);
+        element.classList.toggle("focused", false);
+        if (element.getAttribute("aria-expanded") !== "false")
+          element.setAttribute("aria-expanded", "false");
+      }
     }
     this.activeButton = null;
     this.altPressedAlone = false;
-    this.element.classList.remove("focused", "alt-down");
+    this.element.classList.toggle("focused", false);
+    this.element.classList.toggle("alt-down", false);
     this.setTemporarilyVisible(false);
     this.applyPendingUpdate();
     this.endSession({ restoreFocus: restoreFocus && focusWasOwned });

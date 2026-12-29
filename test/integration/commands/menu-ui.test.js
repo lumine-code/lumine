@@ -927,6 +927,34 @@ describe("HTML menu UI", () => {
     assert.equal(menu.overflowTemplates.length, 0);
   });
 
+  it("leaves an idle menu untouched on repeated tab changes and outside clicks", (t) => {
+    const emitter = new Emitter();
+    const menu = new MenuBarView({
+      getTemplate: () => [{ label: "&File", submenu: [{ label: "Open" }] }],
+      onDidChange: (callback) => emitter.on("change", callback),
+    });
+    document.body.appendChild(menu.element);
+    const changes = new MutationObserver(() => {});
+    t.after(() => {
+      changes.disconnect();
+      menu.destroy();
+      emitter.dispose();
+    });
+    menu.focus();
+    menu.blur();
+    changes.observe(menu.element, { attributes: true, subtree: true });
+    for (let i = 0; i < 24; i++) {
+      menu.blur();
+      menu.onWindowClick({ target });
+    }
+    assert.equal(changes.takeRecords().length, 0);
+    menu.onKeyDown({ key: "Alt", preventDefault() {} });
+    assert.ok(menu.element.classList.contains("alt-down"));
+    menu.blur();
+    assert.ok(!menu.element.classList.contains("alt-down"));
+    assert.equal(menu.altPressedAlone, false);
+  });
+
   it("keeps a tall application menu below the MenuBar", (t) => {
     const emitter = new Emitter();
     const fakeManager = {
