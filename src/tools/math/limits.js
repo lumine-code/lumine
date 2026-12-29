@@ -1,0 +1,9 @@
+"use strict";
+
+module.exports = {
+  MAX_EXPRESSIONS: 4096,
+  MAX_TEX_UNITS: 16 * 1024,
+  MAX_INPUT_UNITS: 2 * 1024 * 1024,
+  MAX_OUTPUT_UNITS: 8 * 1024 * 1024,
+  MAX_MARKUP_TOKENS: 100000,
+};

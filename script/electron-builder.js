@@ -144,6 +144,18 @@ let options = {
       "!**/node_modules/*/spec",
       "!**/node_modules/@*/*/spec",
 
+      // The math worker imports the ESM TeX and SVG modules directly. Keep
+      // their package manifests and the complete mjs/svg/dynamic font tree
+      // for glyphs requested after startup. Omit alternate builds and fonts.
+      "!**/node_modules/@mathjax/src/{bundle,cjs,components,ts,tsconfig}/**",
+      "!**/node_modules/@mathjax/src/mjs/{input/asciimath,input/mathml,output/chtml}{.js,/**}",
+      "!**/node_modules/@mathjax/{src,mathjax-newcm-font}/tsconfig.json",
+      "!**/node_modules/@mathjax/mathjax-newcm-font/{cjs,def,examples,tsconfig,chtml,svg,mjs/chtml}/**",
+      "!**/node_modules/@mathjax/mathjax-newcm-font/{chtml.js,svg.js,tex-mml-*.js,mjs/chtml.js}",
+      // Only the optional MathJax browser UI and speech extensions import
+      // these dependencies. The worker uses neither extension.
+      "!**/node_modules/{mj-context-menu,speech-rule-engine}/**",
+
       // Other Exclusions
       "!**/._*",
       "!**/node_modules/*.d.ts",

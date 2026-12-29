@@ -1,13 +1,13 @@
 "use strict";
 
 const { renderEditorLines } = require("./highlight-text");
-const MarkdownIt = require("markdown-it");
 const applyExtensions = require("./markdown/extensions");
 const withFrontMatter = require("./markdown/front-matter");
 const applyLinks = require("./markdown/links");
 const useStrictMode = require("./markdown/strict");
 
 function createRenderer(opts) {
+  const MarkdownIt = require("markdown-it");
   const md = new MarkdownIt({ html: opts.html, breaks: opts.breaks });
   // Support more image/link formats by default
   const defaultValidateLink = md.validateLink;
@@ -116,6 +116,60 @@ function renderMarkdown(content, givenOpts = {}) {
     ALLOW_UNKNOWN_PROTOCOLS: opts.sanitizeAllowUnknownProtocols,
     ALLOW_SELF_CLOSE_IN_ATTR: opts.sanitizeAllowSelfClose,
   });
+}
+
+/**
+ * @public
+ * @status public
+ *
+ * @memberof lumine.tools.markdown
+ * @desc Check whether Markdown might contain an equation before scheduling asynchronous work.
+ * @param {String} source - Markdown input.
+ * @returns {Boolean} False when the synchronous renderer is sufficient.
+ */
+function mayContainMath(source) {
+  return source.includes("$") || /\\[([]|(?:`{3}|~{3})[ \t]*math(?:\s|$)/i.test(source);
+}
+
+/**
+ * @public
+ * @status public
+ *
+ * @memberof lumine.tools.markdown
+ * @desc Create math extensions for one Markdown parse. Install markdownIt or marked, then await apply on the sanitized fragment.
+ * @returns {Object} Parser extensions and apply(fragment, {signal, checkHTML}). The optional checkHTML callback receives each generated formula before insertion.
+ */
+function createMathRenderer() {
+  return require("./markdown/math").createRenderer();
+}
+
+/**
+ * @public
+ * @status public
+ *
+ * @memberof lumine.tools.markdown
+ * @alias renderAsync
+ * @desc Render Markdown with optional asynchronous equation conversion. Accepts the same options as render.
+ * @param {String} content - Markdown source.
+ * @param {Object} [options] - Markdown rendering options.
+ * @param {Boolean} [options.math=false] - Convert delimited TeX and math fences to portable SVG.
+ * @param {AbortSignal} [options.signal] - Cancel a superseded render.
+ * @returns {Promise<String>} Rendered HTML.
+ */
+async function renderMarkdownAsync(content, options = {}) {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  if (!options.math || !mayContainMath(content)) return renderMarkdown(content, options);
+  const math = createMathRenderer();
+  const html = renderMarkdown(content, {
+    ...options,
+    plugins: [...(options.plugins ?? []), math.markdownIt],
+  });
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  await math.apply(template.content, { signal });
+  signal?.throwIfAborted();
+  return template.innerHTML;
 }
 
 /**
@@ -261,6 +315,9 @@ async function convertLumineEditorToStandardElement(editor, preElement) {
 
 module.exports = {
   render: renderMarkdown,
+  renderAsync: renderMarkdownAsync,
+  mayContainMath,
+  createMathRenderer,
   applySyntaxHighlighting,
   convertToDOM,
 };

@@ -7,6 +7,7 @@ const {
   throwLifecycleErrors,
 } = require("../../../base/lifecycle-errors");
 const ConfigSchema = require("../../../config/schema");
+const { resetTools } = require("../../../tools/tools");
 
 async function resetEnvironment(env, session, startup) {
   if (session.destroyed) {
@@ -68,6 +69,7 @@ async function resetEnvironment(env, session, startup) {
     capture(() => env.notifications.clear());
 
     await cleanup(() => env.packages.reset());
+    capture(() => resetTools(env.tools));
     await cleanup(() => env.workspace.discardEditorWindows());
     capture(() => env.hooks.clear());
     capture(() => env.workspace.reset(env.packages));
@@ -138,6 +140,7 @@ function destroyEnvironment(env, session, startup) {
   capture(() => env.tooltips.destroy());
   capture(() => env.uninstallUncaughtErrorHandler());
   capture(() => env.disposables.dispose());
+  capture(() => resetTools(env.tools));
   destroyField("themes");
   destroyField("scrollbars");
   destroyField("paneItemTransfers");

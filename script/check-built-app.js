@@ -34,6 +34,8 @@ const RUNTIME_ASSETS = [
   "src/git/host/bootstrap.js",
   "src/syntax/worker/bootstrap.js",
   "src/tools/fuzzy-search-worker.js",
+  "src/tools/math/worker.js",
+  "src/tools/math/runtime.js",
   "src/platform/electron-rm-sync-compatibility.js",
   "src/app/cli/options.js",
   "static/index.html",
@@ -331,6 +333,16 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
   }
   for (const name of Object.keys(sourceManifest.dependencies || {})) {
     requireFile(`node_modules/${name}/package.json`);
+  }
+  if (sourceManifest.dependencies?.["@mathjax/src"]) {
+    const math = "node_modules/@mathjax/src";
+    requireFile(`${math}/mjs/mathjax.js`);
+    const font = "node_modules/@mathjax/mathjax-newcm-font";
+    const root = entries.includes(`${math}/${font}/package.json`) ? `${math}/${font}` : font;
+    requireFile(`${root}/mjs/package.json`);
+    requireFile(`${root}/mjs/svg.js`);
+    // The base font works even if a filter drops glyphs loaded on demand.
+    requireFile(`${root}/mjs/svg/dynamic/double-struck.js`);
   }
   // Validate legal files for every shipped dependency, including libraries and
   // nested dependencies rather than only packages bundled with the editor.

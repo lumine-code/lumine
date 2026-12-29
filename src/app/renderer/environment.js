@@ -57,7 +57,7 @@ const TextEditorFactory = require("../../editor/text-editor-factory");
 const PasteProviderRegistry = require("../../editor/input/paste-provider-registry");
 const initializeWindow = require("./lifecycle/initialize");
 const WindowStartup = require("./lifecycle/window-startup");
-const Tools = require("../../tools/tools");
+const { createTools } = require("../../tools/tools");
 const IconRegistry = require("../../ui/icons/icon-registry");
 const packagejson = require("../../../package.json");
 
@@ -616,7 +616,7 @@ class Environment {
      *
      * @type {Object}
      */
-    this.tools = Tools;
+    this.tools = createTools();
 
     // Keep instances of HistoryManager in sync
     this.disposables.add(

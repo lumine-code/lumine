@@ -13,13 +13,31 @@ const fuzzyMatcher = require("./fuzzy-matcher");
 const { removeDiacritics } = require("./diacritics");
 const { createQuery } = require("./completion-matcher");
 
-let markdown;
-module.exports = {
-  get markdown() {
-    return (markdown ??= require("./markdown"));
-  },
-  highlightText,
-  fuzzyMatcher,
-  completionMatcher: { createQuery },
-  removeDiacritics,
-};
+// A renderer can tear down and recreate its environment without unloading
+// these modules. Stateful tools belong to that environment's catalogue.
+const mathOwners = new WeakMap();
+
+function createTools() {
+  const tools = {
+    get markdown() {
+      return require("./markdown");
+    },
+    get math() {
+      if (!mathOwners.has(tools)) mathOwners.set(tools, require("./math").createMath());
+      return mathOwners.get(tools).api;
+    },
+    highlightText,
+    fuzzyMatcher,
+    completionMatcher: { createQuery },
+    removeDiacritics,
+  };
+  return tools;
+}
+
+function resetTools(tools) {
+  const owner = mathOwners.get(tools);
+  mathOwners.delete(tools);
+  owner?.dispose();
+}
+
+module.exports = { createTools, resetTools };

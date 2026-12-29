@@ -9,5 +9,5 @@
     "TreeSitterGrammar",
     "Matcher"
   ],
-  "requiredObjects": ["Icon", "fuzzyMatcher"]
+  "requiredObjects": ["Icon", "fuzzyMatcher", "math"]
 }

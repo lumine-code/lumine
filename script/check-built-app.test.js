@@ -148,6 +148,7 @@ async function fixture(
     dependencies: {
       sample: "github:lumine-code/sample#0123456789012345678901234567890123456789",
       "@lumine-code/native": "github:lumine-code/native#0123456789012345678901234567890123456789",
+      "@mathjax/src": "^4.1.3",
       "@vscode/ripgrep": "1.18.0",
     },
     devDependencies: { "electron-builder": "27.0.0-alpha.14" },
@@ -178,6 +179,14 @@ async function fixture(
   const nativeManifest = { name: "@lumine-code/native", version: "1.0.0", main: "lib/main.js" };
   write(repoRoot, "node_modules/@lumine-code/native/package.json", nativeManifest);
   write(repoRoot, "node_modules/@lumine-code/native/LICENSE.md", "Native library terms\r\n");
+  for (const name of ["@mathjax/src", "@mathjax/mathjax-newcm-font"]) {
+    write(repoRoot, `node_modules/${name}/package.json`, { name, version: "4.1.3" });
+  }
+  write(repoRoot, "node_modules/@mathjax/src/mjs/mathjax.js", "export const mathjax = {};");
+  const font = "node_modules/@mathjax/mathjax-newcm-font/mjs";
+  write(repoRoot, `${font}/package.json`, { type: "module" });
+  write(repoRoot, `${font}/svg.js`, "export const font = {};");
+  write(repoRoot, `${font}/svg/dynamic/double-struck.js`, "export {};");
   const ripgrepPackage = `@vscode/ripgrep-${platform}-${arch}`;
   const rgFile = `node_modules/${ripgrepPackage}/bin/${platform === "win32" ? "rg.exe" : "rg"}`;
   write(repoRoot, "node_modules/@vscode/ripgrep/package.json", {
@@ -333,6 +342,57 @@ test("adds the portable marker only to the Windows ZIP artifact", async () => {
     error,
   );
   assert.equal(fs.existsSync(temporaryDirectory), false);
+});
+
+test("keeps MathJax ESM and dynamic SVG fonts and drops alternate builds", () => {
+  const root = path.resolve(__dirname, "..");
+  const config = whatToBuild();
+  const include = getNodeModuleFileMatcher(
+    root,
+    root,
+    (value) => value,
+    {},
+    {
+      config,
+      debugLogger: { isEnabled: false },
+    },
+  ).createFilter();
+  const stat = { isDirectory: () => false };
+  for (const prefix of ["node_modules", "node_modules/other/node_modules"]) {
+    const directory = path.join(root, prefix, "@mathjax");
+    for (const file of ["mj-context-menu/dist/menu.js", "speech-rule-engine/lib/sre.js"]) {
+      assert.equal(include(path.join(root, prefix, file), stat), false, file);
+    }
+    for (const file of [
+      "src/package.json",
+      "src/LICENSE",
+      "src/mjs/mathjax.js",
+      "src/mjs/components/version.js",
+      "src/mjs/input/tex/mhchem/MhchemConfiguration.js",
+      "src/mjs/output/svg.js",
+      "mathjax-newcm-font/package.json",
+      "mathjax-newcm-font/mjs/package.json",
+      "mathjax-newcm-font/mjs/svg.js",
+      "mathjax-newcm-font/mjs/svg/dynamic/double-struck.js",
+    ]) {
+      assert.equal(include(path.join(directory, file), stat), true, file);
+    }
+    for (const file of [
+      "src/bundle/tex-svg.js",
+      "src/cjs/mathjax.js",
+      "src/components/mjs/node-main/node-main.js",
+      "src/mjs/output/chtml.js",
+      "src/mjs/input/asciimath/legacy.js",
+      "mathjax-newcm-font/tex-mml-svg-mathjax-newcm.js",
+      "mathjax-newcm-font/svg.js",
+      "mathjax-newcm-font/svg/dynamic/double-struck.js",
+      "mathjax-newcm-font/cjs/svg.js",
+      "mathjax-newcm-font/mjs/chtml.js",
+      "mathjax-newcm-font/mjs/chtml/dynamic/double-struck.js",
+    ]) {
+      assert.equal(include(path.join(directory, file), stat), false, file);
+    }
+  }
 });
 
 test("preserves legal Markdown and notices in the actual dependency filter", () => {
@@ -650,6 +710,8 @@ test("rejects missing parser, query, snippets, and package main files", async (t
   const omitted = [
     "src/app/renderer/initialize-window.js",
     "src/syntax/worker/bootstrap.js",
+    "src/tools/math/worker.js",
+    "node_modules/@mathjax/mathjax-newcm-font/mjs/svg/dynamic/double-struck.js",
     "src/app/cli/options.js",
     "src/platform/electron-rm-sync-compatibility.js",
     "node_modules/sample/grammars/sample.wasm",

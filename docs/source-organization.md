@@ -21,7 +21,7 @@ Start at `src/main.js` for the Electron entry point and `src/start.js` for start
 | `commands`            | Dispatch, availability, built-in commands, keymaps and menus.                             |
 | `config`              | Configuration files, schema and validation.                                               |
 | `ui`                  | Shared controls, dialogs, lists, icons, notifications, scrolling and themes.              |
-| `tools`               | Matching, highlighting and Markdown operations exposed through `lumine.tools`.            |
+| `tools`               | Matching, highlighting, Markdown and math exposed through `lumine.tools`.                 |
 
 Keep a worker, its protocol and its client with the subsystem that owns the operation. For example, `syntax/worker` owns the connection to the parser, while `platform/file-watch` owns the file watcher. The split between `app/main` and `app/renderer` applies to application wiring.
 
@@ -67,6 +67,7 @@ Choose the name that describes the work a caller needs. A registry indexes objec
 - `ui/lists` contains shared geometry and viewport logic. Under `ui/lists/select-list`, the model and query controller own the search results, `select-list-window.js` selects visible rows and `list-item-view.js` owns the mounted row's listeners and custom renderer. Keep the dialog factory's list imports lazy.
 - Under `ui/lists/select-list`, `select-list-model.js` owns records and selection. `select-list-matching.js` prepares candidates and ranks them. `select-list-query-controller.js` cancels obsolete queries, tracks progress and publishes results before rendering. Keep rendering errors separate from matcher failures because a later query may already own the list.
 - `tools/markdown.js` owns the public rendering and highlighting entry points. Keep renderer extensions, link resolution, front matter and strict rendering rules in `tools/markdown`.
+- `tools/math.js` owns the [math API](math-rendering.md). Under `tools/math`, the worker owns MathJax and session state. The renderer filters generated SVG separately from Markdown input.
 
 ## Dependency boundaries
 

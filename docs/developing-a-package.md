@@ -253,6 +253,10 @@ Dev-mode windows load packages from `~/.lumine/packages-dev`, enable developer t
 
 Everything you can do is reachable through the global `lumine` object. Its classes and methods are documented in the [Lumine API reference](https://lumine-code.github.io/api/), generated from Lumine's own source. Install the optional [`autocomplete-lumine`](https://github.com/lumine-code/autocomplete-lumine) package to complete this API as you type.
 
+### Rendering mathematics
+
+Use `lumine.tools.math` for TeX and `lumine.tools.markdown.renderAsync(source, { math: true, signal })` for Markdown containing equations. Core loads MathJax and its fonts locally in a worker on the first request. The [math rendering guide](math-rendering.md) covers batches, session lifetimes, portable SVG and cancellation.
+
 ### Configuration in one window
 
 Use `lumine.config.set(key, value, { local: true })` for a temporary setting in the current window and `lumine.config.unset(key, { local: true })` to remove it. Both accept the usual `scopeSelector` option. Local values are validated against the same schema as saved values, and `get()`, `getAll()`, `observe()`, and `onDidChange()` include them automatically through normal configuration resolution.
