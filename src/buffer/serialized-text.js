@@ -20,25 +20,49 @@ function deserializeText(value) {
 function cloneSessionSnapshot(state) {
   const texts = [];
   const token = `lumine-snapshot-${require("node:crypto").randomUUID()}`;
-  return JSON.parse(
-    JSON.stringify(state, (_key, value) => {
-      // Use the value already read by JSON, including a package's toJSON
-      // result. Reading the property again can consume a different text root.
+  const encoded = JSON.stringify(state, (_key, value) => {
+    // Use the value already read by JSON, including a package's toJSON
+    // result. Reading the property again can consume a different text root.
+    if (typeof value === "string") {
+      if (value.length < INLINE_TEXT_LIMIT) return value;
+    } else {
+      if (!value || typeof value !== "object") return value;
       if (isSegmentedText(value)) value = deserializeText(value);
-      if (
-        value instanceof PieceTree ||
-        (typeof value === "string" && value.length >= INLINE_TEXT_LIMIT)
-      ) {
-        texts.push(value);
-        return { [token]: texts.length - 1 };
-      }
-      return value;
-    }),
-    (_key, value) => {
-      if (value && Object.hasOwn(value, token)) return texts[value[token]];
-      return value?.type === "Buffer" ? Buffer.from(value.data) : value;
-    },
-  );
+      if (!(value instanceof PieceTree)) return value;
+    }
+    texts.push(value);
+    return { [token]: texts.length - 1 };
+  });
+  // A JSON reviver visits every cell in a table and every byte in a
+  // serialized buffer. Only walk objects that can need a replacement,
+  // using the parsed copy so this never revisits package code.
+  const snapshot = JSON.parse(encoded);
+  if (!texts.length && !encoded.includes('"type":"Buffer"')) return snapshot;
+  return restoreValues(snapshot, token, texts);
+}
+
+// Stored records may have been produced by an older serializer. Always
+// recognize binary values, including escaped property names and whitespace.
+function parseSessionRecord(encoded) {
+  return restoreValues(JSON.parse(encoded));
+}
+
+function restoreValues(value, token, texts) {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const child = value[i];
+      if (child && typeof child === "object") value[i] = restoreValues(child, token, texts);
+    }
+  } else {
+    if (texts && Object.hasOwn(value, token)) return texts[value[token]];
+    for (const key of Object.keys(value)) {
+      const child = value[key];
+      if (child && typeof child === "object") value[key] = restoreValues(child, token, texts);
+    }
+    if (value.type === "Buffer") return Buffer.from(value.data);
+  }
+  return value;
 }
 
 function portableSessionSnapshot(state) {
@@ -81,6 +105,7 @@ module.exports = {
   INLINE_TEXT_LIMIT,
   serializeText,
   deserializeText,
+  parseSessionRecord,
   isSegmentedText,
   cloneSessionSnapshot,
   portableSessionSnapshot,

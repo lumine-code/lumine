@@ -91,6 +91,65 @@ test("atomic source edit maps survive durable history storage and undo", async (
   }
 });
 
+test("saves independent mixed rows and restores binary data and promoted cells", async (t) => {
+  const { store } = fixture(t);
+  const text = "λ".repeat(256 * 1024);
+  const row = [
+    0,
+    false,
+    null,
+    "",
+    "x",
+    { content: text },
+    Buffer.from([1, 2]),
+    new PieceTree("abc"),
+  ];
+  const rows = [row, row, [text, 1, [true, text]]];
+  const options = { promoteRepeatedStrings: true };
+  await store.save("cells", { rows }, options);
+  const pending = store.save("cells", { rows }, options);
+  row[0] = 123;
+  row[5].content = "replaced";
+  row[6][0] = 3;
+  rows[2][2][0] = false;
+  await pending;
+  const encoded = store.db
+    .prepare('SELECT value FROM "Snapshots1" WHERE key = ?')
+    .get("cells").value;
+  assert.ok(encoded.length < 4096);
+  for (const restored of [await store.load("cells"), store.loadSync("cells")]) {
+    const [one, two, last] = restored.rows;
+    assert.notEqual(one, two);
+    assert.deepEqual(one.slice(0, 7), [
+      0,
+      false,
+      null,
+      "",
+      "x",
+      { content: text },
+      Buffer.from([1, 2]),
+    ]);
+    assert.equal(one[7].toString(), "abc");
+    assert.deepEqual(two, one);
+    assert.deepEqual(last, [text, 1, [true, text]]);
+  }
+});
+
+test("recognizes binary fields in previous JSON encodings on read and update", async (t) => {
+  const { store } = fixture(t);
+  const archived = String.raw`{"value":{"undefined":1,"payload":[{"\u0074ype": "Buffer", "data":[7, 9]}]}}`;
+  store.db.prepare('INSERT INTO "Snapshots1" VALUES (?, ?)').run("old", archived);
+  const expected = { undefined: 1, payload: [Buffer.from([7, 9])] };
+  assert.deepEqual(await store.load("old"), expected);
+  assert.deepEqual(store.loadSync("old"), expected);
+  await store.update("old", (value) => {
+    assert.deepEqual(value, expected);
+    value.payload[0][0] = 10;
+    return value;
+  });
+  assert.deepEqual((await store.load("old")).payload[0], Buffer.from([10, 9]));
+});
+
 test("large package strings use durable chunks without expanding the session JSON", async (t) => {
   const { store } = fixture(t);
   const text = '\u0000"\\\ud800😀\r\n'.repeat(150000);

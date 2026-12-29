@@ -2,6 +2,7 @@
 
 const path = require("path");
 const fs = require("node:fs");
+const { parseSessionRecord } = require("../../buffer/serialized-text");
 const { TextSnapshotStore, removeReferences } = require("../snapshots/text-snapshot-store");
 // Electron 43 ships the synchronous Node SQLite API used by this adapter.
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
@@ -157,7 +158,7 @@ module.exports = class SQLStateStore {
   readValue(key) {
     const result = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
     if (!result) return null;
-    const parsed = JSON.parse(result.value, reviver);
+    const parsed = parseSessionRecord(result.value);
     return parsed?.value;
   }
 
@@ -170,7 +171,7 @@ module.exports = class SQLStateStore {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const row = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
-      const current = row ? JSON.parse(row.value, reviver)?.value : null;
+      const current = row ? parseSessionRecord(row.value)?.value : null;
       const updated = updater(current);
       if (updated && typeof updated.then === "function") {
         // A rejected async updater must not escape as an unhandled rejection.
@@ -253,12 +254,4 @@ function getOne(db, sql, ...params) {
 
 function exec(db, sql, ...params) {
   return db.prepare(sql).run(...params);
-}
-
-function reviver(_, value) {
-  if (value?.type === "Buffer") {
-    return Buffer.from(value.data);
-  } else {
-    return value;
-  }
 }

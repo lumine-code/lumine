@@ -39,6 +39,48 @@ test("unrecognized text versions remain ordinary package data", () => {
   assert.deepEqual(cloneSessionSnapshot({ newer }), { newer });
 });
 
+test("clones plain rows with JSON value semantics and independent references", () => {
+  const shared = { label: "α", color: undefined, time: new Date(0) };
+  const state = {
+    rows: [
+      [shared, undefined, 0, false, NaN, -0],
+      [shared, "\u0000", "雪", null],
+    ],
+  };
+  const snapshot = cloneSessionSnapshot(state);
+  assert.deepEqual(snapshot, JSON.parse(JSON.stringify(state)));
+  snapshot.rows[0][0].label = "other";
+  assert.equal(shared.label, "α");
+  assert.equal(snapshot.rows[1][0].label, "α");
+  assert.throws(() => cloneSessionSnapshot(undefined), SyntaxError);
+  assert.throws(() => cloneSessionSnapshot({ count: 1n }), TypeError);
+  shared.self = shared;
+  assert.throws(() => cloneSessionSnapshot(shared), TypeError);
+});
+
+test("restores nested binary data, large strings and immutable roots without revisiting getters", () => {
+  const text = "ł".repeat(1024 * 1024);
+  const root = new PieceTree("draft text");
+  let reads = 0;
+  const row = {
+    get draft() {
+      reads++;
+      return root;
+    },
+    ["__proto__"]: [text, { type: "Buffer", data: [0, 100, 255] }],
+    fromJSON: { toJSON: () => ({ data: [10, 20], type: "Buffer" }) },
+  };
+  const [[copy]] = cloneSessionSnapshot([[row]]);
+  assert.equal(reads, 1);
+  assert.equal(copy.draft, root);
+  assert.ok(Object.hasOwn(copy, "__proto__"));
+  assert.equal(copy.__proto__[0], text);
+  assert.deepEqual(copy.__proto__[1], Buffer.from([0, 100, 255]));
+  assert.deepEqual(copy.fromJSON, Buffer.from([10, 20]));
+  assert.deepEqual(cloneSessionSnapshot({ data: [], type: "Buffer" }), Buffer.alloc(0));
+  assert.throws(() => cloneSessionSnapshot([{ type: "Buffer" }]), TypeError);
+});
+
 test("nested pane drafts survive serialization without exposing private text roots", () => {
   const text = new PieceTree("unsaved\r\n😀");
   const state = { panes: [{ items: [{ text }] }] };

@@ -203,6 +203,13 @@ class TextSnapshotStore {
       repeatedStrings.set(value, tree);
       return tree;
     };
+    // prepare() already detached this state from the caller. Only objects
+    // and strings eligible for promotion can need asynchronous storage.
+    // Avoid a promise and a microtask for each cell of a large table.
+    const minimumLength = repeatedStrings ? REPEATED_STRING_MIN_LENGTH : INLINE_TEXT_LIMIT;
+    const needsVisit = (value) =>
+      (value !== null && typeof value === "object") ||
+      (typeof value === "string" && value.length >= minimumLength);
     const visit = async (value) => {
       if (value instanceof PieceTree) return writeText(value);
       if (
@@ -226,13 +233,14 @@ class TextSnapshotStore {
         return snapshot;
       }
       if (Array.isArray(value)) {
-        const result = [];
-        for (const entry of value) result.push(await visit(entry));
-        return result;
+        for (let i = 0; i < value.length; i++)
+          if (needsVisit(value[i])) value[i] = await visit(value[i]);
+        return value;
       }
       if (value && typeof value === "object" && !Buffer.isBuffer(value)) {
         const result = Object.create(null);
-        for (const [key, entry] of Object.entries(value)) result[key] = await visit(entry);
+        for (const [key, entry] of Object.entries(value))
+          result[key] = needsVisit(entry) ? await visit(entry) : entry;
         return result;
       }
       return value;
@@ -367,9 +375,11 @@ class TextSnapshotStore {
         return string;
       }
       if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) value[i] = await visit(value[i]);
+        for (let i = 0; i < value.length; i++)
+          if (value[i] && typeof value[i] === "object") value[i] = await visit(value[i]);
       } else if (value && typeof value === "object" && !Buffer.isBuffer(value)) {
-        for (const key of Object.keys(value)) value[key] = await visit(value[key]);
+        for (const key of Object.keys(value))
+          if (value[key] && typeof value[key] === "object") value[key] = await visit(value[key]);
       }
       return value;
     };
