@@ -332,15 +332,27 @@ class LineNumberGutterComponent {
   updateTiles() {
     const { rootComponent, bufferRows, endRow, rowsPerTile, width } = this.props;
 
-    const seenTileIds = new Set();
-    let previousElement = this.placeholderElement;
+    // Drop retired tiles before checking sibling order. Otherwise losing the
+    // first tile on a shorter reveal moves every surviving number through
+    // insertBefore, invalidating their styles and detaching focused controls.
+    const retained = new Set();
+    if (bufferRows) {
+      for (const row of rootComponent.renderedTileStartRows)
+        retained.add(rootComponent.idsByTileStartRow.get(row));
+    }
+    for (const [id, tile] of this.tilesById) {
+      if (retained.has(id)) continue;
+      tile.element.remove();
+      for (const number of tile.lineNumbersByKey.values()) number.destroy();
+      this.tilesById.delete(id);
+    }
 
+    let previousElement = this.placeholderElement;
     if (bufferRows) {
       for (let i = 0; i < rootComponent.renderedTileStartRows.length; i++) {
         const tileStartRow = rootComponent.renderedTileStartRows[i];
         const tileEndRow = Math.min(endRow, tileStartRow + rowsPerTile);
         const tileId = rootComponent.idsByTileStartRow.get(tileStartRow);
-        seenTileIds.add(tileId);
 
         let tile = this.tilesById.get(tileId);
         if (!tile) {
@@ -405,16 +417,6 @@ class LineNumberGutterComponent {
         previousElement = tile.element;
       }
     }
-
-    this.tilesById.forEach((tile, tileId) => {
-      if (!seenTileIds.has(tileId)) {
-        tile.lineNumbersByKey.forEach((lineNumberComponent) => {
-          lineNumberComponent.destroy();
-        });
-        tile.element.remove();
-        this.tilesById.delete(tileId);
-      }
-    });
   }
 
   updateTileLineNumbers(tile, tileStartRow, tileEndRow) {

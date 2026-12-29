@@ -834,8 +834,12 @@ module.exports = class Pane {
     return this.transactActiveState(() => {
       if (item) {
         this.#addItem(item, options, true);
+        const hadFocus = this.focused;
         this.setActiveItem(item);
-        if (options.activatePane === true) this.activate();
+        // A focused pane hands focus to its new item inside setActiveItem.
+        // A reveal listener can then move it out to a search field. Respect
+        // that newer blur instead of focusing the editor a second time.
+        if (options.activatePane === true && (!hadFocus || this.focused)) this.activate();
       }
     });
   }

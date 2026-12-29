@@ -335,8 +335,10 @@ class PaneElement extends HTMLElement {
   showItemView(itemView) {
     this.#retainedEditors.delete(itemView);
     releaseLayout(itemView);
-    if (itemView.style.display === "none")
+    if (itemView.style.display === "none") {
+      if (itemView.localName === "lumine-text-editor") itemView.component?.preparePaneReveal();
       itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
+    }
   }
 
   hideItemView(itemView, incoming) {

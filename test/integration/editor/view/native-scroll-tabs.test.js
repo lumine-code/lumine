@@ -145,6 +145,153 @@ describe("Native scroll state in background tabs", () => {
     assert.ok(document.activeElement === input);
   });
 
+  it("keeps surviving gutter tiles mounted when a bottom panel shortens an evicted tab", async (t) => {
+    const { editor, element, view, port, show, switchAway, build } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const field = document.createElement("input");
+    field.style.cssText = "display:block;height:110px";
+    const panel = lumine.workspace.addBottomPanel({ item: field, visible: false });
+    t.after(() => panel.destroy());
+
+    // Populate both margins in one distant jump so the retired leading
+    // tiles precede the surviving ones in the gutter's DOM order.
+    element.setUpdatedSynchronously(false);
+    element.setScrollTop(4000);
+    element.setScrollLeft(40);
+    view.nativeScroll.resizeReserve(8);
+    view.updateSync();
+    const height = port.clientHeight;
+    const first = view.getFirstVisibleRow();
+    const edited = first + 2;
+    const start = view.mountedTileStartRow;
+    const gutter = view.refs.gutterContainer.refs.lineNumberGutter;
+    const original = new Map(
+      Array.from(gutter.tilesById.values(), (tile) => [tile.startRow, tile.element]),
+    );
+    assert.ok(height > 110 && start > 0);
+    assert.equal(view.nativeScroll.extra, 8);
+
+    switchAway();
+    for (let i = 0; i < 10; i++) pane.activateItem(build(), { activatePane: true });
+    assert.equal(element.clientHeight, 0);
+    editor.getBuffer().setTextInRange(
+      [
+        [edited, 0],
+        [edited, 4],
+      ],
+      "Edit",
+    );
+    panel.show();
+    field.focus();
+    assert.ok(document.activeElement === field, "The bottom panel should own focus before reveal");
+
+    // Final parent and identity alone cannot detect an insertBefore move.
+    const removed = new Set();
+    const focusStates = [];
+    const layouts = element.onDidLayoutVisibleLines(() => {
+      focusStates.push(element.classList.contains("is-focused"));
+    });
+    t.after(() => layouts.dispose());
+    const observer = new MutationObserver((records) => {
+      for (const record of records) for (const node of record.removedNodes) removed.add(node);
+    });
+    observer.observe(gutter.element, { childList: true });
+    t.after(() => observer.disconnect());
+    assert.ok(element.classList.contains("is-focused"), "The covered editor kept its focus class");
+    show();
+    assert.equal(port.style.contentVisibility, "");
+    assert.ok(
+      focusStates.length > 0 && focusStates.every(Boolean),
+      "Focus styling blinked during reveal",
+    );
+    assert.equal(view.nativeScroll.extra, 3);
+    assert.ok(view.mountedTileStartRow > start, "The leading gutter tiles must retire");
+    // The idle timer can grow the reserve again before a slow second frame.
+    const survivors = Array.from(gutter.tilesById.values());
+
+    for (const frame of ["first", "second"]) {
+      await new Promise(requestAnimationFrame);
+      assert.ok(port.clientHeight > 0 && port.clientHeight < height, frame + " viewport");
+      assert.ok(document.activeElement === view.getHiddenInput(), frame + " editor focus");
+      assert.equal(element.getScrollTop(), 4000, frame);
+      assert.equal(element.getScrollLeft(), 40, frame);
+      assert.equal(view.getFirstVisibleRow(), first, frame);
+      assert.ok(removed.has(original.get(start)), frame + " retired leading tile");
+      for (const tile of survivors) {
+        const previous = original.get(tile.startRow);
+        assert.ok(
+          tile.element === previous && previous.isConnected && !removed.has(previous),
+          frame + " tile " + tile.startRow,
+        );
+      }
+      const origin = port.getBoundingClientRect().top;
+      for (const row of [first, edited, view.getLastVisibleRow()]) {
+        const line = element.querySelector(`.line[data-screen-row="${row}"]`);
+        const number = element.querySelector(`.line-number[data-screen-row="${row}"]`);
+        assert.equal(line.textContent, editor.lineTextForBufferRow(row), frame);
+        assert.equal(number.textContent.trim(), String(row + 1), frame);
+        assert.ok(
+          number.parentElement === original.get(view.tileStartRowForRow(row)),
+          frame + " gutter parent",
+        );
+        const expected = origin + row * view.getLineHeight() - 4000;
+        for (const node of [line, number])
+          assert.ok(
+            Math.abs(node.getBoundingClientRect().top - expected) <= 1,
+            frame + " row " + row,
+          );
+      }
+    }
+  });
+
+  it("releases the evicted view before paint while the search field keeps focus", async (t) => {
+    const { editor, element, view, port, switchAway, build } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const field = document.createElement("input");
+    globalThis.attachToDOM(field);
+    t.after(() => field.remove());
+    element.setScrollTop(2000);
+    switchAway();
+    for (let i = 0; i < 10; i++) pane.activateItem(build(), { activatePane: true });
+    assert.equal(element.clientHeight, 0);
+    field.focus();
+    pane.activateItem(editor, { activatePane: false });
+    await globalThis.flushMicrotasks();
+    assert.equal(port.style.contentVisibility, "");
+    await waitForFrames(() => view.visible, {
+      description: "the evicted document to return without focus",
+    });
+    assert.ok(document.activeElement === field, "Search lost focus on a background reveal");
+    assert.equal(element.getScrollTop(), 2000);
+    const line = view.lineComponentForRow(view.getFirstVisibleRow()).element;
+    assert.ok(line.checkVisibility(), "The restored document must have visible text");
+    assert.equal(element.classList.contains("is-focused"), false);
+  });
+
+  it("respects a new focus owner during the first layout of an evicted tab", (t) => {
+    const { element, view, port, show, switchAway, build } = documents();
+    const pane = lumine.workspace.getCenter().getActivePane();
+    const field = document.createElement("input");
+    globalThis.attachToDOM(field);
+    t.after(() => field.remove());
+    element.setUpdatedSynchronously(false);
+    switchAway();
+    for (let i = 0; i < 10; i++) pane.activateItem(build(), { activatePane: true });
+    assert.equal(element.clientHeight, 0);
+    const subscription = element.onDidChangeVisibility((visible) => {
+      if (visible) field.focus();
+    });
+    t.after(() => subscription.dispose());
+    show();
+    assert.ok(document.activeElement === field, "Visibility listener must keep focus");
+    assert.equal(view.focused, false);
+    assert.equal(element.classList.contains("is-focused"), false);
+    assert.equal(port.style.contentVisibility, "");
+    subscription.dispose();
+    element.focus();
+    assert.ok(document.activeElement === view.getHiddenInput(), "Editing should resume");
+  });
+
   it("adapts to a smaller working set after a one-way tour", () => {
     const { editor, build } = documents();
     const pane = lumine.workspace.paneForItem(editor);

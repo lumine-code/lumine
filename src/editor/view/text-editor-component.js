@@ -702,6 +702,7 @@ module.exports = class TextEditorComponent {
   // in the same top-down order the diff used so that event and lifecycle
   // timing are unchanged.
   renderSync(updateMode = UPDATE_MODE_NORMAL) {
+    this.pendingPaneReveal?.();
     this.nativeScroll?.prepare();
     this.renderOriginTop = originForOffset(this.nativeScroll?.base ?? this.getScrollTop());
     this.renderOriginLeft = originForOffset(this.getScrollLeft());
@@ -1135,7 +1136,7 @@ module.exports = class TextEditorComponent {
 
     const oldClassList = this.classList;
     const newClassList = ["editor"];
-    if (this.focused) newClassList.push("is-focused");
+    if (this.focused || this.revealingFocus) newClassList.push("is-focused");
     if (model.isMini()) newClassList.push("mini");
     for (var i = 0; i < model.selections.length; i++) {
       if (!model.selections[i].isEmpty()) {
@@ -1508,6 +1509,35 @@ module.exports = class TextEditorComponent {
     }
   }
 
+  // An evicted tab can still own the old viewport's rows. Reading the tab
+  // strip or focusing the host would lay out all of them before we even
+  // know the new pane height. Measure the fixed client box independently
+  // and unlock its contents in the first render, before any text reads.
+  preparePaneReveal() {
+    const port = this.refs.clientContainer;
+    if (
+      this.visible ||
+      !this.attached ||
+      !this.nativeScrollFrame ||
+      this.remeasureCharacterDimensions ||
+      this.blockDecorationStates.size ||
+      this.props.model.getAutoHeight() ||
+      this.props.model.getAutoWidth() ||
+      port.style.contentVisibility
+    )
+      return;
+    port.style.contentVisibility = "hidden";
+    const release = () => {
+      if (this.pendingPaneReveal !== release) return;
+      this.pendingPaneReveal = null;
+      if (port.style.contentVisibility === "hidden") port.style.contentVisibility = "";
+    };
+    this.pendingPaneReveal = release;
+    // Focus can stay in a different pane, or a listener may interrupt
+    // activation. Never carry the temporary state into a paint.
+    queueMicrotask(release);
+  }
+
   didShow() {
     if (!this.visible && this.isVisible()) {
       if (!this.hasInitialMeasurements) {
@@ -1523,6 +1553,10 @@ module.exports = class TextEditorComponent {
       this.preparingOffscreenLines = false;
       this.visible = true;
       this.props.model.setVisible(true);
+      // Dispatched marker changes can add a widget while the model wakes.
+      // Its dimensions and font probes are needed before the first render.
+      if (this.blockDecorationStates.size || this.remeasureCharacterDimensions)
+        this.pendingPaneReveal?.();
       this.queueMountedShapingUpdates();
       this.resizeBlockDecorationMeasurementsArea = true;
       // A newly opened editor or one returning from a background pane must
@@ -1580,7 +1614,24 @@ module.exports = class TextEditorComponent {
       const { model } = this.props;
       const root = this.element.getRootNode();
       const redirecting = root.activeElement === this.element;
-      this.didShow();
+      // The hidden editor may still have its last focused styling. Avoid
+      // dropping it for one render as focus passes through the host.
+      this.revealingFocus = redirecting && this.element.classList.contains("is-focused");
+      try {
+        this.didShow();
+      } finally {
+        if (this.revealingFocus) {
+          this.revealingFocus = false;
+          if (
+            root.activeElement !== this.element &&
+            !this.focused &&
+            this.props.model === model &&
+            this.element.component === this &&
+            !model.isDestroyed()
+          )
+            this.updateClassList();
+        }
+      }
       if (
         this.props.model !== model ||
         model.isDestroyed() ||
