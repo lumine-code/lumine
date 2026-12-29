@@ -1,5 +1,13 @@
-/* Containment values from core-ui/utils inlined at each use site
-   (e.g. `layout paint style` = contain_except_size). */
+/* The fixed highlight is the only gutter child that needs the pin geometry. */
+@property --pinned-cursor-top {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --pinned-cursor-height {
+  syntax: "*";
+  inherits: false;
+}
 
 lumine-text-editor {
   /* No layout/paint containment here: the editor hosts position-fixed overlay
@@ -48,14 +56,14 @@ lumine-text-editor {
   }
 
   .gutter-container {
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
     width: min-content;
     background-color: inherit;
     cursor: default;
   }
 
   .gutter {
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
     overflow: hidden;
     z-index: 0;
     text-align: right;
@@ -67,7 +75,7 @@ lumine-text-editor {
 
   .gutter:hover {
     .line-number.foldable .icon-right {
-      contain: paint style; /* contain_except_layout_size */
+      contain: paint style;
       visibility: visible;
 
       &:hover {
@@ -79,7 +87,7 @@ lumine-text-editor {
   .gutter,
   .gutter:hover {
     .line-number.folded .icon-right {
-      contain: paint style; /* contain_except_layout_size */
+      contain: paint style;
 
       /* .octicon(chevron-right, 0.8em) */
       &::before {
@@ -106,20 +114,20 @@ lumine-text-editor {
   }
 
   .line-numbers {
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
     width: max-content;
     background-color: inherit;
   }
 
   .line-number {
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
     padding-left: 0.5em;
     white-space: nowrap;
     opacity: 0.6;
     position: relative;
 
     .icon-right {
-      contain: paint style; /* contain_except_layout_size */
+      contain: paint style;
 
       /* .octicon(chevron-down, 0.8em) */
       &::before {
@@ -148,13 +156,13 @@ lumine-text-editor {
   }
 
   .highlight {
-    contain: layout size style; /* contain_except_paint */
+    contain: layout size style;
     background: none;
     padding: 0;
   }
 
   .highlight .region {
-    contain: layout size style; /* contain_except_paint */
+    contain: layout size style;
     pointer-events: none;
     z-index: -1;
   }
@@ -169,7 +177,7 @@ lumine-text-editor {
 
   .line {
     white-space: pre;
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
 
     &.cursor-line .fold-marker::after {
       opacity: 1;
@@ -197,6 +205,8 @@ lumine-text-editor {
   }
 
   .gutter-container[data-pinned-cursor]::after {
+    --pinned-cursor-top: inherit;
+    --pinned-cursor-height: inherit;
     content: "";
     top: var(--pinned-cursor-top);
     height: var(--pinned-cursor-height);
@@ -204,9 +214,10 @@ lumine-text-editor {
     background: var(--syntax-cursor-line-background-color, transparent);
   }
 
+  /* Key invalidation on the active number when the cursor band moves. */
   .gutter-container[data-pinned-cursor]
     :is(.gutter, .editor-scroll-band)
-    .line-number.active-line-number {
+    .active-line-number.line-number {
     --syntax-gutter-background-color-selected: transparent;
     --syntax-gutter-text-color-selected: var(--syntax-gutter-text-color);
   }
@@ -216,7 +227,7 @@ lumine-text-editor {
   }
 
   .fold-marker {
-    contain: layout size paint style; /* contain_all */
+    contain: layout size paint style;
     cursor: default;
 
     &::after {
@@ -238,20 +249,20 @@ lumine-text-editor {
   }
 
   .placeholder-text {
-    contain: layout paint style; /* contain_except_size */
+    contain: layout paint style;
     position: absolute;
     padding-inline-start: 0.25em;
     color: var(--text-color-subtle);
   }
 
   .invisible-character {
-    contain: layout size paint style; /* contain_all */
+    contain: layout size paint style;
     font-weight: normal !important;
     font-style: normal !important;
   }
 
   .cursor {
-    contain: layout size paint style; /* contain_all */
+    contain: layout size paint style;
     z-index: 4;
     pointer-events: none;
     box-sizing: border-box;
@@ -290,7 +301,7 @@ lumine-text-editor[mini] {
 }
 
 lumine-overlay {
-  contain: layout style; /* contain_except_size_paint */
+  contain: layout style;
   position: fixed;
   display: block;
   /* Above pane and dock resize grips and dock toggles. The editor orders

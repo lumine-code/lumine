@@ -843,8 +843,11 @@ describe("Keyboard scrolling", () => {
     const css = getComputedStyle(gutter, "::after");
     assert.equal(css.top, getComputedStyle(band).top);
     assert.equal(css.height, getComputedStyle(band).height);
-    for (const property of ["--pinned-cursor-top", "--pinned-cursor-height"])
+    const number = gutter.querySelector(".line-number");
+    for (const property of ["--pinned-cursor-top", "--pinned-cursor-height"]) {
       assert.equal(getComputedStyle(text).getPropertyValue(property), "");
+      assert.equal(getComputedStyle(number).getPropertyValue(property), "");
+    }
     component.keyboardScroll.interrupt();
     assert.equal(gutter.hasAttribute("data-pinned-cursor"), false);
     assert.equal(gutter.style.getPropertyValue("--pinned-cursor-top"), "");
