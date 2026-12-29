@@ -489,6 +489,74 @@ describe("WindowEventHandler", () => {
   });
 
   describe("core:focus-next and core:focus-previous", () => {
+    it("keeps document order within each tab index and bypasses inactive controls", (t) => {
+      const owner = document.createElement("section");
+      owner.innerHTML = `
+        <button id="native"></button>
+        <button id="positive" tabindex="1"></button>
+        <div data-pane-layout-inactive><button id="retained" tabindex="1"></button></div>
+        <div inert><input tabindex="1"></div>
+        <fieldset disabled><input tabindex="1"></fieldset>
+        <button tabindex="1" style="visibility:hidden"></button>
+        <button id="tie" tabindex="1"></button>
+        <a id="link" href="#section"></a>
+        <input tabindex="-1">
+        <button id="zero" tabindex="0"></button>`;
+      globalThis.attachToDOM(owner);
+      const control = (id) => owner.querySelector("#" + id);
+      const view = t.mock.method(control("retained"), "checkVisibility");
+      const next = (id, command = "next") => {
+        owner.dispatchEvent(new CustomEvent("core:focus-" + command, { bubbles: true }));
+        assert.ok(document.activeElement === control(id), "focus " + command + " to " + id);
+      };
+      control("positive").focus();
+      next("tie");
+      next("native");
+      next("link");
+      next("zero");
+      next("link", "previous");
+      next("native", "previous");
+      next("tie", "previous");
+      next("positive", "previous");
+      assert.equal(view.mock.callCount(), 0);
+      control("retained").parentNode.removeAttribute("data-pane-layout-inactive");
+      next("retained");
+    });
+
+    it("leaves ordinary Tab keys native and still routes a panel's own keymap", (t) => {
+      const owner = document.createElement("section");
+      owner.className = "tab-test-surface";
+      owner.innerHTML = '<div class="native-key-bindings"><button>One</button><input></div>';
+      globalThis.attachToDOM(owner);
+      const target = owner.querySelector("button");
+      const bindings = lumine.keymaps.add(
+        "tab-test-base",
+        lumine.keymaps.readKeymap(
+          require("node:path").join(lumine.application.getResourcePath(), "keymaps", "base.json"),
+        ),
+      );
+      t.after(() => bindings.dispose());
+      const tab = (shiftKey) => {
+        const event = KeymapManager.buildKeydownEvent("Tab", { target, shiftKey });
+        target.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      target.focus();
+      assert.equal(tab(false), false);
+      assert.equal(tab(true), false);
+      const moved = t.mock.fn();
+      const registration = lumine.commands.add(owner, "test:panel-focus", moved);
+      const panel = lumine.keymaps.add("tab-test-panel", {
+        ".tab-test-surface": { tab: "test:panel-focus" },
+      });
+      t.after(() => {
+        registration.dispose();
+        panel.dispose();
+      });
+      assert.equal(tab(false), true);
+      assert.equal(moved.mock.callCount(), 1);
+    });
+
     describe("when there is no currently focused element", () => {
       it("focuses the element with the lowest/highest tabindex", () => {
         const wrapperDiv = document.createElement("div");

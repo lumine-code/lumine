@@ -183,15 +183,19 @@
   ".tool-panel.panel-left, .tool-panel.panel-right": {
     "escape": "tool-panel:unfocus"
   },
-  // Allow standard input fields to work correctly
+  // Let Chromium navigate ordinary controls. Explicit form and panel
+  // bindings still own their Tab order. Embedded controls must also stop
+  // the containing document editor from interpreting Tab as indentation.
+  "lumine-text-editor .native-key-bindings": {
+    "tab": "native!",
+    "shift-tab": "native!"
+  },
   ".dialog-form button": {
     // A focused Cancel or secondary action owns Enter just as it owns Space.
     // Do not turn its native click into the form's primary core:confirm.
     "enter": "native!"
   },
   "body .native-key-bindings": {
-    "tab": "core:focus-next",
-    "shift-tab": "core:focus-previous",
     "enter": "native!",
     "backspace": "native!",
     "shift-backspace": "native!",

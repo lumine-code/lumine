@@ -209,73 +209,45 @@ module.exports = class WindowEventHandler {
     event.dataTransfer.dropEffect = "none";
   }
 
-  eachTabIndexedElement(callback) {
-    for (let element of this.document.querySelectorAll("[tabindex]")) {
-      if (element.disabled) {
-        continue;
-      }
-      if (!(element.tabIndex >= 0)) {
-        continue;
-      }
-      callback(element, element.tabIndex);
-    }
-  }
-
   handleFocusNext() {
-    const focusedTabIndex =
-      this.document.activeElement.tabIndex != null
-        ? this.document.activeElement.tabIndex
-        : -Infinity;
-
-    let nextElement = null;
-    let nextTabIndex = Infinity;
-    let lowestElement = null;
-    let lowestTabIndex = Infinity;
-    this.eachTabIndexedElement(function (element, tabIndex) {
-      if (tabIndex < lowestTabIndex) {
-        lowestTabIndex = tabIndex;
-        lowestElement = element;
-      }
-
-      if (focusedTabIndex < tabIndex && tabIndex < nextTabIndex) {
-        nextTabIndex = tabIndex;
-        nextElement = element;
-      }
-    });
-
-    if (nextElement != null) {
-      nextElement.focus();
-    } else if (lowestElement != null) {
-      lowestElement.focus();
-    }
+    this.moveFocus(1);
   }
 
   handleFocusPrevious() {
-    const focusedTabIndex =
-      this.document.activeElement.tabIndex != null
-        ? this.document.activeElement.tabIndex
-        : Infinity;
+    this.moveFocus(-1);
+  }
 
-    let previousElement = null;
-    let previousTabIndex = -Infinity;
-    let highestElement = null;
-    let highestTabIndex = -Infinity;
-    this.eachTabIndexedElement(function (element, tabIndex) {
-      if (tabIndex > highestTabIndex) {
-        highestTabIndex = tabIndex;
-        highestElement = element;
-      }
-
-      if (focusedTabIndex > tabIndex && tabIndex > previousTabIndex) {
-        previousTabIndex = tabIndex;
-        previousElement = element;
-      }
-    });
-
-    if (previousElement != null) {
-      previousElement.focus();
-    } else if (highestElement != null) {
-      highestElement.focus();
+  // This fallback handles explicit commands. Native Tab navigation is left
+  // to Chromium so a physical keypress never scans the whole workspace.
+  moveFocus(direction) {
+    const current = this.document.activeElement;
+    const elements = this.document.querySelectorAll(
+      "[tabindex],input,textarea,select,button,a[href],area[href],iframe,summary,[contenteditable]",
+    );
+    const stops = [];
+    for (const element of elements) {
+      if (
+        element.tabIndex < 0 ||
+        element.matches(":disabled, input[type=hidden]") ||
+        element.closest("[hidden],[inert],[data-pane-layout-inactive]")
+      )
+        continue;
+      // Positive indices come first, then native controls and tabindex=0.
+      // Stable sorting preserves DOM order within each group.
+      stops.push({ element, order: element.tabIndex || Number.MAX_SAFE_INTEGER });
+    }
+    stops.sort((a, b) => a.order - b.order);
+    let at = stops.findIndex(({ element }) => element === current);
+    if (at < 0 && direction < 0) at = 0;
+    for (let i = 0; i < stops.length; i++) {
+      at = (at + direction + stops.length) % stops.length;
+      const { element } = stops[at];
+      if (element === current) return;
+      // Only check the next candidate. Reading every control's computed
+      // style forces hidden panels and large settings lists into layout.
+      if (!element.checkVisibility({ visibilityProperty: true })) continue;
+      element.focus();
+      if (this.document.activeElement !== current) return;
     }
   }
 
