@@ -1443,7 +1443,7 @@ module.exports = class GitRepository {
         gitExecutableWarningsByManager.set(notifications, error.message);
         notifications.addWarning?.("Git executable could not be started", {
           detail: error.message,
-          dismissable: true,
+          persistent: true,
         });
       }
       return;
@@ -1452,7 +1452,7 @@ module.exports = class GitRepository {
     this.backgroundSnapshotWarningShown = true;
     globalThis.lumine?.notifications?.addWarning?.("Git repository data could not be refreshed", {
       detail: error.message,
-      dismissable: true,
+      persistent: true,
     });
   }
 

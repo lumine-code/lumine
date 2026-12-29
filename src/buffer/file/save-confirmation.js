@@ -41,7 +41,7 @@ function confirmSave(buffer, confirmation, operation, requestedWindow) {
       notification = notifications.addWarning(confirmation.message, {
         ...(confirmation.detail == null ? {} : { detail: confirmation.detail }),
         window,
-        dismissable: true,
+        persistent: true,
         buttons: [
           {
             text: "Yes, remember",

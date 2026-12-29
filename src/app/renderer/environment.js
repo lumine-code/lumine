@@ -454,7 +454,7 @@ class Environment {
       applicationDelegate: this.applicationDelegate,
       storagePath: path.join(this.getConfigDirPath(), "secret-store.json"),
       notify: (message, options) =>
-        this.notifications.addWarning(message, { ...options, dismissable: true }),
+        this.notifications.addWarning(message, { ...options, persistent: true }),
     });
     /**
      * @public
@@ -1104,7 +1104,7 @@ class Environment {
       } catch (error) {
         this.notifications.addError("Failed to load the user init script", {
           detail: `Path: ${userInitScriptPath}\n${error.message}`,
-          dismissable: true,
+          persistent: true,
         });
       }
     }

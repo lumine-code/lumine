@@ -447,7 +447,7 @@ describe("WindowEventHandler", () => {
 
       globalThis.assertCalledWith(lumine.notifications.addWarning, "Unable to open external link", {
         detail: error.message,
-        dismissable: true,
+        persistent: true,
       });
     });
 

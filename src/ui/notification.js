@@ -17,10 +17,12 @@ module.exports = class Notification {
     this.options = options;
     this.emitter = new Emitter();
     this.timestamp = new Date();
-    this.dismissed = true;
-    if (this.isDismissable()) this.dismissed = false;
+    this.pinned = false;
+    this.dismissed = false;
     this.displayed = false;
     this.validate();
+    // Installed packages may still supply the original option.
+    this.persistent = !!(options.persistent ?? options.dismissable);
   }
 
   validate() {
@@ -107,6 +109,7 @@ module.exports = class Notification {
     return (
       this.getMessage() === other.getMessage() &&
       this.getType() === other.getType() &&
+      this.persistent === other.persistent &&
       this.getDetail() === other.getDetail()
     );
   }
@@ -115,21 +118,47 @@ module.exports = class Notification {
    * @public
    * @status extended
    *
-   * Dismisses the notification, removing it from the UI. Calling this
-   * programmatically will call all callbacks added via `onDidDismiss`.
+   * Close a temporary or persistent notification. Manual dismissal and
+   * timeout both notify `onDidDismiss` subscribers once per display.
    */
   dismiss() {
-    if (!this.isDismissable() || this.isDismissed()) return;
+    if (this.isDismissed()) return;
     this.dismissed = true;
     this.emitter.emit("did-dismiss", this);
   }
 
+  /**
+   * @public
+   * @status public
+   *
+   * Check whether the notification has been closed.
+   *
+   * @returns {Boolean} True after dismissal and false when reopened from the log.
+   */
   isDismissed() {
     return this.dismissed;
   }
 
+  /**
+   * @public
+   * @status public
+   *
+   * Check whether the notification stays open until dismissed.
+   *
+   * @returns {Boolean} True for persistent notifications and messages pinned by the user.
+   */
+  isPersistent() {
+    return this.pinned || this.persistent;
+  }
+
+  makePersistent() {
+    // Keep the original persistence for duplicate detection in the log.
+    this.pinned = true;
+  }
+
+  // Older versions of the notifications view use this to decide whether to start a timer.
   isDismissable() {
-    return !!this.options.dismissable;
+    return this.isPersistent() || !!this.options.dismissable;
   }
 
   wasDisplayed() {
@@ -138,6 +167,7 @@ module.exports = class Notification {
 
   setDisplayed(displayed) {
     this.displayed = displayed;
+    if (displayed) this.dismissed = false;
     this.emitter.emit("did-display", this);
   }
 

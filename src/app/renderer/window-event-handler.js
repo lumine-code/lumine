@@ -339,7 +339,7 @@ module.exports = class WindowEventHandler {
         void this.lumineEnvironment.shell.openExternal(uri).catch((error) => {
           this.lumineEnvironment.notifications.addWarning("Unable to open external link", {
             detail: error.message,
-            dismissable: true,
+            persistent: true,
           });
         });
       } else if (uri.startsWith("lumine://")) {

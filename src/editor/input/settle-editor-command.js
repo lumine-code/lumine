@@ -15,7 +15,7 @@ function settleEditorCommand(work, notifications, commandName) {
         : "Unable to complete the editor command.",
       {
         detail: `${commandName}: ${error?.message || error}`,
-        dismissable: true,
+        persistent: true,
       },
     );
     return false;

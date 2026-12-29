@@ -1693,7 +1693,7 @@ module.exports = class PackageManager {
       stack,
       detail,
       packageName: path.basename(packagePath),
-      dismissable: true,
+      persistent: true,
     });
   }
 

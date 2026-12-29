@@ -117,7 +117,7 @@ describe("Save confirmation", () => {
     const notification = await first.notification;
     assert.equal(notification.getType(), "warning");
     assert.equal(notification.getDetail(), confirmation.detail);
-    assert.equal(notification.isDismissable(), true);
+    assert.equal(notification.isPersistent(), true);
     assert.deepEqual(
       notification.getOptions().buttons.map((button) => button.text),
       ["Yes, remember", "Yes", "No"],

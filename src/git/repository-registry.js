@@ -1420,7 +1420,7 @@ module.exports = class RepositoryRegistry {
             if (this.destroyed || generation !== this.scanGeneration) return;
             this.notificationManager?.addWarning("Repository scan failed", {
               detail: error.message,
-              dismissable: true,
+              persistent: true,
             });
           });
         }
@@ -1519,7 +1519,7 @@ module.exports = class RepositoryRegistry {
       this.didNotifyRepositoryLimit = true;
       this.notificationManager?.addInfo("Repository discovery limit reached", {
         detail: `Lumine stopped automatic discovery after finding ${maximum} repositories. You can raise git.maxCount or add another repository manually.`,
-        dismissable: true,
+        persistent: true,
       });
     }
     return true;

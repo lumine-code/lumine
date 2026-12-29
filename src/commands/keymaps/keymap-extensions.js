@@ -59,7 +59,7 @@ KeymapManager.prototype.loadUserKeymap = function () {
         detail: `Path: ${userKeymapPath}\n${error.message}`,
         description:
           "Make sure you have permission to read the file. On Linux the per-user inotify watch limit is often too low. See the [troubleshooting guide](https://lumine-code.github.io/docs.html#troubleshooting/common-issues).",
-        dismissable: true,
+        persistent: true,
       });
     } else {
       const detail = `Path: ${error.path || userKeymapPath}\n${error.message}`;
@@ -69,7 +69,7 @@ KeymapManager.prototype.loadUserKeymap = function () {
         stack,
         reportTitle: error.message,
         sourcePath: error.path || userKeymapPath,
-        dismissable: true,
+        persistent: true,
       });
     }
   }
@@ -83,7 +83,7 @@ KeymapManager.prototype.subscribeToFileReadFailure = function () {
     const cause = error.location != null ? error.stack : error.message;
     this.notificationManager.addError("Failed to load the user keymap", {
       detail: `Path: ${userKeymapPath}\n${cause}`,
-      dismissable: true,
+      persistent: true,
     });
   });
 };

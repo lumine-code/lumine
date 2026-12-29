@@ -288,7 +288,7 @@ describe("Repository scan discovery ownership", () => {
             "Repository scan failed",
             {
               detail: failure.message,
-              dismissable: true,
+              persistent: true,
             },
           ],
         ]);

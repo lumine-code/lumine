@@ -186,7 +186,7 @@ module.exports = class WindowOperations {
         ...(errors.length
           ? { detail: errors.map((error) => error.message).join("\n"), detailCollapsed: true }
           : {}),
-        dismissable: true,
+        persistent: true,
       });
     });
   }

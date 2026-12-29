@@ -115,7 +115,7 @@ describe("Environment open locations", () => {
             {
               detail: `Path: ${nonExistent}\nPath: ${existingFile}`,
               description: "The directories do not exist.",
-              dismissable: true,
+              persistent: true,
             },
           );
           const buttons = lumine.notifications.addWarning.mock.calls.at(-1).arguments[1].buttons;

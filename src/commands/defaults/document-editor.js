@@ -322,7 +322,7 @@ function canCheckoutEditor(editor, repositories) {
 function showCursorScope(descriptor, notificationManager) {
   return notificationManager.addInfo("Scopes at Cursor", {
     detail: descriptor.scopes.toString().split(",").join("\n"),
-    dismissable: true,
+    persistent: true,
   });
 }
 
@@ -336,7 +336,7 @@ function showSyntaxTree(descriptor, notificationManager) {
     );
   return notificationManager.addInfo("Syntax tree at Cursor", {
     detail: descriptor.scopes.toString().split(",").join("\n"),
-    dismissable: true,
+    persistent: true,
   });
 }
 

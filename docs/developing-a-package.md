@@ -52,12 +52,14 @@ module.exports = {
 
 ## Notifications
 
+Notifications close automatically by default. Hovering pauses the countdown and shows the close button. Clicking the message keeps it open. Use `persistent: true` for a decision or a message that should stay visible until dismissed. Every notification supports `dismiss()`, `isDismissed()` and `onDidDismiss()`, including notifications that expire automatically.
+
 Give a notification a concise authored Markdown summary. Put paths, error messages and other raw data in `detail`, which is displayed literally and preserves whitespace and line breaks. Reserve `description` for authored Markdown explanations and documentation links; sanitizing Markdown does not protect interpolated data from being interpreted as formatting. For fatal errors, `reportTitle` can preserve a plain-text diagnostic summary for issue titles and searches while the displayed message describes the operation that failed.
 
 ```js
 lumine.notifications.addWarning("Unable to copy file", {
   detail: `Source: ${sourcePath}\nDestination: ${destinationPath}\n${error.message}`,
-  dismissable: true,
+  persistent: true,
 });
 ```
 

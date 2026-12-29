@@ -197,7 +197,7 @@ module.exports = class AuxiliaryWindowHost {
             void workspace.recoverClosedEditorWindow(editorWindow).catch((error) =>
               environment.notifications.addError("Unable to restore the closed editor window.", {
                 detail: error.message,
-                dismissable: true,
+                persistent: true,
               }),
             );
         }),

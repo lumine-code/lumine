@@ -1260,7 +1260,7 @@ module.exports = class Project extends Model {
         this.notificationManager.addWarning("Unable to read file after a filesystem event", {
           detail: `Path: ${buffer.getPath()}\nEvent: ${error.eventType}\n${error.message}`,
           description: "Make sure you have permission to access the file.",
-          dismissable: true,
+          persistent: true,
         });
       }),
     );

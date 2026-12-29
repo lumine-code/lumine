@@ -89,7 +89,7 @@ module.exports = class ProtocolHandlerInstaller {
     };
 
     notification = notifications.addInfo("Register as default lumine:// URI handler?", {
-      dismissable: true,
+      persistent: true,
       icon: "link",
       description:
         "Lumine is not currently set as the default handler for lumine:// URIs. Would you like Lumine to handle " +

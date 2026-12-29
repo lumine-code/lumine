@@ -2029,7 +2029,7 @@ module.exports = class Workspace extends Model {
         description:
           `Nothing was opened: ${limit} editors are already open, the limit set by ` +
           `\`core.maxTextEditors\`. Close one, raise that setting, or set it to 0 for no limit.`,
-        dismissable: true,
+        persistent: true,
         buttons: [
           {
             text: "Open anyway",

@@ -791,7 +791,7 @@ module.exports = class RepositoryOperationManager {
         "Repository refresh failed after Git operation",
         {
           detail: error.message,
-          dismissable: true,
+          persistent: true,
         },
       );
     } catch (reportError) {

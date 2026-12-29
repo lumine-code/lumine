@@ -12,7 +12,7 @@ module.exports = class SuspendedSyntaxLanguageMode extends NullLanguageMode {
     if (!notifications || this.notification) return;
     let action = enable;
     const notification = notifications.createNotification("warning", "Syntax analysis is paused", {
-      dismissable: true,
+      persistent: true,
       description: "This document reached the syntax size limit. Editing and saving are available.",
       detail: this.buffer.getPath() || "Untitled document",
       buttons: [{ text: "Enable Syntax Analysis", onDidClick: () => action?.() }],

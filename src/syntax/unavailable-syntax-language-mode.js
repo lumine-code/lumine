@@ -23,7 +23,7 @@ module.exports = class UnavailableSyntaxLanguageMode extends NullLanguageMode {
               ? "Syntax analysis exceeded its query budget."
               : "The syntax parser could not continue.";
     this.notification = notifications?.addWarning("Syntax analysis is unavailable", {
-      dismissable: true,
+      persistent: true,
       description: `${reason} You can continue editing and saving this document.`,
       detail: `${filePath ? `Path: ${filePath}\n` : ""}${JSON.stringify(failure, null, 2)}`,
       detailCollapsed: true,

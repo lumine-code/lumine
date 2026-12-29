@@ -44,7 +44,7 @@ describe("registerDefaultCommands", () => {
         globalThis.assertCalledWith(
           notificationManager.addError,
           "Unable to complete the editor command.",
-          { detail: "editor:indent: Indent failed", dismissable: true },
+          { detail: "editor:indent: Indent failed", persistent: true },
         );
       } else {
         await Promise.resolve(actual).then((result) => assert.deepEqual(result, "indented"));
@@ -74,7 +74,7 @@ describe("registerDefaultCommands", () => {
           message,
           {
             detail: "source.python\nmeta[tuple]\nraw`scope",
-            dismissable: true,
+            persistent: true,
           },
         ],
       ]);
@@ -254,7 +254,7 @@ describe("registerDefaultCommands", () => {
             "Unable to complete the pane operation.",
             {
               detail: String(rejection),
-              dismissable: true,
+              persistent: true,
             },
           ]),
         ),

@@ -1057,7 +1057,7 @@ module.exports = class Package {
             stack,
             detail,
             packageName: this.name,
-            dismissable: true,
+            persistent: true,
           });
         } else {
           grammar.packageName = this.name;
@@ -1104,7 +1104,7 @@ module.exports = class Package {
           const stack = `${error.stack}\n  at ${settingsPath}:1:1`;
           this.notificationManager.addFatalError(
             `Failed to load the ${this.name} package settings`,
-            { stack, detail, packageName: this.name, dismissable: true },
+            { stack, detail, packageName: this.name, persistent: true },
           );
         } else {
           this.settings.push(settingsFile);
@@ -1594,7 +1594,7 @@ module.exports = class Package {
       stack,
       detail,
       packageName: this.name,
-      dismissable: true,
+      persistent: true,
     });
   }
 };

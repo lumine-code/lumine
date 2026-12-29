@@ -422,7 +422,7 @@ module.exports = class FileIndex {
         this.flushEmit();
         this.project?.notificationManager?.addWarning("Unable to finish indexing project folder", {
           detail: `${entry.rootPath}\n${error?.message ?? error}`,
-          dismissable: true,
+          persistent: true,
         });
       },
     );
@@ -480,7 +480,7 @@ module.exports = class FileIndex {
         (this.getConfig()?.get("core.excludeVcsIgnoredPaths") === false
           ? "VCS-ignored paths are currently included, so dependency or build-output directories may be the cause."
           : "Exclude dependency or build-output directories using core.ignoredNames, or open a narrower project root."),
-      dismissable: true,
+      persistent: true,
     });
   }
 
@@ -513,7 +513,7 @@ module.exports = class FileIndex {
     if (this.entries.get(entry.rootPath) !== entry || !entry.links) return;
     this.project?.notificationManager?.addWarning("Unable to observe project link", {
       detail: `${entry.rootPath}\n${error.message}`,
-      dismissable: true,
+      persistent: true,
     });
   }
 

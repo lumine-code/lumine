@@ -72,39 +72,36 @@ describe("Notification", () => {
     });
   });
 
-  describe("dismissing notifications", () => {
-    describe("when the notfication is dismissable", () => {
-      it("calls a callback when the notification is dismissed", (t) => {
-        const dismissedSpy = t.mock.fn();
-        const notification = new Notification("error", "message", {
-          dismissable: true,
-        });
-        notification.onDidDismiss(dismissedSpy);
-
-        assert.equal(notification.isDismissable(), true);
-        assert.equal(notification.isDismissed(), false);
-
-        notification.dismiss();
-
-        assert.notEqual(dismissedSpy.mock.callCount(), 0);
-        assert.equal(notification.isDismissed(), true);
-      });
+  for (const persistent of [false, true]) {
+    it(`dismisses a ${persistent ? "persistent" : "temporary"} notification exactly once`, (t) => {
+      const notification = new Notification("info", "message", { persistent });
+      const dismissed = t.mock.fn();
+      notification.onDidDismiss(dismissed);
+      assert.equal(notification.isPersistent(), persistent);
+      assert.equal(notification.isDismissed(), false);
+      notification.dismiss();
+      notification.dismiss();
+      assert.equal(notification.isDismissed(), true);
+      assert.equal(dismissed.mock.callCount(), 1);
+      assert.equal(dismissed.mock.calls[0].arguments[0], notification);
     });
+  }
 
-    describe("when the notfication is not dismissable", () => {
-      it("does nothing when ::dismiss() is called", (t) => {
-        const dismissedSpy = t.mock.fn();
-        const notification = new Notification("error", "message");
-        notification.onDidDismiss(dismissedSpy);
+  it("keeps the original timeout option working for installed packages", () => {
+    const options = { dismissable: true };
+    assert.equal(new Notification("info", "old", options).isPersistent(), true);
+    assert.equal(
+      new Notification("info", "new", { ...options, persistent: false }).isPersistent(),
+      false,
+    );
+  });
 
-        assert.equal(notification.isDismissable(), false);
-        assert.equal(notification.isDismissed(), true);
-
-        notification.dismiss();
-
-        assert.equal(dismissedSpy.mock.callCount(), 0);
-        assert.equal(notification.isDismissed(), true);
-      });
-    });
+  it("keeps a pinned notification independent of shared options", () => {
+    const options = Object.freeze({});
+    const first = new Notification("info", "first", options);
+    const second = new Notification("info", "second", options);
+    first.makePersistent();
+    assert.equal(first.isPersistent(), true);
+    assert.equal(second.isPersistent(), false);
   });
 });

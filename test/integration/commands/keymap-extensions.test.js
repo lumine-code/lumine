@@ -54,7 +54,7 @@ describe("keymap-extensions", function () {
           stack: error.stack,
           reportTitle: error.message,
           sourcePath: userKeymapPath,
-          dismissable: true,
+          persistent: true,
         },
       ],
     ]);
@@ -73,7 +73,7 @@ describe("keymap-extensions", function () {
       assert.deepEqual(globalThis.callArgs(lumine.keymaps.notificationManager.addError), [
         [
           "Failed to load the user keymap",
-          { detail: `Path: ${filePath}\n${error.message}`, dismissable: true },
+          { detail: `Path: ${filePath}\n${error.message}`, persistent: true },
         ],
       ]);
     } finally {

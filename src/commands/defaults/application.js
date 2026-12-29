@@ -55,7 +55,7 @@ function applicationCommands({
         } catch (error) {
           notificationManager.addError("Unable to open a detached window.", {
             detail: error.message,
-            dismissable: true,
+            persistent: true,
           });
         }
       },

@@ -91,7 +91,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'check'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @returns {Notification} that was added.
@@ -109,7 +109,7 @@ module.exports = class NotificationManager {
    * A hint is the quietest thing this API can say: something the user may want
    * to know, that does not report a failure and asks nothing of them. It is
    * rendered without a severity color, so it reads as an aside rather than as a
-   * smaller warning. Hints are expected to be transient — leave `dismissable`
+   * smaller warning. Hints are expected to be transient — leave `persistent`
    * unset unless the hint carries a button worth waiting for.
    *
    * Prefer a warning when something the user asked for did not happen.
@@ -125,7 +125,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'light-bulb'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @returns {Notification} that was added.
@@ -151,7 +151,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'info'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @returns {Notification} that was added.
@@ -177,7 +177,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'alert'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @returns {Notification} that was added.
@@ -203,7 +203,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'flame'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @param {String} [options.stack] - A preformatted `String` with stack trace information describing the location of the error. Requires `detail` to be set.
@@ -230,7 +230,7 @@ module.exports = class NotificationManager {
    * @param {String} [options.detail] - A literal plain-text `String` containing paths, error messages or other additional details. By default, this **will** preserve newlines and whitespace when it is rendered.
    * @param {String} [options.detailGrammar] - Optional grammar scope such as `source.diff` for highlighting literal detail text when shown. Unavailable grammars leave the text plain.
    * @param {Boolean} [options.detailCollapsed] - Whether details start collapsed. Defaults to `false` (expanded). The notification icon toggles details. The log omits the detail preview when set to `true`.
-   * @param {Boolean} [options.dismissable] - A `Boolean` indicating whether this notification can be dismissed by the user. Defaults to `false`.
+   * @param {Boolean} [options.persistent] - Keep the notification open until dismissed. Defaults to `false` (close automatically).
    * @param {String} [options.icon] - A `String` name of an icon from Octicons to display in the notification header. Defaults to `'bug'`.
    * @param {EditorWindow} [options.window] - The editor window in which to display the notification; defaults to the main window.
    * @param {String} [options.stack] - A preformatted `String` with stack trace information describing the location of the error. Requires `detail` to be set.
@@ -295,7 +295,9 @@ module.exports = class NotificationManager {
    * Clear all the notifications.
    */
   clear() {
+    const previous = this.notifications;
     this.notifications = [];
     this.emitter.emit("did-clear-notifications");
+    for (const notification of previous) notification.dismiss();
   }
 };

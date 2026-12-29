@@ -40,7 +40,7 @@ function limitFileLocationsToOpen(environment, fileLocations) {
         `${skipped} ${files} ${skipped === 1 ? "was" : "were"} left unopened: the limit of ` +
         `${maxTextEditors} open editors set by \`core.maxTextEditors\` was reached. Raise that ` +
         `setting, or set it to 0 for no limit.`,
-      dismissable: true,
+      persistent: true,
       buttons: [
         {
           text: skipped === 1 ? "Open it anyway" : `Open the other ${skipped} anyway`,
@@ -203,7 +203,7 @@ async function openLocations(environment, locations) {
         missingFolders.length === 1
           ? "The directory does not exist."
           : "The directories do not exist.",
-      dismissable: true,
+      persistent: true,
       buttons: [
         { text: "Remove all", onDidClick: removeMissingPaths },
         { text: "Skip for now", onDidClick: skipRemove },

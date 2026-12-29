@@ -577,7 +577,7 @@ module.exports = class TreeSitterGrammar {
     if (this.registry.isDevMode() && !this.registry.isSpecMode()) {
       this.registry.notificationManager?.addError(`Tree-sitter query error in ${this.scopeName}`, {
         detail: formatted,
-        dismissable: true,
+        persistent: true,
       });
     }
   }

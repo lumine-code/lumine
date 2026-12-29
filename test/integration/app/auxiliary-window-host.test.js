@@ -77,7 +77,7 @@ describe("Auxiliary editor windows", () => {
     await conditionPromise(() => error.mock.callCount() === 1);
     globalThis.assertCalledWith(error, "Unable to open a detached window.", {
       detail: "Native host unavailable",
-      dismissable: true,
+      persistent: true,
     });
   });
 

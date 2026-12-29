@@ -2837,7 +2837,7 @@ class TreeSitterLanguageMode {
             `Tree-sitter query error in ${grammar.scopeName}`,
             {
               detail: grammar.constructor.formatQueryErrorDescriptor(descriptor),
-              dismissable: true,
+              persistent: true,
             },
           );
         }

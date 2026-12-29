@@ -38,7 +38,7 @@ async function preparePackages(env, signal) {
     console.error(error);
     env.notifications.addError("Unable to finish background operations before closing", {
       detail: error?.message ?? String(error),
-      dismissable: true,
+      persistent: true,
     });
     return false;
   } finally {
@@ -85,7 +85,7 @@ async function prepareToUnloadEditorWindow(env, session, startup, { id }) {
       console.error(error);
       env.notifications.addError("Unable to save the workspace before closing", {
         detail: error.message,
-        dismissable: true,
+        persistent: true,
       });
       return false;
     }

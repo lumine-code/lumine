@@ -126,7 +126,7 @@ function paneItemCommands(notifications) {
     else
       notifications.addError("Unable to complete the pane operation.", {
         detail: message,
-        dismissable: true,
+        persistent: true,
       });
   };
   const settle = (work) => {

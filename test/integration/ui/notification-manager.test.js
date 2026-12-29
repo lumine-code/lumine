@@ -74,11 +74,26 @@ describe("NotificationManager", () => {
       const notification = addSpy.mock.calls.at(-1).arguments[0];
       assert.equal(notification.getType(), "hint");
       assert.equal(notification.getIcon(), "light-bulb");
-      assert.equal(notification.isDismissable(), false);
+      assert.equal(notification.isPersistent(), false);
     });
   });
 
   describe("clearing notifications", () => {
+    it("closes pending notifications only once and preserves new ones from callbacks", (t) => {
+      const closed = manager.addInfo("Already closed");
+      const dismissed = t.mock.fn();
+      closed.onDidDismiss(dismissed);
+      closed.dismiss();
+      const pending = manager.addWarning("Pending", { persistent: true });
+      pending.onDidDismiss(() => manager.addSuccess("Finished"));
+      manager.clear();
+      assert.equal(dismissed.mock.callCount(), 1);
+      assert.equal(pending.isDismissed(), true);
+      assert.deepEqual(
+        manager.getNotifications().map((item) => item.getMessage()),
+        ["Finished"],
+      );
+    });
     it("clears the notifications when ::clear has been called", () => {
       manager.addSuccess("success");
       assert.equal(manager.getNotifications().length, 1);

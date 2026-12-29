@@ -48,7 +48,7 @@ module.exports = function watchRoot(project, directory) {
         if (current() && error.code !== "ABORT_ERR") {
           project.notificationManager.addWarning("Unable to observe project files", {
             detail: root + ": " + error.message,
-            dismissable: true,
+            persistent: true,
           });
         }
       });

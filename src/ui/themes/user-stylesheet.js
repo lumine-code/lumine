@@ -79,7 +79,7 @@ module.exports = class UserStylesheet {
         if (generation === this.#watchGeneration && error.code !== "ABORT_ERR") {
           this.#notifications.addError("Unable to watch user stylesheet", {
             detail: error.message,
-            dismissable: true,
+            persistent: true,
           });
         }
       });
@@ -94,7 +94,7 @@ module.exports = class UserStylesheet {
       this.#notifications.addError("Unable to watch the user stylesheet", {
         detail: `Path: ${stylesheetPath}\n${error.message}`,
         description,
-        dismissable: true,
+        persistent: true,
       });
     }
   }
@@ -116,7 +116,7 @@ module.exports = class UserStylesheet {
       // Keep the previous styles applied when the replacement cannot be read.
       this.#notifications.addError("Unable to load the user stylesheet", {
         detail: `Path: ${sourcePath}\n${error.message}`,
-        dismissable: true,
+        persistent: true,
       });
       return { sourcePath, exists: true, contents: null };
     }
