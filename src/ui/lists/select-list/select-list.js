@@ -645,7 +645,10 @@ class SelectList extends InputDialog {
   endSession() {
     super.endSession();
     this.pendingSelectionReveal = null;
-    if (this.queryWork?.selection.previous) this.queryController.cancel();
+    // Both user input and model updates can own an unfinished ranking.
+    // A breadcrumb suspension keeps this session alive. A closed host
+    // retains its draft and committed selection but needs no later paint.
+    this.queryController.cancel();
   }
 
   initialSelectionForSession() {
