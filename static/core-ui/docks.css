@@ -1,8 +1,22 @@
 /* Dock -------------- */
 
-/* Keep the changing limit on the masks. Inheriting it through the center
-   editor makes a second dock expensive to toggle on densely styled lines. */
+/* Keep :has() on its subject. Making it select descendants repeatedly
+   invalidates their styles as the editor inserts lines. The flags belong to
+   the containers and must never be inherited by editor tokens. */
+@property --lumine-both-sides {
+  syntax: "*";
+  inherits: false;
+  initial-value: no;
+}
+
+@property --lumine-bottom-edge {
+  syntax: "*";
+  inherits: false;
+  initial-value: separate;
+}
+
 lumine-workspace-axis.horizontal {
+  container-name: lumine-side-docks;
   container-type: size;
 
   .lumine-dock-open:is(.left, .right) > .lumine-dock-mask {
@@ -11,9 +25,13 @@ lumine-workspace-axis.horizontal {
 
   &:has(> lumine-panel-container.left > lumine-dock > .lumine-dock-open):has(
       > lumine-panel-container.right > lumine-dock > .lumine-dock-open
-    )
-    .lumine-dock-open:is(.left, .right)
-    > .lumine-dock-mask {
+    ) {
+    --lumine-both-sides: yes;
+  }
+}
+
+@container lumine-side-docks style(--lumine-both-sides: yes) {
+  lumine-workspace-axis.horizontal .lumine-dock-open:is(.left, .right) > .lumine-dock-mask {
     max-width: 33cqw;
   }
 }
@@ -471,25 +489,41 @@ lumine-dock lumine-pane > .item-views > lumine-panel[data-active-pane-item] {
 
 /* The open bottom dock supplies the divider. Drop the facing border of the
    last visible tool panel, or of the center panes that meet it directly. */
-lumine-panel-container.bottom:has(> lumine-dock > .lumine-dock-open)
-  > lumine-panel:nth-last-child(1 of lumine-panel:not([data-panel-hidden])) {
-  border-bottom-width: 0;
+lumine-panel-container.bottom:has(> lumine-dock > .lumine-dock-open) {
+  --lumine-bottom-edge: joined;
+}
+
+@container style(--lumine-bottom-edge: joined) {
+  lumine-panel-container.bottom
+    > lumine-panel:nth-last-child(1 of lumine-panel:not([data-panel-hidden])) {
+    border-bottom-width: 0;
+  }
+}
+
+lumine-workspace-axis.vertical {
+  container-name: lumine-center-area;
 }
 
 lumine-workspace-axis.vertical:has(
     > lumine-panel-container.bottom > lumine-dock > .lumine-dock-open
-  ):not(:has(> lumine-panel-container.bottom > lumine-panel:not([data-panel-hidden])))
-  > lumine-pane-container
-  lumine-pane:not(
-    lumine-pane-axis.vertical > :where(lumine-pane):not(:last-child),
-    lumine-pane-axis.vertical
-      > :where(lumine-pane, lumine-pane-axis, .pane-presentation-slot):not(:last-child)
-      lumine-pane
-  ) {
-  border-bottom-width: 0;
+  ):not(:has(> lumine-panel-container.bottom > lumine-panel:not([data-panel-hidden]))) {
+  --lumine-bottom-edge: joined;
+}
 
-  > .item-views > lumine-panel[data-active-pane-item] {
+@container lumine-center-area style(--lumine-bottom-edge: joined) {
+  lumine-workspace-axis.vertical
+    > lumine-pane-container
+    lumine-pane:not(
+      lumine-pane-axis.vertical > :where(lumine-pane):not(:last-child),
+      lumine-pane-axis.vertical
+        > :where(lumine-pane, lumine-pane-axis, .pane-presentation-slot):not(:last-child)
+        lumine-pane
+    ) {
     border-bottom-width: 0;
+
+    > .item-views > lumine-panel[data-active-pane-item] {
+      border-bottom-width: 0;
+    }
   }
 }
 

@@ -208,15 +208,15 @@ lumine-pane-container {
 
   body:not(.is-blurred)
     &
-    lumine-pane.active:is(.is-focused, :focus-within, :has(:focus)):not(lumine-dock lumine-pane)
+    lumine-pane.active:is(.is-focused, :focus-within):not(lumine-dock lumine-pane)
     > .item-views:empty::before {
     background-color: var(--accent-indicator-color);
   }
 
   /* Background tips own the centre line. Lift the mark above it while their
-     overlay exists, then let it settle back to centre when the tips disappear. */
-  lumine-pane:not(lumine-dock lumine-pane):has(> background-tips) > .item-views:empty::before,
-  lumine-pane:not(lumine-dock lumine-pane):has(> background-tips) > .item-views:empty::after {
+     overlay follows the item views, then let it settle back to centre when the tips disappear. */
+  lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty:has(~ background-tips)::before,
+  lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty:has(~ background-tips)::after {
     top: calc(50% + var(--empty-pane-content-offset));
     transition:
       top 0.3s ease-in-out,
@@ -235,8 +235,8 @@ lumine-pane-container {
       container-type: size;
     }
 
-    lumine-pane:not(lumine-dock lumine-pane):has(> background-tips) > .item-views:empty::before,
-    lumine-pane:not(lumine-dock lumine-pane):has(> background-tips) > .item-views:empty::after {
+    lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty:has(~ background-tips)::before,
+    lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty:has(~ background-tips)::after {
       top: 50%;
       transition: transform 0.3s ease-in-out;
       transform: translate(
