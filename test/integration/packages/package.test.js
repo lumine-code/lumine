@@ -273,13 +273,22 @@ describe("Package", function () {
       );
     });
 
-    it("utilizes _lumineModuleCache if present to determine the package's native dependencies", function () {
+    it("checks only the bindings named by the native dependency cache", function (t) {
       let packagePath = lumine.project
         .getDirectories()[0]
         .resolve("packages/package-with-ignored-incompatible-native-module");
       let pack = buildPackage(packagePath);
-      assert.equal(pack.getNativeModuleDependencyPaths().length, 1); // doesn't see the incompatible module
+      const diagnostics = require("../../../src/packages/native-module-diagnostics");
+      // This fixture contains an empty placeholder for a working binary.
+      // Check the requested binding without loading a real native module.
+      const load = t.mock.method(diagnostics, "loadBinding", () => {});
+      const dependency = path.join(packagePath, "node_modules", "compatible-native-module");
+      assert.deepEqual(pack.getNativeModuleDependencyPaths(), [dependency]);
       assert.equal(pack.isCompatible(), true);
+      assert.deepEqual(globalThis.callArgs(load), [
+        [path.join(dependency, "build", "Release", "native.node")],
+      ]);
+      load.mock.restore();
 
       packagePath = lumine.project
         .getDirectories()?.[0]
@@ -287,6 +296,7 @@ describe("Package", function () {
 
       pack = buildPackage(packagePath);
       assert.equal(pack.isCompatible(), false);
+      assert.equal(pack.incompatibleModules[0].name, "native-module");
     });
 
     it("does not scan unused native bindings during JavaScript activation", async function (t) {
@@ -477,6 +487,188 @@ describe("Package", function () {
         "native-module",
         "scoped-native-module",
       ]);
+    });
+  });
+
+  describe("::checkCompatibility()", () => {
+    const diagnostics = require("../../../src/packages/native-module-diagnostics");
+    const folders = require("node:fs").promises;
+    const fixture = () =>
+      lumine.project
+        .getDirectories()[0]
+        .resolve("packages/package-with-native-and-plain-dependencies");
+
+    beforeEach((t) => mockLocalStorage(t.mock));
+
+    it("finds scoped and top-level bindings asynchronously and shares the result with later checks", async (t) => {
+      const pack = buildPackage(fixture());
+      const scan = t.mock.method(pack, "getNativeModuleDependencyPathsMap");
+      const load = t.mock.method(diagnostics, "loadBinding", () => {
+        throw new Error("test ABI mismatch");
+      });
+      assert.equal(await pack.checkCompatibility(), false);
+      assert.equal(scan.mock.callCount(), 0);
+      assert.equal(load.mock.callCount(), 2);
+      assert.deepEqual(pack.incompatibleModules.map((m) => m.name).sort(), [
+        "native-module",
+        "scoped-native-module",
+      ]);
+      assert.equal(pack.isCompatible(), false);
+      assert.equal(buildPackage(fixture()).isCompatible(), false);
+      const second = buildPackage(fixture());
+      assert.equal(await second.checkCompatibility(), false);
+      assert.deepEqual(second.incompatibleModules, pack.incompatibleModules);
+      assert.equal(load.mock.callCount(), 2);
+    });
+
+    it("invalidates a cached empty binding list when discovery is re-enabled", async (t) => {
+      const pack = buildPackage(fixture());
+      pack.metadata = { ...pack.metadata, _lumineModuleCache: { extensions: {} } };
+      const load = t.mock.method(diagnostics, "loadBinding", () => {
+        throw new Error("Missing ABI");
+      });
+      assert.equal(await pack.checkCompatibility(), true);
+      assert.equal(load.mock.callCount(), 0);
+      const fresh = buildPackage(fixture());
+      assert.equal(await fresh.checkCompatibility(), false);
+      assert.equal(load.mock.callCount(), 2);
+    });
+
+    it("discovers nested scoped dependencies and stops at an already visited linked tree", async (t) => {
+      const directory = globalThis.createTempDirectory("nested-bindings-");
+      const modules = path.join(directory, "node_modules");
+      const nested = path.join(modules, "parent", "node_modules", "@scope", "child");
+      const cycle = path.join(nested, "node_modules");
+      const release = path.join(nested, "build", "Release");
+      const binding = path.join(release, "native.node");
+      fs.mkdirSync(release, { recursive: true });
+      fs.mkdirSync(cycle, { recursive: true });
+      fs.writeFileSync(binding, "");
+      fs.writeFileSync(
+        path.join(directory, "package.json"),
+        '{"name":"nested","version":"1.0.0","main":"index.js"}',
+      );
+      fs.writeFileSync(path.join(directory, "index.js"), "");
+      fs.writeFileSync(
+        path.join(nested, "package.json"),
+        '{"name":"@scope/child","version":"2.3.4"}',
+      );
+      const resolve = folders.realpath;
+      t.mock.method(folders, "realpath", (location) =>
+        resolve(location === cycle ? modules : location),
+      );
+      const list = t.mock.method(folders, "readdir");
+      const load = t.mock.method(diagnostics, "loadBinding", () => {
+        throw new Error("Fixture load failure");
+      });
+      const pack = buildPackage(directory);
+      assert.equal(await pack.checkCompatibility(), false);
+      assert.deepEqual(globalThis.callArgs(load), [[binding]]);
+      assert.equal(pack.incompatibleModules[0].version, "2.3.4");
+      assert.ok(!list.mock.calls.some((call) => call.arguments[0] === cycle));
+    });
+
+    it("does not turn a failed directory read into a clean report or a cached result", async (t) => {
+      const pack = buildPackage(fixture());
+      const read = folders.readdir;
+      t.mock.method(folders, "readdir", (directory, options) => {
+        if (directory === path.join(pack.path, "node_modules"))
+          throw Object.assign(new Error("Fixture read failed"), { code: "EACCES" });
+        return read(directory, options);
+      });
+      await assert.rejects(pack.checkCompatibility(), /Fixture read failed/);
+      assert.equal(pack.compatible, undefined);
+      assert.equal(
+        global.localStorage.getItem(pack.getIncompatibleNativeModulesStorageKey()),
+        null,
+      );
+    });
+
+    it("cancels a pending directory walk before binding loads or memo writes", async (t) => {
+      const pack = buildPackage(fixture());
+      const started = Promise.withResolvers();
+      const gate = Promise.withResolvers();
+      const read = folders.readdir;
+      t.mock.method(folders, "readdir", async (directory, options) => {
+        if (directory === path.join(pack.path, "node_modules")) {
+          started.resolve();
+          await gate.promise;
+        }
+        return read(directory, options);
+      });
+      const load = t.mock.method(diagnostics, "loadBinding", () => {});
+      const controller = new AbortController();
+      const result = pack.checkCompatibility({ signal: controller.signal });
+      await started.promise;
+      controller.abort();
+      gate.resolve();
+      await assert.rejects(result, { name: "AbortError" });
+      assert.equal(load.mock.callCount(), 0);
+      assert.equal(pack.compatible, undefined);
+      assert.equal(
+        global.localStorage.getItem(pack.getIncompatibleNativeModulesStorageKey()),
+        null,
+      );
+      assert.equal(await pack.checkCompatibility(), true);
+      assert.equal(load.mock.callCount(), 2);
+    });
+
+    it("does not restore a stale result if a rebuild completed during inspection", async (t) => {
+      const pack = buildPackage(fixture());
+      const gate = Promise.withResolvers();
+      const inspect = t.mock.method(diagnostics, "inspect", async () => ({
+        signature: 1,
+        modules: [],
+      }));
+      inspect.mock.mockImplementationOnce(() => gate.promise);
+      const result = pack.checkCompatibility();
+      t.mock.method(pack, "runRebuildProcess", (done) => done({ code: 0, stderr: "" }));
+      await pack.rebuild();
+      gate.resolve({ signature: 1, modules: [{ name: "outdated", error: "old binary" }] });
+      assert.equal(await result, true);
+      assert.equal(inspect.mock.callCount(), 2);
+      assert.deepEqual(pack.incompatibleModules, []);
+    });
+
+    it("does not execute JS entry points supplied in place of a cached binary", async () => {
+      const directory = globalThis.createTempDirectory("native-cache-");
+      const relative = "node_modules/example/build/Release/missing.node";
+      const dep = path.join(directory, "node_modules", "example");
+      fs.mkdirSync(path.join(dep, "build", "Release"), { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, "package.json"),
+        JSON.stringify({
+          name: "diagnostic-test",
+          version: "1.0.0",
+          main: "index.js",
+          _lumineModuleCache: { extensions: { ".node": [relative] } },
+        }),
+      );
+      fs.writeFileSync(path.join(directory, "index.js"), "");
+      const marker = path.join(directory, "unexpected.txt");
+      const source = `require("node:fs").writeFileSync(${JSON.stringify(marker)},"loaded");`;
+      fs.writeFileSync(path.join(dep, "index.js"), source);
+      fs.writeFileSync(path.join(directory, relative + ".js"), source);
+      fs.writeFileSync(path.join(dep, "package.json.js"), source);
+      const pack = buildPackage(directory);
+      assert.equal(await pack.checkCompatibility(), false);
+      assert.equal(pack.incompatibleModules[0].name, "example");
+      assert.equal(fs.existsSync(marker), false);
+      global.localStorage.removeItem(pack.getIncompatibleNativeModulesStorageKey());
+      assert.equal(buildPackage(directory).isCompatible(), false);
+      assert.equal(fs.existsSync(marker), false);
+    });
+
+    it("rejects cache entries outside the package before requiring anything", async (t) => {
+      const pack = buildPackage(fixture());
+      pack.metadata = {
+        ...pack.metadata,
+        _lumineModuleCache: { extensions: { ".node": ["../outside.node"] } },
+      };
+      const load = t.mock.method(diagnostics, "loadBinding", () => {});
+      await assert.rejects(pack.checkCompatibility(), /Invalid cached native binding/);
+      assert.equal(load.mock.callCount(), 0);
+      assert.equal(pack.compatible, undefined);
     });
   });
 

@@ -1346,27 +1346,9 @@ module.exports = class Package {
   // @metadata._lumineModuleCache.extensions. If @metadata._lumineModuleCache doesn't
   // exist, recurse through all dependencies.
   getNativeModuleDependencyPathsMap() {
+    const cached = require("./native-module-diagnostics").cachedBindings(this);
+    if (cached) return cached;
     const nativeModulePaths = new Map();
-
-    if (this.metadata._lumineModuleCache) {
-      const nodeFilePaths = [];
-      const relativeNativeModuleBindingPaths =
-        (this.metadata._lumineModuleCache.extensions &&
-          this.metadata._lumineModuleCache.extensions[".node"]) ||
-        [];
-      for (let relativeNativeModuleBindingPath of relativeNativeModuleBindingPaths) {
-        const nodeFilePath = path.join(
-          this.path,
-          relativeNativeModuleBindingPath,
-          "..",
-          "..",
-          "..",
-        );
-        nodeFilePaths.push(nodeFilePath);
-      }
-      nativeModulePaths.set(this.path, nodeFilePaths);
-      return nativeModulePaths;
-    }
 
     const visitModule = (modulePath) => {
       const modulePathNodeFiles = this.getModulePathNodeFiles(modulePath);
@@ -1378,8 +1360,21 @@ module.exports = class Package {
       traversePath(path.join(modulePath, "node_modules"));
     };
 
+    const seen = new Set();
     const traversePath = (nodeModulesPath) => {
-      for (const entry of readdirEntries(nodeModulesPath)) {
+      const entries = readdirEntries(nodeModulesPath);
+      if (!entries.length) return;
+      // Linked workspaces can point back at a dependency tree already visited.
+      let physical;
+      try {
+        physical = fs.realpathSync(nodeModulesPath);
+      } catch {
+        // The dependency may have disappeared after the directory listing.
+        return;
+      }
+      if (seen.has(physical)) return;
+      seen.add(physical);
+      for (const entry of entries) {
         if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
         // `.bin` and npm's own bookkeeping are never modules.
         if (entry.name.startsWith(".")) continue;
@@ -1442,6 +1437,38 @@ module.exports = class Package {
    * @public
    * @status extended
    *
+   * Check native module compatibility using asynchronous dependency discovery.
+   * Use this for an explicit diagnostic. Each discovered binding is loaded
+   * in the current Electron context, one per turn. A cancelled or incomplete
+   * scan rejects without caching a partial result.
+   *
+   * @param {Object} [options] - Diagnostic options.
+   * @param {AbortSignal} [options.signal] - Cancel outstanding discovery.
+   * @returns {Promise<Boolean>} Whether all native modules are compatible.
+   */
+  async checkCompatibility({ signal } = {}) {
+    signal?.throwIfAborted();
+    if (this.compatible != null) return this.compatible;
+    if (!this.getMainModulePath()) {
+      this.compatible = true;
+      return true;
+    }
+    const diagnostics = require("./native-module-diagnostics");
+    const revision = this.nativeDiagnosticsRevision;
+    const { signature, modules } = await diagnostics.inspect(this, signal);
+    signal?.throwIfAborted();
+    if (this.compatible != null) return this.compatible;
+    if (revision !== this.nativeDiagnosticsRevision) return this.checkCompatibility({ signal });
+    this.incompatibleModules = modules;
+    this.compatible = modules.length === 0;
+    if (signature !== undefined) diagnostics.writeMemo(this, signature, modules);
+    return this.compatible;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Rebuild native modules in this package's dependencies for the
    * current version of Lumine.
    *
@@ -1450,12 +1477,16 @@ module.exports = class Package {
   rebuild() {
     return new Promise((resolve) =>
       this.runRebuildProcess((result) => {
-        global.localStorage.removeItem(this.getIncompatibleNativeModulesStorageKey());
-        if (result.code === 0) {
-          global.localStorage.removeItem(this.getBuildFailureOutputStorageKey());
-        } else {
-          this.compatible = false;
-          global.localStorage.setItem(this.getBuildFailureOutputStorageKey(), result.stderr);
+        this.nativeDiagnosticsRevision = (this.nativeDiagnosticsRevision ?? 0) + 1;
+        this.compatible = result.code === 0 ? undefined : false;
+        if (result.code === 0) this.incompatibleModules = undefined;
+        try {
+          global.localStorage.removeItem(this.getIncompatibleNativeModulesStorageKey());
+          if (result.code === 0)
+            global.localStorage.removeItem(this.getBuildFailureOutputStorageKey());
+          else global.localStorage.setItem(this.getBuildFailureOutputStorageKey(), result.stderr);
+        } catch {
+          // A storage error must not strand the operation after npm exited.
         }
         resolve(result);
       }),
@@ -1532,16 +1563,10 @@ module.exports = class Package {
   // of the tree it describes. `rebuild()` discards the memo, since that is the
   // one operation that changes the answer without touching either.
   getIncompatibleNativeModules() {
-    const storageKey = this.getIncompatibleNativeModulesStorageKey();
+    const diagnostics = require("./native-module-diagnostics");
     const signature = this.getNativeModuleTreeSignature();
-    try {
-      const memo = JSON.parse(global.localStorage.getItem(storageKey));
-      if (memo && memo.signature === signature && Array.isArray(memo.incompatibleNativeModules)) {
-        return memo.incompatibleNativeModules;
-      }
-    } catch {
-      /* a corrupt memo is a miss, not a failure */
-    }
+    const memo = diagnostics.readMemo(this, signature);
+    if (memo) return memo;
 
     const incompatibleNativeModules = [];
     const nativeModulePaths = this.getNativeModuleDependencyPathsMap();
@@ -1549,12 +1574,14 @@ module.exports = class Package {
       try {
         // require each .node file
         for (const nodeFilePath of nodeFilesPaths) {
-          require(nodeFilePath);
+          diagnostics.loadBinding(nodeFilePath);
         }
       } catch (error) {
         let version;
         try {
-          ({ version } = require(`${nativeModulePath}/package.json`));
+          ({ version } = JSON.parse(
+            fs.readFileSync(path.join(nativeModulePath, "package.json"), "utf8"),
+          ));
         } catch {
           /* ignore */
         }
@@ -1562,16 +1589,12 @@ module.exports = class Package {
           path: nativeModulePath,
           name: path.basename(nativeModulePath),
           version,
-          error: error.message,
+          error: error?.message ?? String(error),
         });
       }
     }
 
-    global.localStorage.setItem(
-      storageKey,
-      JSON.stringify({ signature, incompatibleNativeModules }),
-    );
-
+    diagnostics.writeMemo(this, signature, incompatibleNativeModules);
     return incompatibleNativeModules;
   }
 
