@@ -62,6 +62,45 @@ test("bounded match predicates preserve native captures, quantifiers, negation a
     parser.close();
   }
 });
+test("only decodes pattern source offsets for mixed native and rewritten text predicates", (t) => {
+  const starts = t.mock.method(Query.prototype, "startIndexForPattern");
+  const ends = t.mock.method(Query.prototype, "endIndexForPattern");
+  const block = [
+    "; 🦉 #eq? in a comment",
+    "(null) @empty",
+    '((number) @n (#any-of? @n "1" "2"))',
+    '((number) @n (#match? @n "^[12]$") (#set! role "n") (#custom? @n "a"))',
+    '((number) @n (#eq? @n "1") (#not-match? @n "^2$"))',
+  ].join("\r\n");
+  const source =
+    (block + "\r\n").repeat(35) +
+    '((number) @n (#match? @n "^1") (#any-of? @n "1" "2") (#not-eq? @n "2"))';
+  const raw = new Query(language, source);
+  const parser = new SourceParser(language);
+  const tree = parser.parseSync("[1,2,null]");
+  const query = createQuery(language, source);
+  try {
+    for (const method of ["matches", "captures"])
+      assert.deepEqual(
+        normalize(query[method](tree.rootNode)),
+        normalize(raw[method](tree.rootNode)),
+      );
+    assert.deepEqual(query.predicatesForPattern(2), raw.predicatesForPattern(2));
+    assert.deepEqual(
+      starts.mock.calls.map((call) => call.arguments[0]),
+      [140],
+    );
+    assert.deepEqual(
+      ends.mock.calls.map((call) => call.arguments[0]),
+      [140],
+    );
+  } finally {
+    raw.delete();
+    query.delete();
+    parser.close();
+  }
+});
+
 test("anchored predicates inspect a bounded edge of a huge node while unknown negatives remain limited", () => {
   const parser = new SourceParser(language),
     tree = parser.parseSync('"' + "x".repeat(300000) + 'tail"');

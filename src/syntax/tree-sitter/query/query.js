@@ -81,20 +81,32 @@ module.exports = function createQuery(language, source) {
   const ops = operators(source);
   if (!ops.some(({ rewrite }) => rewrite) || ops.some(({ name }) => ALIASES.has(name)))
     return new Query(language, source);
-  let rewritten = source;
-  for (const { name, start, end, rewrite } of ops.toReversed())
-    if (rewrite) rewritten = rewritten.slice(0, start) + name.toUpperCase() + rewritten.slice(end);
+  const parts = [];
+  let offset = 0;
+  for (const { name, start, end, rewrite } of ops) {
+    if (!rewrite) continue;
+    parts.push(source.slice(offset, start), name.toUpperCase());
+    offset = end;
+  }
+  parts.push(source.slice(offset));
   // Equal-length ASCII aliases preserve every diagnostic/pattern string index.
   // They expose operands without copying the binding's query parser.
-  const query = new Query(language, rewritten);
+  const query = new Query(language, parts.join(""));
   try {
-    for (let index = 0; index < query.patternCount(); index++) {
-      const directives = operators(
-        source.slice(query.startIndexForPattern(index), query.endIndexForPattern(index)),
-      ).filter(({ name }) => TEXT.has(name));
+    const count = query.patternCount();
+    for (let index = 0; index < count; index++) {
       const custom = query.predicatesForPattern(index);
       const matches = custom.filter(({ operator }) => ALIASES.has(operator));
+      if (!matches.length) continue;
       const predicates = query.textPredicates[index];
+      // The binding decodes a UTF-8 prefix for each pattern boundary.
+      // Only mixed predicates need source offsets to interleave the two
+      // lists. Aliases alone already have their original source order.
+      const directives = predicates.length
+        ? operators(
+            source.slice(query.startIndexForPattern(index), query.endIndexForPattern(index)),
+          ).filter(({ name }) => TEXT.has(name))
+        : matches.map(({ operator }) => ({ name: operator.toLowerCase(), rewrite: true }));
       if (directives.length !== matches.length + predicates.length)
         throw new Error("Unaligned predicate metadata");
       let native = 0,
