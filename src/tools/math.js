@@ -1,6 +1,7 @@
 "use strict";
 
 const { MathWorkerClient } = require("./math/client");
+const { markSanitized, createRunElement } = require("./math/presentation");
 
 const { MAX_EXPRESSIONS, MAX_TEX_UNITS, MAX_INPUT_UNITS } = require("./math/limits");
 
@@ -60,7 +61,10 @@ function createMath() {
       // interactive edits a chance to abort long batches between slices.
       let until = performance.now() + 6;
       for (const run of runs) {
-        if (run.kind === "math") run.svg = sanitizeMath(run.svg, { inlineBreaks });
+        if (run.kind === "math") {
+          run.svg = sanitizeMath(run.svg, { inlineBreaks });
+          markSanitized(run);
+        }
         if (performance.now() >= until) {
           await new Promise((resolve) => setTimeout(resolve, 0));
           check(signal);
@@ -90,7 +94,7 @@ function createMath() {
        * @param {Object} [options] - Conversion options.
        * @param {Boolean} [options.display=false] - Use display style.
        * @param {AbortSignal} [options.signal] - Cancel this request.
-       * @returns {Promise<Object>} A math run with kind, display and svg fields.
+       * @returns {Promise<Object>} A math run with kind, tex, display and svg fields.
        */
       async render(tex, { display = false, signal } = {}) {
         const [run] = await math.renderBatch([{ tex, display }], { signal });
@@ -119,7 +123,7 @@ function createMath() {
               tex === previous.payload[i].tex && display === previous.payload[i].display,
           )
         )
-          return previous.runs.map((run) => ({ ...run }));
+          return previous.runs.map((run) => markSanitized({ ...run }));
 
         const runs = await convert("batch", payload, signal);
         check(signal);
@@ -137,7 +141,7 @@ function createMath() {
        * @param {String} source - Text with delimited math or LaTeX environments.
        * @param {Object} [options] - Conversion options.
        * @param {AbortSignal} [options.signal] - Cancel this request.
-       * @returns {Promise<Object[]>} Text runs have kind and text fields. Math runs have kind, display and svg fields.
+       * @returns {Promise<Object[]>} Text runs have kind and text fields. Math runs have kind, tex, display and svg fields.
        */
       async renderLatexRuns(source, { signal } = {}) {
         check(signal);
@@ -145,6 +149,22 @@ function createMath() {
         checkInput(source.length);
         if (!source) return [];
         return convert("latex", source, signal);
+      },
+
+      /**
+       * @public
+       * @status public
+       *
+       * Create a detached element for a text or math run. The wrapper preserves
+       * TeX for copying and an accessible name for assistive technology.
+       * @param {Object} run - A result from render or an entry in a batch or mixed result.
+       * @param {Object} [options] - Presentation options.
+       * @param {Document} [options.document] - The destination document.
+       * @param {String} [options.tex] - Override the TeX label.
+       * @returns {HTMLElement} An inline span or a display block.
+       */
+      createElement(run, options = {}) {
+        return createRunElement(run, options);
       },
 
       /**

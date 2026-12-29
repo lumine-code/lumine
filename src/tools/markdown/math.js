@@ -71,19 +71,16 @@ function createRenderer() {
         signal?.throwIfAborted();
         deadline = performance.now() + 6;
       }
-      const { tex, display } = token;
+      const { tex } = token;
       const { svg } = runs[index];
       if (!svg) {
         node.replaceWith(token.source);
         continue;
       }
-      const wrapper = node.ownerDocument.createElement(display ? "div" : "span");
-      wrapper.className = "lumine-math " + (display ? "lumine-math-display" : "lumine-math-inline");
-      wrapper.dataset.tex = tex;
-      wrapper.setAttribute("role", "math");
-      wrapper.setAttribute("aria-label", tex);
-      if (display) wrapper.style.cssText = "text-align:center;overflow-x:auto;margin:0.5em 0";
-      wrapper.innerHTML = svg;
+      const wrapper = lumine.tools.math.createElement(runs[index], {
+        document: node.ownerDocument,
+        tex,
+      });
       checkHTML?.(wrapper.outerHTML);
       signal?.throwIfAborted();
       node.replaceWith(wrapper);
@@ -91,7 +88,13 @@ function createRenderer() {
     return fragment;
   }
 
-  return { ...syntax, apply };
+  return {
+    ...syntax,
+    get hasMath() {
+      return tokens.length > 0;
+    },
+    apply,
+  };
 }
 
 module.exports = { createRenderer };

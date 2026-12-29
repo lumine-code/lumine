@@ -277,7 +277,7 @@ function createMathJaxRuntime(idPrefix) {
       for (let i = svg.indexOf("<"); i >= 0; i = svg.indexOf("<", i + 1)) {
         if (++tokens > MAX_MARKUP_TOKENS) throw outputLimitError();
       }
-      runs.push({ kind: "math", display, svg });
+      runs.push({ kind: "math", tex, display, svg });
     }
     return runs;
   }

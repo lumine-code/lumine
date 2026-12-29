@@ -4,11 +4,12 @@ The core `lumine.tools.math` API renders TeX to SVG in a worker shared by a rend
 
 ## Choose an input format
 
-Use `render` for one expression without delimiters. The returned math run has `kind: "math"`, a boolean `display` and a sanitized `svg` fragment. The default output uses paths that travel with the expression, so the HTML works offline and can be copied into a document for printing.
+Use `render` for one expression without delimiters. The returned math run has `kind: "math"`, the original `tex`, a boolean `display` and a sanitized `svg` fragment. The default output uses paths that travel with the expression, so the HTML works offline and can be copied into a document for printing.
 
 ```js
-const { svg } = await lumine.tools.math.render("\\frac{a}{b}", { display: true, signal });
-equation.innerHTML = svg;
+const run = await lumine.tools.math.render("\\frac{a}{b}", { display: true, signal });
+signal.throwIfAborted();
+equation.replaceChildren(lumine.tools.math.createElement(run, { document: equation.ownerDocument }));
 ```
 
 Use `renderBatch` for multiple expressions. The result has one run per expression in the same order. Expressions can use macros defined earlier in that batch. Each new call starts with fresh definitions. A bounded cache can reuse the last complete portable batch when an edit leaves every expression and display flag unchanged.
@@ -36,7 +37,7 @@ const html = await lumine.tools.markdown.renderAsync(source, {
 
 A host with its own Markdown pipeline can create one `lumine.tools.markdown.createMathRenderer()` per parse. Install its `markdownIt` plugin or its `marked` extension before parsing. Sanitize the HTML as usual, remove discarded sections, then await `renderer.apply(fragment, { signal, checkHTML })` on the detached document fragment. The optional `checkHTML` callback receives each generated formula as serialized markup and can throw to enforce the host's document budget. A rejected or cancelled parse should discard its fragment.
 
-Equations use `.lumine-math-inline` and `.lumine-math-display` wrappers with the original expression in `data-tex` and an accessible name. The SVG filter allows generated geometry and rejects active content and external references. The input HTML sanitizer stays independent.
+Equations use `.lumine-math-inline` and `.lumine-math-display` wrappers with the original expression in `data-tex` and an accessible name. The SVG filter allows generated geometry and rejects active content and external references. The input HTML sanitizer stays independent. Use `lumine.tools.markdown.getSelectionText(selection)` in a copy handler to keep the selected equations as TeX. Calling `selection.toString()` directly can lose glyphs drawn as paths.
 
 ## Session ownership
 

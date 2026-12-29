@@ -53,6 +53,45 @@ test("prose edits can reuse a portable batch without sharing mutable results or 
   assert.equal(request.mock.callCount(), 3);
 });
 
+test("run elements belong to their host document and never interpret literal text or modified SVG as HTML", async () => {
+  const { renderLatexRuns, createElement } = lumine.tools.math;
+  const [literal, formula] = await renderLatexRuns("<img> $x^2$");
+  const owner = document.implementation.createHTMLDocument();
+  const text = createElement(literal, { document: owner });
+  assert.equal(text.ownerDocument, owner);
+  assert.equal(text.textContent, "<img> ");
+  assert.equal(text.querySelector("img"), null);
+  const el = createElement(formula, { document: owner });
+  assert.equal(el.dataset.tex, "x^2");
+  assert.equal(el.querySelector("svg").ownerDocument, owner);
+  formula.svg = '<svg onload="bad"></svg><img src="bad">';
+  const modified = createElement(formula);
+  assert.equal(modified.querySelector("[onload],img"), null);
+});
+
+test("copying a partial prose selection keeps the original equations and skips hidden nodes", async (t) => {
+  const host = document.createElement("div");
+  const md = lumine.tools.markdown;
+  host.innerHTML = await md.renderAsync("Before $x$ and $y$ after", { math: true });
+  const p = host.firstElementChild;
+  document.body.append(host);
+  const selection = document.getSelection();
+  t.after(() => {
+    selection.removeAllRanges();
+    host.remove();
+  });
+  const hidden = document.createElement("span");
+  hidden.hidden = true;
+  hidden.textContent = "hidden";
+  p.insertBefore(hidden, p.lastChild);
+  selection.setBaseAndExtent(p.lastChild, 3, p.firstChild, 2);
+  assert.equal(md.getSelectionText(selection), "fore $x$ and $y$ af");
+  selection.selectAllChildren(p.querySelector(".lumine-math"));
+  assert.equal(md.getSelectionText(selection), "$x$");
+  selection.setBaseAndExtent(p.firstChild, 0, p.firstChild, 3);
+  assert.equal(md.getSelectionText(selection), "Bef");
+});
+
 test("disposing a session keeps other documents and pending work alive", async () => {
   const math = lumine.tools.math;
   const a = math.createSession({ inlineBreaks: true });

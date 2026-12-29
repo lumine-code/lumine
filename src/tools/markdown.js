@@ -137,7 +137,7 @@ function mayContainMath(source) {
  *
  * @memberof lumine.tools.markdown
  * @desc Create math extensions for one Markdown parse. Install markdownIt or marked, then await apply on the sanitized fragment.
- * @returns {Object} Parser extensions and apply(fragment, {signal, checkHTML}). The optional checkHTML callback receives each generated formula before insertion.
+ * @returns {Object} Parser extensions, a hasMath flag and apply(fragment, {signal, checkHTML}). The optional checkHTML callback receives each generated formula before insertion.
  */
 function createMathRenderer() {
   return require("./markdown/math").createRenderer();
@@ -165,11 +165,27 @@ async function renderMarkdownAsync(content, options = {}) {
     ...options,
     plugins: [...(options.plugins ?? []), math.markdownIt],
   });
+  signal?.throwIfAborted();
+  if (!math.hasMath) return html;
   const template = document.createElement("template");
   template.innerHTML = html;
   await math.apply(template.content, { signal });
   signal?.throwIfAborted();
   return template.innerHTML;
+}
+
+/**
+ * @public
+ * @status public
+ *
+ * @memberof lumine.tools.markdown
+ * @desc Return selected text with the TeX source of selected equations in place of their SVG paths.
+ * @param {Selection} selection - A browser selection from the host document.
+ * @returns {String} Selected prose and delimited equations.
+ */
+function getSelectionText(selection) {
+  if (!selection?.rangeCount || selection.isCollapsed) return selection?.toString() ?? "";
+  return require("./markdown/selection")(selection);
 }
 
 /**
@@ -318,6 +334,7 @@ module.exports = {
   renderAsync: renderMarkdownAsync,
   mayContainMath,
   createMathRenderer,
+  getSelectionText,
   applySyntaxHighlighting,
   convertToDOM,
 };
