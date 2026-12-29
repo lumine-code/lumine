@@ -20,12 +20,12 @@ function commandLine(initial = {}) {
   };
 }
 
-test("startup enables shared memory and only overrides cursor hiding on Windows", () => {
+test("startup leaves shared memory to document isolation and only sets cursor hiding on Windows", () => {
   for (const platform of ["win32", "linux", "darwin"]) {
     const cli = commandLine();
     configureChromiumFeatures(cli, platform);
     assert.equal(cli.hasSwitch("enable-experimental-web-platform-features"), false);
-    assert.equal(cli.getSwitchValue("enable-features"), "SharedArrayBuffer");
+    assert.equal(cli.hasSwitch("enable-features"), false);
     if (platform === "win32") {
       assert.equal(cli.getSwitchValue("disable-features"), "HideCursorWhileTyping");
     } else {
@@ -41,10 +41,7 @@ test("startup preserves feature lists, trials and parameters without duplicating
   });
   configureChromiumFeatures(cli, "win32");
   configureChromiumFeatures(cli, "win32");
-  assert.equal(
-    cli.getSwitchValue("enable-features"),
-    "Example<Trial.Group:mode/fast,Another,SharedArrayBuffer",
-  );
+  assert.equal(cli.getSwitchValue("enable-features"), "Example<Trial.Group:mode/fast,Another");
   assert.equal(
     cli.getSwitchValue("disable-features"),
     "First,HideCursorWhileTypingExtra,HideCursorWhileTyping",

@@ -1,5 +1,8 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const https = require("node:https");
+const { Readable } = require("node:stream");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -279,6 +282,51 @@ ${JSON.stringify(manifest, null, 2)}
     assert.equal(installed.resolvedSha, SHA);
     const written = JSON.parse(fs.readFileSync(path.join(installed.target, "package.json")));
     assert.equal(written.apmInstallSource.sha, SHA);
+  });
+
+  it("streams a pinned GitHub archive without using browser fetch", async (t) => {
+    const bytes = Buffer.from(await (await tarballResponse({ archivedSha: SHA })).arrayBuffer());
+    const target = `https://codeload.github.com/owner/repo/tar.gz/${SHA}`;
+    const download = new PackageInstallationService({});
+    const get = t.mock.method(https, "get", (url, options, reply) => {
+      assert.equal(url.href, target);
+      assert.ok(options.agent instanceof https.Agent);
+      const body = Readable.from([bytes.subarray(0, 16), bytes.subarray(16)]);
+      body.statusCode = 200;
+      reply(body);
+      return Object.assign(new EventEmitter(), { setTimeout() {} });
+    });
+    await download.fetchTarball(target, root, { sha: SHA }, "owner/repo");
+    assert.equal(get.mock.callCount(), 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "package.json"))), manifest);
+    assert.equal(fs.existsSync(path.join(root, ".lumine-archive.tar.gz")), false);
+  });
+
+  it("refuses other hosts, moving refs and redirects before extracting package contents", async (t) => {
+    const target = `https://codeload.github.com/owner/repo/tar.gz/${SHA}`;
+    const download = new PackageInstallationService({});
+    const get = t.mock.method(https, "get", (url, _options, reply) => {
+      assert.equal(url.href, target);
+      const body = Readable.from([]);
+      body.statusCode = 302;
+      body.headers = { location: "https://example.invalid/elsewhere" };
+      reply(body);
+      return Object.assign(new EventEmitter(), { setTimeout() {} });
+    });
+    for (const url of [
+      target.replace("https:", "http:"),
+      target.replace("codeload.github.com", "example.invalid"),
+      target.replace(SHA, "master"),
+    ]) {
+      await assert.rejects(
+        download.fetchTarball(url, root, { sha: SHA }, "owner/repo"),
+        /commit archive URL/,
+      );
+    }
+    assert.equal(get.mock.callCount(), 0);
+    await assert.rejects(download.fetchTarball(target, root, { sha: SHA }, "owner/repo"), /302/);
+    assert.equal(get.mock.callCount(), 1);
+    assert.deepEqual(fs.readdirSync(root), []);
   });
 
   it("cleans the stage and allows retry when the archive runtime cannot load", async (t) => {

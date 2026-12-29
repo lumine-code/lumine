@@ -6,7 +6,7 @@ StartupTime.setStartTime();
 const path = require("path");
 const fs = require("@lumine-code/fs-plus");
 const CSON = require("@lumine-code/season");
-const { app, Menu, protocol } = require("electron");
+const { app, Menu } = require("electron");
 const parseCommandLineOptions = require("./app/cli/options");
 const { getAppArguments } = parseCommandLineOptions;
 
@@ -14,16 +14,6 @@ const { getAppArguments } = parseCommandLineOptions;
 // MacApplicationMenu during initialization. Windows and Linux render their menu
 // inside the frameless window, so Electron must not create a second native one.
 if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-
-// Declare the `lumine://` scheme privileged before the app is ready, so packages
-// can load fonts and use fetch/XHR against lumine:// URLs from the file://
-// renderer (otherwise Chromium blocks them as cross-origin/CORS violations).
-protocol.registerSchemesAsPrivileged(
-  ["lumine", "lumine-assets"].map((scheme) => ({
-    scheme,
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
-  })),
-);
 
 // Parse only enough to select the source tree. Full validation and help output
 // happen in start.js, but using the same lightweight parser avoids constructing

@@ -86,7 +86,7 @@ const Icon = {
    * @status public
    *
    * Create an image icon addressed by URL, such as a `data:` URL from the OS
-   * or a `file:` URL from an icon theme. The editor paints it in its icon box.
+   * or a `lumine:` URL from an icon theme. The editor paints it in its icon box.
    *
    * @param {String} source - The image URL. Empty input returns {@link .none}.
    * @param {Object} [options] - Presentation options.

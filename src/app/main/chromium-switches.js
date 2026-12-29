@@ -3,6 +3,7 @@
 const CSON = require("@lumine-code/season");
 
 function configureChromiumFeatures(commandLine, platform = process.platform) {
+  if (platform !== "win32") return;
   const enabled = commandLine.getSwitchValue("enable-features");
   const disabled = commandLine.getSwitchValue("disable-features");
   // Match just the name, preserving Chromium's * prefix, trial and parameter
@@ -13,19 +14,11 @@ function configureChromiumFeatures(commandLine, platform = process.platform) {
     ),
   );
 
-  function addDefault(name, value, feature) {
-    if (configured.has(feature)) return;
-    if (commandLine.hasSwitch(name)) commandLine.removeSwitch(name);
-    commandLine.appendSwitch(name, value ? `${value},${feature}` : feature);
-  }
-
-  // Trusted Node-enabled renderers need shared buffers for worker messaging
-  // even though their documents are not cross-origin isolated.
-  addDefault("enable-features", enabled, "SharedArrayBuffer");
-  if (platform === "win32") {
-    // Keep the native pointer visible while typing into the editor's hidden input.
-    addDefault("disable-features", disabled, "HideCursorWhileTyping");
-  }
+  // Keep the native pointer visible while typing into the editor's hidden input.
+  const feature = "HideCursorWhileTyping";
+  if (configured.has(feature)) return;
+  if (commandLine.hasSwitch("disable-features")) commandLine.removeSwitch("disable-features");
+  commandLine.appendSwitch("disable-features", disabled ? `${disabled},${feature}` : feature);
 }
 
 function configureColorProfile(commandLine, configFilePath) {

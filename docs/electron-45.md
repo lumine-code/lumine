@@ -20,7 +20,7 @@ Desktop sessions use persistent workspace partitions, retaining browser storage 
 
 ## Resources and tasks
 
-[Package resources](package-resources.md) resolve through the exact loaded package generation. Fixed personal assets use Electron's native directory source. Mutable package routes use the modern protocol handler because replacing a native directory source does not update an already open renderer's source snapshot.
+The isolated editor document and its static resources use native directory sources. [Package resources](package-resources.md) resolve through the exact loaded package generation. Package and personal directories check Electron's native request initiator before resolving any file. Native source response headers alone do not restrict access by opaque preview frames.
 
 `lumine.application.createTaskProgress()` creates an owned reporter. `update({count, progress})` reports active tasks and an optional completion fraction from zero to one; omitting progress requests an indeterminate indicator. `dispose()` removes that reporter. Native progress is aggregated for the workspace's main and auxiliary windows, while the application badge counts work across workspaces. Renderer generation changes and crashes invalidate old reporters. The busy-signal package projects its existing service registry onto this API.
 

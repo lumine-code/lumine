@@ -3,10 +3,8 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const nodeFs = require("node:fs");
 const os = require("node:os");
-const url = require("node:url");
 const dedent = require("dedent");
 const LumineWindow = require("../../src/app/main/lumine-window");
-const LumineApplication = require("../../src/app/main/lumine-application");
 const { scanBundledPackageNames } = require("../../src/packages/bundled-packages");
 const { emitterEventPromise, conditionPromise } = require("../../spec/helpers/async-spec-helpers");
 const {
@@ -135,28 +133,32 @@ describe("LumineWindow", () => {
       await emitterEventPromise(browserWindow, "ready-to-show");
       await w.getLoadedPromise();
 
-      assert.equal(
-        browserWindow.webContents.getURL(),
-        url.format({
-          protocol: "file",
-          pathname: `${resourcePath.replace(/\\/g, "/")}/static/index.html`,
-          slashes: true,
-        }),
-      );
+      const contents = browserWindow.webContents;
+      assert.equal(contents.getURL(), "lumine-app://editor/static/index.html");
+      assert.equal(await contents.executeJavaScript("crossOriginIsolated"), true);
+      // Audits.enable replays issues collected during Node bootstrap, before
+      // the editor's first script could have observed a deprecation.
+      const issues = [];
+      contents.debugger.attach("1.3");
+      try {
+        contents.debugger.on("message", (_, method, params) => {
+          if (method !== "Audits.issueAdded") return;
+          const { code, details } = params.issue;
+          if (
+            code === "SharedArrayBufferIssue" ||
+            details.deprecationIssueDetails?.type === "SharedArrayBufferConstructedWithoutIsolation"
+          )
+            issues.push(params.issue);
+        });
+        await contents.debugger.sendCommand("Audits.enable");
+        assert.deepEqual(issues, []);
+      } finally {
+        contents.debugger.detach();
+      }
     });
 
     for (const existingAssets of [false, true]) {
-      it(`serves native user assets through the normal application document with ${existingAssets ? "an existing" : "a fresh"} assets directory`, async () => {
-        const register = app.registerLumineWindow.bind(app);
-        app.registerLumineWindow = (window) => {
-          register(window);
-          LumineApplication.prototype.registerLumineWindow.call(app, window);
-        };
-        const remove = app.removeWindow;
-        app.removeWindow = (window) => {
-          LumineApplication.prototype.unregisterLumineWindow.call(app, window);
-          remove(window);
-        };
+      it(`serves user assets through the normal application document with ${existingAssets ? "an existing" : "a fresh"} assets directory`, async () => {
         const assetsPath = path.join(lumineHome, "assets");
         if (existingAssets) {
           nodeFs.mkdirSync(assetsPath);
@@ -588,6 +590,19 @@ describe("LumineWindow", () => {
       await loadPromise;
 
       assert.equal(w.browserWindow.sent.length, 0);
+    });
+
+    it("hands offscreen focus to the committed web view exactly once", (t) => {
+      const w = new LumineWindow(app, service, {
+        browserWindowConstructor: StubBrowserWindow,
+        isSpec: true,
+        offscreen: true,
+      });
+      assert.equal(w.browserWindow.behavior.focusOnWebView, false);
+      const focus = t.mock.method(w.browserWindow, "focusOnWebView");
+      w.browserWindow.webContents.emit("did-navigate");
+      w.browserWindow.webContents.emit("did-navigate");
+      assert.equal(focus.mock.callCount(), 1);
     });
 
     it("focuses the webView for specs", () => {

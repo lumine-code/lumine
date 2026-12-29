@@ -26,6 +26,9 @@ const RUNTIME_ASSETS = [
   "exports/lumine.js",
   "src/main.js",
   "src/start.js",
+  "src/app/main/application-protocol.js",
+  "src/app/main/lumine-protocol-handler.js",
+  "src/app/media-url.js",
   "src/app/main/lumine-application.js",
   "src/app/renderer/initialize-window.js",
   "src/platform/resource-root.js",
@@ -44,6 +47,9 @@ const RUNTIME_ASSETS = [
   "resources/app-icons/lumine.png",
   "resources/app-icons/lumine-safe.png",
   "resources/app-icons/lumine-dev.png",
+  "resources/app-icons/lumine.svg",
+  "resources/app-icons/lumine-safe.svg",
+  "resources/app-icons/lumine-dev.svg",
   "resources/app-icons/lumine-raw.svg",
 ];
 
@@ -500,6 +506,16 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
     );
   }
   const sharedLauncher = path.join(path.dirname(file), "lumine.js");
+  if (platform === "linux") {
+    const icon = path.join(path.dirname(file), "lumine.svg");
+    const source = path.join(repoRoot, "resources/app-icons/lumine.svg");
+    expect(
+      fs.existsSync(icon) &&
+        fs.existsSync(source) &&
+        fs.readFileSync(icon).equals(fs.readFileSync(source)),
+      "Missing or incorrect Linux desktop icon: lumine.svg",
+    );
+  }
   const sourceSharedLauncher = path.join(repoRoot, "resources", "lumine.js");
   expect(fs.existsSync(sharedLauncher), "Missing shared command-line launcher: lumine.js");
   if (fs.existsSync(sharedLauncher) && fs.existsSync(sourceSharedLauncher)) {

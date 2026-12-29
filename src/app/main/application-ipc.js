@@ -111,6 +111,7 @@ const handleWindowBootstrap = (event) => {
         resourcePath: lumineWindow.resourcePath,
         safeMode: lumineWindow.safeMode,
       }),
+      mediaKey: lumineWindow.resourceProtocol?.mediaKey,
     }),
     startupMarkers: lumineWindow.consumeStartupMarkers(),
   };

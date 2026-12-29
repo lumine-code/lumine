@@ -26,18 +26,21 @@ describe("ApplicationService", () => {
     assert.throws(() => service.getPath("not-supported"), /Unsupported application path/);
   });
 
-  it("addresses local media without inspecting the filesystem or invoking the main process", () => {
+  it("addresses only absolute media paths without making a synchronous filesystem or IPC request", () => {
     const path = require("node:path");
+    const { mediaPath } = require("../../../src/app/media-url");
+    getWindowLoadSettings.set({ mediaKey: "test-window" });
     const file = path.resolve("image #1% ♫.png");
     for (const source of [
       file,
       path.resolve("a?b = żółć & +,c.jpg"),
       path.resolve("a/other.png"),
     ]) {
-      const url = new URL(service.getMediaURL(source));
-      assert.equal(url.href, service.getMediaURL(source));
-      assert.equal(url.search, "");
-      assert.equal(url.hash, "");
+      const url = service.getMediaURL(source);
+      assert.match(url, /^lumine-media:\/\/local\/[\w-]+\/[\w-]+$/);
+      assert.equal(mediaPath(new URL(url + "?v=1#view"), "test-window"), source);
+      assert.equal(mediaPath(new URL(url), "other-window"), null);
+      assert.equal(mediaPath(new URL(url.replace("://local/", "://other/")), "test-window"), null);
     }
     assert.throws(() => service.getMediaURL("../relative.png"), /absolute/);
     assert.throws(() => service.getMediaURL(file + "\0"), /absolute/);

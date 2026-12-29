@@ -68,7 +68,7 @@ class ApplicationService {
    * @returns {String} A media URL valid until the window reloads.
    */
   getMediaURL(filePath) {
-    return mediaURL(filePath);
+    return mediaURL(filePath, getWindowLoadSettings().mediaKey);
   }
 
   /**

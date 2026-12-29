@@ -3,7 +3,7 @@ const { getAppName } = require("../../platform/get-app-details.js");
 const path = require("path");
 const resourceRoot = require("../../platform/resource-root");
 const fs = require("fs");
-const url = require("url");
+const { entry: applicationURL } = require("./application-protocol");
 const { EventEmitter } = require("events");
 const crypto = require("crypto");
 const AuxiliaryWindowBroker = require("./auxiliary-window-broker");
@@ -254,15 +254,15 @@ module.exports = class LumineWindow extends EventEmitter {
       this.sendToRenderer("did-blur-window");
     });
 
-    this.browserWindow.loadURL(
-      url.format({
-        protocol: "file",
-        pathname: `${this.resourcePath}/static/index.html`,
-        slashes: true,
-      }),
-    );
+    this.browserWindow.loadURL(applicationURL);
 
-    if (this.isSpec) this.browserWindow.focusOnWebView();
+    if (this.isSpec) {
+      // Isolation replaces the initial about:blank widget. Direct the existing
+      // offscreen page focus request to the widget committed for the editor.
+      const focusView = () => this.browserWindow.focusOnWebView();
+      if (this.offscreen) this.browserWindow.webContents.once("did-navigate", focusView);
+      else focusView();
+    }
 
     const hasPathToOpen = !(locationsToOpen.length === 1 && locationsToOpen[0].pathToOpen == null);
     if (hasPathToOpen && !this.isSpecWindow()) this.openLocations(locationsToOpen);
@@ -815,13 +815,8 @@ module.exports = class LumineWindow extends EventEmitter {
     this.sendToRenderer("will-reload-window");
     try {
       if (loadSettings) {
-        await this.browserWindow.loadURL(
-          url.format({
-            protocol: "file",
-            pathname: `${this.resourcePath}/static/index.html`,
-            slashes: true,
-          }),
-        );
+        this.resourceProtocol?.setApplicationRoot(this.resourcePath);
+        await this.browserWindow.loadURL(applicationURL);
       } else {
         this.browserWindow.reload();
       }

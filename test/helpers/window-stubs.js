@@ -50,6 +50,7 @@ class StubApplication {
     };
 
     this.removeWindow = (window) => {
+      LumineApplication.prototype.unregisterLumineWindow.call(this, window);
       this.windows = this.windows.filter((candidate) => candidate !== window);
     };
     this.exit = mock.fn();
@@ -61,7 +62,7 @@ class StubApplication {
 
   registerLumineWindow(lumineWindow) {
     this.windows.push(lumineWindow);
-    this.lumineWindowsByWebContentsId.set(lumineWindow.browserWindow.webContents.id, lumineWindow);
+    LumineApplication.prototype.registerLumineWindow.call(this, lumineWindow);
     global.lumineApplication = this;
   }
 

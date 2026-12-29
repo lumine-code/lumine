@@ -1,5 +1,3 @@
-const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const { Disposable } = require("@lumine-code/event-kit");
 const AuxiliaryWindowService = require("./auxiliary-window-service");
 const EditorWindow = require("../../workspace/windows/editor-window");
@@ -62,9 +60,7 @@ module.exports = class AuxiliaryWindowHost {
         }),
       );
       const bootstrap = document.createElement("script");
-      bootstrap.src = pathToFileURL(
-        path.join(environment.application.getResourcePath(), "static", "auxiliary-window.js"),
-      ).href;
+      bootstrap.src = new URL("auxiliary-window.js", environment.domWindow.location.href).href;
       let bootstrapTimeout;
       await new Promise((resolve, reject) => {
         bootstrap.onload = resolve;

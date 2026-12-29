@@ -8,12 +8,15 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { BrowserWindow, session } = require("electron");
 const LumineProtocolHandler = require("../../src/app/main/lumine-protocol-handler");
+const { mediaURL } = require("../../src/app/media-url");
 
 describe("Window package resources", () => {
   let directory, windows, handlers;
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-resource-spec-"));
+    packageRoot("static", { "index.html": "<!doctype html><title>Editor</title>" });
+    packageRoot("resources/app-icons", { "icon.txt": "icon" });
     windows = [];
     handlers = [];
   });
@@ -57,12 +60,225 @@ describe("Window package resources", () => {
       webPreferences: { session: handler.session, offscreen: true },
     });
     windows.push(window);
-    await window.loadFile(path.join(__dirname, "../../spec/fixtures/package-resource-probe.html"));
+    await window.loadURL("lumine-app://editor/static/index.html");
     return (url, options = {}) =>
       window.webContents.executeJavaScript(
         `fetch(${JSON.stringify(url)}, ${JSON.stringify(options)}).then(async response => ({ status: response.status, text: await response.text(), type: response.headers.get('content-type') })).catch(() => null)`,
       );
   }
+
+  it("isolates the editor and serves just its static files and app icons", async () => {
+    const handler = createHandler();
+    const read = await renderer(handler);
+    const contents = windows.at(-1).webContents;
+    assert.equal(await contents.executeJavaScript("crossOriginIsolated"), true);
+    const root = "lumine-app://editor";
+    assert.equal((await read(root + "/resources/app-icons/icon.txt")).text, "icon");
+    packageRoot("src", { "private.txt": "not a static resource" });
+    for (const url of [
+      root + "/src/private.txt",
+      root + "/static/../src/private.txt",
+      root + "/static/..%2fsrc%2fprivate.txt",
+      root + "/static/",
+      "lumine-app://other/static/index.html",
+    ])
+      assert.equal(await read(url), null, url);
+    assert.equal(await read(root + "/static/index.html", { method: "POST" }), null);
+    assert.ok(handler.session.protocol.getSource("lumine-app"));
+  });
+
+  it("switches native roots on a development restart and can return to the original", async () => {
+    const handler = createHandler();
+    await renderer(handler);
+    const window = windows.at(-1);
+    const other = path.join(directory, "checkout");
+    packageRoot("checkout/static", { "index.html": "<!doctype html><title>Checkout</title>" });
+    packageRoot("checkout/resources/app-icons", {});
+    for (const [root, title] of [
+      [other, "Checkout"],
+      [directory, "Editor"],
+    ]) {
+      handler.setApplicationRoot(root);
+      await window.loadURL("lumine-app://editor/static/index.html");
+      assert.deepEqual(
+        await window.webContents.executeJavaScript("[document.title, crossOriginIsolated]"),
+        [title, true],
+      );
+    }
+  });
+
+  it("renders local media with anonymous CORS and rejects a different path, window or generation", async () => {
+    const root = packageRoot("media", {
+      "żółć #1%.svg":
+        '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="3"><rect width="7" height="3" fill="red"/></svg>',
+      "other.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="4"/>',
+    });
+    const handler = createHandler();
+    await renderer(handler);
+    const first = windows.at(-1);
+    const url = mediaURL(path.join(root, "żółć #1%.svg"), handler.mediaKey);
+    const other = mediaURL(path.join(root, "other.svg"), handler.mediaKey);
+    const decode = (window, src) =>
+      window.webContents.executeJavaScript(`(async () => {
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.src = ${JSON.stringify(src)};
+      try { await image.decode(); } catch { return null; }
+      const context = document.createElement('canvas').getContext('2d');
+      context.drawImage(image, 0, 0);
+      return [image.naturalWidth, image.naturalHeight, ...context.getImageData(0,0,1,1).data];
+    })()`);
+    assert.deepEqual(await decode(first, url + "?v=1#view"), [7, 3, 255, 0, 0, 255]);
+    assert.equal(
+      await decode(first, url.slice(0, url.lastIndexOf("/")) + other.slice(other.lastIndexOf("/"))),
+      null,
+    );
+    await renderer(createHandler());
+    assert.equal(await decode(windows.at(-1), url), null);
+    handler.beginGeneration();
+    assert.equal(await decode(first, url), null);
+    assert.deepEqual(
+      await decode(first, mediaURL(path.join(root, "other.svg"), handler.mediaKey)),
+      [9, 4, 0, 0, 0, 0],
+    );
+  });
+
+  it("passes media ranges through and refuses untrusted initiators and retired requests", async () => {
+    const handler = createHandler();
+    const root = packageRoot("media", { "recording.wav": "0123456789" });
+    const file = path.join(root, "recording.wav");
+    const url = mediaURL(file, handler.mediaKey);
+    const request = {
+      url,
+      initiatorOrigin: "lumine-app://editor",
+      method: "GET",
+      headers: new Headers({ Range: "bytes=2-5" }),
+    };
+    for (const [range, text, bounds] of [
+      ["2-5", "2345", "2-5"],
+      ["6-", "6789", "6-9"],
+      ["-3", "789", "7-9"],
+      ["7-20", "789", "7-9"],
+    ]) {
+      request.headers.set("Range", "bytes=" + range);
+      const response = await handler.handleRequest(request);
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get("Content-Range"), "bytes " + bounds + "/10");
+      assert.equal(await response.text(), text);
+    }
+    for (const invalid of ["12-13", "5-1", "-", "-0", "0-1,4-5"]) {
+      request.headers.set("Range", "bytes=" + invalid);
+      const response = await handler.handleRequest(request);
+      assert.equal(response.status, 416);
+      assert.equal(response.headers.get("Content-Range"), "bytes */10");
+    }
+    request.headers.set("Range", "bytes=2-5");
+    for (const initiatorOrigin of [
+      undefined,
+      "null",
+      "file://",
+      "lumine-app://other",
+      "https://example.com",
+    ])
+      assert.equal((await handler.handleRequest({ ...request, initiatorOrigin })).type, "error");
+    assert.equal((await handler.handleRequest({ ...request, method: "POST" })).type, "error");
+    const pending = handler.handleRequest(request);
+    handler.beginGeneration();
+    assert.equal((await pending).type, "error");
+  });
+
+  it("reads small images directly and relays large images, HEAD and byte ranges", async (t) => {
+    const handler = createHandler();
+    const limit = 128 * 1024;
+    const root = packageRoot("images", {
+      "small.PNG": Buffer.alloc(limit, 67),
+      "large.png": Buffer.alloc(limit + 1, 68),
+    });
+    const fetch = t.mock.method(handler.session, "fetch");
+    const request = (name, method = "GET", headers) =>
+      handler.handleRequest({
+        url: mediaURL(path.join(root, name), handler.mediaKey),
+        method,
+        headers: new Headers(headers),
+        initiatorOrigin: "lumine-app://editor",
+      });
+
+    const small = await request("small.PNG");
+    assert.equal(small.status, 200);
+    assert.equal(small.headers.get("content-type"), "image/png");
+    assert.equal(small.headers.get("content-length"), String(limit));
+    assert.equal(small.headers.get("access-control-allow-origin"), "lumine-app://editor");
+    assert.equal(small.headers.get("cache-control"), "no-store");
+    assert.equal(await small.text(), "C".repeat(limit));
+    assert.equal(fetch.mock.callCount(), 0);
+
+    const partial = await request("small.PNG", "GET", { Range: "bytes=0-2" });
+    assert.equal(partial.status, 206);
+    assert.equal(await partial.text(), "CCC");
+    assert.equal(await (await request("small.PNG", "HEAD")).text(), "");
+    assert.equal(await (await request("large.png")).text(), "D".repeat(limit + 1));
+    assert.equal(fetch.mock.callCount(), 3);
+  });
+
+  it("relays excess thumbnails while direct reads are in flight and releases every slot", async (t) => {
+    const handler = createHandler();
+    const file = path.join(packageRoot("tiles", { "icon.png": "tile" }), "icon.png");
+    const url = mediaURL(file, handler.mediaKey);
+    const read = async () => {
+      const response = await handler.handleRequest({
+        url,
+        method: "GET",
+        headers: new Headers(),
+        initiatorOrigin: "lumine-app://editor",
+      });
+      assert.equal(await response.text(), "tile");
+    };
+    const fetch = t.mock.method(handler.session, "fetch");
+    const gate = Promise.withResolvers();
+    const open = fs.promises.open;
+    let direct = 0;
+    t.mock.method(fs.promises, "open", async (name, ...args) => {
+      if (name === file && ++direct <= 32) await gate.promise;
+      return open(name, ...args);
+    });
+    const pending = Array.from({ length: 33 }, read);
+    try {
+      await Promise.race(pending);
+      assert.equal(direct, 32);
+      assert.equal(fetch.mock.callCount(), 1);
+    } finally {
+      gate.resolve();
+      await Promise.all(pending);
+    }
+    await read();
+    assert.equal(direct, 33);
+    assert.equal(fetch.mock.callCount(), 1);
+  });
+
+  it("never sends a truncated thumbnail or a response from a retired image request", async (t) => {
+    const handler = createHandler();
+    const file = path.join(packageRoot("images", { "changing.png": "old" }), "changing.png");
+    const read = () =>
+      handler.handleRequest({
+        url: mediaURL(file, handler.mediaKey),
+        method: "GET",
+        headers: new Headers(),
+        initiatorOrigin: "lumine-app://editor",
+      });
+    const open = fs.promises.open;
+    let retire = false;
+    const calls = t.mock.method(fs.promises, "open", (name, ...args) => {
+      if (name === file) {
+        if (retire) handler.beginGeneration();
+        else fs.appendFileSync(file, " and new");
+      }
+      return open(name, ...args);
+    });
+    assert.equal(await (await read()).text(), "old and new");
+    retire = true;
+    assert.equal((await read()).type, "error");
+    assert.equal(calls.mock.calls.filter(({ arguments: args }) => args[0] === file).length, 2);
+  });
 
   it("publishes the startup batch atomically and keeps replacements after late unloads", async () => {
     const handler = createHandler({ safeMode: true });
@@ -177,11 +393,27 @@ describe("Window package resources", () => {
     assert.equal(handler.packages.has("@scope/resource-package"), false);
   });
 
-  it("denies opaque sandbox previews access to a loaded development package", async () => {
+  it("denies file documents access to loaded packages and user assets", async () => {
+    const handler = createHandler();
+    const read = await renderer(handler);
     const root = packageRoot("development", { "value.txt": "package-private-data" });
+    packageRoot("assets", { "value.txt": "user-asset" });
+    publish(handler, "resource-package", root);
+    assert.equal((await read("lumine-assets://local/value.txt")).text, "user-asset");
+    await windows
+      .at(-1)
+      .loadFile(path.join(__dirname, "../../spec/fixtures/package-resource-probe.html"));
+    assert.equal(await read("lumine://resource-package/value.txt"), null);
+    assert.equal(await read("lumine-assets://local/value.txt"), null);
+  });
+
+  it("keeps package and personal resources unreadable to opaque sandbox previews", async () => {
+    const root = packageRoot("development", { "value.txt": "package-private-data" });
+    packageRoot("assets", { "value.txt": "user-asset" });
     const handler = createHandler();
     publish(handler, "resource-package", root);
     const read = await renderer(handler);
+    assert.equal((await read("lumine-assets://local/value.txt")).text, "user-asset");
     assert.strictEqual(
       (await read("lumine://resource-package/value.txt")).text,
       "package-private-data",
@@ -196,17 +428,26 @@ describe("Window package resources", () => {
         resolve(event.data);
       };
       window.addEventListener('message', receive);
-      frame.srcdoc = '<script>fetch("lumine://resource-package/value.txt").then(r => r.text()).then(value => parent.postMessage({value}, "*"), () => parent.postMessage({denied:true}, "*"))<\\/script>';
+      frame.srcdoc = '<script>' +
+        'const urls = ["lumine://resource-package/value.txt", "lumine-assets://local/value.txt"];' +
+        'Promise.all(urls.map(url => fetch(url).then(r => r.text(), () => null)))' +
+        '.then(values => parent.postMessage(values, "*"));<\\/script>';
       document.body.append(frame);
     })`);
-    assert.deepEqual(result, { denied: true });
+    assert.deepEqual(result, [null, null]);
   });
 
-  it("serves native fixed assets, HEAD and encoded Unicode paths without exposing other hosts", async () => {
-    packageRoot("assets", {
+  it("serves personal assets, HEAD and encoded Unicode paths without exposing other hosts", async () => {
+    const assets = packageRoot("assets", {
       "zażółć.txt": "asset",
       "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" />',
     });
+    const outside = packageRoot("external", { "value.txt": "external" });
+    fs.symlinkSync(
+      outside,
+      path.join(assets, "external"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
     const handler = createHandler();
     const read = await renderer(handler);
     assert.strictEqual(
@@ -216,10 +457,18 @@ describe("Window package resources", () => {
     const svg = await read("lumine-assets://local/icon.svg", { method: "HEAD" });
     assert.strictEqual(svg.text, "");
     assert.ok(svg.type.includes("image/svg+xml"));
+    const partial = await read("lumine-assets://local/za%C5%BC%C3%B3%C5%82%C4%87.txt", {
+      headers: { Range: "bytes=1-3" },
+    });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.text, "sse");
     assert.equal(await read("lumine-assets://other/icon.svg"), null);
+    assert.equal(await read("lumine-assets://local/external/value.txt"), null);
+    assert.equal(await read("lumine-assets://local/..%2fexternal%2fvalue.txt"), null);
     assert.equal(await read("lumine-assets://local/"), null);
     assert.equal(await read("lumine-assets://local/icon.svg", { method: "POST" }), null);
-    assert.notEqual(handler.session.protocol.getSource("lumine-assets"), null);
+    assert.equal(handler.session.protocol.getSource("lumine-assets"), null);
+    assert.ok(handler.session.protocol.getSource("lumine-app"));
     assert.equal(handler.session.protocol.getSource("lumine"), null);
   });
 
@@ -254,6 +503,8 @@ describe("Window package resources", () => {
       "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" />',
     });
     const archive = path.join(directory, "package.asar");
+    packageRoot("archive-source/static", { "index.html": "<!doctype html><title>Archive</title>" });
+    packageRoot("archive-source/resources/app-icons", { "icon.txt": "icon" });
     await require("@electron/asar").createPackage(source, archive);
     // Electron holds opened archives for the process lifetime. Keep that cache
     // in a child so Windows can remove the fixture when this test completes.

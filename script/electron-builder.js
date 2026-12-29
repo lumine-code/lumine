@@ -55,6 +55,18 @@ const ICONS = {
 
 let options = {
   appId,
+  // The trusted application has its own origin. Local HTML used for printing
+  // has no reason to inherit Electron's extended file: permissions.
+  electronFuses: { grantFileProtocolExtraPrivileges: false },
+  // extraResources excludes its source from app.asar. Keep the editor's
+  // scalable logo in the archive and also supply it to Linux packagers.
+  async afterPack({ electronPlatformName, appOutDir, packager }) {
+    if (electronPlatformName !== "linux") return;
+    await FS.copyFile(
+      Path.join(packager.projectDir, ICONS.svg),
+      Path.join(packager.getResourcesDir(appOutDir), `${baseName}.svg`),
+    );
+  },
   nativeModules: { npmRebuild: false },
   publish: null,
   artifactBuildCompleted: addPortableZipMarker,
@@ -325,17 +337,7 @@ let options = {
       // winattr's fswin dependency ships Windows-only prebuilds without os metadata.
       // Keep its JS and legal files, but omit inactive PE binaries on Unix.
       files: ["!**/node_modules/fswin/**/*.node"],
-      extraResources: [
-        { from: "lumine.sh", to: `${baseName}.sh` },
-        {
-          // Extra SVG icon included in the resources folder to give a chance to
-          // Linux packagers to add a scalable desktop icon under
-          // `/usr/share/icons/hicolor/scalable`
-          // (used only by desktops to show it on bar/switcher and app menus).
-          from: ICONS.svg,
-          to: `${baseName}.svg`,
-        },
-      ],
+      extraResources: [{ from: "lumine.sh", to: `${baseName}.sh` }],
     },
   },
 

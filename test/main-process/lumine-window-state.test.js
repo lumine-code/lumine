@@ -372,29 +372,17 @@ describe("LumineWindow", () => {
     it("preserves browser storage for the same desktop identity and isolates another identity", async () => {
       const crypto = require("node:crypto");
       const fixture = nodeFs.mkdtempSync(path.join(os.tmpdir(), "lumine-window-storage-"));
-      const file = path.join(fixture, "index.html");
-      nodeFs.writeFileSync(file, "<!doctype html><title>Window storage</title>");
-      class StorageWindow extends BrowserWindow {
-        loadURL() {
-          return super.loadFile(file);
-        }
-      }
-      const register = app.registerLumineWindow.bind(app);
-      app.registerLumineWindow = (window) => {
-        register(window);
-        LumineApplication.prototype.registerLumineWindow.call(app, window);
-      };
-      const remove = app.removeWindow;
-      app.removeWindow = (window) => {
-        LumineApplication.prototype.unregisterLumineWindow.call(app, window);
-        remove(window);
-      };
+      nodeFs.mkdirSync(path.join(fixture, "static"));
+      nodeFs.mkdirSync(path.join(fixture, "resources/app-icons"), { recursive: true });
+      nodeFs.writeFileSync(
+        path.join(fixture, "static/index.html"),
+        "<!doctype html><title>Window storage</title>",
+      );
       let window;
       const open = async (windowStateId) => {
         window = new LumineWindow(app, service, {
-          browserWindowConstructor: StorageWindow,
           windowStateId,
-          resourcePath: path.resolve(__dirname, "../.."),
+          resourcePath: fixture,
         });
         await emitterEventPromise(window.browserWindow.webContents, "did-finish-load");
         return window.browserWindow.webContents;
@@ -408,6 +396,7 @@ describe("LumineWindow", () => {
       const identity = crypto.randomUUID();
       try {
         const first = await open(identity);
+        assert.equal(await first.executeJavaScript("location.origin"), "lumine-app://editor");
         await first.executeJavaScript('localStorage.setItem("session-cache", "retained")');
         await close();
         const reopened = await open(identity);

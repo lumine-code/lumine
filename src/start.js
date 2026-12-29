@@ -1,5 +1,5 @@
 require("./platform/electron-rm-sync-compatibility");
-const { app, crashReporter } = require("electron");
+const { app, crashReporter, protocol } = require("electron");
 const path = require("path");
 const parseCommandLine = require("./app/cli/parse-arguments");
 const { getAppArguments } = require("./app/cli/options");
@@ -37,6 +37,9 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     }
   });
 
+  // Use the selected source tree's schemes before Electron becomes ready.
+  // The actual directories are registered separately in each window's session.
+  protocol.registerSchemesAsPrivileged(require("./app/main/application-protocol").schemes);
   configureChromiumFeatures(app.commandLine);
 
   const args = parseCommandLine(

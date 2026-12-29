@@ -20,6 +20,37 @@ const MANIFEST_FILENAMES = ["package.json", "package.jsonc"];
 const RECOVERY_PREFIX = ".lumine-recovery-";
 const BACKUP_PREFIX = ".lumine-backup-";
 
+// Codeload restricts browser reads to GitHub's own origin. Keep this transfer
+// in the installer, scoped to the exact commit archive chosen for installation.
+function fetchGitHubArchive(url) {
+  const target = new URL(url);
+  if (
+    target.origin !== "https://codeload.github.com" ||
+    target.username ||
+    target.password ||
+    target.search ||
+    target.hash ||
+    !/^\/[\w.-]+\/[\w.-]+\/tar\.gz\/[a-f0-9]{40}$/.test(target.pathname)
+  ) {
+    throw new Error("Expected a GitHub commit archive URL.");
+  }
+  const https = require("node:https");
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      target,
+      { agent: new https.Agent({ proxyEnv: process.env }), headers: { "User-Agent": "Lumine" } },
+      (body) => {
+        const status = body.statusCode;
+        // A redirect must not transfer the install to an unreviewed host or ref.
+        if (status !== 200) body.destroy();
+        resolve({ ok: status === 200, status, body });
+      },
+    );
+    request.on("error", reject);
+    request.setTimeout(30000, () => request.destroy(new Error("Package download timed out.")));
+  });
+}
+
 function resolveManifestPath(directory) {
   for (const filename of MANIFEST_FILENAMES) {
     const candidate = path.join(directory, filename);
@@ -55,7 +86,7 @@ class PackageInstallationService {
     capture,
     resolveSource,
     lumineVersion,
-    fetchUrl = (url) => fetch(url, { redirect: "follow" }),
+    fetchUrl = fetchGitHubArchive,
     beforeSwap = async () => {},
     afterSwap = async () => {},
     beforeRollback = async () => {},
@@ -375,7 +406,11 @@ class PackageInstallationService {
       );
     }
 
-    await fs.promises.writeFile(archivePath, Buffer.from(await response.arrayBuffer()));
+    // Stream the archive into staging without buffering a second copy in the renderer.
+    await fs.promises.writeFile(
+      archivePath,
+      response.body ?? Buffer.from(await response.arrayBuffer()),
+    );
 
     const archivedSha = await readArchivedCommit(archivePath);
     if (archivedSha && archivedSha !== resolved.sha.toLowerCase()) {

@@ -5,6 +5,7 @@
 const assert = require("node:assert/strict");
 const { spawn, spawnSync } = require("node:child_process");
 const { addAbortListener } = require("node:events");
+const { createRequire } = require("node:module");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -21,6 +22,12 @@ async function checkEditor({ archive, home, document, row }) {
   const { window, workspace } = lumine;
   await window.whenLoaded();
   assert.equal(window.isDevMode(), false, "expected normal mode");
+  assert.equal(globalThis.location.href, "lumine-app://editor/static/index.html");
+  assert.equal(globalThis.crossOriginIsolated, true, "editor document is not isolated");
+  const icon = new globalThis.Image();
+  icon.src = "../resources/app-icons/lumine.png";
+  await icon.decode();
+  assert.ok(icon.naturalWidth > 0, "missing packaged application icon");
   assert.equal(
     path.relative(path.dirname(archive), process.resourcesPath),
     "",
@@ -131,6 +138,12 @@ async function smokeBuiltApp(archive, scratchRoot) {
   const platform = platformForArchive(archive);
   const executable = executableForArchive(archive, platform);
   assert.ok(fs.existsSync(executable), `Missing packaged executable: ${executable}`);
+  // Read the packaged binary with the same fuse library used by the builder.
+  const builder = createRequire(require.resolve("electron-builder"));
+  const packager = createRequire(builder.resolve("app-builder-lib"));
+  const { getCurrentFuseWire, FuseV1Options, FuseState } = packager("@electron/fuses");
+  const wire = await getCurrentFuseWire(executable);
+  assert.equal(wire[FuseV1Options.GrantFileProtocolExtraPrivileges], FuseState.DISABLE);
 
   const scratch = fs.mkdtempSync(path.join(scratchRoot, "lumine-release-smoke-"));
   const logFile = path.join(scratch, "electron.log");

@@ -258,6 +258,13 @@ async function fixture(
     launchers[platform === "win32" ? "resources/win/lumine.sh" : "lumine.sh"],
   );
   write(resources, "lumine.js", launchers["resources/lumine.js"]);
+  if (platform === "linux") {
+    await whatToBuild().afterPack({
+      electronPlatformName: "linux",
+      appOutDir: path.dirname(resources),
+      packager: { projectDir: repoRoot, getResourcesDir: () => resources },
+    });
+  }
   // A sibling manifest must never stand in for the one the app actually reads.
   write(resources, "package.json", { lumineMetadata: {} });
   if (platform === "win32") {
@@ -283,6 +290,21 @@ test("rejects a Windows package with a missing crash helper", async (t) => {
     () => checkBuiltApp(archive, { repoRoot }),
     /Missing Windows extra file: Lumine_wer/,
   );
+});
+
+test("packaged windows do not grant Electron's extra file protocol privileges", () => {
+  assert.equal(whatToBuild().electronFuses.grantFileProtocolExtraPrivileges, false);
+});
+
+test("keeps the Linux desktop icon alongside the runtime SVG in the archive", async (t) => {
+  const { archive, repoRoot } = await fixture(t, { platform: "linux" });
+  const resources = path.dirname(archive);
+  const desktop = path.join(resources, "lumine.svg");
+  const icon = "resources/app-icons/lumine.svg";
+  assert.ok(!whatToBuild().linux.fileOptions.extraResources.some(({ from }) => from === icon));
+  assert.deepEqual(fs.readFileSync(desktop), asar.extractFile(archive, path.normalize(icon)));
+  fs.unlinkSync(desktop);
+  assert.throws(() => checkBuiltApp(archive, { repoRoot }), /Linux desktop icon/);
 });
 
 test("packages exactly one shell launcher for each target platform", () => {
@@ -708,6 +730,10 @@ test("rejects wrong platform menus, incomplete bundled metadata, and changed pin
 
 test("rejects missing parser, query, snippets, and package main files", async (t) => {
   const omitted = [
+    "src/app/main/application-protocol.js",
+    "src/app/main/lumine-protocol-handler.js",
+    "src/app/media-url.js",
+    "resources/app-icons/lumine.svg",
     "src/app/renderer/initialize-window.js",
     "src/syntax/worker/bootstrap.js",
     "src/tools/math/worker.js",
