@@ -309,7 +309,7 @@ describe("Workspace", () => {
         const incoming = buildItem("New generation item");
         if (adoptPersistentItem) newPane.addItem(persistent);
         newPane.addItem(incoming);
-        isolatedWorkspace.destroyedItemURIs = ["new-generation-history"];
+        isolatedWorkspace.closedItems.restore(["new-generation-history"]);
         release(true);
         await rejected;
 
@@ -317,7 +317,7 @@ describe("Workspace", () => {
         assert.equal(newPane.isDestroyed(), false);
         assert.ok(newPane.getItems().includes(incoming));
         assert.equal(incoming.destroy.mock.callCount(), 0);
-        assert.deepEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]);
+        assert.deepEqual(isolatedWorkspace.closedItems.serialize(), ["new-generation-history"]);
         if (adoptPersistentItem) {
           assert.equal(isolatedWorkspace.paneForItem(persistent), newPane);
           assert.equal(persistent.destroy.mock.callCount(), 0);
@@ -387,7 +387,7 @@ describe("Workspace", () => {
             newPane = isolatedWorkspace.getCenter().getActivePane();
             if (adoptFirst) newPane.addItem(first);
             newPane.addItem(incoming);
-            isolatedWorkspace.destroyedItemURIs = ["new-generation-history"];
+            isolatedWorkspace.closedItems.restore(["new-generation-history"]);
           });
           try {
             const failure = await runLayoutChange(operation).catch((error) => error);
@@ -396,7 +396,7 @@ describe("Workspace", () => {
             assert.equal(newPane.isDestroyed(), false);
             assert.ok(newPane.getItems().includes(incoming));
             assert.equal(incoming.destroy.mock.callCount(), 0);
-            assert.deepEqual(isolatedWorkspace.destroyedItemURIs, ["new-generation-history"]);
+            assert.deepEqual(isolatedWorkspace.closedItems.serialize(), ["new-generation-history"]);
             if (adoptFirst) {
               assert.equal(isolatedWorkspace.paneForItem(first), newPane);
               assert.equal(first.destroy.mock.callCount(), 0);

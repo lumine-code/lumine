@@ -248,7 +248,7 @@ describe("Dock", () => {
       const opened = [];
       const events = workspace.onDidOpen((event) => opened.push(event.item));
       const uri = item.getURI();
-      workspace.destroyedItemURIs.push(uri);
+      workspace.closedItems.record(uri);
       let switched = false;
       item.getURI = () => {
         if (!switched) {
@@ -262,7 +262,7 @@ describe("Dock", () => {
         assert.equal(switched, true);
         assert.ok(dock.getActivePaneItem() === other);
         assert.equal(opened.length, 0);
-        assert.ok(workspace.destroyedItemURIs.includes(uri));
+        assert.ok(workspace.closedItems.has(uri));
         assert.equal(shown, undefined);
       } finally {
         events.dispose();

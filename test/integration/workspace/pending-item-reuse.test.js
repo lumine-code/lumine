@@ -119,8 +119,8 @@ describe("Pending pane item reuse", () => {
       newURI: "preview://b",
     });
     globalThis.assertCalledWith(hook, "preview://b:uri-opened");
-    assert.ok(workspace.destroyedItemURIs.includes("preview://a"));
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://b"));
+    assert.ok(workspace.closedItems.has("preview://a"));
+    assert.ok(!workspace.closedItems.has("preview://b"));
     assert.equal(workspace.incoming.size, 0);
     subscription.dispose();
     uriSubscription.dispose();
@@ -139,8 +139,8 @@ describe("Pending pane item reuse", () => {
     assert.equal(await b.opened, undefined);
     assert.equal(item.getURI(), "preview://c");
     assert.equal(opened.mock.callCount(), 1);
-    assert.ok(workspace.destroyedItemURIs.includes("preview://a"));
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://b"));
+    assert.ok(workspace.closedItems.has("preview://a"));
+    assert.ok(!workspace.closedItems.has("preview://b"));
     subscription.dispose();
   });
 
@@ -158,9 +158,9 @@ describe("Pending pane item reuse", () => {
     requests.find((request) => request.uri === "preview://c").gate.resolve();
     assert.equal(await chainedOpen, item);
     assert.equal(item.getURI(), "preview://c");
-    assert.ok(workspace.destroyedItemURIs.includes("preview://a"));
-    assert.ok(workspace.destroyedItemURIs.includes("preview://b"));
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://c"));
+    assert.ok(workspace.closedItems.has("preview://a"));
+    assert.ok(workspace.closedItems.has("preview://b"));
+    assert.ok(!workspace.closedItems.has("preview://c"));
     subscription.dispose();
   });
 
@@ -259,7 +259,7 @@ describe("Pending pane item reuse", () => {
     assert.equal(pane.getPendingItem(), item);
     assert.equal(item.getURI(), "preview://a");
     assert.equal(item.isDestroyed(), false);
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://a"));
+    assert.ok(!workspace.closedItems.has("preview://a"));
     assert.equal(workspace.incoming.size, 0);
   });
 
@@ -280,7 +280,7 @@ describe("Pending pane item reuse", () => {
     assert.equal(pane.getPendingItem(), item);
     assert.equal(item.getURI(), "preview://a");
     assert.equal(item.isDestroyed(), false);
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://a"));
+    assert.ok(!workspace.closedItems.has("preview://a"));
     assert.equal(workspace.incoming.size, 0);
     reusePendingItem = async (pendingItem, uri) => {
       pendingItem.setURI(uri);
@@ -505,7 +505,7 @@ describe("Pending pane item reuse", () => {
     assert.equal(await opening, undefined);
     assert.deepEqual(workspace.getPaneItems(), []);
     assert.equal(opened.mock.callCount(), 0);
-    assert.ok(!workspace.destroyedItemURIs.includes(uri));
+    assert.ok(!workspace.closedItems.has(uri));
     subscription.dispose();
     custom.dispose();
   });
@@ -541,7 +541,7 @@ describe("Pending pane item reuse", () => {
       assert.deepEqual(workspace.getCenter().getPanes(), panes);
       assert.equal(opened.mock.callCount(), 0);
       assert.equal(hook.mock.callCount(), 0);
-      assert.ok(!workspace.destroyedItemURIs.includes(uri));
+      assert.ok(!workspace.closedItems.has(uri));
       subscription.dispose();
       custom.dispose();
     });
@@ -604,7 +604,7 @@ describe("Pending pane item reuse", () => {
     assert.equal(item.isDestroyed(), true);
     assert.ok(!workspace.getPaneItems().includes(item));
     assert.equal(opened.mock.callCount(), 0);
-    assert.ok(!workspace.destroyedItemURIs.includes(uri));
+    assert.ok(!workspace.closedItems.has(uri));
     subscription.dispose();
     custom.dispose();
   });
@@ -624,7 +624,7 @@ describe("Pending pane item reuse", () => {
     assert.equal(opener.mock.callCount(), 0);
     assert.deepEqual(workspace.getPaneItems(), []);
     assert.equal(opened.mock.callCount(), 0);
-    assert.ok(!workspace.destroyedItemURIs.includes("preview://located"));
+    assert.ok(!workspace.closedItems.has("preview://located"));
     subscription.dispose();
   });
 
@@ -722,7 +722,7 @@ describe("Pending pane item reuse", () => {
         false,
       );
       assert.equal(hook.mock.callCount(), 0);
-      assert.ok(!localWorkspace.destroyedItemURIs.includes(uri));
+      assert.ok(!localWorkspace.closedItems.has(uri));
     } finally {
       environment.destroy();
     }

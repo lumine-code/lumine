@@ -40,6 +40,7 @@ const observeDockItemVisibility = require("./items/dock-item-visibility");
 const EditorBufferObservers = require("./items/editor-buffer-observers");
 const EditorGrammarObservers = require("./items/editor-grammar-observers");
 const ActiveItemObservers = require("./items/active-item-observers");
+const ClosedItemHistory = require("./items/closed-item-history");
 const WorkspaceObservations = require("./items/workspace-observations");
 const WorkspaceItemIndex = require("./items/item-index");
 const CommandAvailabilityObserver = require("../commands/availability-observer");
@@ -310,6 +311,7 @@ module.exports = class Workspace extends Model {
   #projectStateChanges = new Set();
   #resettingItemOpens = 0;
   #layoutGeneration = 0;
+  #restoreRevision = 0;
   #itemIndex = new WorkspaceItemIndex(this);
   #paneItemRegistry = new ItemRegistry({ onAdd: (item) => this.#itemIndex.register(item) });
   #commandContext = new PaneCommandContext(this, this.#paneItemRegistry, (pane) =>
@@ -385,7 +387,7 @@ module.exports = class Workspace extends Model {
     this.#itemOpenRequests = new ItemOpenRequestManager({ isAvailable });
     this.#dockItems = new DockItemPresentation(this, isAvailable);
     this.paneItemURIs = new WeakMap();
-    this.destroyedItemURIs = [];
+    this.closedItems = new ClosedItemHistory();
     this.longTitles = null;
 
     this.#search = new WorkspaceSearch({ config: this.config, project: this.project });
@@ -869,7 +871,7 @@ module.exports = class Workspace extends Model {
 
       this.#openerRegistry.reset();
       this.#dockItems.restore();
-      this.destroyedItemURIs = [];
+      this.closedItems.clear();
       this.invalidateLongTitles();
       if (this.element) {
         this.element.destroy();
@@ -911,7 +913,7 @@ module.exports = class Workspace extends Model {
     return {
       deserializer: "Workspace",
       packagesWithActiveGrammars: this.getPackageNamesWithActiveGrammars(),
-      destroyedItemURIs: this.destroyedItemURIs.slice(),
+      destroyedItemURIs: this.closedItems.serialize(),
       dockItemLocations: this.#dockItems.serialize(),
       paneContainers: {
         center: this.paneContainers.center.serialize(),
@@ -972,7 +974,7 @@ module.exports = class Workspace extends Model {
   //     Defaults to all four. {@link Project#setState} passes `['center']`, because
   //     the docks belong to the window rather than to the project it has open.
   deserialize(state, deserializerManager, options = {}, assertCurrent = () => {}) {
-    const assertLayoutCurrent = this.#layoutGuard(assertCurrent);
+    const assertLayoutCurrent = this.#layoutGuard(assertCurrent, ++this.#restoreRevision);
     assertLayoutCurrent();
     const locations = options.locations || ALL_LOCATIONS;
     const packagesWithActiveGrammars =
@@ -984,13 +986,10 @@ module.exports = class Workspace extends Model {
         assertLayoutCurrent();
       }
     }
-    if (state.destroyedItemURIs != null) {
-      this.destroyedItemURIs = state.destroyedItemURIs;
-    }
-
     new LayoutChange(this, locations, assertLayoutCurrent).restore(
       state.paneContainers,
       deserializerManager,
+      state.destroyedItemURIs,
     );
   }
 
@@ -1043,11 +1042,15 @@ module.exports = class Workspace extends Model {
     );
   }
 
-  #layoutGuard(assertCurrent) {
+  #layoutGuard(assertCurrent, restoreRevision) {
     const generation = this.#layoutGeneration;
     return () => {
       assertCurrent();
-      if (!this.isAlive() || this.#layoutGeneration !== generation) {
+      if (
+        !this.isAlive() ||
+        this.#layoutGeneration !== generation ||
+        (restoreRevision != null && this.#restoreRevision !== restoreRevision)
+      ) {
         throw Object.assign(new Error("Workspace layout change was cancelled"), {
           code: "ABORT_ERR",
         });
@@ -1800,7 +1803,7 @@ module.exports = class Workspace extends Model {
   recordReusedPendingItemURI(request) {
     if (request.historyRecorded || request.oldURI == null) return;
     request.historyRecorded = true;
-    this.destroyedItemURIs.push(request.oldURI);
+    this.closedItems.record(request.oldURI);
   }
 
   /**
@@ -2372,12 +2375,10 @@ module.exports = class Workspace extends Model {
    * @category Opening
    */
   reopenItem() {
-    const uri = this.destroyedItemURIs.pop();
-    if (uri) {
-      return this.open(uri);
-    } else {
+    if (!this.isAlive() || this.#resettingItemOpens || this.projectStateChanging)
       return Promise.resolve();
-    }
+    const uri = this.closedItems.take();
+    return uri ? this.open(uri) : Promise.resolve();
   }
 
   /**
@@ -3175,38 +3176,17 @@ module.exports = class Workspace extends Model {
     }
   }
 
-  // Removes the item's uri from the list of potential items to reopen.
   itemOpened(item) {
-    let uri;
-    if (typeof item.getURI === "function") {
-      uri = item.getURI();
-    } else if (typeof item.getUri === "function") {
-      uri = item.getUri();
-    }
-
-    this.forgetClosedItemURI(uri);
+    this.closedItems.forget(this.getItemURI(item));
   }
 
   forgetClosedItemURI(uri) {
-    if (uri != null) {
-      const index = this.destroyedItemURIs.indexOf(uri);
-      if (index >= 0) this.destroyedItemURIs.splice(index, 1);
-    }
+    this.closedItems.forget(uri);
   }
 
-  // Adds the destroyed item's uri to the list of items to reopen.
   didDestroyPaneItem({ item }) {
     this.invalidateLongTitles();
-    let uri;
-    if (typeof item.getURI === "function") {
-      uri = item.getURI();
-    } else if (typeof item.getUri === "function") {
-      uri = item.getUri();
-    }
-
-    if (uri != null) {
-      this.destroyedItemURIs.push(uri);
-    }
+    this.closedItems.record(this.getItemURI(item));
   }
 
   // Called by Model superclass when destroyed

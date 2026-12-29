@@ -18,12 +18,18 @@ module.exports = class LayoutChange {
     return this.workspace.getPanesIn(this.locations);
   }
 
-  restore(containers, deserializers) {
+  restore(containers, deserializers, closedURIs) {
     const detached = [];
     try {
       if (containers) {
         this.#detach(detached);
         this.#destroyPanes();
+      }
+      // Teardown emits close events for outgoing tabs. Only install the new
+      // history after that work succeeds and the restore still owns the layout.
+      this.guard();
+      if (closedURIs != null) this.workspace.closedItems.restore(closedURIs);
+      if (containers) {
         for (const location of this.locations) {
           this.guard();
           this.workspace.paneContainers[location].deserialize(containers[location], deserializers);
@@ -126,7 +132,7 @@ module.exports = class LayoutChange {
     const workspace = this.workspace;
     for (const entry of detached) this.#attach(entry);
     this.guard();
-    if (clearHistory) workspace.destroyedItemURIs = [];
+    if (clearHistory) workspace.closedItems.clear();
     workspace.refreshCenterEditors();
   }
 
