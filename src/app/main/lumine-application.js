@@ -367,7 +367,9 @@ module.exports = class LumineApplication extends EventEmitter {
     let optionsForWindowsToOpen = [];
     let shouldReopenPreviousWindows = false;
 
-    if (options.test) {
+    // A clear launch must reach the new window with its original options.
+    // Restoring saved windows first can replace that request altogether.
+    if (options.test || options.clearWindowState) {
       optionsForWindowsToOpen.push(options);
     } else if (options.newWindow) {
       shouldReopenPreviousWindows = false;
@@ -381,7 +383,7 @@ module.exports = class LumineApplication extends EventEmitter {
       shouldReopenPreviousWindows = this.config.get("core.restorePreviousState") !== "no";
     }
 
-    if (!options.test) {
+    if (!options.test && !options.clearWindowState) {
       const previousWindowOptions = await this.loadPreviousWindowOptions();
       if (shouldReopenPreviousWindows) {
         optionsForWindowsToOpen = [...previousWindowOptions, ...optionsForWindowsToOpen];

@@ -72,6 +72,22 @@ describe("LumineApplication", function () {
           });
         });
 
+        for (const restore of ["no", "yes", "always"]) {
+          for (const paths of [[], ["a/1.md"]]) {
+            it(`honors --clear-window-state with ${restore} restoration and ${paths.length} requested files`, async (t) => {
+              app.config.set("core.restorePreviousState", restore);
+              const saved = t.mock.method(app, "loadPreviousWindowOptions");
+              const request = t.mock.method(app, "openWithOptions");
+              const options = parseCommandLine(["--clear-window-state"]);
+              await scenario.launch({ ...options, app, pathsToOpen: paths });
+              assert.equal(saved.mock.callCount(), 0);
+              assert.equal(request.mock.callCount(), 1);
+              assert.equal(request.mock.calls[0].arguments[0].clearWindowState, true);
+              scenario.assert(paths.length ? "[_ 1.md]" : "[_ _]");
+            });
+          }
+        }
+
         describe('with core.restorePreviousState set to "no"', function () {
           beforeEach(function () {
             app.config.set("core.restorePreviousState", "no");
