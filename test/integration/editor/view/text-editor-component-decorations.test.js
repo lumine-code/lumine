@@ -415,6 +415,42 @@ describe("TextEditorComponent", () => {
       );
     });
 
+    it("keeps selection regions through a reversal and clears obsolete width constraints", async () => {
+      const { component, element, editor } = buildComponent({
+        text: "abcdefghijk\nsecond line\nthird line\nfourth line",
+      });
+      const select = async (row, column, reversed = false) => {
+        editor.setSelectedScreenRange(
+          [
+            [0, 1],
+            [row, column],
+          ],
+          { reversed },
+        );
+        await component.getNextUpdatePromise();
+        return [...element.querySelectorAll(".highlight.selection .region")];
+      };
+      const [first] = await select(0, 6);
+      assert.ok(parseFloat(first.style.width) > 0);
+      assert.equal(first.style.right, "");
+      const full = await select(2, 4);
+      assert.equal(full.length, 3);
+      assert.ok(full[0] === first);
+      assert.equal(first.style.width, "");
+      assert.equal(first.style.right, "0px");
+      const reversed = await select(3, 5, true);
+      assert.equal(reversed.length, 3);
+      assert.ok(reversed.every((node, i) => node === full[i]));
+      assert.equal(editor.getLastSelection().isReversed(), true);
+      const short = await select(0, 4);
+      assert.equal(short.length, 1);
+      assert.ok(short[0] === first);
+      assert.equal(first.style.right, "");
+      assert.ok(parseFloat(first.style.width) > 0);
+      assert.equal(full[1].isConnected || full[2].isConnected, false);
+      expectHighlightRegionsToSpanRange(component, short, 0, 1, 4);
+    });
+
     it("renders single-line highlights", async () => {
       const { component, element, editor } = buildComponent();
       const marker = editor.markScreenRange([

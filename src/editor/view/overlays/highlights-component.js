@@ -193,89 +193,50 @@ class HighlightComponent {
       this.lastClassName = rootClassName;
     }
 
-    const children = [];
+    let count = 0;
+    const region = (top, left, width, height) => {
+      // Reuse the region as its endpoint moves. A full-width run uses
+      // right instead of width, so clear the old constraint in both directions.
+      let child = this.element.children[count++];
+      if (!child) {
+        child = this.element.ownerDocument.createElement("div");
+        child.style.position = "absolute";
+        child.style.boxSizing = "border-box";
+        this.element.appendChild(child);
+      }
+      if (child.className !== regionClassName) child.className = regionClassName;
+      const style = child.style;
+      style.top = top + "px";
+      style.left = left + "px";
+      style.height = Math.max(0, height) + "px";
+      style.width = width == null ? "" : Math.max(0, width) + "px";
+      style.right = width == null ? "0px" : "";
+    };
     if (screenRange.start.row === screenRange.end.row) {
-      // Single line select.
-      //
-      // On both the starting and ending lines, we might need to draw more than
-      // one decoration if there’s a mix of LTR and RTL text.
-      for (const r of startRects) {
-        // `startPixelTop` is the best indicator of where the decoration
-        // should start vertically; the `rect` just gets used for its
-        // `left` and `width`.
-        children.push(
-          buildRegion(regionClassName, {
-            top: startPixelTop + "px",
-            left: r.left + "px",
-            width: r.width + "px",
-            height: lineHeight + "px",
-          }),
-        );
-      }
+      // One row can contain several bidirectional runs.
+      for (const r of startRects) region(startPixelTop, r.left, r.width, lineHeight);
     } else {
-      // Multi-line select.
-      // Rightmost highlight extends all the way to the end of the line.
-      let rightmostRect;
-      for (let startRect of startRects) {
-        if (!rightmostRect || startRect.right > rightmostRect.right) {
-          rightmostRect = startRect;
-        }
-      }
-      for (const r of startRects) {
-        const style = {
-          top: startPixelTop + "px",
-          left: r.left + "px",
-          height: lineHeight + "px",
-        };
-
-        if (r === rightmostRect) {
-          style.right = 0;
-        } else {
-          style.width = r.width + "px";
-        }
-
-        children.push(buildRegion(regionClassName, style));
-      }
-
-      if (screenRange.end.row - screenRange.start.row > 1) {
-        // If there's at least one fully selected row in between the starting
-        // and ending lines of the selection, we can represent all of it with a
-        // single decoration.
-        children.push(
-          buildRegion(regionClassName, {
-            top: startPixelTop + lineHeight + "px",
-            left: 0,
-            right: 0,
-            height: endPixelTop - startPixelTop - lineHeight * 2 + "px",
-          }),
-        );
-      }
-
+      let rightmost;
+      for (const r of startRects) if (!rightmost || r.right > rightmost.right) rightmost = r;
+      for (const r of startRects)
+        region(startPixelTop, r.left, r === rightmost ? null : r.width, lineHeight);
+      if (screenRange.end.row - screenRange.start.row > 1)
+        region(startPixelTop + lineHeight, 0, null, endPixelTop - startPixelTop - lineHeight * 2);
       if (endRects) {
-        // Leftmost highlight extends all the way to the start of the line.
-        let leftmostRect;
-        for (const endRect of endRects) {
-          if (!leftmostRect || endRect.left < leftmostRect.left) {
-            leftmostRect = endRect;
-          }
-        }
+        let leftmost;
+        for (const r of endRects) if (!leftmost || r.left < leftmost.left) leftmost = r;
         for (const r of endRects) {
-          const style = {
-            top: endPixelTop - lineHeight + "px",
-            left: r.left + "px",
-            width: r.width + "px",
-            height: lineHeight + "px",
-          };
-          if (r === leftmostRect) {
-            style.width = r.left + r.width + "px";
-            style.left = 0;
-          }
-          children.push(buildRegion(regionClassName, style));
+          const first = r === leftmost;
+          region(
+            endPixelTop - lineHeight,
+            first ? 0 : r.left,
+            first ? r.left + r.width : r.width,
+            lineHeight,
+          );
         }
       }
     }
-
-    this.element.replaceChildren(...children);
+    while (this.element.childElementCount > count) this.element.lastElementChild.remove();
   }
 }
 
@@ -287,15 +248,4 @@ function sameHorizontalRects(a, b) {
       return false;
   }
   return true;
-}
-
-function buildRegion(className, style) {
-  const region = document.createElement("div");
-  region.className = className;
-  region.style.position = "absolute";
-  region.style.boxSizing = "border-box";
-  for (const key in style) {
-    region.style[key] = style[key];
-  }
-  return region;
 }

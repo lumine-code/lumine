@@ -57,6 +57,30 @@ describe("Gutter row replacement", () => {
     container.element.remove();
   });
 
+  it("publishes the dragged line number in the final write before paint", () => {
+    const next = props([0, 1, 2]);
+    next.rootComponent = { ...rootComponent, extendSelectionOnScroll() {} };
+    next.activeBufferRow = 2;
+    const active = () => tile.element.querySelector(".active-line-number").textContent.trim();
+    assert.equal(active(), "1");
+    container.update(next);
+    assert.equal(active(), "1");
+    container.update({ ...next, measuredContent: true });
+    assert.equal(active(), "3");
+    next.activeBufferRow = 1;
+    next.rootComponent.remeasureGutterDimensions = true;
+    container.update(next);
+    assert.equal(active(), "2");
+  });
+
+  it("keeps measuring a changed gutter window on the first pass of a drag", () => {
+    const next = props([2, 3, 4, 5]);
+    next.rootComponent = { ...rootComponent, extendSelectionOnScroll() {} };
+    container.update(next);
+    assert.equal(tile.element.childElementCount, 4);
+    assert.equal(tile.element.firstChild.textContent.trim(), "3");
+  });
+
   it("reuses disjoint row slots while preserving labels, folding icons, classes and row maps", () => {
     const originalRows = [...tile.element.children];
     const originalText = originalRows.map((row) => row.firstChild);

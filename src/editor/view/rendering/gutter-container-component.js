@@ -35,7 +35,8 @@ module.exports = class GutterContainerComponent {
   }
 
   update(props) {
-    if (this.shouldUpdate(props)) {
+    if (this.deferredNumbers || this.shouldUpdate(props)) {
+      this.deferredNumbers = false;
       this.props = props;
       this.updateGutters();
     }
@@ -74,7 +75,12 @@ module.exports = class GutterContainerComponent {
 
         const gutterProps = this.buildLineNumberGutterProps(gutter);
         if (gutterComponent) {
-          gutterComponent.update(gutterProps);
+          // A moving selection changes the active number before the
+          // editor measures its caret and highlights. Leave the stable
+          // gutter alone until the final write of this same update.
+          if (this.deferLineNumbers(gutterComponent.props, gutterProps)) {
+            this.deferredNumbers = true;
+          } else gutterComponent.update(gutterProps);
         } else {
           gutterComponent = new LineNumberGutterComponent(gutterProps);
           this.gutterComponentsByGutter.set(gutter, gutterComponent);
@@ -114,6 +120,27 @@ module.exports = class GutterContainerComponent {
     this.gutterComponentsByGutter.forEach((gutterComponent, gutter) => {
       if (!seenGutters.has(gutter)) this.unmountGutter(gutter, gutterComponent);
     });
+  }
+
+  deferLineNumbers(previous, next) {
+    const owner = this.props.rootComponent;
+    return (
+      !this.props.measuredContent &&
+      owner.extendSelectionOnScroll &&
+      !owner.remeasureGutterDimensions &&
+      !owner.updatedSynchronously &&
+      next.name === "line-number" &&
+      !next.labelFn &&
+      !previous.labelFn &&
+      previous.maxDigits === next.maxDigits &&
+      previous.width === next.width &&
+      previous.showLineNumbers === next.showLineNumbers &&
+      previous.lineHeight === next.lineHeight &&
+      previous.startRow === next.startRow &&
+      previous.endRow === next.endRow &&
+      !next.blockDecorations?.size &&
+      !previous.blockDecorations?.size
+    );
   }
 
   // Moves the already-rendered gutter tiles without reconciling their rows or
