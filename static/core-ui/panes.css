@@ -94,8 +94,8 @@ lumine-pane-container {
         background-color: var(--pane-item-background-color);
       }
 
-      /* Retain the previous editor's layout without exposing its input,
-         document or package overlays to keyboard, pointer or accessibility. */
+      /* Retain recent editor layouts without exposing their inputs,
+         documents or overlays to keyboard, pointer or accessibility. */
       > lumine-text-editor[data-pane-layout-inactive] {
         content-visibility: hidden;
         clip-path: inset(100%);

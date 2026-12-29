@@ -1,10 +1,30 @@
 const path = require("path");
 const { CompositeDisposable, Disposable } = require("@lumine-code/event-kit");
 
+// Keep a small working set of inactive layouts. Count only the rendered
+// text and syntax tags, without querying the DOM or scanning the document.
+// One dense editor can use the entire allowance and still return directly.
+const MAX_INACTIVE_EDITORS = 8;
+const MAX_INACTIVE_TAGS = 16384;
+const MAX_INACTIVE_TEXT = 65536;
+
+function renderedSize(component) {
+  let tags = 0;
+  let text = 0;
+  for (const line of component.renderedScreenLines) {
+    tags += line.tags.length;
+    text += line.lineText.length;
+    if (tags > MAX_INACTIVE_TAGS || text > MAX_INACTIVE_TEXT) break;
+  }
+  return { tags, text };
+}
+
 class PaneElement extends HTMLElement {
   #activation = 0;
   #fileProgress;
-  #retainedEditor;
+  #retainedEditors = new Map();
+  #lastHidden = new WeakMap();
+  #reuseUntil = MAX_INACTIVE_EDITORS;
 
   constructor() {
     super();
@@ -289,7 +309,7 @@ class PaneElement extends HTMLElement {
   }
 
   showItemView(itemView) {
-    if (itemView === this.#retainedEditor) this.#retainedEditor = null;
+    this.#retainedEditors.delete(itemView);
     itemView.removeAttribute("data-pane-layout-inactive");
     if (itemView.style.display === "none")
       itemView.style.display = this.inlineDisplayStyles.get(itemView) ?? "";
@@ -300,22 +320,15 @@ class PaneElement extends HTMLElement {
       itemView.setAttribute("data-pane-layout-inactive", "");
       return;
     }
-    // Keep at most one warm text layout per pane. A direct return must not
-    // collapse the incoming editor just before it receives focus.
     if (
       incoming &&
       itemView.localName === "lumine-text-editor" &&
       itemView.component?.nativeScroll
     ) {
-      const older = this.#retainedEditor;
-      this.#retainedEditor = itemView;
-      if (older && older !== incoming && older.parentNode === this.itemViews) {
-        this.hideItemView(older);
-        older.removeAttribute("data-pane-layout-inactive");
-      }
-      itemView.setAttribute("data-pane-layout-inactive", "");
+      this.#retainLayout(itemView, incoming);
       return;
     }
+    this.#retainedEditors.delete(itemView);
     const inlineDisplayStyle = itemView.style.display;
     if (inlineDisplayStyle !== "none") {
       if (inlineDisplayStyle != null) {
@@ -323,13 +336,52 @@ class PaneElement extends HTMLElement {
       }
       itemView.style.display = "none";
     }
+    itemView.removeAttribute("data-pane-layout-inactive");
+  }
+
+  #retainLayout(view, incoming) {
+    const retained = this.#retainedEditors;
+    // Never collapse the incoming editor just before it receives focus.
+    retained.delete(incoming);
+    retained.delete(view);
+    // A one-way scan through many files only needs a direct return. A
+    // revisit within the window also keeps the other recent tabs ready.
+    const visit = this.#activation;
+    const previous = this.#lastHidden.get(incoming);
+    if (previous != null && visit - previous <= MAX_INACTIVE_EDITORS)
+      this.#reuseUntil = visit + MAX_INACTIVE_EDITORS;
+    this.#lastHidden.set(view, visit);
+    retained.set(view, { visit, ...renderedSize(view.component) });
+    let tags = 0;
+    let text = 0;
+    for (const size of retained.values()) {
+      tags += size.tags;
+      text += size.text;
+    }
+    for (const [oldest, size] of retained) {
+      if (
+        retained.size === 1 ||
+        (visit <= this.#reuseUntil &&
+          visit - size.visit < MAX_INACTIVE_EDITORS &&
+          tags <= MAX_INACTIVE_TAGS &&
+          text <= MAX_INACTIVE_TEXT)
+      )
+        break;
+      tags -= size.tags;
+      text -= size.text;
+      retained.delete(oldest);
+      if (oldest.parentNode === this.itemViews) this.hideItemView(oldest);
+    }
+    if (retained.has(view) && view.parentNode === this.itemViews)
+      view.setAttribute("data-pane-layout-inactive", "");
   }
 
   itemRemoved({ item, index: _index, destroyed: _destroyed, moved, retainView }) {
     this.itemViewsByItem.delete(item);
     const viewToRemove = this.views.getView(item);
     if (viewToRemove) {
-      if (viewToRemove === this.#retainedEditor) this.#retainedEditor = null;
+      this.#retainedEditors.delete(viewToRemove);
+      this.#lastHidden.delete(viewToRemove);
       if (viewToRemove.parentNode === this.itemViews)
         viewToRemove.removeAttribute("data-active-pane-item");
       const hadFocus = viewToRemove.contains(this.ownerDocument.activeElement);
@@ -351,7 +403,7 @@ class PaneElement extends HTMLElement {
 
   paneDestroyed() {
     this.#activation++;
-    this.#retainedEditor = null;
+    this.#retainedEditors.clear();
     this.#fileProgress?.dispose();
     if (this.visibleItemView?.parentNode === this.itemViews)
       this.visibleItemView.removeAttribute("data-active-pane-item");

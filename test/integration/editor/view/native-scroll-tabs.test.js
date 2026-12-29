@@ -31,7 +31,7 @@ function documents() {
   const view = element.getComponent();
   const port = view.refs.clientContainer;
   assert.ok(view.nativeScroll);
-  return { workspace, editor, element, other, view, port, show, switchAway };
+  return { workspace, editor, element, other, view, port, show, switchAway, build };
 }
 
 function pulse(scroll, altKey = false) {
@@ -48,7 +48,7 @@ function pulse(scroll, altKey = false) {
 describe("Native scroll state in background tabs", () => {
   beforeEach((t) => enableScrollMotion(t));
 
-  it("keeps one inactive text layout without exposing its contents or stealing focus", async () => {
+  it("keeps recent text layouts without exposing their contents or stealing focus", async () => {
     const { editor, other, element, view, switchAway, show } = documents();
     const pane = lumine.workspace.paneForItem(editor);
     element.setScrollTop(2000);
@@ -77,13 +77,89 @@ describe("Native scroll state in background tabs", () => {
     const third = new TextEditor({ autoHeight: false });
     third.setText("test\n".repeat(200));
     pane.activateItem(third, { activatePane: true });
+    assert.equal(element.clientHeight, height);
+    assert.ok(element.hasAttribute("data-pane-layout-inactive"));
+    assert.equal(other.getElement().hasAttribute("data-pane-layout-inactive"), true);
+    const active = document.activeElement;
+    for (const hidden of [element, other.getElement()]) {
+      assert.equal(hidden.isVisible(), false);
+      assert.equal(getComputedStyle(hidden).interactivity, "inert");
+      hidden.getComponent().getHiddenInput().focus();
+      assert.ok(document.activeElement === active);
+    }
+    show();
+    await conditionPromise(() => view.visible, "revive recent layout");
+    assert.ok(line.isConnected && line.checkVisibility());
+    assert.equal(element.getScrollTop(), 2000);
+    assert.equal(document.activeElement, input);
+  });
+
+  it("evicts older layouts without forgetting their scroll or focus target", async () => {
+    const { editor, element, view, show, switchAway, build } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const input = view.getHiddenInput();
+    element.setScrollTop(2000);
+    switchAway();
+    for (let i = 0; i < 10; i++) pane.activateItem(build(), { activatePane: true });
+    const retained = pane
+      .getElement()
+      .querySelectorAll("lumine-text-editor[data-pane-layout-inactive]");
+    assert.equal(retained.length, 1);
     assert.equal(element.clientHeight, 0);
     assert.ok(!element.hasAttribute("data-pane-layout-inactive"));
-    assert.equal(other.getElement().hasAttribute("data-pane-layout-inactive"), true);
     show();
     await conditionPromise(() => view.visible, "revive evicted layout");
     assert.equal(element.getScrollTop(), 2000);
-    assert.equal(document.activeElement, input);
+    assert.ok(document.activeElement === input);
+  });
+
+  it("adapts to a smaller working set after a one-way tour", () => {
+    const { editor, build } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    const active = (item) => pane.activateItem(item, { activatePane: true });
+    const held = () =>
+      Array.from(
+        pane.getElement().querySelectorAll("lumine-text-editor[data-pane-layout-inactive]"),
+      );
+    const items = Array.from({ length: 12 }, build);
+    for (const item of items) active(item);
+    assert.equal(held().length, 1);
+    const recent = items.slice(-3);
+    for (let i = 0; i < 3; i++) for (const item of recent) active(item);
+    assert.equal(held().length, 2);
+    for (const item of recent.slice(0, -1)) assert.ok(held().includes(item.getElement()));
+    for (let i = 0; i < 10; i++) active(recent[1 + (i % 2)]);
+    assert.equal(held().length, 1);
+    assert.ok(held()[0] === recent[1].getElement());
+    assert.equal(recent[0].getElement().clientHeight, 0);
+  });
+
+  it("keeps only the direct return when a single editor exceeds the text allowance", () => {
+    const { editor, element, switchAway, show } = documents();
+    const pane = lumine.workspace.paneForItem(editor);
+    switchAway();
+    const dense = new TextEditor({
+      autoWidth: false,
+      autoHeight: false,
+      softWrapped: false,
+      unwrappedLineLengthLimit: 8192,
+    });
+    dense.setText(("x".repeat(4096) + "\n").repeat(140));
+    pane.activateItem(dense, { activatePane: true });
+    const target = dense.getElement();
+    assert.ok(target.getComponent().nativeScroll);
+    assert.ok(
+      target
+        .getComponent()
+        .renderedScreenLines.reduce((sum, line) => sum + line.lineText.length, 0) > 65536,
+    );
+    show();
+    const retained = pane
+      .getElement()
+      .querySelectorAll("lumine-text-editor[data-pane-layout-inactive]");
+    assert.equal(retained.length, 1);
+    assert.ok(retained[0] === target);
+    assert.equal(element.isVisible(), true);
   });
 
   it("resumes a tab restored before the visibility observers see it leave", async (t) => {
