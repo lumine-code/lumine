@@ -95,7 +95,7 @@ module.exports = class LumineWindow extends EventEmitter {
       frame: false,
       // Keep the native mouse pointer visible while typing on platforms where
       // Electron exposes the window-level auto-hide control. Windows uses the
-      // Chromium feature switch configured in start.js instead.
+      // Chromium feature switch configured at startup.
       disableAutoHideCursor: true,
       show: false,
       title: getAppName(),
@@ -120,10 +120,6 @@ module.exports = class LumineWindow extends EventEmitter {
         // compositor supplies its own frame source, allowing local command-line
         // specs to render without putting a native window on the desktop.
         offscreen: this.offscreen,
-        // Disable the `auxclick` feature so that `click` events are triggered in
-        // response to a middle-click.
-        // (Ref: https://github.com/atom/atom/pull/12696#issuecomment-290496960)
-        disableBlinkFeatures: "Auxclick,ObservableAPI",
         nodeIntegration: true,
         contextIsolation: false,
         webviewTag: false,

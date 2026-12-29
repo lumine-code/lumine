@@ -5,8 +5,10 @@ const parseCommandLine = require("./app/cli/parse-arguments");
 const { getAppArguments } = require("./app/cli/options");
 const { getReleaseChannel, getConfigFilePath } = require("./platform/get-app-details.js");
 const luminePaths = require("./platform/lumine-paths");
-const CSON = require("@lumine-code/season");
-const Config = require("./config/config");
+const {
+  configureChromiumFeatures,
+  configureColorProfile,
+} = require("./app/main/chromium-switches");
 const StartupTime = require("./app/startup-time");
 
 StartupTime.setStartTime();
@@ -35,25 +37,7 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     }
   });
 
-  app.commandLine.appendSwitch("enable-experimental-web-platform-features");
-
-  // Chromium's Windows implementation can hide the native mouse pointer when
-  // text is entered into an editable element. The editor has its own text
-  // caret, so keep the mouse pointer visible while typing instead.
-  if (process.platform === "win32") {
-    app.commandLine.appendSwitch("disable-features", "HideCursorWhileTyping");
-  }
-
-  // Without this feature a page that is not cross-origin isolated gets legacy
-  // SharedArrayBuffer treatment: the global is hidden and `postMessage`
-  // refuses to transfer one, even though Node modules like `worker_threads`
-  // still create SABs internally. The renderer runs trusted code with full
-  // Node access, so isolation would buy nothing — enable SAB outright. Note
-  // that no flag suppresses the DevTools issue a SAB construction files in a
-  // non-isolated page (that gate is reserved for extension schemes); only not
-  // constructing one does. Chromium honours only the last `enable-features`
-  // switch, so future features must merge into this one.
-  app.commandLine.appendSwitch("enable-features", "SharedArrayBuffer");
+  configureChromiumFeatures(app.commandLine);
 
   const args = parseCommandLine(
     getAppArguments(process.argv, { defaultApp: process.defaultApp, appPath: app.getAppPath() }),
@@ -165,11 +149,7 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     });
   }
 
-  const config = getConfig();
-  const colorProfile = config.get("core.colorProfile");
-  if (colorProfile && colorProfile !== "default") {
-    app.commandLine.appendSwitch("force-color-profile", colorProfile);
-  }
+  configureColorProfile(app.commandLine, getConfigFilePath());
 
   if (args.test && args.mainProcess) {
     // The Node test runner owns this process's lifetime: it reports, then calls
@@ -280,25 +260,6 @@ module.exports = function start(resourcePath, devResourcePath, startTime) {
     app.on("ready", openApplication);
   }
 };
-
-function getConfig() {
-  const config = new Config();
-
-  let configFilePath = getConfigFilePath();
-
-  if (configFilePath) {
-    CSON.readFile(configFilePath, (error, data) => {
-      // Duplicated from `./src/config/config-file.js`.reload()
-      if (error) {
-        console.log(error.message);
-      } else {
-        config.resetUserSettings(data);
-      }
-    });
-  }
-
-  return config;
-}
 
 function normalizeDriveLetterName(filePath) {
   if (process.platform === "win32" && filePath) {
