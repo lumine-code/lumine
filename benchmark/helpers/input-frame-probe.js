@@ -202,9 +202,12 @@ async function attach(editor) {
       throw new Error("Renderer and main hrtime clocks are not comparable within the IPC bounds");
     await ipcRenderer.invoke(CHANNEL, { type: "calibration-start" });
     const animationTimes = [];
-    for (let index = 0; index < 40; index++) {
+    // Keep a minimum time span even on a high-refresh display. Capture
+    // callbacks can be considerably less frequent than renderer frames.
+    for (let index = 0; index < 512; index++) {
       animationTimes.push(await new Promise(requestAnimationFrame));
       setMarker(60000 + index);
+      if (animationTimes.length >= 40 && animationTimes.at(-1) - animationTimes[0] >= 600) break;
     }
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);

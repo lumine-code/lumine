@@ -92,11 +92,26 @@ const config = {
   editorSha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
   workingTree: execFileSync("git", ["status", "--short"], { cwd: root, encoding: "utf8" }).trim(),
 };
+// Source fingerprints alone can exceed the platform's environment limits.
+const configPath = path.join(home, "presentation.json");
+fs.writeFileSync(configPath, JSON.stringify(config), { flag: "wx" });
+const env = {
+  ...process.env,
+  LUMINE_HOME: home,
+  LUMINE_RESOURCE_PATH: root,
+  LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE: "1",
+  LUMINE_DISABLE_URI_HANDLER_REGISTRATION: "1",
+  LUMINE_PRESENTATION_CONFIG_PATH: configPath,
+};
+delete env.CI;
+delete env.ELECTRON_RUN_AS_NODE;
+delete env.NODE_OPTIONS;
 const log = fs.openSync(path.join(output, "electron.log"), "w");
 const child = spawn(
   executable,
   [
     "--no-sandbox",
+    "--enable-logging",
     path.join(root, "benchmark", "presentation-main.js"),
     "--dev",
     "--clear-window-state",
@@ -104,12 +119,7 @@ const child = spawn(
   {
     cwd: root,
     stdio: ["ignore", log, log],
-    env: {
-      ...process.env,
-      LUMINE_HOME: home,
-      LUMINE_RESOURCE_PATH: root,
-      LUMINE_PRESENTATION_CONFIG: JSON.stringify(config),
-    },
+    env,
   },
 );
 child.on("error", (error) => {
@@ -130,6 +140,8 @@ child.on("exit", (code) => {
       {
         resultPath,
         status: result.status,
+        error: result.error,
+        teardownError: result.teardownError,
         cases: result.cases?.map(({ name, presentation, failures }) => ({
           name,
           ...presentation,
@@ -140,5 +152,5 @@ child.on("exit", (code) => {
       2,
     ),
   );
-  process.exitCode = code === 0 && result.status === "complete" ? 0 : 1;
+  process.exitCode = code === 0 && result.status === "complete" && !result.teardownError ? 0 : 1;
 });

@@ -2,9 +2,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { app, ipcMain, screen } = require("electron");
-const { revisionInFrame, summarize, percentile } = require("./presentation-observer");
+const {
+  waitForCaptureWindow,
+  closeCaptureWindow,
+  revisionInFrame,
+  summarize,
+  percentile,
+} = require("./presentation-observer");
 const install = require("./presentation-renderer");
-const config = JSON.parse(process.env.LUMINE_PRESENTATION_CONFIG);
+const config = JSON.parse(fs.readFileSync(process.env.LUMINE_PRESENTATION_CONFIG_PATH, "utf8"));
 const channel = "lumine:presentation-benchmark";
 const now = () => Number(process.hrtime.bigint()) / 1e6;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,16 +47,27 @@ async function finish(window, error) {
   if (error) {
     result.status = "failed";
     result.error = error.stack || String(error);
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      result.windowAtFailure = {
+        visible: window.isVisible(),
+        minimized: window.isMinimized(),
+        focused: window.isFocused(),
+        contentsFocused: window.webContents.isFocused(),
+        devToolsOpen: window.webContents.isDevToolsOpened(),
+        offscreen: window.webContents.isOffscreen(),
+      };
+    }
   }
-  result.finishedAt = new Date().toISOString();
-  fs.writeFileSync(path.join(config.output, "results.json"), JSON.stringify(result, null, 2));
   try {
     window.webContents.endFrameSubscription();
     await window.webContents.executeJavaScript("window.presentationBenchmark?.dispose()");
+    await closeCaptureWindow(window);
   } catch (teardownError) {
+    result.status = "failed";
     result.teardownError = teardownError.stack || String(teardownError);
-    fs.writeFileSync(path.join(config.output, "results.json"), JSON.stringify(result, null, 2));
   }
+  result.finishedAt = new Date().toISOString();
+  fs.writeFileSync(path.join(config.output, "results.json"), JSON.stringify(result, null, 2));
   app.exit(error || result.status !== "complete" ? 1 : 0);
 }
 
@@ -65,22 +82,12 @@ async function run(window) {
     if (i === 899) throw new Error("Window did not become ready");
     await delay(100);
   }
-  contents.closeDevTools();
+  await waitForCaptureWindow(window);
   window.setContentSize(1200, 800);
-  const display = screen.getPrimaryDisplay();
-  window.setPosition(display.workArea.x + 20, display.workArea.y + 20);
-  window.setAlwaysOnTop(true);
-  window.show();
-  window.moveTop();
-  app.focus({ steal: true });
-  window.focus();
-  contents.focus();
+  const display = screen.getDisplayMatching(window.getBounds());
   await delay(500);
-  const renderer = await evaluate(`(${install.toString()})(${JSON.stringify(config)})`);
-  window.show();
-  window.moveTop();
-  window.focus();
-  contents.focus();
+  await waitForCaptureWindow(window, 0);
+  const renderer = await evaluate(`(${install.toString()})()`);
   for (let attempt = 0; attempt < 50; attempt++) {
     const visibility = await evaluate(
       "({visibilityState:document.visibilityState,hasFocus:document.hasFocus()})",

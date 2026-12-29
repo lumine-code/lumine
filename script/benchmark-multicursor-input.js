@@ -114,6 +114,8 @@ const env = {
   ...process.env,
   LUMINE_HOME: home,
   LUMINE_RESOURCE_PATH: source,
+  LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE: "1",
+  LUMINE_DISABLE_URI_HANDLER_REGISTRATION: "1",
   LUMINE_SYNTAX_EXECUTION: "worker",
   LUMINE_TEST_PACKAGES: "language-python language-ipython",
   LUMINE_MULTICURSOR_INPUT_BENCH_CONFIG: JSON.stringify(config),
@@ -137,7 +139,7 @@ const child = spawn(
   {
     cwd: source,
     env,
-    windowsHide: true,
+    windowsHide: !options.capture,
     stdio: options.capture ? "inherit" : ["inherit", "inherit", "pipe"],
   },
 );

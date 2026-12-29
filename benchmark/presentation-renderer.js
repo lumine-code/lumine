@@ -1,4 +1,4 @@
-module.exports = async function installPresentationBenchmark(_config) {
+module.exports = async function installPresentationBenchmark() {
   const { ipcRenderer } = require("electron");
   const channel = "lumine:presentation-benchmark";
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -338,26 +338,24 @@ module.exports = async function installPresentationBenchmark(_config) {
     },
     async calibrate() {
       const times = [];
-      for (let i = 60000; i < 60040; i++) {
+      // At 165 Hz forty callbacks only cover 236 ms. The 30 FPS
+      // subscription cannot supply ten reliable samples in that time.
+      for (let i = 60000; i < 60512; i++) {
         times.push(await frame());
         setMarker(i);
+        if (times.length >= 40 && times.at(-1) - times[0] >= 600) break;
       }
       await frame();
       return times;
     },
-    async dispose() {
+    dispose() {
       active = null;
       changedSubscription.dispose();
       restores.reverse().forEach((restore) => restore());
       observer.disconnect();
       marker.remove();
-      // Finish the isolated window's ordinary unload while it is registered.
-      // Forced app.exit alone lets beforeunload request state after native
-      // teardown has already unregistered its IPC sender.
+      // Discard the unsaved fixture before the main process closes the window.
       editor.destroy();
-      await lumine.prepareToUnloadEditorWindow();
-      lumine.unloadEditorWindow();
-      lumine.destroy();
       delete window.presentationBenchmark;
     },
   };

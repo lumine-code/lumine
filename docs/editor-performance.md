@@ -149,6 +149,8 @@ Run `node script/test-renderer.js benchmark/editor-scroll-frames.test.js` in the
 
 ## Captured-frame diagnostics
 
+Run captures on an available desktop. Both the presentation benchmark and the multicursor capture wait for normal window activation. They reject a hidden or unfocused window without raising it above other applications. Calibration spans at least 40 animation callbacks and normally 600 ms so a high refresh rate still leaves enough time to observe the capture stream. A failed presentation run records the window and content focus separately in `windowAtFailure`. Both captures wait for the native window to close. A teardown error fails the run even when all samples passed.
+
 `npm run benchmark:presentation` drives a real visible, focused editor window through main-process `sendInputEvent`. It covers typing, benchmark-payload paste, undo and scrolling, plus HTML, Vue and IPython injections. A rendered pixel marker identifies the input revision after the editor DOM acknowledges the expected change, rejecting unrelated cursor frames and stale captures. The default run collects one hundred interactions per case and keeps failures, warmups and raw samples in its output directory.
 
 ```sh

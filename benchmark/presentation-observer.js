@@ -1,3 +1,33 @@
+// A real presentation sample requires the OS to grant the window focus.
+// Leave other applications alone if launch or a later capture loses it.
+async function waitForCaptureWindow(window, timeout = 5000) {
+  const deadline = performance.now() + timeout;
+  while (!window.isDestroyed()) {
+    const contents = window.webContents;
+    if (contents.isDestroyed() || contents.isOffscreen()) break;
+    if (window.isVisible() && !window.isMinimized() && window.isFocused() && contents.isFocused())
+      return;
+    if (performance.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("Benchmark requires a visible focused window");
+}
+
+// Only the native close request owns the window's unload token. Wait until
+// its normal handshake has finished before reporting a successful capture.
+async function closeCaptureWindow(window, timeout = 15000) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const timer = setTimeout(() => reject(new Error("Benchmark window did not close")), timeout);
+  window.once("closed", resolve);
+  try {
+    window.close();
+    await promise;
+  } finally {
+    clearTimeout(timer);
+    window.removeListener("closed", resolve);
+  }
+}
+
 // The marker is changed only after the editor's real DOM update acknowledges
 // the armed input. A captured frame must contain that revision, not merely
 // arrive after sendInputEvent (an unrelated cursor blink can do that).
@@ -30,4 +60,10 @@ function summarize(values) {
   };
 }
 
-module.exports = { revisionInFrame, percentile, summarize };
+module.exports = {
+  waitForCaptureWindow,
+  closeCaptureWindow,
+  revisionInFrame,
+  percentile,
+  summarize,
+};

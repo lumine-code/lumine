@@ -3,7 +3,11 @@
 const path = require("node:path");
 const os = require("node:os");
 const { app, ipcMain, screen } = require("electron");
-const { revisionInFrame } = require("./presentation-observer");
+const {
+  waitForCaptureWindow,
+  closeCaptureWindow,
+  revisionInFrame,
+} = require("./presentation-observer");
 
 const config = JSON.parse(process.env.LUMINE_MULTICURSOR_INPUT_BENCH_CONFIG);
 const source = path.resolve(config.sourcePath);
@@ -50,11 +54,7 @@ ipcMain.handle(CHANNEL, async (event, message) => {
     )
       throw new Error("Capture requires an ordinary compositor and valid marker coordinates");
     detach(contents);
-    window.show();
-    window.moveTop();
-    app.focus({ steal: true });
-    window.focus();
-    contents.focus();
+    await waitForCaptureWindow(window, 0);
     const state = { pending: null, frameIndex: 0 };
     captures.set(contents.id, state);
     contents.beginFrameSubscription(true, (image, dirtyRect) => {
@@ -178,31 +178,11 @@ app.on("browser-window-created", (_event, window) => {
 
 async function run(window) {
   const contents = window.webContents;
-  contents.closeDevTools();
+  await waitForCaptureWindow(window);
   window.setContentSize(1200, 800);
-  window.show();
-  window.moveTop();
-  app.focus({ steal: true });
-  window.focus();
-  contents.focus();
   await contents.executeJavaScript(`require(${JSON.stringify(benchmark)})()`);
   detach(contents);
-  // Native close owns the unload request and its commit token. Calling the
-  // renderer's prepare method directly bypasses that lifecycle handshake.
-  let closeTimer;
-  try {
-    const closed = new Promise((resolve) => window.once("closed", resolve));
-    const timeout = new Promise((_, reject) => {
-      closeTimer = setTimeout(
-        () => reject(new Error("Benchmark window did not close within 15 seconds")),
-        15000,
-      );
-    });
-    window.close();
-    await Promise.race([closed, timeout]);
-  } finally {
-    clearTimeout(closeTimer);
-  }
+  await closeCaptureWindow(window);
   app.exit(0);
 }
 

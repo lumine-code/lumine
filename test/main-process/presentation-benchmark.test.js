@@ -1,6 +1,82 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { revisionInFrame, percentile, summarize } = require("../../benchmark/presentation-observer");
+const { EventEmitter } = require("node:events");
+const {
+  waitForCaptureWindow,
+  closeCaptureWindow,
+  revisionInFrame,
+  percentile,
+  summarize,
+} = require("../../benchmark/presentation-observer");
+
+describe("presentation benchmark window ownership", () => {
+  function captureWindow() {
+    return {
+      isVisible: () => true,
+      isMinimized: () => false,
+      isDestroyed: () => false,
+      isFocused: () => true,
+      webContents: {
+        isDestroyed: () => false,
+        isOffscreen: () => false,
+        isFocused: () => true,
+      },
+    };
+  }
+
+  it("observes normal activation without requesting or stealing focus", async () => {
+    const owner = captureWindow();
+    let checks = 0;
+    owner.isFocused = () => ++checks === 2;
+    await waitForCaptureWindow(owner);
+    assert.equal(checks, 2);
+  });
+
+  it("waits for native close before reporting the result", async () => {
+    const owner = new EventEmitter();
+    const steps = [];
+    owner.close = () => {
+      steps.push("close");
+      queueMicrotask(() => {
+        steps.push("closed");
+        owner.emit("closed");
+      });
+    };
+    await closeCaptureWindow(owner);
+    steps.push("reported");
+    assert.deepEqual(steps, ["close", "closed", "reported"]);
+    assert.equal(owner.listenerCount("closed"), 0);
+  });
+
+  it("propagates close errors or cancellation and releases its listener", async () => {
+    const owner = new EventEmitter();
+    owner.close = () => {
+      throw new Error("close failed");
+    };
+    await assert.rejects(closeCaptureWindow(owner), /close failed/);
+    assert.equal(owner.listenerCount("closed"), 0);
+    owner.close = () => {};
+    await assert.rejects(closeCaptureWindow(owner, 1), /did not close/);
+    assert.equal(owner.listenerCount("closed"), 0);
+  });
+
+  it("rejects every lost capture surface without reactivating it", async () => {
+    for (const [target, method, value] of [
+      ["window", "isVisible", false],
+      ["window", "isMinimized", true],
+      ["window", "isFocused", false],
+      ["window", "isDestroyed", true],
+      ["webContents", "isFocused", false],
+      ["webContents", "isOffscreen", true],
+      ["webContents", "isDestroyed", true],
+    ]) {
+      const owner = captureWindow();
+      const object = target === "window" ? owner : owner.webContents;
+      object[method] = () => value;
+      await assert.rejects(waitForCaptureWindow(owner, 0), /visible focused window/);
+    }
+  });
+});
 
 describe("presentation benchmark frame boundaries", () => {
   function captured(revision, width = 4, height = 4) {
