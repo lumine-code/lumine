@@ -2,7 +2,6 @@
 
 const path = require("path");
 const fs = require("fs");
-const { pathToFileURL } = require("url");
 
 const currentDir = /^\.\//;
 const rootDir = /^\//;
@@ -23,17 +22,17 @@ function installImageRule(md, opts, hasFilePath, root) {
     if (!hasFilePath) return null;
 
     if (rootDir.test(source)) {
-      if (isFile(source)) return pathToFileURL(source).href;
+      if (isFile(source)) return lumine.application.getMediaURL(source);
 
       const [rootDirectory] = lumine.project.relativizePath(opts.filePath);
       if (!rootDirectory) return null;
 
       const candidate = path.join(rootDirectory, source.replace(rootDir, ""));
-      return isFile(candidate) ? pathToFileURL(candidate).href : null;
+      return isFile(candidate) ? lumine.application.getMediaURL(candidate) : null;
     }
 
     const candidate = path.resolve(path.dirname(opts.filePath), source.replace(currentDir, ""));
-    return isFile(candidate) ? pathToFileURL(candidate).href : null;
+    return isFile(candidate) ? lumine.application.getMediaURL(candidate) : null;
   };
 
   const resolveRemoteImage = (source) => {

@@ -26,6 +26,24 @@ describe("ApplicationService", () => {
     assert.throws(() => service.getPath("not-supported"), /Unsupported application path/);
   });
 
+  it("addresses local media without inspecting the filesystem or invoking the main process", () => {
+    const path = require("node:path");
+    const file = path.resolve("image #1% ♫.png");
+    for (const source of [
+      file,
+      path.resolve("a?b = żółć & +,c.jpg"),
+      path.resolve("a/other.png"),
+    ]) {
+      const url = new URL(service.getMediaURL(source));
+      assert.equal(url.href, service.getMediaURL(source));
+      assert.equal(url.search, "");
+      assert.equal(url.hash, "");
+    }
+    assert.throws(() => service.getMediaURL("../relative.png"), /absolute/);
+    assert.throws(() => service.getMediaURL(file + "\0"), /absolute/);
+    assert.equal(delegate.invokeApp.mock.callCount(), 0);
+  });
+
   it("maps asynchronous application operations to fixed actions", async () => {
     await service.getUserDefault("AppleActionOnDoubleClick", "string");
     await service.isDefaultProtocolClient("lumine", "lumine.exe", ["--open"]);

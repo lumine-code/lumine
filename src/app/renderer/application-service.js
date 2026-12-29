@@ -2,6 +2,7 @@ const getWindowLoadSettings = require("../../platform/get-window-load-settings")
 const semver = require("semver");
 const { getReleaseChannel } = require("../../platform/get-app-details");
 const TaskProgress = require("../../platform/process/task-progress");
+const { mediaURL } = require("../media-url");
 
 /**
  * @public
@@ -53,6 +54,21 @@ class ApplicationService {
    */
   getResourcePath() {
     return getWindowLoadSettings().resourcePath;
+  }
+
+  /**
+   * @public
+   * @status public
+   *
+   * Address a local image, audio track or video for the current editor window.
+   * Use anonymous CORS for images that will be read back through a canvas.
+   * Keep the original file path for navigation, storage and exported documents.
+   *
+   * @param {String} filePath - Absolute filesystem path.
+   * @returns {String} A media URL valid until the window reloads.
+   */
+  getMediaURL(filePath) {
+    return mediaURL(filePath);
   }
 
   /**

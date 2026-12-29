@@ -2,7 +2,6 @@ const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const dedent = require("dedent");
 const path = require("path");
-const { pathToFileURL } = require("url");
 const TextEditor = require("../../../src/editor/text-editor");
 
 describe("Renders Markdown", () => {
@@ -330,7 +329,7 @@ describe("Renders Markdown", () => {
         lumine.tools.markdown.render("![Local image](./index.js)", {
           filePath: readmePath,
         }),
-        `<p><img src="${pathToFileURL(readmePath).href}" alt="Local image"></p>\n`,
+        `<p><img src="${lumine.application.getMediaURL(readmePath)}" alt="Local image"></p>\n`,
       );
     });
 
