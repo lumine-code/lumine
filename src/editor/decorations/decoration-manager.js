@@ -92,23 +92,34 @@ module.exports = class DecorationManager {
 
   decorationPropertiesByMarkerForScreenRowRange(startScreenRow, endScreenRow) {
     const decorationPropertiesByMarker = new Map();
+    const display = this.displayLayer;
+    let rows, generation, layout;
 
     this.decorationCountsByLayer.forEach((count, markerLayer) => {
-      const markers = markerLayer.findMarkers({
-        intersectsScreenRowRange: [startScreenRow, endScreenRow - 1],
-      });
+      if (!markerLayer.getMarkerCount()) return;
+      // All of this editor's layers use the same screen row boundaries.
+      // Avoid translating them again for each active package. A cold layout
+      // can re-enter a query, so keep the snapshot local to this pass.
+      if (!rows || generation !== display.mappingGeneration || layout !== display.layoutState) {
+        generation = display.mappingGeneration;
+        layout = display.layoutState;
+        rows = display.translateScreenRange([
+          [startScreenRow, 0],
+          [endScreenRow - 1, Infinity],
+        ]);
+      }
+      const markers = markerLayer.findMarkers({ intersectsBufferRange: rows });
       const layerDecorations = this.layerDecorationsByMarkerLayer.get(markerLayer);
       const hasMarkerDecorations = this.markerDecorationCountsByLayer.get(markerLayer) > 0;
 
       for (let i = 0; i < markers.length; i++) {
         const marker = markers[i];
         if (!marker.isValid()) continue;
+        const individual = hasMarkerDecorations && this.decorationsByMarker.get(marker);
+        if (!layerDecorations && !individual) continue;
 
-        let decorationPropertiesForMarker = decorationPropertiesByMarker.get(marker);
-        if (decorationPropertiesForMarker == null) {
-          decorationPropertiesForMarker = [];
-          decorationPropertiesByMarker.set(marker, decorationPropertiesForMarker);
-        }
+        const decorationPropertiesForMarker = [];
+        decorationPropertiesByMarker.set(marker, decorationPropertiesForMarker);
 
         if (layerDecorations) {
           layerDecorations.forEach((layerDecoration) => {
@@ -118,14 +129,10 @@ module.exports = class DecorationManager {
           });
         }
 
-        if (hasMarkerDecorations) {
-          const decorationsForMarker = this.decorationsByMarker.get(marker);
-          if (decorationsForMarker) {
-            decorationsForMarker.forEach((decoration) => {
-              decorationPropertiesForMarker.push(decoration.getProperties());
-            });
-          }
-        }
+        if (individual)
+          individual.forEach((decoration) => {
+            decorationPropertiesForMarker.push(decoration.getProperties());
+          });
       }
     });
 

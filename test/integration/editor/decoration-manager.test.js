@@ -19,6 +19,33 @@ describe("DecorationManager", function () {
   afterEach(() => buffer.destroy());
 
   describe("decoration layer teardown", () => {
+    it("shares viewport translation across nonempty layers and skips undecorated markers", (t) => {
+      const unused = editor.addMarkerLayer();
+      const ignored = t.mock.method(unused, "findMarkers");
+      decorationManager.decorateMarkerLayer(unused, { type: "line", class: "unpopulated" });
+      const first = markerLayer1.markBufferPosition([0, 0]);
+      const second = markerLayer2.markBufferPosition([0, 0]);
+      const plain = markerLayer2.markBufferPosition([0, 0]);
+      const base = decorationManager.decorateMarkerLayer(markerLayer1, {
+        type: "text",
+        class: "base",
+      });
+      const added = decorationManager.decorateMarker(first, { type: "highlight", class: "extra" });
+      const own = decorationManager.decorateMarker(second, { type: "line", class: "own" });
+      const translate = t.mock.method(editor.displayLayer, "translateScreenPosition");
+      const visible = decorationManager.decorationPropertiesByMarkerForScreenRowRange(0, 1);
+      assert.equal(ignored.mock.callCount(), 0);
+      assert.equal(translate.mock.callCount(), 2);
+      assert.equal(visible.has(plain), false);
+      assert.deepEqual(visible.get(first), [base.getProperties(), added.getProperties()]);
+      assert.deepEqual(visible.get(second), [own.getProperties()]);
+      const later = unused.markBufferPosition([0, 1]);
+      assert.equal(
+        decorationManager.decorationPropertiesByMarkerForScreenRowRange(0, 1).has(later),
+        true,
+      );
+    });
+
     it("releases all layer bookkeeping when layer decorations are repeatedly destroyed", (t) => {
       for (let i = 0; i < 3; i++) {
         const layer = editor.addMarkerLayer();
