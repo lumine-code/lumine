@@ -9,7 +9,9 @@ Use `render` for one expression without delimiters. The returned math run has `k
 ```js
 const run = await lumine.tools.math.render("\\frac{a}{b}", { display: true, signal });
 signal.throwIfAborted();
-equation.replaceChildren(lumine.tools.math.createElement(run, { document: equation.ownerDocument }));
+equation.replaceChildren(
+  lumine.tools.math.createElement(run, { document: equation.ownerDocument }),
+);
 ```
 
 Use `renderBatch` for multiple expressions. The result has one run per expression in the same order. Expressions can use macros defined earlier in that batch. Each new call starts with fresh definitions. A bounded cache can reuse the last complete portable batch when an edit leaves every expression and display flag unchanged.
