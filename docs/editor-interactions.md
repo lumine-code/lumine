@@ -42,6 +42,10 @@ To investigate stalls after the first character, pair each `samples.frameStartMs
 
 The paired `--first-input` workload also reports `samples.keydownQueueMs` from the browser's event timestamp to keydown capture, and `samples.keydownToLayoutMs` from capture to the verified row. The former excludes any delay before the browser timestamps the event. Compare these with the frame intervals to distinguish late event delivery from an editor waiting to render. Frame timestamps describe animation callbacks, not display presentation.
 
+For a separate Chromium trace, add `--presentation` to `--first-input py --rows 12000 --suggestions` and repeat with `--without-popup`. The driver marks each verified text prefix and matches the enclosing renderer frame to `AnimationFrame::Presentation` by ID. The next notification after a layout can belong to an older frame. The trace runs in memory and only the measurements are printed. Allow the last edit to remain on screen for an additional 80 ms before rollback. Tracing itself has a cost, so keep these results separate from the ordinary runs.
+
+The `presentation.layoutToPresentationMs` and `presentation.inputToPresentationMs` arrays follow input order. The latter adds the measured textInput-to-layout latency. Keys rendered together share the same presentation time and count once in `presentation.presentedUpdates`. An unmatched frame or a notification without a submitted frame leaves a `null` at that key. Count those separately. A run with no matching feedback fails. These timestamps measure Chromium's presentation feedback and cannot establish the exact moment a physical monitor displayed the glyph.
+
 Choose `--expressions`, `--identifiers` or `--multicursor` for a focused typing pass in JavaScript, Python and IPython. Add `--sofistik` to include SOFiSTiK comments. Run these passes with the automatic pairing package active and check the same workloads with the bundled packages alone.
 
 Use `--suggestions` with the development fleet and the active Autocomplete package. Leave its suggestion list anchored to the word. The benchmark supplies twelve matching completions, opens the popup before the first character and removes the provider after the trial. Before the timed inputs, it scrolls down and back up with the popup open. Each time, the edge carrying the arrow must meet the cursor line within one CSS pixel. It then verifies all 24 trusted inputs arrived with the popup active. Compare `frameMs` alongside `inputToLayoutMs` because moving the popup arrow can trigger a second style calculation after the edit reaches the view.
@@ -85,6 +89,27 @@ The comparison used Core `ba401dde0a`, Autocomplete `7766a63`, 253 active develo
 Across both files, estimated missed callbacks per window ranged from 22 to 32 before and 20 to 25 after. Host CPU usage ranged from 29% to 43% in both groups. Two further pairs with `--without-popup` gave 42 and 22 missed callbacks in total, but CPU usage was higher for A (46–51% versus 35–36%). Keep this control separate.
 
 In separate Chromium traces, count `Paint` events for the scroll frame in the first 450 ms. Across two visits with suggestions and two without, the count fell from eight to zero. The reversal ended 0.5 CSS px from the initial offset in both versions. Frame p95 stayed near 12 ms in the untraced suggestion runs. Presentation events still had occasional long gaps, including 42.42 ms across the first edit in a traced control without suggestions. The repeated repaints explain some rendering work but do not account for the earlier 72.77 ms stall.
+
+### Presentation during typing with status and caret animations
+
+The One syntax themes faded the caret for 500 ms while the editor changed its blink state every 400 ms. Typing interrupted the fade and started another transition. In the first Python document the Busy Signal dot also pulsed continuously while work was pending. In the second document it was transitioning back to the idle color. Inspect `document.getAnimations()` before the gesture and `PipelineReporter` during it. A steady stream of compositor frames can contain older editor content.
+
+The Windows comparison used a fixed Core source snapshot based on `1cd6039bfb`, the same development packages and installed dependencies within each pair, Electron 45.8.2, 253 active packages, One Day themes, a 525 × 1276 wrapped viewport at scale 1, worker syntax and a 6.06–6.07 ms idle interval. The reference used One `02e0781` and Busy Signal `85dc472`. The updated version moved the hidden input with the caret transform, removed the caret fade and pulsed the dot once for 320 ms. The dot stays orange throughout the task.
+
+Four pairs ran in A B B A B A A B order with two files per fresh window and 24 keys per file. Repeat `--first-input py --rows 12000 --suggestions --presentation` with and without `--without-popup`. The comparison marked verified prefixes in Chromium traces with extra compositor diagnostics in the first two pairs. All 192 keys per version had presentation feedback. The table gives median / p95 / maximum in milliseconds, including the first key. Host CPU usage ranged from 37% to 55% before and 42% to 52% after.
+
+| Measurement                         | Before                | After                 |
+| ----------------------------------- | --------------------- | --------------------- |
+| Input to presentation, popup open   | 22.66 / 36.25 / 49.70 | 13.26 / 19.75 / 36.50 |
+| Input to presentation, popup closed | 19.30 / 31.71 / 59.13 | 10.99 / 18.87 / 33.11 |
+| Input to presentation, pooled       | 20.90 / 34.64 / 59.13 | 12.40 / 18.87 / 36.50 |
+| Input to verified layout            | 6.07 / 11.03 / 33.84  | 5.64 / 8.72 / 21.84   |
+| Verified layout to presentation     | 14.98 / 24.07 / 29.83 | 7.15 / 11.28 / 15.47  |
+| Animation callback interval         | 6.07 / 12.17 / 48.47  | 6.07 / 6.13 / 24.25   |
+
+Estimated missed callbacks fell from 115 to 22. The 192 keystrokes reached 186 distinct presentation times before and 191 after. Chromium reported no missing content in the detailed traces. In the first 450 ms per file the compositor drew 589 frames across the eight reference visits and 227 after the change. Fewer frames were needed between edits once the animations had stopped. The intervals between display events alone therefore give a poor estimate of input latency.
+
+In the first two pairs, keeping the previous Busy Signal alongside the Core and One changes gave a median layout-to-presentation delay of 15.14 ms in the first file and 7.74 ms in the second. With the new indicator these medians were 7.55 and 6.84 ms. Separately, moving only the hidden input reduced layout work but left callback p95 at 12.14 ms in five pairs covering ordinary typing and both popup states. The results identify recurring animation costs. They do not establish the cause of the earlier isolated 72.77 ms gap.
 
 ### First edit after startup
 

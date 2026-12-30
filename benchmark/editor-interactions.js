@@ -7,6 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { parseArgs } = require("node:util");
 const { connect } = require("../script/drive");
+const { traceTyping, prefix: layoutMark } = require("./helpers/typing-presentation");
 
 const pulses = 36;
 const word = "xyz".repeat(pulses / 3);
@@ -42,7 +43,7 @@ function fixture(extension, rows) {
 
 // Serialized into the renderer. Keep documents, paths, input events and individual
 // samples here. Geometry reads that can force layout stay outside timed gestures.
-function install(home, typed, popup, includeSamples) {
+function install(home, typed, popup, includeSamples, mark) {
   const suggestions = popup === "open";
   const check = (ok, reason) => {
     if (!ok) throw new Error(`Interaction check failed: ${reason}`);
@@ -215,6 +216,7 @@ function install(home, typed, popup, includeSamples) {
       )
         return;
       const shown = now();
+      if (mark) performance.mark(mark + n);
       activity();
       while (latency.length < n) latency.push(shown - inputs[latency.length]);
     });
@@ -459,6 +461,8 @@ function install(home, typed, popup, includeSamples) {
       checkGeometry();
       if (op === "select") await checkUndo(selection);
       if (op === "typing") {
+        // Keep the last edit on screen while the compositor returns feedback.
+        if (mark) await wait(80);
         editor.revertToCheckpoint(checkpoint);
         check(editor.getText() === source, "restore typed text");
         if (batch) check(unchanged(), "restore multicursor selection");
@@ -625,7 +629,7 @@ async function play(client, op, { x, y, height, edge }, typed) {
   return { x, y };
 }
 
-async function exercise(client, home, rows, extension, typed, typingOnly, visit) {
+async function exercise(client, home, rows, extension, typed, typingOnly, visit, presentation) {
   const call = (method, ...args) =>
     client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
   // Language servers can keep their working directory open after the
@@ -651,8 +655,11 @@ async function exercise(client, home, rows, extension, typed, typingOnly, visit)
           target = await call("suggestionAnchor", target.top, direction);
         }
       }
-      const { x, y } = await play(client, op, point, typed);
-      const result = await call("finish", x, y);
+      const measure = async () => {
+        const { x, y } = await play(client, op, point, typed);
+        return call("finish", x, y);
+      };
+      const result = presentation ? await traceTyping(client, measure) : await measure();
       if (visit) {
         const [firstInputMs, secondInputMs] = result.samples.inputToLayoutMs;
         Object.assign(result, { visit, firstInputMs, secondInputMs });
@@ -706,6 +713,7 @@ async function main() {
       samples: { type: "boolean", default: false },
       "typing-only": { type: "boolean" },
       "first-input": { type: "string" },
+      presentation: { type: "boolean" },
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
       multicursor: { type: "boolean" },
@@ -737,6 +745,7 @@ async function main() {
       (!Object.hasOwn(scopes, firstInput) ||
         values.sofistik ||
         (modes.length && !values.suggestions))) ||
+    (values.presentation && !firstInput) ||
     (values["without-popup"] && !values.suggestions) ||
     modes.length > 1 ||
     !Number.isInteger(port) ||
@@ -745,7 +754,7 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
@@ -757,7 +766,7 @@ async function main() {
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
-      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples})`,
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples}, ${JSON.stringify(values.presentation ? layoutMark : null)})`,
     );
     try {
       for (const rows of sizes) {
@@ -765,7 +774,7 @@ async function main() {
           // Both files see the same language, position and input. Only the
           // first one exercises the renderer before any earlier gesture.
           for (const visit of [1, 2])
-            await exercise(client, home, rows, firstInput, typed, true, visit);
+            await exercise(client, home, rows, firstInput, typed, true, visit, values.presentation);
           continue;
         }
         for (const extension of extensions) {
