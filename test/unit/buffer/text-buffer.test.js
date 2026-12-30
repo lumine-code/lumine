@@ -53,6 +53,31 @@ describe("TextBuffer", () => {
       buffer = createBuffer(t, "hello\nworld\r\nhow are you doing?");
     });
 
+    it("does not look up surrounding line endings for ordinary input", (t) => {
+      const ending = t.mock.method(buffer, "lineEndingForRow");
+      buffer.insert([1, 2], "ł");
+      buffer.setTextInIndependentRanges(
+        [
+          {
+            range: [
+              [2, 0],
+              [2, 3],
+            ],
+            text: "Why",
+          },
+        ],
+        { normalizeLineEndings: true },
+      );
+      assert.equal(ending.mock.callCount(), 0);
+      assert.equal(buffer.getText(), "hello\nwołrld\r\nWhy are you doing?");
+      buffer.insert([2, 3], "\r");
+      assert.equal(buffer.getText(), "hello\nwołrld\r\nWhy\r\n are you doing?");
+      buffer.undo();
+      buffer.undo();
+      buffer.undo();
+      assert.equal(buffer.getText(), "hello\nworld\r\nhow are you doing?");
+    });
+
     for (const [name, start, end, replacement, expected, options] of [
       [
         "can replace text on a single line with a standard newline",

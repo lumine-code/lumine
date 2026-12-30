@@ -10,6 +10,7 @@ const { SNAPSHOT_PACKET_UNITS } = require("../worker/protocol");
 const requests = require("./highlighting/paint-requests");
 const { primaryRequest, requestIntersects } = requests;
 const { publishFolds } = require("./highlighting/paint-publication");
+const { mayMatch } = require("../indentation/typing-rules");
 const paint = require("./highlighting/paint-stream");
 const {
   setTimeout: scheduleInitialPaint,
@@ -536,15 +537,21 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (text.includes("\n")) return true;
     const source = this.buffer.getTextSnapshot();
     const first = source.lineStart(range.start.row);
-    const start = source.offsetAt(range.start),
-      end = source.offsetAt(range.end);
-    const last = source.lineStart(range.end.row) + this.buffer.lineLengthForRow(range.end.row);
+    const sameRow = range.start.row === range.end.row;
+    const start = source.offsetAt(range.start);
+    const end =
+      sameRow && range.start.column === range.end.column ? start : source.offsetAt(range.end);
+    const last =
+      (sameRow ? first : source.lineStart(range.end.row)) +
+      this.buffer.lineLengthForRow(range.end.row);
     if (start - first + text.length + last - end > 4096) return true;
     const candidate = source.slice(first, start) + text + source.slice(end, last);
     if (!/^[\t ]/.test(candidate)) return false;
     if (this.typingIndentationEpoch !== this.getSyntaxRequestEpoch()) return true;
     if (
-      range.start.row === range.end.row &&
+      this.typingContext &&
+      sameRow &&
+      last - first <= 4096 &&
       this.typingContextRevision === this.buffer.getTextRevision() &&
       require("../analysis/typing-context").permits(
         this.typingContext,
@@ -555,7 +562,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       )
     )
       return false;
-    return require("../indentation/typing-rules").mayMatch(this.typingIndentationRules, candidate);
+    return mayMatch(this.typingIndentationRules, candidate);
   }
 
   mayIndentEditedRanges(ranges, text, distinctRows) {
@@ -579,10 +586,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     const end = row + 1 < source.lineCount ? source.lineStart(row + 1) : source.length;
     if (end - start > 4096 || this.typingIndentationEpoch !== this.getSyntaxRequestEpoch())
       return true;
-    return require("../indentation/typing-rules").mayMatch(
-      this.typingIndentationRules,
-      source.slice(start, end),
-    );
+    return mayMatch(this.typingIndentationRules, source.slice(start, end));
   }
 
   getUsedGrammars() {

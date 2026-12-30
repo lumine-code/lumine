@@ -1,6 +1,7 @@
 const completeCleanup = require("../base/complete-cleanup");
 const insertText = require("./operations/insert-text");
 const { inputFor } = require("./input/input-lifecycle");
+const dispatchEditorInput = require("./input/input-queue");
 const { captureTextMutationGuard, whenPendingTextInputSettled } = require("./input/mutation-guard");
 const { initializeEditorSettings } = require("./configuration/editor-settings");
 const applyEditorSettings = require("./configuration/editor-settings-update");
@@ -1045,7 +1046,7 @@ module.exports = class TextEditor {
    * @returns {Boolean}
    */
   isApplyingTextInput() {
-    return require("./input/input-queue").isApplyingTextInput(this);
+    return dispatchEditorInput.isApplyingTextInput(this);
   }
 
   /**
@@ -1059,7 +1060,7 @@ module.exports = class TextEditor {
    * @returns {*} The operation's result, or a promise for it.
    */
   dispatchTextInput(input, operation) {
-    return require("./input/input-queue")(this, operation, input);
+    return dispatchEditorInput(this, operation, input);
   }
 
   /**
@@ -1073,7 +1074,7 @@ module.exports = class TextEditor {
    * @returns {Function} Runs a callback and returns its result.
    */
   captureTextInputPublication() {
-    return require("./input/input-queue").capturePublication(this);
+    return dispatchEditorInput.capturePublication(this);
   }
 
   /**

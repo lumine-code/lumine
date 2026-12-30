@@ -33,6 +33,7 @@ const DefaultHistoryProvider = require("./history/history-provider");
 const NullLanguageMode = require("../syntax/null-language-mode");
 const Marker = require("./markers/marker");
 const MarkerLayer = require("./markers/marker-layer");
+const markerFinalizers = require("./markers/marker-finalizers");
 const DisplayLayer = require("./display/display-layer");
 const {
   spliceArray,
@@ -53,6 +54,12 @@ const LARGE_FILE_READ_BYTES = 8 * 1024 * 1024;
 // Native subscriptions can need more than one Windows timer tick. Give the
 // watcher a bounded head start while the foreground syntax worker warms up.
 const WATCH_START_BUDGET_MS = 64;
+
+// Single-line input does not depend on either neighbouring line ending.
+// Avoid a second scan of large pastes and keep snapshots on their existing path.
+function needsLineEndingCheck(text) {
+  return typeof text !== "string" || text.length > 1024 || /[\r\n]/.test(text);
+}
 
 function isHorizontalBlankRowRange(source, start, end) {
   if (end - start <= BLANK_ROW_READ_UNITS) return false;
@@ -1724,7 +1731,7 @@ class TextBuffer {
 
     const oldRange = this.clipRange(range);
 
-    if (normalizeLineEndings) {
+    if (normalizeLineEndings && needsLineEndingCheck(newText)) {
       const normalizedEnding =
         this.preferredLineEnding ||
         this.lineEndingForRow(oldRange.start.row) ||
@@ -1777,7 +1784,7 @@ class TextBuffer {
           throw new RangeError(
             "Independent edits require integer ranges and string or snapshot text",
           );
-        if (normalizeLineEndings) {
+        if (normalizeLineEndings && needsLineEndingCheck(text)) {
           const ending =
             this.preferredLineEnding ||
             this.lineEndingForRow(range.start.row) ||
@@ -2650,7 +2657,7 @@ class TextBuffer {
           this.getTextRevision() !== revisionBefore &&
           !this.atomicEditContext?.selectionFinalizersHandled
         )
-          require("./markers/marker-finalizers").run(this);
+          markerFinalizers.run(this);
         if (transfer?.changes.length) {
           coordinateMap = TextChangeMap.transfer(
             TextChangeMap.fromChanges(transfer.changes),
