@@ -1148,6 +1148,14 @@ describe("TextEditorComponent", () => {
       assert.ok(parseFloat(getComputedStyle(placeholderText).paddingInlineStart) > 0);
     });
 
+    function assertInputAtOrigin(component) {
+      const { hiddenInput, cursors } = component.refs.cursorsAndInput.refs;
+      const input = hiddenInput.getBoundingClientRect();
+      const origin = cursors.getBoundingClientRect();
+      assert.equal(input.top, origin.top);
+      assert.equal(input.left, origin.left);
+    }
+
     it("places the hidden input element at the location of the last cursor if it is visible", async () => {
       const { component, editor } = buildComponent({
         height: 60,
@@ -1163,8 +1171,7 @@ describe("TextEditorComponent", () => {
 
       // When out of view, the hidden input is positioned at 0, 0
       assert.deepEqual(editor.getCursorScreenPosition().serialize(), [0, 0]);
-      assert.equal(hiddenInput.offsetTop, 0);
-      assert.equal(hiddenInput.offsetLeft, 0);
+      assertInputAtOrigin(component);
 
       // Otherwise it is positioned at the last cursor position
       editor.addCursorAtScreenPosition([7, 4]);
@@ -1174,6 +1181,44 @@ describe("TextEditorComponent", () => {
         Math.round(hiddenInput.getBoundingClientRect().left),
         clientLeftForCharacter(component, 7, 4),
       );
+    });
+
+    it("keeps the input at the caret through typing, composition and undo without moving its layout box", async () => {
+      const { component, element, editor } = buildComponent({
+        text: "first line\nmore words\nlast line",
+        width: 400,
+        height: 100,
+      });
+      const input = element.getInputElement();
+      element.focus();
+      editor.setCursorBufferPosition([1, 2]);
+      await component.getNextUpdatePromise();
+      const original = [input.offsetLeft, input.offsetTop];
+      const check = () => {
+        component.updateSync();
+        const caret = element.querySelector(".cursor").getBoundingClientRect();
+        const rect = input.getBoundingClientRect();
+        assert.ok(rect.height > 0);
+        assertPixels(rect.top, caret.top, { tolerance: 0.1 });
+        assertPixels(rect.left, caret.left, { tolerance: 0.1 });
+        assert.deepEqual([input.offsetLeft, input.offsetTop], original);
+        assert.ok(document.activeElement === input, "the native input keeps focus");
+      };
+      check();
+      await editor.insertText("x");
+      check();
+      component.didCompositionStart();
+      component.didCompositionUpdate({ data: "あ" });
+      await editor.whenPendingTextInputSettled();
+      check();
+      component.didCompositionEnd({ data: "あ", target: input });
+      await editor.whenPendingTextInputSettled();
+      assert.equal(editor.lineTextForBufferRow(1), "moxあre words");
+      check();
+      editor.undo();
+      check();
+      editor.setCursorBufferPosition([2, 1]);
+      check();
     });
 
     it("clears the previous hidden-input position when its cursor scrolls out of view", async () => {
@@ -1186,14 +1231,12 @@ describe("TextEditorComponent", () => {
       const { hiddenInput } = component.refs.cursorsAndInput.refs;
       editor.setCursorBufferPosition([20, 8]);
       await component.getNextUpdatePromise();
-      assert.ok(hiddenInput.offsetTop > 0);
-      assert.ok(hiddenInput.offsetLeft > 0);
+      verifyCursorPosition(component, hiddenInput, 20, 8);
 
       await setScrollTop(component, 0);
 
       assert.deepEqual(component.decorationsToRender.cursors, []);
-      assert.equal(hiddenInput.offsetTop, 0);
-      assert.equal(hiddenInput.offsetLeft, 0);
+      assertInputAtOrigin(component);
     });
 
     it("keeps text and gutter visible when the browser refocuses the hidden input after collapsing blank lines", () => {

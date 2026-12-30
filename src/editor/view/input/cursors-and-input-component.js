@@ -214,6 +214,8 @@ module.exports = class CursorsAndInputComponent {
 
     const style = input.style;
     style.position = "absolute";
+    style.top = "0px";
+    style.left = "0px";
     style.width = "1px";
     style.opacity = 0;
     style.padding = 0;
@@ -242,12 +244,11 @@ module.exports = class CursorsAndInputComponent {
       input.style.height = lineHeight + "px";
       cache.lineHeight = lineHeight;
     }
-    if (cache.top !== top) {
-      input.style.top = top + "px";
+    // The caret has already been measured. Move its IME anchor in the
+    // same coordinate space without scheduling another layout for the input.
+    if (cache.top !== top || cache.left !== left) {
+      input.style.transform = `translate(${left}px, ${top}px)`;
       cache.top = top;
-    }
-    if (cache.left !== left) {
-      input.style.left = left + "px";
       cache.left = left;
     }
     if (cache.tabIndex !== tabIndex) {
