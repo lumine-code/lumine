@@ -4,6 +4,26 @@ const fs = require("@lumine-code/fs-plus");
 const RecentProjectsMenu = require("../../../commands/menus/recent-projects-menu");
 const StartupTime = require("../../startup-time");
 const { removeWindowSplash } = require("../window-splash");
+const dispatchEditorInput = require("../../../editor/input/input-queue");
+
+// Exercise the real synchronous edit path without registering a document,
+// resolving a grammar or constructing a view. Keep the public editor ID
+// sequence and the user's files, selections and undo histories untouched.
+function prepareFirstEdit() {
+  const TextEditor = require("../../../editor/text-editor");
+  const TextBuffer = require("../../../buffer/text-buffer");
+  const buffer = new TextBuffer({ text: "ab\n" });
+  let editor;
+  try {
+    editor = new TextEditor({ id: -1, buffer, initialColumn: 1, autoIndent: false });
+    editor.dispatchTextInput({ kind: "insert", text: "x" }, () =>
+      editor.insertText("x", { groupUndo: true }),
+    );
+  } finally {
+    if (editor) editor.destroy();
+    else buffer.destroy();
+  }
+}
 
 // Package registration and document restoration share one startup sequence.
 // The first shell layout can be shown before grammar resolution finishes.
@@ -12,6 +32,7 @@ module.exports = class WindowStartup {
   #session;
   #commandInstaller;
   #startupIdle;
+  #editIdle;
   #recentProjectsMenu;
 
   constructor(env, session, commandInstaller) {
@@ -47,6 +68,40 @@ module.exports = class WindowStartup {
     const pending = this.#startupIdle;
     this.#startupIdle = null;
     if (pending?.id != null) env.domWindow.cancelIdleCallback(pending.id);
+    const edit = this.#editIdle;
+    this.#editIdle = null;
+    if (edit) env.domWindow.cancelIdleCallback(edit.id);
+  }
+
+  // V8 compiles the edit transaction lazily. Let the first real input win
+  // whenever startup is busy. Never force preparation on a timer.
+  scheduleFirstEdit() {
+    const env = this.#env;
+    if (
+      this.#editIdle ||
+      dispatchEditorInput.hasHandledTextInput ||
+      this.#session.destroyed ||
+      env.unloading
+    )
+      return;
+    const pending = (this.#editIdle = { attempts: 0 });
+    const prepare = (deadline) => {
+      if (this.#editIdle !== pending) return;
+      this.#editIdle = null;
+      if (dispatchEditorInput.hasHandledTextInput || this.#session.destroyed || env.unloading)
+        return;
+      // The transaction cannot yield once started. Leave headroom for
+      // cleanup and give up if the window only offers brief idle periods.
+      if (deadline.timeRemaining() < 12) {
+        if (++pending.attempts < 8) {
+          this.#editIdle = pending;
+          pending.id = env.domWindow.requestIdleCallback(prepare);
+        }
+        return;
+      }
+      prepareFirstEdit();
+    };
+    pending.id = env.domWindow.requestIdleCallback(prepare);
   }
 
   scheduleIdle() {
@@ -65,6 +120,7 @@ module.exports = class WindowStartup {
           StartupTime.addMarker("window:idle");
           this.#announceStartupPhase("core:window-idle");
           env.scheduleGitHostWarmup();
+          this.scheduleFirstEdit();
         },
         { timeout: 1000 },
       );

@@ -44,6 +44,24 @@ To isolate the first edit with the popup visible, run `--first-input py --sugges
 
 The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
 
+### First edit after startup
+
+The renderer can prepare the first keyboard transaction in an idle callback after startup. It edits and destroys a private in-memory model with no view, project or language server. Preparation stops if input has already started, the window unloads, or eight consecutive idle callbacks offer less than 12 ms each. The budget is an admission check. Once the transaction starts it runs to completion.
+
+On Windows with Electron 45.8.2, 253 active development packages, One Day themes, wrapping enabled and a 525 × 1276 editor, the idle interval was 6.07 ms. Four pairs of fresh windows ran `--first-input py --rows 12000` in A B B A A B B A order. A used the previous startup sequence and B enabled idle preparation. Both used the same installed dependencies. Each cell below shows the median across runs followed by the full range.
+
+| First file                          | Previous            | Prepared            |
+| ----------------------------------- | ------------------- | ------------------- |
+| First input to updated layout (ms)  | 22.69 (21.91–24.38) | 18.74 (18.35–20.41) |
+| Second input to updated layout (ms) | 9.80 (9.32–10.20)   | 8.68 (8.37–9.42)    |
+| Input to layout p95 (ms)            | 9.80 (9.32–10.20)   | 8.85 (8.54–9.42)    |
+| Worst frame interval (ms)           | 24.23 (24.22–30.41) | 24.24 (18.13–30.35) |
+| Estimated missed callbacks          | 5 (4–6)             | 5 (2–6)             |
+
+Two further pairs with `--suggestions` gave 22.18–22.31 ms and 14.91–15.25 ms for the first input. In the plain typing runs Chromium's rounded first keydown duration had a median of 40 ms in both versions. One prepared run queued the second keydown for 9.27 ms. Check event delivery and frame intervals alongside layout latency. Forcing a synchronous render after the first key gave earlier layout notifications but also delayed delivery of the next key, so the regular frame scheduler remains in use.
+
+Single control pairs gave 18.38 and 18.50 ms for a 480-line Python file, 21.72 and 19.26 ms for 12000 lines of JavaScript, and 24.96 and 21.32 ms for IPython with suggestions. Across the ten pairs, median time from launching the driver to a ready window was 1627 ms before and 1617 ms after. The ranges overlapped. Separate instrumented trials put the private model's creation, edit and disposal at roughly 7–10 ms of idle time.
+
 ### First Python completion
 
 On Windows with Electron 45.8.2, 253 active development packages, One Day themes, wrapping enabled and a 525 × 1276 editor, the idle interval was 6.07 ms. Each condition below started in a fresh window with 12000 lines. Each time column gives median / p95 / maximum in milliseconds over one visit.

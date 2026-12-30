@@ -80,6 +80,7 @@ function newlineInput(editor, { activeVersion, nextNewline }) {
 }
 
 function runTextInput(editor, input, operation) {
+  dispatchEditorInput.hasHandledTextInput = true;
   const state = inputFor(editor);
   if (state.textInput) return operation();
   // Publication and queue ordering belong to the input even when no package
@@ -148,6 +149,7 @@ function dispatchEditorInput(editor, operation, input) {
   task.catch(() => {});
   return task;
 }
+dispatchEditorInput.hasHandledTextInput = false;
 dispatchEditorInput.pendingFor = (editor) => inputFor(editor).pendingCommand;
 dispatchEditorInput.isApplyingTextInput = isApplyingTextInput;
 dispatchEditorInput.capturePublication = (editor) => {
