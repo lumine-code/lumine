@@ -86,6 +86,19 @@ The [panel navigation workload](../benchmark/panel-navigation.test.js) needs nin
 
 Panel navigation uses the production Git worker even under the renderer test harness. It records `firstReadyMs` and `secondReadyMs` separately to expose first-use stalls that can disappear in a percentile. Both actions still contribute to `readyP95Ms` and `readyMaxMs`. The timer includes the synchronous commands and the first validation of the editor and panels. There is no extra warmup between opening the views and switching documents.
 
+#### Switching with a populated Git panel
+
+The [panel reveal benchmark](../benchmark/panel-reveal.test.js) waits for 600 untracked files to appear. It supplies a repository-local identity and signals window restoration in the spec environment. It uses the real Git worker and change list. Run it in a fresh test profile from the editor checkout, with these sibling checkouts installed.
+
+```powershell
+Remove-Item Env:CI -ErrorAction SilentlyContinue
+Remove-Item Env:LUMINE_DISABLE_WINDOW_STATE_PERSISTENCE -ErrorAction SilentlyContinue
+$env:LUMINE_TEST_PACKAGES = "tabs wrap-guide tree-view metadata status-bar search-panel navigation-panel git-panel"
+node script/test-renderer.js benchmark/panel-reveal.test.js
+```
+
+The run alternates Git, Navigation and Metadata across 18 scrolled JavaScript files. Every fourth switch reopens project find. On both animation callbacks it checks the active tab and input, the document and gutter, the selected change in Git and the search fields. Their positions must agree across the two callbacks. The `REVEAL` record includes the first transition, all 36 samples, the measured frame interval and estimated missed callbacks. Each sample separates synchronous search, dock and document activation times from elapsed time through the first correct layout. Compare this workload separately from `lem perf panels`, which also exercises notebook returns and can encounter Git during startup.
+
 ### Tab history
 
 Run `node script/test-renderer.js benchmark/pane-history.test.js` to measure a detached pane model. The [144 timing records](../benchmark/results/pane-history-2026-12-27.csv) cover 60, 600, 2400 and 10000 items. Four fresh Electron processes ran in A B B A order on Windows with Electron 45.8.2 and Node 24.24.0. Both copies used core `8b0b10f38b` and the same dependencies. B changed only the pane model to rebuild the saved order directly, use its existing identity index when filtering a batch and defer insertion work until a tab needs adding. Each process warmed up once per size and retained nine samples.
