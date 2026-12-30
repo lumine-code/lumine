@@ -109,14 +109,37 @@ function insertAccepted(editor, text, options) {
     options.autoIndentNewline &&
     (editor.hasMultipleCursors() || languageMode.asynchronousSyntax) &&
     languageMode.suggestedIndentForBufferRowsAtRows;
-  const insertionOptions = batchNewlineIndent
-    ? { ...options, autoIndent: false, autoIndentNewline: false }
-    : options;
+  if (batchNewlineIndent)
+    return insertNewline(editor, text, options, groupingInterval, groupLastChanges, languageMode);
+
+  const result = mutateSelections(
+    editor,
+    (selection) => publishInsertion(editor, text, selection.insertText(text, options)),
+    groupingInterval,
+    { text, options },
+  );
+  if (groupLastChanges) editor.buffer.groupLastChanges();
+  if (
+    typeof languageMode.scanPreparedIndentation !== "function" &&
+    (options.autoIndent || options.autoIndentNewline || options.autoDecreaseIndent)
+  ) {
+    editor.scheduleIndentAdjustment(false, options);
+  }
+  return result;
+}
+
+function publishInsertion(editor, text, range) {
+  const event = { text, range };
+  editor.emitWillPublishTextInsertion(event);
+  editor.emitter.emit("did-insert-text", event);
+  return range;
+}
+
+function insertNewline(editor, text, options, groupingInterval, groupLastChanges, languageMode) {
+  const insertionOptions = { ...options, autoIndent: false, autoIndentNewline: false };
   const indentMarkers = [];
   const indentBaselines = new Map();
-  const inputSnapshot = batchNewlineIndent
-    ? languageMode.captureSyntaxSnapshot?.({ indentationOnly: true })
-    : null;
+  const inputSnapshot = languageMode.captureSyntaxSnapshot?.({ indentationOnly: true });
   const inputChanges = [];
   const observeInputChanges = inputSnapshot
     ? editor.buffer.onDidApplyChanges((batch) => inputChanges.push(...batch.changes))
@@ -125,20 +148,15 @@ function insertAccepted(editor, text, options) {
   try {
     const insert = (selection) => {
       const range = selection.insertText(text, insertionOptions);
-      if (batchNewlineIndent) {
-        const marker = editor.markBufferPosition(range.end);
-        indentMarkers.push(marker);
-        // Insertion observers may remove whitespace from the previous blank
-        // row. Preserve the same baseline that a single cursor sees before
-        // those callbacks, while still planning against the final syntax.
-        const previousRow = range.end.row - 1;
-        if (editor.buffer.isRowBlank(previousRow))
-          indentBaselines.set(marker, editor.indentationForBufferRow(previousRow));
-      }
-      const didInsertEvent = { text, range };
-      editor.emitWillPublishTextInsertion(didInsertEvent);
-      editor.emitter.emit("did-insert-text", didInsertEvent);
-      return range;
+      const marker = editor.markBufferPosition(range.end);
+      indentMarkers.push(marker);
+      // Insertion observers may remove whitespace from the previous blank
+      // row. Preserve the same baseline that a single cursor sees before
+      // those callbacks, while still planning against the final syntax.
+      const previousRow = range.end.row - 1;
+      if (editor.buffer.isRowBlank(previousRow))
+        indentBaselines.set(marker, editor.indentationForBufferRow(previousRow));
+      return publishInsertion(editor, text, range);
     };
     result = mutateSelections(editor, insert, groupingInterval, {
       text,
@@ -152,25 +170,12 @@ function insertAccepted(editor, text, options) {
   }
   if (groupLastChanges) editor.buffer.groupLastChanges();
 
-  if (batchNewlineIndent) {
-    const adjustment = editor.adjustNewlineIndentation(
-      indentMarkers,
-      languageMode,
-      indentBaselines,
-      {
-        ...options,
-        inputSnapshot,
-        inputChanges,
-      },
-    );
-    if (isPromise(adjustment)) return adjustment.then(() => result);
-  } else if (
-    typeof languageMode.scanPreparedIndentation !== "function" &&
-    (options.autoIndent || options.autoIndentNewline || options.autoDecreaseIndent)
-  ) {
-    editor.scheduleIndentAdjustment(false, options);
-  }
-  return result;
+  const adjustment = editor.adjustNewlineIndentation(indentMarkers, languageMode, indentBaselines, {
+    ...options,
+    inputSnapshot,
+    inputChanges,
+  });
+  return isPromise(adjustment) ? adjustment.then(() => result) : result;
 }
 
 module.exports = insertText;

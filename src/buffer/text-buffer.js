@@ -2054,15 +2054,11 @@ class TextBuffer {
       this.applyingEdit = true;
       const change = edit.getChange();
       if (this.presentationTransfer) skipPresentation = true;
-      const { oldStart, oldEnd, newStart, newEnd } = change;
-      const oldRange = new Range(oldStart, oldEnd).freeze();
-      const newRange = new Range(newStart, newEnd).freeze();
-      const oldExtent = oldRange.getExtent();
-      const newExtent = newRange.getExtent();
       const changeEvent = this.changeEventForPreparedEdit(change, origin, {
         coordinateMap,
         skipPresentation,
       });
+      const { oldRange, newRange } = changeEvent;
       if (!skipDisplayPreparation) this.prepareDisplayLayersForChange(changeEvent, edit.snapshot);
       markerPlan?.verify();
       const patch = recordHistory ? edit.createPatch() : null;
@@ -2084,6 +2080,8 @@ class TextBuffer {
 
       if (markerPlan) markerPlan.publish(this.getTextSnapshot());
       else if (this.markerLayers) {
+        const oldExtent = oldRange.getExtent();
+        const newExtent = newRange.getExtent();
         for (const id in this.markerLayers) {
           const markerLayer = this.markerLayers[id];
           try {

@@ -306,7 +306,10 @@ module.exports = class SelectionSet {
         this.suppressSelectionMerging = false;
       }
 
-      if (!sameRows && this.hasDistinctPointSelections()) return result;
+      // Recheck after the mutation. An insertion listener may have created
+      // overlapping selections even when the edit started with one cursor.
+      if (this.selections.length === 1 || (!sameRows && this.hasDistinctPointSelections()))
+        return result;
       let selections = this.editor.getSelectionsOrderedByBufferPosition();
       // Coordinated publication defers marker-destroy events. The marker layer
       // already excludes these markers while their view objects await cleanup.
