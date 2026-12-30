@@ -5,6 +5,7 @@ const GutterContainerComponent = require("../../../../src/editor/view/rendering/
 describe("Gutter row replacement", () => {
   let container, gutter, tile, model;
   const rootComponent = {
+    lineTopIndex: { isEmpty: () => true },
     renderedTileStartRows: [0],
     idsByTileStartRow: new Map([[0, 1]]),
     pixelPositionBeforeBlocksForRow: (row) => row * 20,
@@ -55,6 +56,69 @@ describe("Gutter row replacement", () => {
   afterEach(() => {
     gutter.destroy();
     container.element.remove();
+  });
+
+  it("only reconciles the tiles whose line numbers changed", (t) => {
+    const root = {
+      ...rootComponent,
+      renderedTileStartRows: [0, 6, 12],
+      idsByTileStartRow: new Map([
+        [0, 1],
+        [6, 2],
+        [12, 3],
+      ]),
+    };
+    const next = () => ({
+      ...props(Array.from({ length: 18 }, (_, i) => i)),
+      rootComponent: root,
+    });
+    container.update(next());
+    const update = t.mock.method(gutter, "updateTileLineNumbers");
+    const changed = (input) => {
+      update.mock.resetCalls();
+      container.update(input);
+      return update.mock.calls.map(({ arguments: args }) => args[1]);
+    };
+    assert.deepEqual(changed(next()), []);
+    assert.deepEqual(changed({ ...next(), activeBufferRow: 15 }), [0, 12]);
+    const marked = next();
+    marked.activeBufferRow = 15;
+    marked.decorationsToRender.lineNumbers.get("line-number")[9] = "diagnostic";
+    marked.lineNumbersToRender.foldableFlags[6] = false;
+    assert.deepEqual(changed(marked), [6]);
+    const middle = gutter.tilesById.get(2).element;
+    assert.ok(middle.children[3].classList.contains("diagnostic"));
+    assert.ok(!middle.firstChild.classList.contains("foldable"));
+    assert.deepEqual(changed(next()), [0, 6, 12]);
+    root.renderOriginTop = 90;
+    assert.deepEqual(changed(next()), []);
+    assert.equal(middle.style.top, "30px");
+    const row = middle.lastChild;
+    row.remove();
+    assert.deepEqual(changed(next()), [6]);
+    assert.ok(middle.lastChild === row, "restore a detached row in its original slot");
+  });
+
+  it("refreshes labels and margins when their inputs change outside the row arrays", () => {
+    const next = () => props([0, 1, 2]);
+    let label = "before";
+    model.labelFn = () => label;
+    container.update(next());
+    assert.equal(tile.element.firstChild.textContent, "before");
+    label = "after";
+    container.update(next());
+    assert.equal(tile.element.firstChild.textContent, "after");
+    model.labelFn = null;
+    container.update(next());
+    const blocks = {
+      ...rootComponent,
+      lineTopIndex: { isEmpty: () => false },
+      heightForBlockDecorationsBeforeRow: () => 10,
+    };
+    container.update({ ...next(), rootComponent: blocks });
+    assert.equal(tile.element.firstChild.style.marginTop, "10px");
+    container.update(next());
+    assert.equal(tile.element.firstChild.style.marginTop, "");
   });
 
   it("publishes the dragged line number in the final write before paint", () => {

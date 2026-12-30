@@ -331,6 +331,19 @@ class LineNumberGutterComponent {
 
   updateTiles() {
     const { rootComponent, bufferRows, endRow, rowsPerTile, width } = this.props;
+    // Keep positioning the tiles even when their rows are unchanged. Labels
+    // supplied by packages and margins around blocks can change independently
+    // of the line number arrays. A scroll-only pass can skip those inputs too.
+    const previous = this.reusableNumbers;
+    this.reusableNumbers = null;
+    const reusable =
+      bufferRows &&
+      this.props.updateMode !== UPDATE_MODE_SCROLL_TILES &&
+      this.props.name === "line-number" &&
+      !this.props.labelFn &&
+      !this.props.didMeasureVisibleBlockDecoration &&
+      !this.props.blockDecorations.size &&
+      rootComponent.lineTopIndex?.isEmpty();
 
     // Drop retired tiles before checking sibling order. Otherwise losing the
     // first tile on a shorter reveal moves every surviving number through
@@ -402,9 +415,10 @@ class LineNumberGutterComponent {
         }
 
         if (
-          this.props.updateMode !== UPDATE_MODE_SCROLL_TILES ||
           tile.startRow !== tileStartRow ||
-          tile.endRow !== tileEndRow
+          tile.endRow !== tileEndRow ||
+          (this.props.updateMode !== UPDATE_MODE_SCROLL_TILES &&
+            !(reusable && previous && this.matchesTileRows(tile, previous)))
         ) {
           this.updateTileLineNumbers(tile, tileStartRow, tileEndRow);
         }
@@ -417,6 +431,39 @@ class LineNumberGutterComponent {
         previousElement = tile.element;
       }
     }
+    if (reusable) this.reusableNumbers = this.props;
+  }
+
+  matchesTileRows(tile, previous) {
+    const next = this.props;
+    if (
+      previous.width !== next.width ||
+      previous.maxDigits !== next.maxDigits ||
+      previous.showLineNumbers !== next.showLineNumbers ||
+      previous.lineHeight !== next.lineHeight ||
+      tile.lineNumbersByKey.size !== tile.endRow - tile.startRow
+    )
+      return false;
+    let node = tile.element.lastChild;
+    for (let row = tile.endRow - 1; row >= tile.startRow; row--) {
+      const i = row - previous.startRow;
+      const j = row - next.startRow;
+      const bufferRow = next.bufferRows[j];
+      if (
+        previous.keys[i] !== next.keys[j] ||
+        previous.bufferRows[i] !== bufferRow ||
+        previous.screenRows[i] !== next.screenRows[j] ||
+        previous.softWrappedFlags[i] !== next.softWrappedFlags[j] ||
+        previous.foldableFlags[i] !== next.foldableFlags[j] ||
+        previous.decorations[i] !== next.decorations[j] ||
+        (previous.activeBufferRow === bufferRow) !== (next.activeBufferRow === bufferRow) ||
+        !node ||
+        tile.lineNumbersByKey.get(next.keys[j])?.element !== node
+      )
+        return false;
+      node = node.previousSibling;
+    }
+    return true;
   }
 
   updateTileLineNumbers(tile, tileStartRow, tileEndRow) {
