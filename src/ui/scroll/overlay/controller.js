@@ -523,7 +523,7 @@ module.exports = function createController({
 
     suspendIfInactive() {
       if (this.destroyed) return true;
-      if (!this.element.closest("[data-pane-layout-inactive]")) {
+      if (!this.manager.inactiveHost(this.element)) {
         this.suspended = false;
         return false;
       }

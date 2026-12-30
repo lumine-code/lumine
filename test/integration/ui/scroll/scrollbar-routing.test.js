@@ -219,6 +219,48 @@ describe("Scrollbar event routing", () => {
     assert.notEqual(controller.layer.style.display, "none");
   });
 
+  it("skips collapsed pane items even during ancestor scans and resumes nested ports", async (t) => {
+    const f = await fixture({ deferWrites: true });
+    const pane = f.document.createElement("lumine-pane");
+    f.document.body.append(pane);
+    const items = f.node(pane);
+    items.className = "item-views";
+    const owner = f.node(items);
+    const { controller, content, element } = f.port({ owner });
+    await f.flush();
+    assert.ok(controller.geometry.visible);
+    f.manager.invalidate(controller);
+    await f.flush({ writes: false });
+    const read = t.mock.method(controller, "read");
+    const style = t.mock.method(f.window, "getComputedStyle");
+    owner.style.display = "none";
+    f.drainWrites();
+    assert.equal(controller.layer.style.display, "none");
+    const extra = f.node(owner, "width:90px;height:60px;overflow:auto");
+    f.node(extra, "height:240px");
+    content.style.height = "600px";
+    await f.flush();
+    pane.classList.add("active");
+    f.manager.refresh();
+    await f.flush();
+    f.manager.resizePort(controller);
+    f.scroll(element);
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(!style.mock.calls.some((call) => owner.contains(call.arguments[0])));
+    assert.ok(!f.manager.controllers.has(extra));
+    owner.style.display = "";
+    await f.flush();
+    assert.ok(f.manager.controllers.get(element) === controller, "keep the old controller");
+    assert.ok(f.manager.controllers.has(extra));
+    assert.equal(controller.geometry.scrollHeight, element.scrollHeight);
+    assert.notEqual(controller.layer.style.display, "none");
+    owner.style.display = "none";
+    f.scroll(element);
+    owner.style.display = "";
+    await f.flush();
+    assert.notEqual(controller.layer.style.display, "none");
+  });
+
   it("remeasures the known rail without scanning unchanged siblings on every tab switch", async (t) => {
     const f = await fixture();
     const { owner, controller } = f.port();

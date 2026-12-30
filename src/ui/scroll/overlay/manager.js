@@ -9,6 +9,16 @@ module.exports = function createManager(DOMScrollbarController) {
   const excluded =
     "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
   const inactive = "data-pane-layout-inactive";
+  const paneHost = `[${inactive}], lumine-pane > .item-views > [style]`;
+
+  function collapsedItem(element) {
+    return (
+      element.hasAttribute("style") &&
+      element.parentElement?.classList.contains("item-views") &&
+      element.parentElement.parentElement?.localName === "lumine-pane" &&
+      element.style?.display === "none"
+    );
+  }
 
   class DOMScrollbarManager {
     constructor({
@@ -339,10 +349,22 @@ module.exports = function createManager(DOMScrollbarController) {
       for (const root of roots) if (host.contains(root)) this.addRoot(root);
     }
 
+    inactiveHost(element) {
+      // An active nested pane may itself live in a hidden pane item.
+      for (let host = element.closest(paneHost); host; host = host.parentElement?.closest(paneHost))
+        if (host.hasAttribute(inactive) || host.style?.display === "none") return host;
+      return null;
+    }
+
     scan(root, additions) {
       if (!root?.isConnected || root.closest(excluded)) return;
-      const host = root.closest(`[${inactive}]`);
-      if (host) return this.deferScan(host, root);
+      const host = this.inactiveHost(root);
+      if (host) {
+        // Restoring inline display already queues the whole item via the
+        // style observer. Only retained layouts need a deferred root list.
+        if (host.hasAttribute(inactive)) this.deferScan(host, root);
+        return;
+      }
       const inspect = (element) => {
         if (element.localName === "lumine-text-editor") return;
         const current = this.controllers.get(element);
@@ -368,6 +390,7 @@ module.exports = function createManager(DOMScrollbarController) {
             this.deferScan(element, element);
             return NodeFilter.FILTER_REJECT;
           }
+          if (collapsedItem(element)) return NodeFilter.FILTER_REJECT;
           return element.matches(candidates) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
         },
       });
@@ -449,9 +472,10 @@ module.exports = function createManager(DOMScrollbarController) {
             element.closest(excluded)
           )
             continue;
-          const host = element.closest(`[${inactive}]`);
-          if (host) this.deferScan(host, element);
-          else this.attach(element, {}, initial);
+          const host = this.inactiveHost(element);
+          if (host) {
+            if (host.hasAttribute(inactive)) this.deferScan(host, element);
+          } else this.attach(element, {}, initial);
         }
         // A retained pane's contents are skipped by Chromium. Reading an
         // extent, or even a computed style, would force them back into layout.
