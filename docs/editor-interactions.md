@@ -111,6 +111,21 @@ Estimated missed callbacks fell from 115 to 22. The 192 keystrokes reached 186 d
 
 In the first two pairs, keeping the previous Busy Signal alongside the Core and One changes gave a median layout-to-presentation delay of 15.14 ms in the first file and 7.74 ms in the second. With the new indicator these medians were 7.55 and 6.84 ms. Separately, moving only the hidden input reduced layout work but left callback p95 at 12.14 ms in five pairs covering ordinary typing and both popup states. The results identify recurring animation costs. They do not establish the cause of the earlier isolated 72.77 ms gap.
 
+### Idle caret transitions
+
+Core `19114801dc` exposes `.is-blinking` on the shared `.cursors` layer after 500 ms without input or cursor movement. The editor toggles `.blink-off` every 400 ms. One Day and One Night (`57568dc`) ease opacity over the first 200 ms of each half-cycle. Typing, moving the cursor or leaving the editor removes the transition. Set `transition-property: none` outside the idle state so an interrupted fade towards full opacity also stops immediately. Reduced motion keeps the blink without interpolation.
+
+The Windows comparison used the same Core snapshot for all runs, Electron 45.8.2, 253 active development packages, One Day themes, wrapping, a 525 × 1276 viewport and 6.06–6.07 ms idle frames. Each fresh window ran `--first-input py --rows 12000 --suggestions --presentation` over two files. The transition durations were 0, 100, 150 and 200 ms with suggestions open, then the reverse order with `--without-popup`. The two endpoints ran again in reverse order for each popup state. Only the CSS duration changed.
+
+| Transition | Keys | Input to presentation, median / p95 / max (ms) | Frame interval p95 (ms) | Missed callbacks |
+| ---------- | ---: | ---------------------------------------------- | ----------------------: | ---------------: |
+| 0 ms       |  192 | 12.74 / 19.39 / 48.04                          |                    6.14 |               34 |
+| 100 ms     |   96 | 11.96 / 17.96 / 33.86                          |                    6.12 |                5 |
+| 150 ms     |   96 | 13.34 / 19.16 / 30.11                          |                    6.12 |               10 |
+| 200 ms     |  192 | 12.04 / 19.15 / 37.36                          |                    6.13 |               19 |
+
+Every key had presentation feedback. Host CPU usage varied from 29% to 53%, so the small differences do not establish a speed advantage. A separate live check at 165 Hz sampled 32 intermediate opacity values in each complete 200 ms fade. Editing and moving the cursor during a fade both restored full opacity with no active transition. Switching reduced motion on and off in the isolated window disabled and restored interpolation.
+
 ### First edit after startup
 
 The renderer can prepare the first keyboard transaction in an idle callback after startup. It edits and destroys a private in-memory model with no view, project or language server. Preparation stops if input has already started, the window unloads, or eight consecutive idle callbacks offer less than 12 ms each. The budget is an admission check. Once the transaction starts it runs to completion.
