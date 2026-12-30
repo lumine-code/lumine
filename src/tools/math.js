@@ -3,6 +3,7 @@
 const { MathWorkerClient } = require("./math/client");
 const { BatchCache } = require("./math/batch-cache");
 const { markSanitized, createRunElement } = require("./math/presentation");
+const waitWithSignal = require("../base/wait-with-signal");
 
 const { MAX_EXPRESSIONS, MAX_TEX_UNITS, MAX_INPUT_UNITS } = require("./math/limits");
 
@@ -37,9 +38,19 @@ function snapshot(expressions) {
   return batch;
 }
 
+// Never expose a mutable cache record, even to an intermediate callback.
+function copyRuns(groups) {
+  const result = [];
+  for (const group of groups) {
+    for (const run of group.runs) result.push(markSanitized({ ...run }));
+  }
+  return result;
+}
+
 function createMath() {
   const client = new MathWorkerClient();
   const cache = new BatchCache();
+  const lifetime = new AbortController();
   let nextSession = 0;
 
   function renderer(sessionId, inlineBreaks) {
@@ -69,7 +80,7 @@ function createMath() {
           markSanitized(run);
         }
         if (performance.now() >= until) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
+          await globalThis.scheduler.yield();
           check(signal);
           until = performance.now() + 6;
         }
@@ -111,25 +122,42 @@ function createMath() {
        * @param {Object[]} expressions - Records with a tex string and optional display boolean.
        * @param {Object} [options] - Conversion options.
        * @param {AbortSignal} [options.signal] - Cancel this batch.
+       * @param {Function} [options.onProgress] - Receive provisional, consecutive portable runs and their starting index. Each callback can return a promise. Persistent sessions always deliver one complete result.
        * @returns {Promise<Object[]>} One math run per expression, in input order.
        */
-      async renderBatch(expressions, { signal } = {}) {
+      async renderBatch(expressions, { signal, onProgress } = {}) {
         check(signal);
         const payload = snapshot(expressions);
         if (!payload.length) return [];
         if (sessionId != null) return convert("batch", payload, signal);
-        const groups = await cache.render(
-          payload,
-          (missing) => client.request("batch", missing, { signal }),
-          (raw) => sanitize(raw, signal),
-          () => check(signal),
-        );
-        check(signal);
-        const result = [];
-        for (const group of groups) {
-          for (const run of group.runs) result.push(markSanitized({ ...run }));
+        const controller = onProgress ? new AbortController() : null;
+        const work = controller
+          ? AbortSignal.any([lifetime.signal, controller.signal, signal].filter(Boolean))
+          : signal;
+        let offset = 0;
+        const report =
+          onProgress &&
+          ((groups) => {
+            const runs = copyRuns(groups);
+            const start = offset;
+            offset += runs.length;
+            return waitWithSignal(onProgress(runs, start), work);
+          });
+        try {
+          const groups = await cache.render(
+            payload,
+            (missing) => client.request("batch", missing, { signal: work }),
+            (raw) => sanitize(raw, work),
+            () => check(work),
+            report,
+          );
+          check(work);
+          return copyRuns(groups);
+        } catch (error) {
+          // A failed consumer no longer needs the slice running ahead of it.
+          controller?.abort(error);
+          throw error;
         }
-        return result;
       },
 
       /**
@@ -213,6 +241,7 @@ function createMath() {
     dispose() {
       cache.clear();
       client.dispose();
+      lifetime.abort(new Error("Math renderer was disposed"));
     },
   };
 }

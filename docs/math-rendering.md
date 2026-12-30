@@ -27,6 +27,8 @@ Use `renderLatexRuns(source, { signal })` for mixed text and delimited math such
 
 ## Incremental rendering
 
+For a long document, pass `onProgress(runs, offset)` to `renderBatch` to receive consecutive portions of the result while the worker continues. The callback receives sanitized copies starting at the zero-based input index `offset` and may return a promise. Only one further worker request can run ahead. The callback is optional and may never run, for example on a full cache hit. Always await the complete result and handle any remaining entries. Discard provisional content on failure or cancellation. Persistent sessions only return the complete result.
+
 The renderer converts repeated independent expressions once and reuses their sanitized SVG across edits, undo and redo. Both the exact TeX source and display mode must match. Each occurrence gets its own result record, so changing one result leaves later calls unaffected.
 
 The first expression that might change TeX state starts an ordered group containing the rest of the batch. A definition can even change the meaning of a built-in symbol such as `\gamma`. The renderer reuses this group only when the entire sequence matches. Unrecognized commands take the conservative path. Persistent sessions and mixed LaTeX strings always run in order.
@@ -47,7 +49,7 @@ const html = await lumine.tools.markdown.renderAsync(source, {
 
 A host with its own Markdown pipeline can create one `lumine.tools.markdown.createMathRenderer()` per parse. Install its `markdownIt` plugin or its `marked` extension before parsing. Sanitize the HTML as usual, remove discarded sections, then await `renderer.apply(fragment, { signal, checkHTML })` on the detached document fragment. The optional `checkHTML` callback receives each generated formula as serialized markup and can throw to enforce the host's document budget. A rejected or cancelled parse should discard its fragment.
 
-The optional `onPending(firstPlaceholder, count)` callback runs before conversion, after collecting the surviving equations in document order. A viewer can display complete, sanitized introductory blocks before the first placeholder while later equations are being converted. Keep the placeholder and all later content in the detached fragment. Remove any provisional content if the request is cancelled or fails.
+The optional `onPending(firstPlaceholder, count)` callback runs before conversion, after collecting the surviving equations in document order. A viewer can display complete, sanitized introductory blocks before the first placeholder. To continue as equations become available, return a function `(nextPlaceholder, readyCount) => …` from `onPending`. It can return a promise. Only move complete blocks before the next placeholder into the view. Keep the rest detached until the next callback or until `apply` resolves. If conversion fails, `apply` restores the literal sources even in earlier blocks. If `apply` rejects or is cancelled, remove all provisional content.
 
 Hosts that reconcile a detached fragment with a live view may also supply `deferSVG(wrapper, svg)` to `apply`. The callback receives the new, empty wrapper and validated SVG after the budget check. Returning `true` leaves the wrapper empty. The host must then either preserve an identical mounted result or insert the supplied markup during reconciliation. Keep this association outside authored HTML, compare the actual SVG as well as the source, and handle newly inserted subtrees. Leave the callback out for standalone output.
 

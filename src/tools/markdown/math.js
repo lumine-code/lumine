@@ -2,6 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { createMathSyntax } = require("./math-syntax");
+const waitWithSignal = require("../../base/wait-with-signal");
 const { createRunElement } = require("../math/presentation");
 const { MAX_EXPRESSIONS, MAX_TEX_UNITS } = require("../math/limits");
 
@@ -48,25 +49,10 @@ function createRenderer() {
     }
     tokens.length = 0;
     if (!jobs.length) return fragment;
-    onPending?.(jobs[0].node, jobs.length);
+    const progress = onPending?.(jobs[0].node, jobs.length);
+    const progressive = typeof progress === "function";
     signal?.throwIfAborted();
 
-    let runs;
-    try {
-      runs = await lumine.tools.math.renderBatch(
-        jobs.map(({ token }) => token),
-        { signal },
-      );
-    } catch (error) {
-      signal?.throwIfAborted();
-      // A failed worker or an expansion limit must leave the rest of the
-      // document readable. The next revision can retry with a fresh worker.
-      for (const { node, token } of jobs) node.replaceWith(token.source);
-      if (!["ERR_MATH_OUTPUT_LIMIT", "ERR_MATH_INPUT_LIMIT"].includes(error.code))
-        console.error("Markdown math rendering failed", error);
-      return fragment;
-    }
-    signal?.throwIfAborted();
     // Account for the exact markup even when the host reuses mounted paths.
     // Serializing the small empty wrapper avoids walking every SVG subtree.
     function prepare(wrapper, markup) {
@@ -78,23 +64,69 @@ function createRenderer() {
       return deferSVG?.(wrapper, markup) === true;
     }
 
-    let deadline = performance.now() + 6;
-    for (const [index, { node, token }] of jobs.entries()) {
-      if (performance.now() >= deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        signal?.throwIfAborted();
-        deadline = performance.now() + 6;
-      }
-      const { tex } = token;
-      const { svg } = runs[index];
-      if (!svg) {
-        node.replaceWith(token.source);
-        continue;
-      }
-      const wrapper = createRunElement(runs[index], { document: node.ownerDocument, tex }, prepare);
+    let installed = 0;
+    async function install(runs, offset) {
+      const end = offset + runs.length;
+      // A single reply can cover many repeated or cached occurrences. Split
+      // large replies too, without flushing tiny tails a second time.
+      let next = installed === 0 ? 16 : installed + 80;
+      let deadline = performance.now() + 6;
       signal?.throwIfAborted();
-      node.replaceWith(wrapper);
+      while (installed < end) {
+        if (performance.now() >= deadline) {
+          await globalThis.scheduler.yield();
+          signal?.throwIfAborted();
+          deadline = performance.now() + 6;
+        }
+        const job = jobs[installed];
+        const { node, token } = job;
+        const run = runs[installed - offset];
+        const replacement = run.svg
+          ? createRunElement(run, { document: node.ownerDocument, tex: token.tex }, prepare)
+          : node.ownerDocument.createTextNode(token.source);
+        signal?.throwIfAborted();
+        node.replaceWith(replacement);
+        job.node = replacement;
+        installed++;
+        if (
+          progressive &&
+          installed < jobs.length &&
+          (installed === end || (installed === next && end - next >= 24))
+        ) {
+          next = installed + 80;
+          await waitWithSignal(progress(jobs[installed].node, installed), signal);
+          signal?.throwIfAborted();
+        }
+      }
     }
+
+    let consumerFailed = false;
+    async function onProgress(runs, offset) {
+      try {
+        await install(runs, offset);
+      } catch (error) {
+        consumerFailed = true;
+        throw error;
+      }
+    }
+
+    let runs;
+    try {
+      runs = await lumine.tools.math.renderBatch(
+        jobs.map(({ token }) => token),
+        { signal, onProgress: progressive ? onProgress : undefined },
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (consumerFailed) throw error;
+      // Revert even a previously published prefix on conversion failure.
+      // The document budget and the host's own errors still reject above.
+      for (const { node, token } of jobs) node.replaceWith(token.source);
+      if (!["ERR_MATH_OUTPUT_LIMIT", "ERR_MATH_INPUT_LIMIT"].includes(error.code))
+        console.error("Markdown math rendering failed", error);
+      return fragment;
+    }
+    await install(runs, 0);
     return fragment;
   }
 

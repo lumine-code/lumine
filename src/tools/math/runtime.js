@@ -250,7 +250,8 @@ function createMathJaxRuntime(idPrefix) {
     for (const expression of expressions) {
       // Promise continuations alone don't admit queued worker messages.
       if (signal && performance.now() >= deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+        else await new Promise((resolve) => setTimeout(resolve, 0));
         deadline = performance.now() + 8;
       }
       signal?.throwIfAborted();

@@ -14,16 +14,78 @@ function measure(group) {
   }
 }
 
-function checkOutput(groups) {
+// A small first request lets a preview paint its first equations quickly.
+// Larger follow-ups amortize worker dispatch and TeX document creation.
+const FIRST_GROUPS = 16;
+const NEXT_GROUPS = 64;
+
+async function fill(groups, pending, missing, request, sanitize, check, report) {
+  const fresh = Array.from(pending.values());
   let units = 0;
   let tokens = 0;
-  for (const group of groups) {
-    units += group.units;
-    tokens += group.tokens;
-    if (units > MAX_OUTPUT_UNITS || tokens > MAX_MARKUP_TOKENS)
-      throw Object.assign(new RangeError("Rendered math exceeds the output budget."), {
-        code: "ERR_MATH_OUTPUT_LIMIT",
-      });
+  let ready = 0;
+
+  function chargeReady() {
+    while (ready < groups.length && groups[ready].runs) {
+      const group = groups[ready++];
+      units += group.units;
+      tokens += group.tokens;
+      if (units > MAX_OUTPUT_UNITS || tokens > MAX_MARKUP_TOKENS)
+        throw Object.assign(new RangeError("Rendered math exceeds the output budget."), {
+          code: "ERR_MATH_OUTPUT_LIMIT",
+        });
+    }
+  }
+  chargeReady();
+  if (!fresh.length) return;
+
+  function load(start) {
+    // Split only BETWEEN cache groups. A stateful suffix belongs to one TeX
+    // document even if the group alone exceeds the normal slice length.
+    const end = report
+      ? Math.min(fresh.length, start + (start ? NEXT_GROUPS : FIRST_GROUPS))
+      : fresh.length;
+    const offset = fresh[start].start;
+    const limit = fresh[end]?.start ?? missing.length;
+    const input = offset || limit < missing.length ? missing.slice(offset, limit) : missing;
+    // Observe speculative failures immediately while the previous reply is
+    // still being filtered. Only one future request can be outstanding.
+    const outcome = request(input).then(
+      (runs) => ({ runs }),
+      (error) => ({ error }),
+    );
+    return { start, end, offset, limit, outcome };
+  }
+
+  let part = load(0);
+  let delivered = 0;
+  if (report && ready) {
+    await report(groups.slice(0, ready));
+    check();
+    delivered = ready;
+  }
+  while (part) {
+    const { start, end, offset, limit, outcome } = part;
+    const result = await outcome;
+    check();
+    if ("error" in result) throw result.error;
+    const raw = result.runs;
+    if (raw.length !== limit - offset) throw new Error("Incomplete math worker result");
+    for (let i = start; i < end; i++) {
+      const group = fresh[i];
+      const index = group.start - offset;
+      group.runs = raw.slice(index, index + group.count);
+      measure(group);
+    }
+    chargeReady();
+    part = end < fresh.length ? load(end) : null;
+    await sanitize(raw);
+    check();
+    if (part) {
+      await report(groups.slice(delivered, ready));
+      check();
+      delivered = ready;
+    }
   }
 }
 
@@ -69,7 +131,7 @@ class BatchCache {
     this.expressions -= old.runs.length;
   }
 
-  async render(expressions, request, sanitize, check) {
+  async render(expressions, request, sanitize, check, report) {
     const pending = new Map();
     const missing = [];
     const groups = [];
@@ -99,21 +161,10 @@ class BatchCache {
       if (tail) break;
     }
 
-    if (missing.length) {
-      const raw = await request(missing);
-      check();
-      if (raw.length !== missing.length) throw new Error("Incomplete math worker result");
-      for (const group of pending.values()) {
-        group.runs = raw.slice(group.start, group.start + group.count);
-        measure(group);
-      }
-      checkOutput(groups);
-      await sanitize(raw);
-      check();
-      // Publish only after the entire request passed validation. A caller
-      // can cancel during any slice, including the last one.
-      for (const [key, group] of pending) this.remember(key, group);
-    } else checkOutput(groups);
+    await fill(groups, pending, missing, request, sanitize, check, report);
+    check();
+    // Never let an aborted preview leave a partial batch in the cache.
+    for (const [key, group] of pending) this.remember(key, group);
 
     return groups;
   }
