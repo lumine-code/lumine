@@ -1197,17 +1197,17 @@ class TreeSitterLanguageMode {
     while (!this.destroyed && !transaction.parseError) {
       signal?.throwIfAborted();
       const pending = new Set();
+      const collect = (promise) => {
+        if (typeof promise?.then === "function" && !awaitedPromises.has(promise))
+          pending.add(promise);
+      };
       for (const layer of this.getAllLanguageLayers()) {
-        for (const promise of [
-          layer?.queryReloadPromise,
-          layer?.injectionPopulationDrainPromise,
-          layer?.currentParsePromise,
-          ...(layer?.queryLoadPromises?.values?.() ?? []),
-        ]) {
-          if (typeof promise?.then === "function" && !awaitedPromises.has(promise)) {
-            pending.add(promise);
-          }
-        }
+        if (!layer) continue;
+        collect(layer.queryReloadPromise);
+        collect(layer.injectionPopulationDrainPromise);
+        collect(layer.currentParsePromise);
+        if (layer.queryLoadPromises?.size)
+          for (const promise of layer.queryLoadPromises.values()) collect(promise);
       }
       if (pending.size === 0) break;
 

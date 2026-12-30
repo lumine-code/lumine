@@ -12,10 +12,10 @@ const finalizer = new FinalizationRegistry((tree) => {
 });
 
 module.exports = function ownTree(tree) {
-  // Keep the receiver as the proxy: rootNode/rootNodeWithOffset construct
-  // nodes with `this` as their tree, so any retained node keeps this owner
-  // alive. Binding these methods to the raw tree would break that lifetime.
-  const owner = new Proxy(tree, {});
+  // Each view has its own source and revision. Nodes and cursors retain
+  // their receiving proxy, whose metadata holds this one lifetime owner.
+  // Never register several finalizers for the same native handle.
+  const owner = { view: () => new Proxy(tree, {}) };
   finalizer.register(owner, tree);
   return owner;
 };

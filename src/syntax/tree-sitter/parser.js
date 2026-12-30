@@ -294,28 +294,80 @@ function applyEdits(tree, previous, text, edits) {
   return tree;
 }
 
+// Tree-sitter stores the source reader on the tree. Resolve it and the
+// publication metadata on the receiving view so a retained node or cursor
+// keeps its own revision even when two views share the same native tree.
+// No descriptor on the native tree may close over a view or its source.
+const deferredReader = Symbol("deferredReader");
+const snapshotProperties = {
+  textCallback: {
+    enumerable: true,
+    get() {
+      const state = metadata.get(this);
+      if (state.reader === deferredReader) state.reader = nodeTextInput(state.text);
+      return state.reader;
+    },
+    set(reader) {
+      metadata.get(this).reader = reader;
+    },
+  },
+  input: {
+    get() {
+      const { text } = metadata.get(this);
+      return typeof text === "string" ? text : text.toString();
+    },
+  },
+  revision: {
+    get() {
+      return metadata.get(this).revision;
+    },
+  },
+  incremental: {
+    get() {
+      return metadata.get(this).incremental;
+    },
+  },
+  changedRangesBaseRevision: {
+    get() {
+      return metadata.get(this).changedRangesBaseRevision;
+    },
+  },
+  changedRanges: {
+    get() {
+      return metadata.get(this).changedRanges;
+    },
+  },
+  edit: {
+    value() {
+      throw new Error("Cannot edit a published syntax tree; copy it first");
+    },
+  },
+  delete: {
+    value() {
+      throw new Error("Published syntax trees follow their consumers' lifetimes");
+    },
+  },
+};
+
+const noChanges = Object.freeze([]);
+
+function snapshot(state) {
+  const view = state.owner.view();
+  metadata.set(view, state);
+  return view;
+}
+
 function publish(
   tree,
   text,
   revision,
   incremental,
   singleExplicitRange,
-  changedRanges = [],
+  changedRanges = noChanges,
   changedRangesBaseRevision = null,
 ) {
-  tree = ownTree(tree);
-  tree.textCallback = nodeTextInput(text);
-  metadata.set(tree, { text, revision, singleExplicitRange });
-  Object.defineProperties(tree, {
-    // Legacy consumers explicitly requesting the complete input still receive
-    // a string. Parsing, node text and incremental preparation use the source
-    // snapshot directly and never invoke this materialization getter.
-    input: { get: () => (typeof text === "string" ? text : text.toString()) },
-    revision: { value: revision },
-    incremental: { value: incremental },
-    changedRangesBaseRevision: { value: changedRangesBaseRevision },
-    changedRanges: {
-      value: Object.freeze(
+  const ranges = changedRanges.length
+    ? Object.freeze(
         changedRanges.map((range) =>
           Object.freeze({
             ...range,
@@ -323,20 +375,20 @@ function publish(
             endPosition: Object.freeze({ ...range.endPosition }),
           }),
         ),
-      ),
-    },
-    edit: {
-      value() {
-        throw new Error("Cannot edit a published syntax tree; copy it first");
-      },
-    },
-    delete: {
-      value() {
-        throw new Error("Published syntax trees follow their consumers' lifetimes");
-      },
-    },
+      )
+    : noChanges;
+  const reader = nodeTextInput(text);
+  Object.defineProperties(tree, snapshotProperties);
+  return snapshot({
+    owner: ownTree(tree),
+    text,
+    revision,
+    reader,
+    incremental,
+    singleExplicitRange,
+    changedRanges: ranges,
+    changedRangesBaseRevision,
   });
-  return tree;
 }
 
 // Owns a private editable tree and a resumable WASM parse. Published trees
@@ -493,8 +545,8 @@ class TreeSitterParser {
   static reuseSnapshot(previous, text, { edits = [], includedRanges, revision = 0 } = {}) {
     if (!metadata.has(previous) || !includedRanges?.length || isBulkChange(previous, edits))
       return null;
-    const before = previous.getIncludedRanges();
-    const previousText = sourceOf(previous);
+    const { owner, text: previousText } = metadata.get(previous);
+    const before = owner.ranges ?? previous.getIncludedRanges();
     if (before.length !== includedRanges.length) return null;
     const shift = includedRanges[0].startPosition.row - before[0].startPosition.row;
     for (let i = 0; i < before.length; i++) {
@@ -518,6 +570,30 @@ class TreeSitterParser {
         (first === 0xfeff && (a.startIndex === 0) !== (b.startIndex === 0))
       )
         return null;
+    }
+    // The full content and UTF-16 boundaries were checked above. A
+    // continuous journal strictly after the last included range cannot
+    // move any point in this tree. Boundary touches still use native edit
+    // replay, as do edits that temporarily shifted a range and moved it back.
+    const end = before.at(-1).endIndex;
+    if (
+      edits.length &&
+      edits.every((edit) => edit.startIndex > end) &&
+      sameRanges(before, includedRanges)
+    ) {
+      // Cache only a single native range. Most of these small layers are
+      // offscreen, so defer their piece-tree reader until the first read.
+      if (before.length === 1) owner.ranges = before;
+      return snapshot({
+        owner,
+        text,
+        revision,
+        reader: deferredReader,
+        incremental: true,
+        singleExplicitRange: before.length === 1,
+        changedRanges: noChanges,
+        changedRangesBaseRevision: previous.revision,
+      });
     }
     const tree = this.prepareTree(previous, text, { edits });
     const shifted = tree.getIncludedRanges();

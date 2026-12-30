@@ -196,3 +196,47 @@ test("typing in Python after editing Markdown does not rediscover unchanged para
   ];
   assert.deepEqual(await query(positions), await fresh.query(positions));
 });
+
+test("editing one Markdown paragraph only inspects nearby child owners during discovery", async (t) => {
+  const text = "# %% [markdown]\r\n" + "some prose\r\n\r\n".repeat(150) + "# %%\r\nvalue = 1\r\n";
+  const { mode, edit, buffer, query } = await setup(t, text);
+  const markdown = mode
+    .getAllInjectionLayers()
+    .find((layer) => layer.grammar.scopeName === "source.gfm");
+  assert.equal(markdown.childLayerMarkers.size, 150);
+  const distant = [...markdown.childLayerMarkers].find(
+    (marker) => marker.getRange().start.row === 1,
+  );
+  let reads = 0,
+    discovering = false;
+  const original = distant.getRange.bind(distant);
+  t.mock.method(distant, "getRange", () => {
+    if (discovering) reads++;
+    return original();
+  });
+  const populate = markdown._performPopulateInjections.bind(markdown);
+  const scan = t.mock.method(markdown, "_performPopulateInjections", (...args) => {
+    discovering = true;
+    try {
+      return populate(...args);
+    } finally {
+      discovering = false;
+    }
+  });
+  const position = text.lastIndexOf("prose");
+  await edit(position, position, "**new** ");
+  assert.ok(scan.mock.callCount() > 0);
+  assert.equal(reads, 0);
+  assert.ok(markdown.childLayerMarkers.has(distant));
+  const fresh = await setup(t, buffer.getText());
+  const positions = [
+    [1, 4],
+    [299, 8],
+    [299, 15],
+    [302, 0],
+  ];
+  assert.deepEqual(await query(positions), await fresh.query(positions));
+  await edit(position, position + 8, "");
+  assert.equal(buffer.getText(), text);
+  assert.equal(reads, 0);
+});

@@ -192,6 +192,24 @@ function combinedMembers(layer, range) {
   );
 }
 
+// A single paragraph edit can have thousands of unrelated sibling owners.
+// The index contains all depths, with CRLF endpoints clipped to the visible
+// row. Use it for candidates only, then compare the raw parser ranges.
+function childRanges(layer, range) {
+  const children = layer.childLayerMarkers;
+  const candidates = range
+    ? layer.languageMode.injectionsMarkerLayer.findMarkers({
+        intersectsRange: layer.buffer.clipRange(range),
+      })
+    : children;
+  const entries = [];
+  for (const marker of candidates) {
+    if (marker.combinedInjectionGroup || (range && !children.has(marker))) continue;
+    entries.push({ marker, range: parserMarkerRange(marker) });
+  }
+  return entries;
+}
+
 function affectedInjections(layer, range) {
   // Deletion can change a tag's language without changing the native node
   // types. There may be no old owner to widen the now empty edit range.
@@ -202,15 +220,10 @@ function affectedInjections(layer, range) {
     const { startIndex, endIndex } = boundedQueryRange(source, join - 1, join + 1);
     range = new Range(source.positionAt(startIndex), source.positionAt(endIndex));
   }
-  // We won't touch _all_ injections, but we will touch any injection that
-  // could possibly have been affected by this layer's update.
-  const childMarkerRanges = Array.from(layer.childLayerMarkers)
-    .filter((marker) => !marker.combinedInjectionGroup)
-    .map((marker) => ({
-      marker,
-      range: parserMarkerRange(marker),
-    }));
-  let existingInjectionMarkerEntries = childMarkerRanges.filter((entry) =>
+  const indexedRange =
+    layer.childLayerMarkers.size >= 64 && range.end.row - range.start.row < 64 ? range : null;
+  let candidates = childRanges(layer, indexedRange);
+  let existingInjectionMarkerEntries = candidates.filter((entry) =>
     entry.range.intersectsWith(range),
   );
 
@@ -263,10 +276,10 @@ function affectedInjections(layer, range) {
     return;
   }
 
-  // Revisit contained markers once without expanding the range again.
-  existingInjectionMarkerEntries = childMarkerRanges.filter((entry) =>
-    range.containsRange(entry.range),
-  );
+  // Widening can bring other siblings into the query, even those that
+  // did not touch the initial range. Do not expand a second time.
+  if (indexedRange && !range.isEqual(indexedRange)) candidates = childRanges(layer, range);
+  existingInjectionMarkerEntries = candidates.filter((entry) => range.containsRange(entry.range));
   existingInjectionMarkerEntries.sort((a, b) => a.range.compare(b.range));
   const existingInjectionMarkers = existingInjectionMarkerEntries.map((entry) => entry.marker);
   const rangesByInjectionMarker = new Map(

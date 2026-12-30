@@ -148,6 +148,10 @@ Exact viewport paint can begin once the host tree, its injection topology, and e
 
 After an edit, each visible retained injection can advance independently once its parent has reconciled the current topology. Adoption uses the same proof as whole-document settlement. The previous tree must match the new included ranges after applying the exact edit journal, and those edits must leave its parsed content intact. A combined injection checks every included range. A pending or unproven layer follows the ordinary settlement path.
 
+When every edit starts strictly after the last included range and the verified coordinates and text are identical, the old and new revisions share one immutable native tree. Each revision has a distinct JavaScript view and source reader. A node or cursor retains its own view, so reading it after a later edit or document closure still returns the original text. The last view releases the native tree through the idle disposal queue. Touching a boundary or moving an owner still requires replay on a private copy.
+
+For a local edit among many sibling injections, the worker queries the marker index for nearby children. It filters candidates by parent and checks raw parser endpoints, including positions between CR and LF. If a parent or combined member widens the affected interval, a second query includes siblings covered by the larger interval.
+
 When a large foreground file opens, Lumine can start the syntax worker during the file read. The file path supplies a hint for loading parser assets. The decoded buffer still determines the grammar and the syntax size policy. A cancelled read creates no worker document.
 
 Once the renderer has posted the initial environment, it can queue the opening packet and the first visible paint behind it. The worker waits for the environment before processing either message. The renderer waits for acknowledgement before streaming further text. Pending grammar or configuration changes and explicit root ranges keep the ordinary startup ordering.
@@ -216,6 +220,23 @@ Type ` hello world` at [1, 8], then `xyzxyzxyzxyz` at [1904, 7] in zero-based co
 | Python   | After  |   5.97 / 9.28 / 10.90 | 6.07 / 6.15 / 12.23 | 17, 19 |                    82, 70 |
 
 During ordinary typing the worker's highlight notifications covered one row per publication instead of three. The first spelling marker stayed present on every sample before scrolling. The reduction in scope lookup time was consistent. The small sample and varying load do not establish an overall gain in keystroke latency.
+
+### Reusing earlier paragraphs
+
+A follow-up used Core `ed71d65f0a` and the same mixed document. Two Node 24.24.0 processes each hosted one worker session. After eight warmup edits per process, the driver alternated groups of eight single-character insertions and deletions at the same offset. Each variant completed 48 edits per cell. The next edit waited for the exact caret scope and complete syntax settlement. Timings are median / p95 / maximum in milliseconds.
+
+| Cell     | Core   |     Exact caret scope |       Full settlement |
+| -------- | ------ | --------------------: | --------------------: |
+| Python   | Before |    6.70 / 8.89 / 9.80 | 15.41 / 25.54 / 61.19 |
+| Python   | After  |   6.46 / 9.53 / 13.12 |  9.27 / 14.80 / 22.89 |
+| Markdown | Before | 11.36 / 16.15 / 27.52 | 23.50 / 40.36 / 82.14 |
+| Markdown | After  | 10.84 / 16.73 / 17.20 | 23.25 / 36.71 / 46.00 |
+
+Separate instrumented runs counted native operations over 32 edits. In the Python cell, tree copies fell from 28,960 to 96 and included-range reads from 57,730 to 904. Editing the first Markdown paragraph still needed 28,960 copies because the subsequent ranges moved. These worker timings exclude input delivery and rendering.
+
+The corresponding Electron runs typed each 12-character sequence three times without a pause before the wheel test. Every focused run retained the first spelling marker and reported 1,801 diagnostics. In the last A B B A group, CPU load at launch was 31%, 25%, 28% and 9%. Median / p95 / maximum input-to-layout times were 6.13 / 20.29 / 26.97 ms before and 6.40 / 24.25 / 38.41 ms after in Markdown. Python measured 5.76 / 8.71 / 12.16 ms before and 6.44 / 9.75 / 10.54 ms after. Earlier runs with competing workloads reached 93% CPU. The worker improvement did not translate into a consistent reduction in input latency.
+
+Separate Chromium traces located a long GPU raster task at the first appearance of the completion list. With 12 supplied suggestions in fresh windows, the same 320 × 280 popup and 3 px corner radius produced a longest frame of 36.40–36.41 ms with the blurred shadow and 18.19–18.22 ms with three unblurred shadows. During automatic completion the longest frame varied from 54.59 to 60.66 ms before and 18.24 to 48.53 ms after. Tracing adds overhead. These observations concern the first popup on this machine.
 
 ## Multicursor input benchmark
 

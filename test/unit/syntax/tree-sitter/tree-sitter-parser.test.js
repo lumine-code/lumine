@@ -2,7 +2,7 @@ const { test, before } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { Parser, Language } = require("web-tree-sitter");
+const { Parser, Language, Tree } = require("web-tree-sitter");
 const DocumentParser = require("../../../../src/syntax/tree-sitter/parser");
 const PieceTree = require("../../../../src/text/model/piece-tree");
 const { DocumentCore } = require("../../../../src/text/model/document-core");
@@ -35,6 +35,107 @@ test("published node text reads only its requested span rather than a parser-siz
   } finally {
     parser.close();
   }
+});
+
+test("unchanged earlier parser ranges share storage but retain independent revisions and readers", (t) => {
+  const parser = new DocumentParser(language);
+  const body = "const café = '🦉';\r\n";
+  const text = body + "later";
+  const includedRanges = [
+    {
+      startIndex: 0,
+      endIndex: body.length,
+      startPosition: { row: 0, column: 0 },
+      endPosition: { row: 1, column: 0 },
+    },
+  ];
+  const first = parser.parseSync(new PieceTree(text), { includedRanges, revision: 1 });
+  const firstNode = first.rootNode;
+  const copies = t.mock.method(Tree.prototype, "copy");
+  const second = DocumentParser.reuseSnapshot(first, new PieceTree(text + "!"), {
+    includedRanges,
+    revision: 2,
+    edits: [{ startIndex: text.length, oldEndIndex: text.length, newText: "!" }],
+  });
+  const cursor = second.walk();
+  t.after(() => cursor.delete());
+  const third = DocumentParser.reuseSnapshot(second, new PieceTree(text), {
+    includedRanges,
+    revision: 3,
+    edits: [{ startIndex: text.length, oldEndIndex: text.length + 1, newText: "" }],
+  });
+  parser.close();
+  assert.equal(copies.mock.callCount(), 0);
+  assert.ok(first !== second && second !== third, "published views must be distinct");
+  assert.deepEqual(
+    [firstNode.tree.input, cursor.tree.input, third.input],
+    [text, text + "!", text],
+  );
+  assert.deepEqual([first.revision, second.revision, third.revision], [1, 2, 3]);
+  assert.equal(third.changedRangesBaseRevision, 2);
+  assert.deepEqual(third.changedRanges, []);
+  assert.equal(cursor.nodeText, body);
+  assert.equal(firstNode.text, body);
+  assert.throws(() => third.edit({}), /Cannot edit/);
+  assert.throws(() => second.delete(), /lifetimes/);
+  const read = second.textCallback;
+  second.textCallback = () => "X".repeat(body.length);
+  assert.equal(cursor.nodeText, "X".repeat(body.length));
+  assert.equal(firstNode.text, body);
+  assert.equal(third.rootNode.text, body);
+  second.textCallback = read;
+  const copy = third.copy();
+  try {
+    assert.equal(copy.rootNode.text, body);
+    copy.edit({
+      startIndex: 0,
+      oldEndIndex: 0,
+      newEndIndex: 1,
+      startPosition: { row: 0, column: 0 },
+      oldEndPosition: { row: 0, column: 0 },
+      newEndPosition: { row: 0, column: 1 },
+    });
+    assert.equal(copy.rootNode.hasChanges, true);
+    assert.equal(firstNode.hasChanges, false);
+    assert.equal(cursor.nodeText, body);
+    assert.deepEqual(third.getIncludedRanges(), includedRanges);
+  } finally {
+    copy.delete();
+  }
+});
+
+test("edits touching or temporarily moving a parser range take the ordinary edit path", (t) => {
+  const parser = new DocumentParser(language);
+  t.after(() => parser.close());
+  const source = "  const value = 1;\nnext";
+  const end = source.indexOf("\n");
+  const includedRanges = [
+    {
+      startIndex: 2,
+      endIndex: end,
+      startPosition: { row: 0, column: 2 },
+      endPosition: { row: 0, column: end },
+    },
+  ];
+  const first = parser.parseSync(source, { includedRanges });
+  const copies = t.mock.method(Tree.prototype, "copy");
+  const restored = DocumentParser.reuseSnapshot(first, source, {
+    includedRanges,
+    revision: 1,
+    edits: [
+      { startIndex: 0, oldEndIndex: 0, newText: "x" },
+      { startIndex: 0, oldEndIndex: 1, newText: "" },
+    ],
+  });
+  assert.equal(copies.mock.callCount(), 1);
+  assert.deepEqual(restored.getIncludedRanges(), includedRanges);
+  DocumentParser.reuseSnapshot(restored, source.slice(0, end) + " " + source.slice(end), {
+    includedRanges,
+    revision: 2,
+    edits: [{ startIndex: end, oldEndIndex: end, newText: " " }],
+  });
+  assert.equal(copies.mock.callCount(), 2);
+  assert.equal(restored.input, source);
 });
 
 test("journal coordinates avoid traversing inserted text again", (t) => {
