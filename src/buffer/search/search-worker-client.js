@@ -1,10 +1,31 @@
 const { Worker } = require("node:worker_threads");
 
+const STARTUP_MS = 5000;
+const EXECUTION_MS = 1000;
+const IDLE_MS = 5000;
+let idle;
+
 function abortError() {
   return Object.assign(new Error("Search was cancelled"), { name: "AbortError" });
 }
 
 module.exports = class SearchWorker {
+  // Only clean workers may be reused. A second search
+  // never waits behind a running expression or borrows its continuation.
+  static acquire(signal) {
+    if (!idle || signal?.aborted) return new SearchWorker(signal);
+    const client = idle;
+    idle = null;
+    clearTimeout(client.idleTimer);
+    client.signal = signal;
+    signal?.addEventListener("abort", client.abort, { once: true });
+    return client;
+  }
+
+  static clearIdle() {
+    idle?.dispose();
+  }
+
   constructor(signal) {
     this.signal = signal;
     this.pending = null;
@@ -32,12 +53,26 @@ module.exports = class SearchWorker {
       this.worker.unref();
     }
     const onMessage = (message) => {
+      if (this.terminalError) return;
+      if (message.ready) {
+        if (this.ready) return;
+        this.ready = true;
+        if (this.pending) {
+          clearTimeout(this.pending.timer);
+          this.pending.timer = this.startDeadline();
+        }
+        return;
+      }
       if (!this.pending) return;
       const { resolve, reject, timer } = this.pending;
       this.pending = null;
       clearTimeout(timer);
-      if (message.error) reject(new Error(message.error));
-      else resolve(message);
+      this.complete = message.done === true && !message.error;
+      if (message.error) {
+        const error = new Error(message.error);
+        this.dispose(error);
+        reject(error);
+      } else resolve(message);
     };
     if (this.url) {
       this.worker.onmessage = ({ data }) => onMessage(data);
@@ -63,6 +98,22 @@ module.exports = class SearchWorker {
     signal?.addEventListener("abort", this.abort, { once: true });
   }
 
+  startDeadline() {
+    const startup = !this.ready;
+    return setTimeout(
+      () => {
+        const error = startup
+          ? new Error("The document search worker did not start in time.")
+          : new Error(
+              "The regular expression exceeded its execution budget. Simplify the expression or narrow the selection.",
+            );
+        error.code = startup ? "ERR_SEARCH_STARTUP_TIMEOUT" : "ERR_SEARCH_TIMEOUT";
+        this.dispose(error);
+      },
+      startup ? STARTUP_MS : EXECUTION_MS,
+    );
+  }
+
   request(message) {
     if (this.signal?.aborted) return Promise.reject(abortError());
     if (this.terminalError) return Promise.reject(this.terminalError);
@@ -70,19 +121,8 @@ module.exports = class SearchWorker {
       return Promise.reject(new Error("Document search worker has a pending request"));
 
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () =>
-          this.dispose(
-            Object.assign(
-              new Error(
-                "The regular expression exceeded its execution budget. Simplify the expression or narrow the selection.",
-              ),
-              { code: "ERR_SEARCH_TIMEOUT" },
-            ),
-          ),
-        1000,
-      );
-      this.pending = { resolve, reject, timer };
+      this.complete = false;
+      this.pending = { resolve, reject, timer: this.startDeadline() };
       try {
         this.worker.postMessage(message);
       } catch (error) {
@@ -91,8 +131,29 @@ module.exports = class SearchWorker {
     });
   }
 
+  release() {
+    if (this.terminalError || idle === this) return;
+    if (idle || this.pending || !this.ready) return this.dispose();
+    if (!this.complete) {
+      // An iterator may stop after one screen's worth of matches. Do not
+      // lend out its worker until the continuation has been discarded.
+      return this.request({ reset: true }).then(
+        () => this.release(),
+        (error) => this.dispose(error),
+      );
+    }
+    this.signal?.removeEventListener("abort", this.abort);
+    this.signal = null;
+    idle = this;
+    this.worker.unref?.();
+    this.idleTimer = setTimeout(() => this.dispose(), IDLE_MS);
+    this.idleTimer.unref?.();
+  }
+
   dispose(reason = new Error("Document search worker is closed")) {
     if (this.terminalError) return;
+    if (idle === this) idle = null;
+    clearTimeout(this.idleTimer);
     this.terminalError = reason;
     this.signal?.removeEventListener("abort", this.abort);
     const pending = this.pending;

@@ -282,6 +282,77 @@ test("pathological native expressions time out away from the main thread", async
   assert.equal(responsive, true);
 });
 
+test("reuses one completed regex worker without retaining a previous signal or continuation", async (t) => {
+  SearchWorker.clearIdle();
+  t.after(() => SearchWorker.clearIdle());
+  const first = new AbortController();
+  const cold = SearchWorker.acquire(first.signal);
+  const transport = cold.worker;
+  const request = { text: "needle", source: "n.e", flags: "g", lastIndex: 0 };
+  const result = await cold.request(request);
+  assert.equal(result.done, true);
+  cold.release();
+  assert.equal(getEventListeners(first.signal, "abort").length, 0);
+  const warm = SearchWorker.acquire();
+  assert.ok(warm.worker === transport, "the clean transport should be reused");
+  first.abort();
+  const next = await warm.request({ ...request, text: "noodle" });
+  assert.deepEqual(next.matches, []);
+  const concurrent = SearchWorker.acquire();
+  assert.ok(concurrent.worker !== transport, "active searches are independent");
+  concurrent.dispose();
+  warm.release();
+  const exited = once(transport, "exit");
+  SearchWorker.clearIdle();
+  await exited;
+});
+
+test("discards a partial regex batch and a cancelled worker before taking another request", async (t) => {
+  SearchWorker.clearIdle();
+  t.after(() => SearchWorker.clearIdle());
+  const partial = SearchWorker.acquire();
+  const request = { text: "a".repeat(900), source: "a", flags: "g", lastIndex: 0 };
+  assert.equal((await partial.request(request)).done, false);
+  const transport = partial.worker;
+  const released = partial.release();
+  const concurrent = SearchWorker.acquire();
+  assert.ok(concurrent.worker !== transport, "a pending reset is exclusive");
+  concurrent.dispose();
+  await released;
+  const clean = SearchWorker.acquire();
+  assert.ok(clean.worker === transport, "an acknowledged reset permits reuse");
+  await assert.rejects(clean.request({ next: true }));
+  clean.dispose();
+  const controller = new AbortController();
+  const cancelled = SearchWorker.acquire(controller.signal);
+  const pending = cancelled.request(request);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  cancelled.release();
+  assert.equal(cancelled.worker, null);
+  const fresh = SearchWorker.acquire();
+  assert.equal((await fresh.request({ ...request, text: "abc" })).matches.length, 1);
+  fresh.release();
+});
+
+test("the startup deadline is independent of the regex execution deadline", async (t) => {
+  // Advance both deadlines before the real worker can post its first message.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = new SearchWorker();
+  const request = { text: "needle", source: "n.e", flags: "g", lastIndex: 0 };
+  const startup = assert.rejects(slow.request(request), { code: "ERR_SEARCH_STARTUP_TIMEOUT" });
+  t.mock.timers.tick(1001);
+  assert.ok(slow.pending, "startup may outlast one batch");
+  const running = new SearchWorker();
+  const execution = assert.rejects(running.request(request), { code: "ERR_SEARCH_TIMEOUT" });
+  running.worker.emit("message", { ready: true });
+  t.mock.timers.tick(1001);
+  assert.equal(running.pending, null);
+  assert.ok(slow.pending, "the other worker is still starting");
+  t.mock.timers.tick(3000);
+  await Promise.all([startup, execution]);
+});
+
 test("unexpected native worker exit rejects search without reporting a regex timeout", async (t) => {
   const search = new SearchWorker();
   t.after(() => search.dispose());

@@ -442,7 +442,7 @@ class DocumentSearch {
       // Native regexp execution is indivisible and can backtrack indefinitely.
       // Isolate it so cancellation and a hard budget can terminate the worker.
       const SearchWorker = require("./search-worker-client");
-      const worker = new SearchWorker(this.signal);
+      const worker = SearchWorker.acquire(this.signal);
       const state = { cursor: Math.max(this.start, resume), previousStart: -1, previousEnd: -1 };
       const windows = this.windows(resume);
       try {
@@ -479,7 +479,7 @@ class DocumentSearch {
           }
         }
       } finally {
-        worker.dispose();
+        worker.release();
       }
     }
     this.check();
@@ -563,7 +563,7 @@ class DocumentSearch {
       }
     } else {
       const SearchWorker = require("./search-worker-client");
-      const worker = new SearchWorker(this.signal);
+      const worker = SearchWorker.acquire(this.signal);
       const windows = this.windows(this.start);
       let cursor = this.start,
         previousStart = -1,
@@ -614,7 +614,7 @@ class DocumentSearch {
           }
         }
       } finally {
-        worker.dispose();
+        worker.release();
       }
     }
     this.check();

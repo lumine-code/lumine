@@ -3,6 +3,47 @@ const assert = require("node:assert/strict");
 const SearchWorker = require("../../../src/buffer/search/search-worker-client");
 
 describe("Document search worker in the renderer", () => {
+  it("reuses a completed renderer scan and revokes its URL on retirement", async (t) => {
+    SearchWorker.clearIdle();
+    t.after(() => SearchWorker.clearIdle());
+    const cold = SearchWorker.acquire();
+    const { worker, url } = cold;
+    const revoke = t.mock.method(URL, "revokeObjectURL");
+    const query = { text: "one", source: "o.e", flags: "g", lastIndex: 0 };
+    assert.equal((await cold.request(query)).matches.length, 1);
+    cold.release();
+    const warm = SearchWorker.acquire();
+    assert.ok(warm.worker === worker, "a completed request keeps the renderer worker warm");
+    assert.equal((await warm.request({ ...query, text: "two" })).matches.length, 0);
+    warm.release();
+    SearchWorker.clearIdle();
+    assert.ok(globalThis.callArgs(revoke).some(([value]) => value === url));
+  });
+
+  it("keeps startup separate and ignores readiness from an aborted renderer", async (t) => {
+    SearchWorker.clearIdle();
+    t.after(() => SearchWorker.clearIdle());
+    t.mock.method(globalThis, "Worker", function () {
+      return { postMessage() {}, addEventListener() {}, terminate() {} };
+    });
+    const controller = new AbortController();
+    const first = SearchWorker.acquire(controller.signal);
+    const retired = first.worker;
+    const pending = first.request({});
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    const current = SearchWorker.acquire();
+    const next = current.request({});
+    const startup = current.pending.timer;
+    retired.onmessage({ data: { ready: true } });
+    assert.ok(current.pending.timer === startup, "late readiness cannot start the next budget");
+    current.worker.onmessage({ data: { ready: true } });
+    assert.ok(current.pending.timer !== startup, "execution gets its own deadline");
+    current.worker.onmessage({ data: { done: true, matches: [] } });
+    assert.equal((await next).done, true);
+    current.dispose();
+  });
+
   it("releases the Blob URL when the worker constructor throws", (t) => {
     const failure = new Error("Worker launch refused");
     const create = t.mock.method(URL, "createObjectURL");

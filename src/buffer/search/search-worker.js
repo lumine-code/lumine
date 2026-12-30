@@ -8,8 +8,19 @@ const parentPort = (typeof require === "function"
 };
 
 let text, expression, counting;
+function reset() {
+  text = expression = counting = null;
+  // Clear V8's legacy RegExp input before waiting for another scan.
+  /(?:)/.test("");
+}
+
 parentPort.on("message", (request) => {
   try {
+    if (request.reset) {
+      reset();
+      parentPort.postMessage({ done: true });
+      return;
+    }
     if (!request.next) {
       text = request.text;
       expression = new RegExp(request.source, request.flags);
@@ -72,9 +83,7 @@ parentPort.on("message", (request) => {
         previousStart: counting.previousStart,
         previousEnd: counting.previousEnd,
       });
-      if (done) {
-        text = expression = counting = null;
-      }
+      if (done) reset();
       return;
     }
     const matches = [];
@@ -97,11 +106,9 @@ parentPort.on("message", (request) => {
             : 1;
     }
     parentPort.postMessage({ matches, done });
-    if (done) {
-      text = null;
-      expression = null;
-    }
+    if (done) reset();
   } catch (error) {
     parentPort.postMessage({ error: error.message });
   }
 });
+parentPort.postMessage({ ready: true });
