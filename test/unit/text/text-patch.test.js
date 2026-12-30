@@ -69,6 +69,60 @@ test("composed edits and inverse patches replay exactly against flat strings", (
   }
 });
 
+test("first splices keep text ownership, saturated geometry and identity filtering", () => {
+  const start = { row: 1, column: 3 };
+  const empty = { row: 0, column: 0 };
+  const one = { row: 0, column: 1 };
+  const patch = new Patch({ discardIdentityChanges: true });
+  patch.splice(start, one, one, "a", "a");
+  assert.equal(patch.getChangeCount(), 0);
+  patch.splice({ row: 0, column: 0xffffffff }, empty, one);
+  assert.equal(patch.getChangeCount(), 0);
+  patch.splice(start, empty, one, "", "x");
+  start.column = 0;
+  const copy = patch.copy();
+  patch.splice({ row: 1, column: 3 }, one, empty, "x", "");
+  assert.equal(patch.getChangeCount(), 0);
+  assert.equal(replay("a\nabc", copy), "a\nabcx");
+  for (const [before, after] of [
+    ["a", undefined],
+    [undefined, "b"],
+  ]) {
+    const geometry = new Patch({ mergeAdjacentChanges: false });
+    geometry.splice(start, one, one, before, after);
+    const [change] = geometry.getChanges();
+    assert.equal(change.oldTextSource, null);
+    assert.equal(change.newTextSource, null);
+    assert.deepEqual(change.newEnd, { row: 1, column: 1 });
+  }
+});
+
+test("packed marker endpoints share predecessor lookups across a wrap and its reversal", (t) => {
+  const ChangeTree = require("../../../src/text/model/change-tree");
+  const patch = new Patch({ mergeAdjacentChanges: false });
+  const point = (row, column) => ({ row, column });
+  const zero = point(0, 0);
+  for (let row = 120; row > 0; row -= 2) patch.splice(point(row, 10), zero, point(1, 0));
+  const copy = patch.copy();
+  patch.splice(point(0, 0), zero, point(1, 0));
+  const values = [point(0, 0), point(2, 9), point(2, 10)];
+  for (let i = 0; i < 80; i++) values.push(point(3, i));
+  values.push(point(4, 10), point(150, 0), point(4, 9), point(2, 10), point(0, 0));
+  const input = Uint32Array.from(values.flatMap(({ row, column }) => [row, column]));
+  const lookup = t.mock.method(ChangeTree.prototype, "lowerBound");
+  for (const subject of [copy, patch]) {
+    const expected = values.flatMap((position) => {
+      const change = subject.changeForOldPosition(position);
+      if (!change) return Array(9).fill(0);
+      const points = [change.oldStart, change.oldEnd, change.newStart, change.newEnd];
+      return [1, ...points.flatMap(({ row, column }) => [row, column])];
+    });
+    lookup.mock.resetCalls();
+    assert.deepEqual(subject.changesForOldPositions(input), Uint32Array.from(expected));
+    assert.ok(lookup.mock.callCount() < 10, "Nearby points share the same lookup");
+  }
+});
+
 test("bulk independent changes preserve source text and saved roots", () => {
   const original = "a xx z\n".repeat(500);
   const changes = Array.from({ length: 500 }, (_, row) => ({

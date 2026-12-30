@@ -336,6 +336,8 @@ class Patch {
     if (zero(oldExtent) && zero(newExtent)) return;
     const end = traverse(start, oldExtent),
       insertedEnd = traverse(start, newExtent);
+    const deleted = asText(oldText),
+      inserted = asText(newText);
     if (this.coordinateMap)
       this.coordinateMap = TextChangeMap.compose([
         this.coordinateMap,
@@ -345,11 +347,27 @@ class Patch {
             oldEnd: end,
             newStart: start,
             newEnd: insertedEnd,
-            oldTextSource: asText(oldText),
-            newTextSource: asText(newText),
+            oldTextSource: deleted,
+            newTextSource: inserted,
           },
         ]),
       ]);
+    // History starts a patch for each edit. Until the first change exists
+    // both coordinate spaces coincide and there is no suffix to shift.
+    if (!this.#changes.length) {
+      return this.#replace(0, 0, {
+        oldStart: start,
+        oldEnd: end,
+        newStart: start,
+        newEnd: insertedEnd,
+        oldSource: inserted && deleted,
+        newSource: deleted && inserted,
+      });
+    }
+    this.#spliceExisting(start, oldExtent, end, insertedEnd, deleted, inserted);
+  }
+
+  #spliceExisting(start, oldExtent, end, insertedEnd, deleted, inserted) {
     const first = lowerBound(this.#changes, (h) =>
       this.#merge ? compare(h.newEnd, start) >= 0 : compare(h.newEnd, start) > 0,
     );
@@ -378,8 +396,6 @@ class Patch {
           : this.#project(mergedEnd, "new", true);
     let oldSource = null,
       newSource = null;
-    const deleted = asText(oldText),
-      inserted = asText(newText);
     if (deleted && inserted && !overlapping.length) {
       oldSource = deleted;
       newSource = inserted;
@@ -417,10 +433,15 @@ class Patch {
       newSource,
     };
     this.#changes.shiftSuffix(last, null, null, end, insertedEnd);
+    this.#replace(first, last - first, next);
+  }
+
+  #replace(first, count, next) {
+    const { oldSource, newSource } = next;
     const empty =
       (compare(next.oldStart, next.oldEnd) === 0 && compare(next.newStart, next.newEnd) === 0) ||
       (this.#discardIdentities && oldSource && newSource && oldSource.equals(newSource));
-    this.#changes.splice(first, last - first, empty ? [] : [next]);
+    this.#changes.splice(first, count, empty ? [] : [next]);
   }
 
   spliceOld(start, oldExtent, newExtent) {
@@ -593,23 +614,31 @@ class Patch {
     if (!(values instanceof Uint32Array) || values.length % 2)
       throw new TypeError("Invalid packed positions");
     const result = new Uint32Array((values.length / 2) * 9);
-    for (let i = 0; i < values.length; i += 2) {
-      const h = this.changeForOldPosition({ row: values[i], column: values[i + 1] });
-      if (h)
-        result.set(
-          [
-            1,
-            h.oldStart.row,
-            h.oldStart.column,
-            h.oldEnd.row,
-            h.oldEnd.column,
-            h.newStart.row,
-            h.newStart.column,
-            h.newEnd.row,
-            h.newEnd.column,
-          ],
-          (i / 2) * 9,
-        );
+    if (!this.#changes.length) return result;
+    // Both endpoints of nearby decorations often share the same preceding
+    // wrap. Reuse its interval in either direction, without building public
+    // snapshots of internal records just to copy their coordinates.
+    const position = { row: 0, column: 0 };
+    const after = (change) => compare(change.oldStart, position) > 0;
+    let previous, next;
+    for (let i = 0, offset = 0; i < values.length; i += 2, offset += 9) {
+      position.row = values[i];
+      position.column = values[i + 1];
+      if (i === 0 || (previous && after(previous)) || (next && !after(next))) {
+        const index = this.#changes.lowerBound(after);
+        previous = index > 0 ? this.#changes.at(index - 1) : null;
+        next = this.#changes.at(index);
+      }
+      if (!previous) continue;
+      result[offset] = 1;
+      result[offset + 1] = previous.oldStart.row;
+      result[offset + 2] = previous.oldStart.column;
+      result[offset + 3] = previous.oldEnd.row;
+      result[offset + 4] = previous.oldEnd.column;
+      result[offset + 5] = previous.newStart.row;
+      result[offset + 6] = previous.newStart.column;
+      result[offset + 7] = previous.newEnd.row;
+      result[offset + 8] = previous.newEnd.column;
     }
     return result;
   }
