@@ -36,6 +36,8 @@ Run `--rows 12000 --samples` and then `--rows 12000 --samples --typing-only` to 
 
 Use `--first-input py` in a fresh window to measure the first edit before any scrolling or typing in another language. The script opens two separate 480-row Python files in succession and sends the same 36 keys to each. Compare `firstInputMs` and `secondInputMs` with the full ordered samples, which this mode always includes. A single slow key only affects the maximum, while two keys waiting for the same layout can raise p95. Use `--rows` to override the size or select `js`, `ipy` or `dat` in place of `py`. Restart the window for every pair and compare the same viewport, theme, wrapping and package set.
 
+For `--first-input`, compare `firstKeydownToInputMs` (captured keydown to textInput) and `firstKeydownToLayoutMs` (captured keydown to the verified row). The former includes keyboard layout resolution and shortcut matching. The existing `firstInputMs` clock starts at textInput. These measurements exclude time queued before the keydown reaches the renderer and time from layout to presentation.
+
 Choose `--expressions`, `--identifiers` or `--multicursor` for a focused typing pass in JavaScript, Python and IPython. Add `--sofistik` to include SOFiSTiK comments. Run these passes with the automatic pairing package active and check the same workloads with the bundled packages alone.
 
 Use `--suggestions` with the development fleet and the active Autocomplete package. Leave its suggestion list anchored to the word. The benchmark supplies twelve matching completions, opens the popup before the first character and removes the provider after the trial. Before the timed inputs, it scrolls down and back up with the popup open. Each time, the edge carrying the arrow must meet the cursor line within one CSS pixel. It then verifies all 24 trusted inputs arrived with the popup active. Compare `frameMs` alongside `inputToLayoutMs` because moving the popup arrow can trigger a second style calculation after the edit reaches the view.
@@ -61,6 +63,22 @@ On Windows with Electron 45.8.2, 253 active development packages, One Day themes
 Two further pairs with `--suggestions` gave 22.18–22.31 ms and 14.91–15.25 ms for the first input. In the plain typing runs Chromium's rounded first keydown duration had a median of 40 ms in both versions. One prepared run queued the second keydown for 9.27 ms. Check event delivery and frame intervals alongside layout latency. Forcing a synchronous render after the first key gave earlier layout notifications but also delayed delivery of the next key, so the regular frame scheduler remains in use.
 
 Single control pairs gave 18.38 and 18.50 ms for a 480-line Python file, 21.72 and 19.26 ms for 12000 lines of JavaScript, and 24.96 and 21.32 ms for IPython with suggestions. Across the ten pairs, median time from launching the driver to a ready window was 1627 ms before and 1617 ms after. The ranges overlapped. Separate instrumented trials put the private model's creation, edit and disposal at roughly 7–10 ms of idle time.
+
+### First physical key
+
+The renderer also uses spare idle time to load the native keyboard map. It requires at least 6 ms remaining and can use a separate idle callback if the model transaction used the previous budget. The native module still checks the current layout on each physical character. Ordinary key translation now shares one map across AltGr handling, script detection and lookup of the physical key. Custom resolvers still receive their own current layout and map.
+
+The comparison below used Windows, Electron 45.8.2, 253 active development packages, One Day themes, wrapping and a 6.06–6.07 ms idle interval. Each trial opened a fresh window with the same installed dependencies. The previous and updated versions alternated in A B B A B A A B order at 480 lines and A B B A or B A A B at 12000 lines. Each entry gives the median and range in milliseconds for the first character in the first Python document.
+
+| Workload                     | Keydown to textInput, before | After            | Keydown to layout, before | After               |
+| ---------------------------- | ---------------------------- | ---------------- | ------------------------- | ------------------- |
+| 480 lines, 543 × 1276        | 5.53 (4.93–7.08)             | 1.36 (1.27–1.50) | 30.00 (24.74–40.19)       | 21.87 (20.49–26.37) |
+| 12000 lines, 525 × 1276      | 6.30 (5.97–6.62)             | 1.83 (1.43–2.22) | 33.12 (29.58–36.66)       | 24.86 (24.50–25.21) |
+| 12000 lines with suggestions | 6.03 (5.48–6.57)             | 1.49 (1.32–1.64) | 29.56 (22.65–36.48)       | 24.38 (22.92–25.83) |
+
+Other renderer tests overlapped part of the small-file trials and the end of the suggestions trials. A separate earlier series overlapped a dependency installation and is excluded. Treat the full layout differences as observations under load. With suggestions, frame p95 varied from 12.21 to 18.22 ms before and 12.19 to 18.22 ms after. The worst gaps were 60.66 and 42.45 ms, with 17–25 and 20 estimated missed callbacks respectively. The most consistent change was the shorter interval before textInput.
+
+Single control pairs showed why both clocks matter. With 12000 lines of JavaScript, the first interval fell from 4.81 to 1.31 ms, yet total time to layout increased from 20.35 to 22.52 ms. IPython with suggestions took 27.86 and 23.74 ms to layout. In the closed-popup Python control the first character reached layout in 28.26 and 24.60 ms, but the updated run also had a 91.03 ms frame gap and a 70.03 ms second input. These single trials cannot establish the cause of the stalls.
 
 ### First Python completion
 

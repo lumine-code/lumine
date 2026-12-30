@@ -298,7 +298,7 @@ function install(home, typed, popup, includeSamples) {
     return { x, y, top: view.getScrollTop() };
   }
 
-  async function begin(op, count, replace) {
+  async function begin(op, count, replace, visit) {
     const page = op === "down" || op === "up";
     const batch = count && prepareCursors(count, replace);
     if (page)
@@ -339,6 +339,18 @@ function install(home, typed, popup, includeSamples) {
     const move = op === "select" || op === "edge";
     const type = page ? "keydown" : move ? "mousemove" : op === "typing" ? "textInput" : "wheel";
     const abort = new AbortController();
+    // The first physical key can initialize the keyboard layout before
+    // Chromium dispatches textInput. Only the paired typing trial sends
+    // exactly one keydown per character without any modifier presses.
+    const keydowns = visit ? [] : null;
+    if (keydowns)
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.isTrusted) keydowns.push(now());
+        },
+        { capture: true, passive: true, signal: abort.signal },
+      );
     window.addEventListener(
       type,
       (event) => {
@@ -403,6 +415,7 @@ function install(home, typed, popup, includeSamples) {
       if (op === "edge") check(delta > 0, "edge autoscroll");
       if (op === "typing") {
         check(inputs.length === typed.length && latency.length === typed.length, "typing layouts");
+        if (keydowns) check(keydowns.length === inputs.length, "physical key count");
         if (suggestions) check(inputsWithSuggestions === inputs.length, "suggestions closed");
         if (popup === "closed")
           check(
@@ -454,6 +467,8 @@ function install(home, typed, popup, includeSamples) {
         frameMs: summary(intervals),
         missed: intervals.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / cadence) - 1), 0),
         inputToLayoutMs: latency.length ? summary(latency) : undefined,
+        firstKeydownToInputMs: keydowns ? round(inputs[0] - keydowns[0]) : undefined,
+        firstKeydownToLayoutMs: keydowns ? round(inputs[0] - keydowns[0] + latency[0]) : undefined,
         samples: includeSamples
           ? {
               frameMs: intervals.map(round),
@@ -611,7 +626,7 @@ async function exercise(client, home, rows, extension, typed, typingOnly, visit)
     const metadata = await call("open", file, scopes[extension], rows, typed === expression);
     const run = async (op, name = op, cursors, replace) => {
       workload = name;
-      const point = await call("begin", op, cursors, replace);
+      const point = await call("begin", op, cursors, replace, visit);
       if (typed === completion) {
         let target = await call("suggestionAnchor");
         for (const direction of [1, -1]) {
