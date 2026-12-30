@@ -11,6 +11,12 @@ describe("LinesTileComponent row replacement", () => {
     lineText: text,
     tags: [-1, -3, 3, -4, 1, -5, text.length - 4, -6, -2],
   });
+  const wrapped = (lineText) => ({
+    id: ++id,
+    lineText,
+    tags: [-1, lineText.length, -2],
+    softWrapIndent: 2,
+  });
   function props(screenLines, extra = {}) {
     return {
       measuredContent: false,
@@ -132,6 +138,92 @@ describe("LinesTileComponent row replacement", () => {
     } finally {
       observer.disconnect();
     }
+  });
+
+  it("retains unchanged wrapped fragments when an edit replaces every screen-line ID", () => {
+    const old = [wrapped("first"), wrapped("second"), wrapped("tail")];
+    tile = new LinesTileComponent(props(old));
+    const {
+      displayLayer,
+      lineComponentsByScreenLineId: lines,
+      horizontalPixelPositionsByScreenLineId: pixels,
+    } = tile.props;
+    const [first, second, tail] = tile.lineComponents;
+    const text = second.textNodes[0];
+    const parent = text.parentElement;
+    for (const row of old) pixels.set(row.id, [0, 10]);
+    const next = [wrapped("first"), wrapped("second"), wrapped("tails")];
+    tile.update(props(next, { displayLayer }));
+    assert.ok(first === tile.lineComponents[0], "retains first fragment");
+    assert.ok(second === tile.lineComponents[1], "retains continuation");
+    assert.ok(
+      text === second.textNodes[0] && text.parentElement === parent,
+      "retains measured node",
+    );
+    assert.ok(tail !== tile.lineComponents[2], "replaces the edited tail");
+    assert.equal(tile.element.textContent, "firstsecondtails");
+    for (const [index, row] of old.entries()) {
+      assert.equal(lines.has(row.id), false);
+      assert.equal(pixels.has(row.id), false);
+      assert.ok(lines.get(next[index].id) === tile.lineComponents[index], "registers current ID");
+    }
+  });
+
+  it("rechecks scopes, external markup and text-node identity on wrapped rows", () => {
+    const rows = () => [wrapped("first"), wrapped("second"), wrapped("third")];
+    tile = new LinesTileComponent(props(rows()));
+    const { displayLayer } = tile.props;
+    const [first, second, third] = tile.lineComponents;
+    first.element.firstChild.setAttribute("data-unowned", "");
+    second.textNodes[0].replaceWith(second.textNodes[0].cloneNode());
+    tile.update(props(rows(), { displayLayer }));
+    assert.ok(first !== tile.lineComponents[0], "replaces externally modified scope");
+    assert.ok(second !== tile.lineComponents[1], "drops stale measured node");
+    assert.ok(third === tile.lineComponents[2], "retains untouched fragment");
+    displayLayer.classNameForTag = () => "syntax--changed";
+    tile.update(props(rows(), { displayLayer }));
+    assert.equal(tile.element.querySelectorAll(".syntax--changed").length, 3);
+    assert.equal(tile.element.querySelector(".syntax--source"), null);
+    tile.update(
+      props(rows(), { displayLayer, textDecorations: [[{ column: 0, style: { color: "red" } }]] }),
+    );
+    assert.equal(tile.element.querySelector('[style*="color: red"]').textContent, "first");
+    tile.update(props(rows(), { displayLayer }));
+    assert.equal(tile.element.querySelector('[style*="color: red"]'), null);
+  });
+
+  it("rechecks foreground joins in a retained fragment when the line class changes", (t) => {
+    const row = () => ({ ...wrapped("=>"), tags: [-1, 1, -2, -3, 1, -4] });
+    const shapingUpdates = new Set();
+    tile = new LinesTileComponent(props([row()], { shapingUpdates }));
+    const { displayLayer } = tile.props;
+    const style = document.createElement("style");
+    style.textContent = `
+      .wrapped-join-test .syntax--source { color: red; }
+      .wrapped-join-test .syntax--keyword { color: green; }
+      .wrapped-join-test .joined .syntax--keyword { color: red; }
+    `;
+    document.head.append(style);
+    t.after(() => style.remove());
+    tile.element.classList.add("wrapped-join-test");
+    attachToDOM(tile.element);
+    const [fragment] = tile.lineComponents;
+    const measure = () => {
+      assert.ok(shapingUpdates.has(fragment), "checks the retained row before painting");
+      fragment.applyShapingBoundaries(fragment.readShapingBoundaries(new Map()));
+      shapingUpdates.clear();
+    };
+    measure();
+    const marker = fragment.element.querySelector("[aria-hidden]");
+    assert.ok(marker?.isConnected);
+    tile.update(props([row()], { displayLayer, shapingUpdates, lineDecorations: ["joined"] }));
+    assert.ok(tile.lineComponents[0] === fragment, "keeps the original fragment");
+    measure();
+    assert.equal(marker.isConnected, false);
+    assert.equal(fragment.element.textContent, "=>");
+    tile.update(props([row()], { displayLayer, shapingUpdates }));
+    measure();
+    assert.ok(fragment.element.querySelector("[aria-hidden]")?.isConnected);
   });
 
   it("keeps a batched replacement fallback for rows requiring arbitrary inline styles", () => {

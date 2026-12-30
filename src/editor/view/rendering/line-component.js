@@ -358,10 +358,10 @@ module.exports = class LineComponent {
     );
   }
 
-  matchesSavedContents() {
+  matchesSavedContents(props = this.props, nodes = null) {
     if (!this.hasOwnedShell() || this.element.dataset.screenRow !== String(this.props.screenRow))
       return false;
-    const plan = this.contentPlan ?? buildPlan(this.props);
+    const plan = this.contentPlan ?? buildPlan(props);
     if (!plan) return false;
     // The node pool clears className on a reused outer span. Fresh spans
     // and parsed HTML omit the attribute altogether.
@@ -369,7 +369,22 @@ module.exports = class LineComponent {
       plan[0].className = "";
     const markers =
       this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
-    return visit(this.element, plan, false, null, markers);
+    return visit(this.element, plan, false, nodes, markers);
+  }
+
+  // An edit at the end of one wrapped line also replaces the screen-line
+  // IDs of its unchanged prefix. Keep simple pooled rows in their tile
+  // only when the new scopes match the actual DOM and measured text nodes.
+  canKeepWrappedRow(screenLine, screenRow, textDecorations) {
+    return (
+      !this.unpooledContents &&
+      screenRow === this.props.screenRow &&
+      screenLine.softWrapIndent >= 0 &&
+      this.props.screenLine.softWrapIndent === screenLine.softWrapIndent &&
+      !this.props.textDecorations?.length &&
+      !textDecorations?.length &&
+      this.props.screenLine.lineText === screenLine.lineText
+    );
   }
 
   reconcileContents(props) {
@@ -423,7 +438,21 @@ module.exports = class LineComponent {
 
   retarget(newProps) {
     const props = { ...this.props, ...newProps };
-    if (!this.reconcileContents(props)) return false;
+    if (!this.unpooledContents) {
+      if (
+        !this.canKeepWrappedRow(props.screenLine, props.screenRow, props.textDecorations) ||
+        this.props.displayLayer !== props.displayLayer ||
+        this.element.matches(":hover, :active")
+      )
+        return false;
+      const nodes = [];
+      if (
+        !this.matchesSavedContents(props, nodes) ||
+        nodes.length !== this.cachedTextNodes.length ||
+        nodes.some((node, i) => node !== this.cachedTextNodes[i])
+      )
+        return false;
+    } else if (!this.reconcileContents(props)) return false;
     const previous = this.props.screenLine;
     if (this.props.lineComponentsByScreenLineId.get(previous.id) === this)
       this.props.lineComponentsByScreenLineId.delete(previous.id);

@@ -31,8 +31,10 @@ module.exports = class NodePool {
           if (style[key] == null) element.style.removeProperty(key);
         }
         this.applyStyle(element, style);
-      } else if (element.style.length) {
-        element.style.cssText = "";
+      } else if (element.hasAttribute("style")) {
+        // An empty style attribute still matches [style] and makes an
+        // unstyled syntax span fail the next owned-markup check.
+        element.removeAttribute("style");
       }
       for (const key in element.dataset) delete element.dataset[key];
       while (element.firstChild) element.firstChild.remove();

@@ -36,10 +36,22 @@ describe("NodePool styles", () => {
     globalThis.attachToDOM(reused);
     try {
       assert.equal(reused.style.length, 0);
+      assert.equal(reused.hasAttribute("style"), false);
       assert.equal(getComputedStyle(reused).color, "rgb(1, 2, 3)");
     } finally {
       reused.remove();
       style.dispose();
     }
+  });
+
+  it("returns an unstyled scope even after the last declaration was already removed", () => {
+    const pool = new NodePool();
+    const span = pool.getElement("SPAN", "decorated", { color: "red" });
+    span.style.removeProperty("color");
+    assert.ok(span.hasAttribute("style"));
+    pool.release(span);
+    const scope = pool.getElement("SPAN", "syntax--source", null);
+    assert.ok(scope === span, "reuses the released span");
+    assert.equal(scope.hasAttribute("style"), false);
   });
 });
