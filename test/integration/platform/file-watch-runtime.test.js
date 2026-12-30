@@ -201,6 +201,42 @@ describe("File watch runtime", () => {
     }
   });
 
+  for (const platform of ["win32", "linux", "darwin"]) {
+    it(`keeps late temporary names out of an older directory batch on ${platform}`, async (t) => {
+      worker.platform = platform;
+      await subscribe(1, "directory", directory, true);
+      t.mock.method(worker, "schedule", () => {});
+      const logical = worker.subscriptions.get(1);
+      const earlier = path.join(directory, "earlier");
+      const staging = path.join(directory, "staging");
+      const lasting = path.join(directory, "lasting");
+      const oldName = path.join(directory, "old-name");
+      worker.queueDirectoryChange(logical, { action: "updated", path: earlier }, "updated", 0);
+      engine.emit({ action: "deleted", path: oldName });
+      for (const entry of [staging, lasting]) {
+        fs.writeFileSync(entry, "before");
+        engine.emit({ action: "created", path: entry });
+        engine.emit({ action: "updated", path: entry });
+      }
+
+      // Flush the older work while a save is between writing its temporary
+      // file and renaming it. Use explicit cutoffs, independent of CPU speed.
+      const firstAppearance = logical.events.get(lasting).queuedAt;
+      await worker.update(logical, 0);
+      assert.deepEqual(changes(1), [{ action: "updated", path: earlier }]);
+      fs.unlinkSync(staging);
+      engine.emit({ action: "deleted", path: staging });
+      for (let i = 0; i < 50; i++) engine.emit({ action: "updated", path: lasting });
+      await worker.update(logical, firstAppearance);
+      assert.deepEqual(changes(1), [
+        { action: "updated", path: earlier },
+        { action: "deleted", path: oldName },
+        { action: "created", path: lasting },
+      ]);
+      assert.equal(logical.events.size, 0);
+    });
+  }
+
   describe("Linux file exchanges", () => {
     let first;
     let second;

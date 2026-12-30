@@ -24,6 +24,8 @@ await handle.closed;
 
 Changes are batches of `{action, path}` entries with `created`, `updated` or `deleted` actions. Paths are absolute and retain the subscriber's spelling. Events are coalesced hints to read current state, not a history of filesystem operations. Atomic replacement remains an update at the same filename. The service does not apply project ignore rules.
 
+Each directory subscription uses one timer for all pending paths. If a new path arrives in the last half of the default 35 ms interval, the worker can hold it for the next batch while reporting older changes. This gives a temporary file time to disappear during an atomic save. Repeated writes keep the time of the first observation so a continuously growing file still appears.
+
 Native content hints also cover writes that preserve file size and modification time. A simultaneous access-time or permissions change does not prove that contents stayed unchanged; ambiguous hints can therefore cause an extra reread. Reads alone do not produce a content update.
 
 ## Recovery

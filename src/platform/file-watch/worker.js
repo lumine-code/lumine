@@ -389,6 +389,7 @@ class FileWatchWorker {
     }
     if (message.type !== "changes" || source.invalid) return;
     let fileStatReads;
+    let queuedAt;
     const routes = (source.routes ??= new FileWatchSourceRoutes(source));
     const knownCreations = routes.knownCreations(message.events);
     const touched = new Set();
@@ -438,6 +439,7 @@ class FileWatchWorker {
             logical,
             { action: knownCreations.has(event) ? "updated" : event.action, path: eventPath },
             event.action,
+            (queuedAt ??= performance.now()),
           );
           if (logical.events.size > MAX_QUEUED_EVENTS) {
             logical.events.clear();
@@ -456,16 +458,21 @@ class FileWatchWorker {
     }
   }
 
-  queueDirectoryChange(logical, event, nativeAction) {
+  queueDirectoryChange(logical, event, nativeAction, queuedAt) {
     const { events } = logical;
+    const previous = events.get(event.path);
+    // A write cannot change a queued directory membership transition.
+    // Keep its age and any exchange evidence without copying the entry.
+    if (previous && nativeAction === "updated") return;
+    // Keep the first hint's age across repeated writes. A recreation after
+    // a transient Linux entry (no remaining action) starts a new interval.
+    event.queuedAt = previous?.action ? (previous.queuedAt ?? queuedAt) : queuedAt;
     if (this.platform !== "linux") {
       mergeChange(events, event);
       return;
     }
 
-    const previous = events.get(event.path);
     if (previous?.ifPresent) {
-      if (nativeAction === "updated") return;
       if (nativeAction === "deleted") {
         // A later removal can delete an exchanged entry outright. Refresh
         // the queued entry so an in-flight metadata read is discarded.
@@ -480,7 +487,6 @@ class FileWatchWorker {
     // a fixed-file subscriber already supplied a present baseline.
     const creations = previous?.creations || 0;
     if (nativeAction === "created") event.creations = creations + 1;
-    else if (nativeAction === "updated" && creations) event.creations = creations;
     mergeChange(events, event);
     if (nativeAction === "deleted" && creations) {
       // RENAME_EXCHANGE can produce a create followed by a delete for a
@@ -491,13 +497,16 @@ class FileWatchWorker {
       events.set(event.path, {
         path: event.path,
         action: events.get(event.path)?.action,
+        queuedAt: event.queuedAt,
         ifPresent: previous.action === "created" && creations > 1 ? "created" : "updated",
       });
     }
   }
 
-  async reconcileDirectory(logical) {
-    const pending = [...logical.events.values()].filter((event) => event.ifPresent);
+  async reconcileDirectory(logical, cutoff) {
+    const pending = [...logical.events.values()].filter(
+      (event) => event.ifPresent && event.queuedAt <= cutoff,
+    );
     if (!pending.length) return;
     const presence = await this.waitFor(
       logical,
@@ -570,7 +579,12 @@ class FileWatchWorker {
     logical.timerDelay = delay;
     logical.timer = setTimeout(() => {
       logical.timer = null;
-      logical.processing = this.update(logical)
+      // Another path may have started this timer just before a save. Give
+      // fresh paths at least half an interval to collect both rename endpoints
+      // without restarting the timer for older work.
+      const cutoff =
+        logical.kind === "directory" ? performance.now() - this.settleDelay / 2 : Infinity;
+      logical.processing = this.update(logical, cutoff)
         .catch((error) => {
           if (logical.cancelled) return;
           this.emit(logical, "error", serializeError(error, logical.path));
@@ -784,7 +798,7 @@ class FileWatchWorker {
     }
   }
 
-  async update(logical) {
+  async update(logical, cutoff = Infinity) {
     this.trace?.("update-start", {
       id: logical.id,
       path: logical.path,
@@ -807,7 +821,7 @@ class FileWatchWorker {
       await this.reconcileFile(logical, false, contentChanged, rebind ? null : fileStatReads);
     if (logical.cancelled) return;
     if (this.platform === "linux" && logical.kind === "directory") {
-      await this.reconcileDirectory(logical);
+      await this.reconcileDirectory(logical, cutoff);
       if (logical.cancelled) return;
     }
     if (logical.kind === "file" && Boolean(logical.plan?.stat) !== (logical.fingerprint !== null)) {
@@ -833,7 +847,7 @@ class FileWatchWorker {
     if (logical.events.size) {
       const events = [];
       for (const [path, event] of logical.events) {
-        if (event.ifPresent) continue;
+        if (event.ifPresent || event.queuedAt > cutoff) continue;
         events.push({ action: event.action, path });
         logical.events.delete(path);
       }
