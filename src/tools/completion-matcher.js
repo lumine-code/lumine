@@ -18,9 +18,7 @@ function fold(text) {
   return folded.includes("ς") ? folded.replaceAll("ς", "σ") : folded;
 }
 
-function traceMatch(word, query) {
-  const lower = fold(query),
-    lowerWord = fold(word);
+function traceMatch(word, query, lower = fold(query), lowerWord = fold(word)) {
   const states = [{ matched: 0, score: 0, indices: [] }];
   for (let index = 0; index < word.length; index++) {
     const added = [];
@@ -134,6 +132,17 @@ function createQuery(query) {
   let cachedUnits = 0;
   const folded = fold(query);
   const refinements = new Map();
+  let prefixIndices;
+  function highlights(text) {
+    const word = fold(text);
+    // A match is already known to exist. If its last character cannot
+    // occur beyond the prefix, there is only one possible alignment. A
+    // repeated letter at a later word boundary still needs the full trace.
+    if (!query || !word.includes(folded.at(-1), folded.length)) {
+      return (prefixIndices ??= Object.freeze(Array.from({ length: query.length }, (_, i) => i)));
+    }
+    return Object.freeze(traceMatch(text, query, folded, word).matchIndices);
+  }
   return {
     isRefinementOf(previousQuery) {
       if (refinements.has(previousQuery)) return refinements.get(previousQuery);
@@ -157,7 +166,7 @@ function createQuery(query) {
             caseSensitivePrefix: text.startsWith(query),
             firstCharacterMatches: lowerText.codePointAt(0) === folded.codePointAt(0),
             get matchIndices() {
-              return (indices ??= Object.freeze(query ? traceMatch(text, query).matchIndices : []));
+              return (indices ??= highlights(text));
             },
           })
         : null;

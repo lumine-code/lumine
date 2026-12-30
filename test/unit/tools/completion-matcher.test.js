@@ -74,6 +74,32 @@ test("prepared completion matches preserve UTF-16 indices, scores and independen
   assert.equal(createQuery("a".repeat(257)).match("a".repeat(257)), null);
 });
 
+test("lazy highlights share only unambiguous prefix runs and preserve boundary matches", () => {
+  const query = createQuery("ab");
+  const first = query.match("abacus");
+  const second = query.match("ABcd");
+  assert.deepEqual(first.matchIndices, [0, 1]);
+  assert.ok(first.matchIndices === second.matchIndices, "reuse the frozen prefix run");
+  assert.ok(Object.isFrozen(second.matchIndices));
+  assert.deepEqual(query.match("abB").matchIndices, [0, 2]);
+  for (const [prefix, words] of [
+    ["ab", ["a_b", "ab", "abaB", "aabb", "ab_B", "AbAb"]],
+    ["aaaa", ["aaaa", "aAaaaaa", "aaaa_aaa"]],
+    ["ος", ["ΟΣΑ", "Ος_Σ", "οΣσ"]],
+    ["i", ["İstanbul", "İ_i"]],
+    ["𐐀", ["𐐀abc", "𐐨_𐐀"]],
+  ]) {
+    const prepared = createQuery(prefix);
+    for (const word of words) {
+      assert.deepEqual(
+        prepared.match(word).matchIndices,
+        traceMatch(word, prefix).matchIndices,
+        word,
+      );
+    }
+  }
+});
+
 test("compact candidates return absolute positions, nearest row distance and cursor containment", async () => {
   const store = new TextStore("prefix\n".repeat(4000) + "  banana\r\nword\nbanana banana");
   const result = await store.findWordCandidates("bna", {
