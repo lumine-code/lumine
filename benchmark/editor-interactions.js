@@ -582,7 +582,7 @@ async function play(client, op, { x, y, height, edge }, typed) {
   return { x, y };
 }
 
-async function exercise(client, home, rows, extension, typed, typingOnly) {
+async function exercise(client, home, rows, extension, typed, typingOnly, visit) {
   const call = (method, ...args) =>
     client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
   // Language servers can keep their working directory open after the
@@ -610,6 +610,10 @@ async function exercise(client, home, rows, extension, typed, typingOnly) {
       }
       const { x, y } = await play(client, op, point, typed);
       const result = await call("finish", x, y);
+      if (visit) {
+        const [firstInputMs, secondInputMs] = result.samples.inputToLayoutMs;
+        Object.assign(result, { visit, firstInputMs, secondInputMs });
+      }
       console.log(JSON.stringify({ ...metadata, ...result, op: name, cursors }));
     };
     if (typed === multicursor) {
@@ -658,18 +662,22 @@ async function main() {
       sofistik: { type: "boolean" },
       samples: { type: "boolean", default: false },
       "typing-only": { type: "boolean" },
+      "first-input": { type: "string" },
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
       multicursor: { type: "boolean" },
       suggestions: { type: "boolean" },
     },
   });
+  const firstInput = values["first-input"];
   const port = Number(values.port),
     sizes =
       values.rows === undefined
-        ? values.multicursor
-          ? [2400]
-          : [480, 12000]
+        ? firstInput
+          ? [480]
+          : values.multicursor
+            ? [2400]
+            : [480, 12000]
         : [Number(values.rows)];
   const inputs = {
     "typing-only": word,
@@ -681,6 +689,8 @@ async function main() {
   const modes = Object.keys(inputs).filter((key) => values[key]);
   if (
     !values.home ||
+    (firstInput !== undefined &&
+      (!Object.hasOwn(scopes, firstInput) || values.sofistik || modes.length)) ||
     modes.length > 1 ||
     !Number.isInteger(port) ||
     port < 1 ||
@@ -688,20 +698,28 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--first-input js|py|ipy|dat | --typing-only | --expressions | --identifiers | --multicursor | --suggestions] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
   const typed = inputs[modes[0]] ?? word;
+  const includeSamples = values.samples || Boolean(firstInput);
   const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
-      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion}, ${values.samples})`,
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion}, ${includeSamples})`,
     );
     try {
       for (const rows of sizes) {
+        if (firstInput) {
+          // Both files see the same language, position and input. Only the
+          // first one exercises the renderer before any earlier gesture.
+          for (const visit of [1, 2])
+            await exercise(client, home, rows, firstInput, word, true, visit);
+          continue;
+        }
         for (const extension of extensions) {
           await exercise(client, home, rows, extension, typed, values["typing-only"]);
         }
