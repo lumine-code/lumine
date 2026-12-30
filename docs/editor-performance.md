@@ -66,6 +66,22 @@ Separate checks isolated package work.
 - With the pointer over a token in the dense document, switching the Hyperclick class and reading the cursor took about 82 ms originally and 2.8–2.9 ms with a stable text cursor on unhovered rows. Chromium recalculated 9417–9473 and 233–234 elements respectively. A separate Alt press, pointer movement and release verified the cursor and link decoration.
 - Color Inline published 3000 background markers on a connected view with a stub decoration sink. The measurement ended at the first correct computed background color. Two warmups preceded seven samples per pass. The original implementation created 3000 stylesheets. The updated view created one sheet and shared rules by exact color. With eight colors, median time fell from 198–201 ms to 0.73–0.93 ms. With 3000 different colors, it fell from 206 ms to 7.39–7.47 ms. Changing one of those distinct colors took 2.96–3.01 ms originally and 1.22–1.24 ms after the change. The measurement excludes scanning, editor decoration projection and paint.
 
+### Counting repeated work in the renderer
+
+These diagnostics used a focused Windows development window with 253 active packages, One Day themes, Electron 45.8.2 and a 6.07 ms idle frame interval. The editor measured 724 × 1276 CSS pixels with wrapping disabled. The two runs included other changes to the development fleet. Use the counts to check which work was avoided. Wall times from a single pair cannot isolate the effect of one commit.
+
+| Workload                                                              | Counted operation                         | Before | After |
+| --------------------------------------------------------------------- | ----------------------------------------- | -----: | ----: |
+| Type 36 characters on one line with 168 rows mounted                  | Rows passed to `updateTileLineNumbers`    |   6216 |     0 |
+| Move the caret vertically 36 times through 15 rows                    | Rows passed to `updateTileLineNumbers`    |   6048 |   252 |
+| Deliver 36 layout resize completions to each of 18 tabs               | Width and height reads on hidden editors  |   1152 |     0 |
+| Toggle a pane class 14 times with six hidden items of 350 rows each   | Computed style reads on those hidden rows |  29400 |     0 |
+| Move and clear a two-row selection over 6000 CSS colors for 48 frames | Calls to `selectionIntersectsBufferRange` | 288000 |   128 |
+
+The gutter still positioned tiles on each update. Its row counts include checks that produced no DOM writes. For scrollbars, insert a nested scrolling element while its owner is hidden. Verify the controller appears when that item becomes visible and the existing ports retain their offsets.
+
+In the color test, alternate between two adjacent, non-overlapping pairs of rows and then clear the selection. Median / p95 / maximum time in the selection pass fell from 3.205 / 5.435 / 10.600 ms to 0.040 / 0.075 / 0.080 ms. Frame intervals were 18.19 / 24.28 / 30.30 ms and 6.09 / 12.20 / 18.21 ms respectively, with 84 and 25 estimated missed callbacks. The separate `lem perf color-selection` benchmark uses overlapping pairs, checks the resulting decoration classes each frame and measures the package pass independently of paint.
+
 ### Accessibility during line resizing
 
 Use an isolated Electron window with the same theme, font, zoom, wrapping and package set for each run. To exercise native accessibility even without a connected screen reader, pass `--force-renderer-accessibility` to that test process only. Leave system accessibility preferences alone. Allow the initial document and syntax to settle and record the number of mounted rows and syntax spans.
