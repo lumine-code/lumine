@@ -151,6 +151,53 @@ test("adding and removing a fixed file updates cached directory creation evidenc
   assert.equal(hint(), "created");
 });
 
+test("atomic saves keep verified pooled routes live during acquisition and after commit", async (t) => {
+  const { worker, subscribe, emit, source } = fixture(t);
+  const project = await subscribe("project", root, true);
+  const target = location("src", "open.txt");
+  const file = await subscribe("file", target);
+  const neighbor = await subscribe("other", location("src", "other.txt"));
+  const save = () => emit({ action: "created", path: target });
+  save();
+  const routes = source().routes;
+  const plan = worker.plan.bind(worker);
+  let verified = 0;
+  t.mock.method(worker, "plan", async (logical, coalesce) => {
+    if (!coalesce) {
+      verified++;
+      emit({ action: "updated", path: neighbor.path, contentChanged: true });
+      assert.ok(source().routes === routes, "unchanged pending bindings reuse the index");
+    }
+    return plan(logical, coalesce);
+  });
+  for (let i = 0; i < 3; i++) {
+    await worker.update(file);
+    save();
+    assert.ok(source().routes === routes, "verified save kept the index");
+  }
+  assert.equal(verified, 3);
+  assert.equal(neighbor.contentVersion, 3);
+  assert.equal(project.events.get(target).action, "updated");
+});
+
+test("matching signatures still acquire a new source after coverage loss", async (t) => {
+  const { worker, subscribe, emit, source } = fixture(t);
+  const project = await subscribe("project", root, true);
+  const target = location("new.txt");
+  emit({ action: "updated", path: target });
+  const previous = source();
+  const signature = project.plan.signature;
+  worker.sourceEvent(previous, { type: "invalidate", reason: "queue-overflow" });
+  await worker.update(project);
+  const replacement = source();
+  assert.equal(project.plan.signature, signature);
+  assert.ok(replacement !== previous, "retired native source was replaced");
+  assert.ok(!previous.members.has(project));
+  assert.ok(replacement.members.has(project));
+  emit({ action: "created", path: target });
+  assert.equal(project.events.get(target).action, "created");
+});
+
 test("deletion tracks a pending canonical target before its first acquisition and forgets it on failure", async (t) => {
   const { worker, subscribe, emit } = fixture(t);
   await subscribe("project", root, true);

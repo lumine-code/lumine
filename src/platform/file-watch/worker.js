@@ -25,6 +25,15 @@ function fingerprint(stat) {
   return stat ? `${fileIdentity(stat)}:${stat.size}:${stat.mtimeNs ?? stat.mtimeMs}` : null;
 }
 
+// Only compare keys after the plan signature has verified the descriptors,
+// including canonical paths, identities, guard paths and main bindings.
+function sameBindingKeys(previous, next) {
+  if (!previous || previous.size !== next.size) return false;
+  const keys = previous.keys();
+  for (const key of next.keys()) if (keys.next().value !== key) return false;
+  return true;
+}
+
 /** Logical fixed-path subscriptions and canonical directory source pooling. */
 class FileWatchWorker {
   #sourcePlanner;
@@ -252,6 +261,9 @@ class FileWatchWorker {
     if (!bindings) attempt.bindings.set(source, (bindings = new Map()));
     bindings.set(descriptor.key, descriptor);
     attempt.sources.set(source.key, source);
+    // The committed binding already routes events during this acquisition.
+    // A different physical source still needs immediate coverage.
+    if (attempt.samePlan && logical.bindings.get(source)?.has(descriptor.key)) return;
     this.refreshMember(logical, source);
   }
 
@@ -625,6 +637,7 @@ class FileWatchWorker {
         // can never hide a topology change in the observation gap.
         next = await this.waitFor(logical, this.plan(logical, true));
         attempt.plan = next;
+        attempt.samePlan = logical.plan?.signature === next.signature;
         // A deletion on an existing source can reach the new target even
         // before acquisition of its first binding.
         if (logical.kind === "file" && logical.plan?.canonicalTarget !== next.canonicalTarget)
@@ -682,10 +695,18 @@ class FileWatchWorker {
           }
         }
         const previous = logical.sources;
+        const previousBindings = logical.bindings;
         logical.sources = acquired;
         logical.bindings = bindings;
         logical.acquiring = null;
-        for (const source of acquired.values()) this.refreshMember(logical, source);
+        for (const source of acquired.values()) {
+          // A recursive ancestor may have taken over while verification was
+          // pending. The same plan alone does not imply the same routing.
+          const prior = previousBindings.get(source);
+          if (attempt.samePlan && sameBindingKeys(prior, bindings.get(source))) {
+            bindings.set(source, prior);
+          } else this.refreshMember(logical, source);
+        }
         const oldPlan = logical.plan;
         logical.plan = verified;
         if (!initial && oldPlan?.topology !== verified.topology) {
