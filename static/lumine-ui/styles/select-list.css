@@ -1,7 +1,7 @@
 /* Native scrolling snaps to device pixels. Keep each row's intrinsic border
    box on the same grid so equal rows do not move their text between steps.
    Explicit consumer heights still win; autocomplete owns a separate list
-   without the listbox role and its own measured geometry. */
+   with its own measured table geometry. */
 :where(.select-list ol.list-group[role="listbox"] > li[role="option"]) {
   height: calc-size(auto, round(up, size, var(--select-list-pixel-size)));
 }
