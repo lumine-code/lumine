@@ -424,6 +424,9 @@ async function install(home) {
       };
       const start = now();
       if (panel) show(panel);
+      // Separate a dock change from document activation without adding
+      // layout reads (or another clock read in the default pass).
+      const panelMs = panel && includeSamples ? now() - start : 0;
       pane.activateItem(current.editor, { activatePane: true });
       actions.push(now() - start);
       const next = await frame();
@@ -437,6 +440,8 @@ async function install(home) {
         samples.push({
           document: i % documents.length,
           panel: panel?.id,
+          panelMs: round(panelMs),
+          documentMs: round(actions[i] - panelMs),
           actionMs: round(actions[i]),
           readyMs: round(ready[i]),
           firstFrameMs: round(intervals.at(-2)),
