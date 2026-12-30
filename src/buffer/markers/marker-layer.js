@@ -554,6 +554,14 @@ class MarkerLayer {
     // Empty layers have no coordinates or invalidation state to update. The
     // buffer still schedules their transaction-level did-update notification.
     if (this.markersById.size === 0) return;
+    // A column edit can only touch or shift markers on the rest of this
+    // row. Keep distant layers' range caches and history snapshots intact.
+    if (
+      !oldExtent.row &&
+      !newExtent.row &&
+      !this.index.boundsIntersect(start, { row: start.row, column: Infinity })
+    )
+      return;
     // Only custom trackers need pre-edit ranges. History reuses the touched
     // ids returned by the splice, avoiding a second interval query and sort.
     const deferHistory =

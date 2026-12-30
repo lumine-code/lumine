@@ -604,14 +604,31 @@ class MarkerIndex {
     const [before, after] = split(this.#root, (node) => compare(node.start, oldEnd) <= 0);
     const touched = intersections(before, start, oldEnd);
     let updated = before;
-    // Detach first, while every search key still describes the old state.
-    for (const node of touched) updated = remove(updated, node);
-    const flags = [];
-    for (const node of touched) {
-      node.left = node.right = node.parent = null;
-      node.lazyRows = node.lazyColumns = 0;
-      flags.push([node.id, spliceMarker(node, start, oldEnd, newEnd, zero(oldExtent))]);
-      updated = insert(updated, update(node));
+    let flags = null;
+    if (touched.length === 1) {
+      // If the start moves, every other marker in this half ends strictly
+      // before the edit. The translated suffix starts strictly after it.
+      // The one touched marker therefore keeps its place in the tree.
+      const node = touched[0];
+      flags = new Uint32Array([
+        node.id,
+        spliceMarker(node, start, oldEnd, newEnd, zero(oldExtent)),
+      ]);
+      this.#refreshPath(node);
+    } else if (touched.length > 1) {
+      // Collapsing ranges can change the ID order of tied starts. Detach
+      // them while every search key still describes the old state.
+      for (const node of touched) updated = remove(updated, node);
+      touched.sort((a, b) => a.id - b.id);
+      flags = new Uint32Array(touched.length * 2);
+      let offset = 0;
+      for (const node of touched) {
+        node.left = node.right = node.parent = null;
+        node.lazyRows = node.lazyColumns = 0;
+        flags[offset++] = node.id;
+        flags[offset++] = spliceMarker(node, start, oldEnd, newEnd, zero(oldExtent));
+        updated = insert(updated, update(node));
+      }
     }
     if (after)
       translate(
@@ -620,9 +637,7 @@ class MarkerIndex {
         after.minStart.row === oldEnd.row ? newEnd.column - oldEnd.column : 0,
       );
     this.#root = merge(updated, after);
-    if (!flags.length) return null;
-    flags.sort((a, b) => a[0] - b[0]);
-    return Uint32Array.from(flags.flat());
+    return flags;
   }
 
   splice(start, oldExtent, newExtent) {
