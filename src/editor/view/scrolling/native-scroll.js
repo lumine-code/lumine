@@ -3,6 +3,7 @@
 const bindModifiedWheel = require("../../../ui/scroll/modified-wheel");
 const { roundToPhysicalPixelBoundary } = require("../component-helpers");
 const { originForOffset } = require("./scroll-coordinate-space");
+const LinkedMotion = require("./linked-motion");
 
 // Keep the full input range in Blink. Only the animation, never the wheel
 // destination, is clamped to the rows the renderer has actually mounted.
@@ -200,6 +201,7 @@ class NativeScroll {
   }
 
   dispose(retainFrame = false) {
+    this.linkedMotion?.dispose();
     const { port, view } = this;
     port.removeEventListener("scroll", this.onScroll);
     port.removeEventListener("scrollend", this.onEnd);
@@ -309,10 +311,19 @@ class NativeScroll {
     );
   }
 
+  atWheelTarget() {
+    const tolerance = (HALF_PIXEL * this.gain) / this.scale;
+    return (
+      (!this.wheelY || Math.abs(this.targetTop - this.top) <= tolerance) &&
+      (!this.wheelX || Math.abs(this.targetLeft - this.left) <= tolerance)
+    );
+  }
+
   // An explicit DOM write can arrive before scroll. Mark only its own
   // coordinate dirty, even if the logical position already matches. A
   // pending pulse on the other axis must still reach a held selection.
   overrideAxis(horizontal) {
+    this.linkedMotion?.takeOver(this, horizontal);
     if (horizontal) this.left = null;
     else this.top = null;
     if (!(horizontal ? this.wheelX : this.wheelY)) return;
@@ -327,18 +338,14 @@ class NativeScroll {
   }
 
   interruptWheel() {
+    this.linkedMotion?.takeOver(this);
     if (!this.hasNativeInput()) return;
     this.nativeDeadline = null;
     // Replacing a passive wheel listener repaints the scroll frame both
     // here and when the listener is restored. After a completed gesture
     // guard against a late offset without changing the listener or port.
     // An early scrollend can still leave either axis short of its target.
-    const tolerance = (HALF_PIXEL * this.gain) / this.scale;
-    if (
-      !this.active &&
-      (!this.wheelY || Math.abs(this.targetTop - this.top) <= tolerance) &&
-      (!this.wheelX || Math.abs(this.targetLeft - this.left) <= tolerance)
-    ) {
+    if (!this.active && this.atWheelTarget()) {
       this.tailDeadline = this.window.performance.now() + GESTURE_GAP;
       return;
     }
@@ -350,6 +357,7 @@ class NativeScroll {
   }
 
   takeWheel(x, y) {
+    this.linkedMotion?.takeOver(this);
     if (this.wheelTimer == null && this.onScroll() === false) return;
     const { view } = this;
     const intent = view.scrollIntentVersion;
@@ -434,12 +442,12 @@ class NativeScroll {
   // gutters) must use exactly the same timeline and origin as the text.
   addLayer(layer) {
     const animation = layer.animate([verticalFrame(0, 0), verticalFrame(1, 0)], {
-      timeline: this.timeline,
+      timeline: this.sharedBand?.timeline ?? this.timeline,
       fill: "both",
       easing: "linear",
     });
     this.layers.set(layer, animation);
-    if (!this.verticalActive) animation.effect.target = null;
+    if (!this.verticalActive && !this.sharedBand) animation.effect.target = null;
     if (this.height != null) this.updateLayer(layer, animation);
   }
 
@@ -459,33 +467,88 @@ class NativeScroll {
     // the text and gutter. The active animation replaces this transform.
     const transform = this.directTransform();
     if (layer.style.transform !== transform) layer.style.transform = transform;
-    if (!this.verticalActive || !this.frames) {
+    const band = this.sharedBand ?? this;
+    if (animation.timeline !== band.timeline) animation.timeline = band.timeline;
+    if ((!this.verticalActive && !this.sharedBand) || !band.frames) {
       if (animation.effect.target) animation.effect.target = null;
     } else {
-      animation.effect.setKeyframes(this.frames);
+      animation.effect.setKeyframes(band.frames);
       if (!animation.effect.target) animation.effect.target = layer;
     }
   }
 
   updateLayers() {
+    if (this.linkedMotion?.live && this.linkedMotion.source.verticalActive)
+      return this.linkedMotion.refresh();
+    this.applyLayers();
+  }
+
+  shareBand(source, start, end) {
+    const band = this.sharedBand;
+    const rail = this.view.refs.verticalScrollbar.scrollbar;
+    const { origin, scale } = this;
+    if (
+      band &&
+      band.start === start &&
+      band.end === end &&
+      band.origin === origin &&
+      band.height === this.height &&
+      band.scale === scale &&
+      band.maximum === source.maximum &&
+      band.travel === rail.travel &&
+      band.railMaximum === rail.maximum
+    )
+      return;
+    this.sharedBand = {
+      timeline: source.timeline,
+      maximum: source.maximum,
+      start,
+      end,
+      origin,
+      height: this.height,
+      scale,
+      travel: rail.travel,
+      railMaximum: rail.maximum,
+      frames: keyframes(
+        start,
+        end,
+        source.maximum,
+        scale,
+        origin - start,
+        origin - roundToPhysicalPixelBoundary(end, scale),
+      ),
+    };
+    this.applyLayers();
+  }
+
+  applyLayers() {
+    const band = this.sharedBand ?? this;
     for (const [layer, animation] of this.layers) this.updateLayer(layer, animation);
     // The full input range can run ahead of the rows on screen. Project
     // the same two stops and pixel steps onto the thumb's shorter track.
     const rail = this.view.refs.verticalScrollbar.scrollbar;
-    if (!this.verticalActive || !this.frames || !rail.maximum) return rail.follow(null);
+    if ((!this.verticalActive && !this.sharedBand) || !band.frames || !rail.maximum)
+      return rail.follow(null);
     // Match the first text position even before Blink samples the new
     // timeline. Later positions are published by the animation until release.
     if (!rail.motion) rail.updatePosition(this.view.getScrollTop());
     const ratio = rail.travel / rail.maximum;
     rail.follow(
-      this.timeline,
-      keyframes(this.base, this.end, this.maximum, this.scale, this.base * ratio, this.end * ratio),
+      band.timeline,
+      keyframes(
+        band.start,
+        band.end,
+        band.maximum,
+        this.scale,
+        band.start * ratio,
+        band.end * ratio,
+      ),
     );
   }
 
   // Only fully mounted lines can pan independently. Very long lines
   // need the renderer to replace their horizontal window first.
-  updateHorizontalMotion() {
+  updateHorizontalMotion(source = this) {
     const { view, right, scale } = this;
     if (
       !right ||
@@ -497,35 +560,53 @@ class NativeScroll {
     const rail = view.refs.horizontalScrollbar.scrollbar;
     const y = (view.renderOriginTop || 0) - this.origin;
     const previous = this.horizontalMotion;
+    const maximum = source.right;
+    const end = Math.min(right, maximum);
+    const shared = source !== this ? source.horizontalMotion?.animation.timeline : null;
+    if (source !== this && !shared) return this.stopHorizontalMotion();
     if (
       previous &&
       previous.y === y &&
       previous.right === right &&
+      previous.maximum === maximum &&
+      previous.shared === shared &&
       previous.scale === scale &&
       previous.travel === rail.travel
     )
       return;
     const timeline =
-      previous?.animation.timeline ??
+      shared ??
+      (previous?.shared ? null : previous?.animation.timeline) ??
       new this.window.ScrollTimeline({ source: this.port, axis: "inline" });
     const frames = keyframes(
       0,
-      right,
-      right,
+      end,
+      maximum,
       scale,
       0,
-      -roundToPhysicalPixelBoundary(right, scale),
+      -roundToPhysicalPixelBoundary(end, scale),
       (offset, x) => ({ offset, transform: `translate(${x}px, ${y}px)` }),
     );
     const animation =
       previous?.animation ?? view.refs.content.animate(frames, { timeline, fill: "both" });
-    if (previous) animation.effect.setKeyframes(frames);
-    this.horizontalMotion = { animation, right, scale, y, travel: rail.travel };
-    rail.follow(timeline, keyframes(0, right, right, scale, 0, rail.travel, horizontalFrame));
+    if (previous) {
+      if (animation.timeline !== timeline) animation.timeline = timeline;
+      animation.effect.setKeyframes(frames);
+    }
+    this.horizontalMotion = { animation, right, maximum, shared, scale, y, travel: rail.travel };
+    rail.follow(
+      timeline,
+      keyframes(0, end, maximum, scale, 0, (rail.travel * end) / right, horizontalFrame),
+    );
+    const motion = this.linkedMotion;
+    if (motion?.source === this && motion.live && motion.horizontal)
+      motion.target.updateHorizontalMotion(this);
   }
 
   stopHorizontalMotion() {
     if (!this.horizontalMotion) return;
+    if (this.linkedMotion?.source === this && this.linkedMotion.horizontal)
+      this.linkedMotion.target.stopHorizontalMotion();
     this.horizontalMotion.animation.cancel();
     this.horizontalMotion = null;
     this.view.refs.horizontalScrollbar?.scrollbar.follow(null);
@@ -799,7 +880,8 @@ class NativeScroll {
       this.updateLayers();
     }
     this.syncPosition();
-    if (this.horizontalMotion) this.updateHorizontalMotion();
+    if (this.horizontalMotion)
+      this.updateHorizontalMotion(this.horizontalMotion.shared ? this.linkedMotion.source : this);
     if (view.measuredContent) this.scheduleReserve(RESERVE_IDLE);
   }
 
@@ -822,10 +904,10 @@ class NativeScroll {
   // Keyboard, reveals, programmatic jumps and rail drags own logical
   // coordinates. Ignore their delayed DOM echo, retaining fractional offsets.
   syncPosition() {
-    const { view, port } = this;
+    const { view } = this;
     const top = view.getScrollTop(),
       left = view.getScrollLeft();
-    if (this.direct || !this.verticalActive) this.publishDirectPosition();
+    if (this.direct || (!this.verticalActive && !this.sharedBand)) this.publishDirectPosition();
     if (this.top === top && this.left === left) return;
     const y = this.top !== top,
       x = this.left !== left;
@@ -833,16 +915,37 @@ class NativeScroll {
     if (x) this.lastPaintedLeft = null;
     this.top = top;
     this.left = left;
+    // Another editor owns this native wheel sequence. Keeping its peer's
+    // physical port out of the hot path avoids scrollTo + layout readback
+    // per frame. The modified-wheel binding guards input crossing panes.
+    const motion = this.linkedMotion;
+    const following =
+      motion?.target === this &&
+      motion.live &&
+      motion.source.hasNativeInput() &&
+      view.element.scrollSync?.source === motion.source.view.element;
+    if (following) {
+      motion.deferredTop ||= y;
+      motion.deferredLeft ||= x && motion.horizontal;
+      if (motion.horizontal || !x) return;
+    }
+    this.writePosition(!following && y, x);
+    if (this.active && (y || this.horizontalMotion)) this.onEnd();
+  }
+
+  // Committing a deferred position must not invalidate the last sampled
+  // physical pixel. At fractional scale it may differ from CSS rounding.
+  writePosition(y, x) {
+    const { view, port } = this;
     port.scrollTo({
-      top: y && this.maximum ? (top * this.rangeY) / this.maximum : undefined,
-      left: x && this.right ? (left * this.rangeX) / this.right : undefined,
+      top: y && this.maximum ? (view.getScrollTop() * this.rangeY) / this.maximum : undefined,
+      left: x && this.right ? (view.getScrollLeft() * this.rangeX) / this.right : undefined,
       behavior: "instant",
     });
     // A write to one axis cannot acknowledge a still-undelivered scroll
     // on the other.
     if (y) this.nativeTop = port.scrollTop;
     if (x) this.nativeLeft = port.scrollLeft;
-    if (this.active && (y || this.horizontalMotion)) this.onEnd();
   }
 
   guardingWheelTail() {
@@ -898,6 +1001,12 @@ class NativeScroll {
     }
     const pending = this.pendingPosition();
     if (!pending) return;
+    if (this.linkedMotion?.target === this) this.linkedMotion.takeOver(this, null, pending);
+    const link = this.view.element.scrollLink;
+    return link ? link.applyNative(this, pending) : this.applyPending(pending);
+  }
+
+  applyPending(pending) {
     const { view, left } = this;
     const { x, y } = pending;
     let { top } = pending;
@@ -951,6 +1060,24 @@ class NativeScroll {
     return view.nativeScroll === this && view.scrollIntentVersion === intent;
   }
 
+  shareMotion(target, horizontal) {
+    if (
+      !this.active ||
+      this.guardingWheelTail() ||
+      this.direct ||
+      target.direct ||
+      target.active ||
+      this.window !== target.window ||
+      this.view.nativeScroll !== this ||
+      !this.view.visible ||
+      !target.view.visible ||
+      !this.view.attached ||
+      !target.view.attached
+    )
+      return;
+    if (!this.linkedMotion) new LinkedMotion(this, target, horizontal);
+  }
+
   onEnd() {
     if (this.shapingTimer != null) {
       this.window.clearTimeout(this.shapingTimer);
@@ -986,6 +1113,7 @@ class NativeScroll {
     this.clearRecentTiles();
     this.verticalActive = false;
     this.gesture = null;
+    this.linkedMotion?.dispose();
     this.stopHorizontalMotion();
     this.view.refs.verticalScrollbar?.scrollbar.follow(null);
     this.publishDirectPosition();

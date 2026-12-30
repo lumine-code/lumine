@@ -393,7 +393,7 @@ class TextEditorElement extends HTMLElement {
       renderedScrollTop: view.renderedScrollTop,
       renderedScrollLeft: view.renderedScrollLeft,
       origin: scroll?.origin ?? view.renderedScrollTop,
-      animated: Boolean(scroll?.verticalActive && scroll.frames),
+      animated: Boolean(scroll?.sharedBand || (scroll?.verticalActive && scroll.frames)),
     });
   }
 
@@ -445,6 +445,26 @@ class TextEditorElement extends HTMLElement {
   /**
    * @category Scrolling
    */
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Link two editor viewports in logical pixels. The pane receiving native
+   * input drives both sets of Chromium animations while the gesture is live.
+   * @param {TextEditorElement} other - A second, initialized editor element.
+   * @param {Object} [options] - Scroll axes.
+   * @param {Boolean} [options.horizontal=true] - Also synchronize horizontal offsets.
+   * @returns {Object} A link with syncFrom(element) and dispose() methods.
+   */
+  linkScroll(other, { horizontal = true } = {}) {
+    if (other === this || !this.getModelIfCreated() || !other.getModelIfCreated()) {
+      throw new Error("Scroll linking requires two distinct editor views");
+    }
+    if (this.scrollLink || other.scrollLink) throw new Error("Editor already has a scroll link");
+    const EditorScrollLink = require("./scrolling/editor-scroll-link");
+    return new EditorScrollLink(this, other, horizontal);
+  }
 
   /**
    * @public
