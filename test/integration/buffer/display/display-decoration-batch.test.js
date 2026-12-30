@@ -273,6 +273,116 @@ describe("Decoration screen-range batches", () => {
     assert.equal(fresh[7][1].column, 6);
   });
 
+  it("uses the current line numbers for simple tokens and fully maps exceptional endpoints", (t) => {
+    const source = ["alpha beta", "    indent", "a\tb", "x😀 e\u0301", "abcde ".repeat(20)];
+    build(0, [...source, ...Array(48).fill("value = 1")].join("\n"));
+    const layer = editor.addMarkerLayer();
+    const decorations = new Map();
+    const mark = (row, left, right) => {
+      const marker = layer.markBufferRange([
+        [row, left],
+        [row, right],
+      ]);
+      decorations.set(marker, [{ type: "text", class: "token" }]);
+      return marker;
+    };
+    for (let i = 5; i < 53; i++) mark(i, 0, 5);
+    mark(1, 1, 2);
+    mark(2, 0, 2);
+    mark(3, 2, 5);
+    mark(4, 66, 72);
+    const display = editor.displayLayer;
+    const translate = t.mock.method(display, "translateBufferPositions");
+    const verify = () => {
+      const ranges = component.getUnobservedDecorationScreenRanges(decorations).ranges;
+      for (const [marker, entry] of ranges) assert.deepEqual(entry.range, marker.getScreenRange());
+    };
+    component.queryLineNumbersToRender();
+    verify();
+    assert.equal(translate.mock.callCount(), 1);
+    assert.equal(translate.mock.calls[0].arguments[0].length, 8);
+    // A previous line-number pass must not supply offsets after a reflow.
+    display.reset({ softWrapColumn: 14 });
+    display.populateSpatialIndexIfNeeded(Infinity, Infinity);
+    verify();
+    assert.equal(translate.mock.calls.at(-1).arguments[0].length, decorations.size * 2);
+    // The full mapper is still required until the new screen lines exist.
+    component.derivedDimensionsCache = {};
+    component.queryScreenLinesToRender();
+    component.queryLineNumbersToRender();
+    verify();
+    assert.equal(translate.mock.calls.at(-1).arguments[0].length, 8);
+    const first = editor.screenPositionForBufferPosition([4, 0]).row;
+    const boundary = display.lineLengthForScreenRow(first);
+    mark(4, boundary - 1, boundary);
+    mark(4, 0, 3);
+    verify();
+    assert.equal(translate.mock.calls.at(-1).arguments[0].length, 10);
+    editor.foldBufferRange([
+      [4, 2],
+      [8, 1],
+    ]);
+    component.queryLineNumbersToRender();
+    verify();
+    assert.equal(translate.mock.calls.at(-1).arguments[0].length, decorations.size * 2);
+  });
+
+  it("invalidates the row mapping when a decoration callback edits above the viewport", (t) => {
+    build(0, ["abcde ".repeat(17), ...Array(55).fill("word = 42")].join("\n"));
+    const layer = editor.addMarkerLayer();
+    const markers = Array.from({ length: 50 }, (_, index) =>
+      layer.markBufferRange([
+        [index + 1, 0],
+        [index + 1, 4],
+      ]),
+    );
+    editor.decorateMarkerLayer(layer, { type: "text", class: "variable" });
+    component.queryLineNumbersToRender();
+    const translate = t.mock.method(editor.displayLayer, "translateBufferPositions");
+    let changed = false;
+    const actual = captureRanges((marker) => {
+      if (marker === markers[0] && !changed) {
+        changed = true;
+        buffer.insert([0, 0], "prefix\n");
+      }
+    });
+    assert.ok(changed);
+    for (const marker of markers.slice(1))
+      assert.deepEqual(actual.get(marker), marker.getScreenRange());
+    assert.equal(translate.mock.callCount(), 0);
+  });
+
+  it("paints the same word and caret on the first layout after wrapping above it and undo", () => {
+    build(0, ["abcde ".repeat(17), ...Array(40).fill("    value = 42")].join("\n"));
+    const layer = editor.addMarkerLayer();
+    editor.decorateMarkerLayer(layer, { type: "text", class: "projected-word" });
+    for (let row = 1; row <= 40; row++) {
+      layer.markBufferRange([
+        [row, 4],
+        [row, 9],
+      ]);
+    }
+    editor.setCursorBufferPosition([3, 9]);
+    buffer.clearUndoStack();
+    const check = () => {
+      component.updateSync();
+      const { row } = editor.getCursorScreenPosition();
+      const line = component.lineComponentForRow(row).element;
+      assert.equal(line.querySelector(".projected-word")?.textContent, "value");
+      const caret = component.element.querySelector(".cursor").getBoundingClientRect();
+      const gutter = component.element.querySelector(`.line-number[data-screen-row="${row}"]`);
+      const top = line.getBoundingClientRect().top;
+      assert.ok(caret.height > 0 && Math.abs(caret.top - top) <= 1, "caret follows text");
+      assert.ok(Math.abs(gutter.getBoundingClientRect().top - top) <= 1, "gutter follows text");
+      return row;
+    };
+    const original = check();
+    buffer.insert([0, 0], "prefix ".repeat(10));
+    assert.ok(check() > original);
+    editor.undo();
+    assert.equal(check(), original);
+  });
+
   it("batches uncached decorations while retaining observed marker getters", (t) => {
     const markers = build();
     const observed = markers.slice(0, 4);

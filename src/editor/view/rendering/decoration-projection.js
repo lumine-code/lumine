@@ -171,6 +171,45 @@ function textWindow(view, decorations) {
   };
 }
 
+// The gutter has already mapped the mounted rows. Only the first fragment
+// of an unfolded, tab-free row has the same columns as its source text.
+function simpleRows(view, display, markerCount) {
+  const mapping = view.lineNumberMapping;
+  if (
+    mapping?.display !== display ||
+    mapping.mappingGeneration !== display.mappingGeneration ||
+    mapping.layoutState !== display.layoutState ||
+    display.invisibles.space ||
+    !display.hasStableUnfoldedRows()
+  )
+    return;
+  const { bufferRows, screenRows, softWrappedFlags } = view.lineNumbersToRender;
+  // Avoid scanning a very tall viewport for only a few decorated rows.
+  if (bufferRows.length > markerCount * 2 || bufferRows[0] === bufferRows.at(-1)) return;
+  const rows = new Map();
+  for (let i = 0; i < screenRows.length; i++) {
+    const row = screenRows[i];
+    if (softWrappedFlags[i] || display.tabCounts.get(row) !== 0) continue;
+    const line = display.cachedScreenLines.get(row);
+    if (!line || line.startScreenColumn != null) continue;
+    rows.set(bufferRows[i], {
+      row,
+      text: line.lineText,
+      length: display.screenLineLengths.get(row),
+      wrapped: line.softWrapIndent >= 0,
+    });
+  }
+  return rows;
+}
+
+// ASCII cannot end a paired character. A space after a non-space cannot
+// be inside a leading soft tab. Leave other boundaries to the full mapper.
+function plainColumn({ text, length }, column) {
+  if (column === 0 || column === length) return true;
+  const code = text.charCodeAt(column);
+  return code < 128 && (code !== 32 || text.charCodeAt(column - 1) !== 32);
+}
+
 function projectDecorations(view, projected) {
   const { model } = view.props;
   const batch = view.getUnobservedDecorationScreenRanges(projected);
@@ -257,6 +296,7 @@ module.exports = {
       projection = textWindow(view, groups.suffix);
       if (!projection?.text) projectDecorations(view, groups.suffix);
     } else projectDecorations(view, decorationsByMarker);
+    view.lineNumberMapping = null;
 
     if (view.columnPreview) {
       let index = 0;
@@ -306,6 +346,7 @@ module.exports = {
 
     let batch;
     let points;
+    let rows;
     decorationsByMarker.forEach((_decorations, marker) => {
       if (marker.hasChangeObservers || marker.isDestroyed() || marker.layer.projectionOptions)
         return;
@@ -321,20 +362,33 @@ module.exports = {
           atomicSoftTabs: displayLayer.atomicSoftTabs,
         };
         points = [];
+        rows = simpleRows(view, displayLayer, decorationsByMarker.size);
       }
-      const range = marker.getBufferRange();
-      points.push(range.start, range.end);
-      batch.ranges.set(marker, {
+      const { start, end } = marker.getBufferRange();
+      const entry = {
         range: null,
         screenGeneration: marker.layer.screenPositionGeneration,
         bufferGeneration: marker.layer.bufferMarkerPositionGeneration,
         markerGeneration: marker.bufferMarker.positionGeneration,
-      });
+      };
+      batch.ranges.set(marker, entry);
+      const line = rows?.get(start.row);
+      if (
+        line &&
+        start.row === end.row &&
+        (end.column < line.length || (!line.wrapped && end.column === line.length)) &&
+        plainColumn(line, start.column) &&
+        plainColumn(line, end.column)
+      ) {
+        entry.range = Range(Point(line.row, start.column), Point(line.row, end.column));
+      } else points.push(start, end);
     });
-    if (!batch || points.length < 64) return null;
+    if (!batch || batch.ranges.size < 32) return null;
+    if (!points.length) return batch;
     const positions = displayLayer.translateBufferPositions(points);
     let index = 0;
     for (const entry of batch.ranges.values()) {
+      if (entry.range) continue;
       entry.range = Range(positions[index], positions[index + 1]);
       index += 2;
     }

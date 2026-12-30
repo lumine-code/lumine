@@ -322,6 +322,7 @@ module.exports = {
 
   queryLineNumbersToRender(view) {
     const { model } = view.props;
+    view.lineNumberMapping = null;
     if (!model.anyLineNumberGutterVisible()) return;
     if (view.showLineNumbers !== model.doesShowLineNumbers()) {
       view.remeasureGutterDimensions = true;
@@ -334,6 +335,8 @@ module.exports = {
     const endRow = view.getRenderedEndRow();
     const renderedRowCount = view.getRenderedRowCount();
 
+    const display = model.displayLayer;
+    const { layoutState, mappingGeneration } = display;
     const bufferRows = model.bufferRowsForScreenRows(startRow, endRow);
     const screenRows = new Array(renderedRowCount);
     const keys = new Array(renderedRowCount);
@@ -374,6 +377,12 @@ module.exports = {
     view.lineNumbersToRender.keys = keys;
     view.lineNumbersToRender.foldableFlags = foldableFlags;
     view.lineNumbersToRender.softWrappedFlags = softWrappedFlags;
+    // Computing foldability can reenter layout. Only publish the gutter's
+    // row mapping to decoration projection if the whole pass is current.
+    view.lineNumberMapping =
+      display.layoutState === layoutState && display.mappingGeneration === mappingGeneration
+        ? { display, layoutState, mappingGeneration }
+        : null;
   },
 
   queryMaxLineNumberDigits(view) {

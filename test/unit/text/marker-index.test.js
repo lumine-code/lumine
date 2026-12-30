@@ -81,6 +81,27 @@ test("viewport intersections keep closed endpoints and resolve ties by length an
   assert.throws(() => index.findIntersectingInRangeOrder(point(NaN), point(4)), RangeError);
 });
 
+test("viewport hits and their descendants follow later lazy shifts in both directions", () => {
+  const index = new MarkerIndex();
+  for (let id = 1; id <= 250; id++) index.insert(id, point(id, 1), point(id, 5));
+  for (const [remove, insert, delta] of [
+    [0, 3, 3],
+    [3, 0, 0],
+  ]) {
+    index.splice(point(1), point(remove), point(insert));
+    for (const row of [105, 118, 103]) {
+      const ids = index.findIntersectingInRangeOrder(point(row, 5), point(row + 12, 1));
+      assert.equal(ids.length, 13);
+      for (const id of ids.reverse()) {
+        assert.deepEqual(index.getRange(id), {
+          start: point(id + delta, 1),
+          end: point(id + delta, 5),
+        });
+      }
+    }
+  }
+});
+
 test("endpoint affinity and covering deletions follow the marker contract", () => {
   for (const [exclusive, at, oldLength, newLength, expected] of [
     [false, 2, 0, 2, [2, 7]],

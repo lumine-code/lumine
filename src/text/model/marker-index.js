@@ -493,7 +493,11 @@ class MarkerIndex {
         break;
       }
     }
-    return matches.map((node) => node.id);
+    return matches.map((node) => {
+      // The intersection walk already pushed the whole path to each hit.
+      node.readGeneration = this.#readGeneration;
+      return node.id;
+    });
   }
 
   // A conservative closed-range test for an entire layer. Lazy suffix
