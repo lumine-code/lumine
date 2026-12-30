@@ -38,6 +38,96 @@ function fixture(t) {
   return { worker, subscribe, source, emit };
 }
 
+async function exchangeBurst(t) {
+  const { worker, subscribe, emit } = fixture(t);
+  worker.platform = "linux";
+  const project = await subscribe("project", root, true);
+  const paths = Array.from({ length: 256 }, (_, i) => location("burst", String(i)));
+  emit(
+    ...paths.flatMap((path) => [
+      { action: "created", path },
+      { action: "deleted", path },
+    ]),
+  );
+  const gate = Promise.withResolvers();
+  const reads = [];
+  worker.fs.lstat = async (target) => {
+    reads.push(target);
+    await gate.promise;
+    if (target === paths[0]) throw Object.assign(new Error("denied"), { code: "EACCES" });
+    if (target === paths[1]) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    return {};
+  };
+  return { worker, project, emit, gate, paths, reads };
+}
+
+test("Linux exchange probes skip superseded work and preserve the order of settled changes", async (t) => {
+  const { worker, project, emit, gate, paths, reads } = await exchangeBurst(t);
+  const messages = [];
+  worker.sendEvent = (message) => messages.push(message);
+  const processing = worker.update(project);
+  assert.equal(reads.length, 16);
+  // Supersede an active read (including its error) and one still queued.
+  emit({ action: "created", path: paths[0] }, { action: "created", path: paths.at(-1) });
+  gate.resolve();
+  await processing;
+  assert.equal(reads.length, paths.length - 1);
+  assert.ok(!reads.includes(paths.at(-1)));
+  assert.equal(messages.length, 1);
+  // A fresh creation after a transient entry starts a new queue interval.
+  assert.deepEqual(messages[0].payload, [
+    ...paths.slice(2, -1).map((path) => ({ path, action: "updated" })),
+    { path: paths[0], action: "created" },
+    { path: paths.at(-1), action: "created" },
+  ]);
+  assert.equal(project.events.size, 0);
+});
+
+test("Linux exchange probes stop on disposal even with outstanding reads", async (t) => {
+  const { worker, project, gate, reads } = await exchangeBurst(t);
+  const processing = assert.rejects(worker.update(project), { code: "ABORT_ERR" });
+  await worker.unsubscribe(project.id);
+  await processing;
+  gate.resolve();
+  await new Promise(setImmediate);
+  assert.equal(reads.length, 16);
+  assert.equal(project.events.size, 0);
+  assert.equal(worker.subscriptions.size, 0);
+});
+
+test("a failed Linux exchange probe leaves the batch available for recovery", async (t) => {
+  const { worker, project, gate, paths, reads } = await exchangeBurst(t);
+  const processing = worker.update(project);
+  gate.resolve();
+  await assert.rejects(processing, { code: "EACCES" });
+  assert.equal(reads.length, 16);
+  assert.equal(project.events.size, paths.length);
+  assert.ok([...project.events.values()].every((event) => event.ifPresent));
+  worker.fs.lstat = async () => ({});
+  await worker.update(project);
+  assert.equal(project.events.size, 0);
+});
+
+test("closing independent folders visits only their owned sources", async (t) => {
+  const { worker, subscribe } = fixture(t);
+  const folders = await Promise.all(
+    Array.from({ length: 100 }, (_, i) => subscribe(i, location("folder-" + i))),
+  );
+  const unrelated = folders.at(-1);
+  const own = new Set(folders[0].sources.values());
+  const other = [...unrelated.sources.values()].find((source) => !own.has(source));
+  assert.ok(other, "the last folder has a separate source");
+  const membership = t.mock.method(other.members, "has");
+  await worker.unsubscribe(folders[0].id);
+  assert.equal(membership.mock.callCount(), 0);
+  assert.ok(other.members.has(unrelated));
+  const scan = t.mock.method(worker.sources, "values");
+  await worker.close();
+  assert.equal(scan.mock.callCount(), 0);
+  assert.equal(worker.sources.size, 0);
+  assert.equal(worker.subscriptions.size, 0);
+});
+
 test("a burst outside expanded folders visits only matching subscriptions", async (t) => {
   const { subscribe, source, emit } = fixture(t);
   const project = await subscribe("project", root, true);

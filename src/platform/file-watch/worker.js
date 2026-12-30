@@ -21,6 +21,8 @@ const {
 
 const { createFileWatchTrace, summarizeFileWatchPayload } = require("./trace");
 
+const DIRECTORY_PROBE_CONCURRENCY = 16;
+
 function fingerprint(stat) {
   return stat ? `${fileIdentity(stat)}:${stat.size}:${stat.mtimeNs ?? stat.mtimeMs}` : null;
 }
@@ -516,25 +518,35 @@ class FileWatchWorker {
   }
 
   async reconcileDirectory(logical, cutoff) {
-    const pending = [...logical.events.values()].filter(
-      (event) => event.ifPresent && event.queuedAt <= cutoff,
-    );
+    const pending = [];
+    for (const event of logical.events.values()) {
+      if (event.ifPresent && event.queuedAt <= cutoff) pending.push(event);
+    }
     if (!pending.length) return;
-    const presence = await this.waitFor(
-      logical,
-      Promise.all(
-        pending.map(({ path }) =>
+
+    // A checkout can leave the entire queue ambiguous. Keep the filesystem
+    // pool available to live documents and skip work retired by newer hints.
+    const presence = new Uint8Array(pending.length);
+    let next = 0;
+    const probe = async () => {
+      while (!logical.cancelled && next < pending.length) {
+        const index = next++;
+        const event = pending[index];
+        if (logical.events.get(event.path) !== event) continue;
+        try {
           // A dangling symlink is still a member of its directory.
-          this.fs.lstat(path).then(
-            () => true,
-            (error) => {
-              if (isMissingPathError(error)) return false;
-              throw error;
-            },
-          ),
-        ),
-      ),
-    );
+          await this.fs.lstat(event.path);
+          presence[index] = 1;
+        } catch (error) {
+          if (isMissingPathError(error) || logical.events.get(event.path) !== event) continue;
+          next = pending.length;
+          throw error;
+        }
+      }
+    };
+    const length = Math.min(pending.length, DIRECTORY_PROBE_CONCURRENCY);
+    await this.waitFor(logical, Promise.all(Array.from({ length }, probe)));
+    // Preserve queue order and publish nothing from a failed pass.
     for (const [index, event] of pending.entries()) {
       if (logical.events.get(event.path) !== event) continue;
       const action = presence[index] ? event.ifPresent : event.action;
@@ -964,13 +976,19 @@ class FileWatchWorker {
     logical.events.clear();
     // Cancel pending native arms too; waiting for ready before cancelling
     // would deadlock dispose-before-ready on an unavailable native source.
-    for (const source of this.sources.values()) {
-      if (source.members.has(logical) && source.members.size === 1) {
+    // Both maps follow consolidation. Looking through every pooled source
+    // here makes closing many independent directories quadratic.
+    const owned = logical.acquiring
+      ? new Set([...logical.sources.values(), ...logical.acquiring.sources.values()])
+      : logical.sources.values();
+    for (const source of owned) {
+      if (this.sources.get(source.key) !== source) continue;
+      if (source.members.size === 1 && source.members.has(logical)) {
         // ready stays fulfilled after a running source begins closing. Remove
         // it from the pool before cancellation so another logical subscriber
         // cannot borrow that promise and appear armed on the dying source.
         source.invalid = true;
-        if (this.sources.get(source.key) === source) this.sources.delete(source.key);
+        this.sources.delete(source.key);
         this.trace?.("source-retired", { id, path: logical.path, sourcePath: source.path });
         source.handle.dispose();
       }
