@@ -579,11 +579,11 @@ class FileWatchWorker {
     logical.timerDelay = delay;
     logical.timer = setTimeout(() => {
       logical.timer = null;
-      // Another path may have started this timer just before a save. Give
-      // fresh paths at least half an interval to collect both rename endpoints
-      // without restarting the timer for older work.
-      const cutoff =
-        logical.kind === "directory" ? performance.now() - this.settleDelay / 2 : Infinity;
+      // Another path may have started this timer just before a save. Count
+      // a full interval from each path's first hint, including both endpoints
+      // of a rename delivered in the same native batch.
+      const cutoff = logical.kind === "directory" ? performance.now() - this.settleDelay : Infinity;
+      logical.nextSettleAt = null;
       logical.processing = this.update(logical, cutoff)
         .catch((error) => {
           if (logical.cancelled) return;
@@ -598,7 +598,12 @@ class FileWatchWorker {
             !logical.cancelled &&
             (logical.rebind || logical.checkFile || logical.events.size || logical.invalidation)
           ) {
-            const delay = logical.retry ? this.retryDelay : this.settleDelay;
+            // Reuse a single timer for the remaining group. Later arrivals
+            // cannot move this deadline and a lone path waits only the balance.
+            let delay = this.settleDelay;
+            if (logical.retry) delay = this.retryDelay;
+            else if (logical.nextSettleAt != null)
+              delay = Math.max(1, Math.ceil(logical.nextSettleAt - performance.now()));
             logical.retry = false;
             this.schedule(logical, delay);
           }
@@ -847,7 +852,14 @@ class FileWatchWorker {
     if (logical.events.size) {
       const events = [];
       for (const [path, event] of logical.events) {
-        if (event.ifPresent || event.queuedAt > cutoff) continue;
+        if (event.queuedAt > cutoff) {
+          logical.nextSettleAt = Math.max(
+            logical.nextSettleAt ?? 0,
+            event.queuedAt + this.settleDelay,
+          );
+          continue;
+        }
+        if (event.ifPresent) continue;
         events.push({ action: event.action, path });
         logical.events.delete(path);
       }

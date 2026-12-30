@@ -224,9 +224,13 @@ describe("File watch runtime", () => {
       const firstAppearance = logical.events.get(lasting).queuedAt;
       await worker.update(logical, 0);
       assert.deepEqual(changes(1), [{ action: "updated", path: earlier }]);
+      assert.equal(logical.nextSettleAt, firstAppearance + worker.settleDelay);
       fs.unlinkSync(staging);
       engine.emit({ action: "deleted", path: staging });
       for (let i = 0; i < 50; i++) engine.emit({ action: "updated", path: lasting });
+      await worker.update(logical, logical.events.get(oldName).queuedAt - 1);
+      assert.deepEqual(changes(1), [{ action: "updated", path: earlier }]);
+      assert.equal(logical.nextSettleAt, firstAppearance + worker.settleDelay);
       await worker.update(logical, firstAppearance);
       assert.deepEqual(changes(1), [
         { action: "updated", path: earlier },
