@@ -3,6 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const WindowStartup = require("../../../../src/app/renderer/lifecycle/window-startup");
+const keymapHelpers = require("../../../../src/commands/keymaps/keymap-helpers");
 const dispatch = require("../../../../src/editor/input/input-queue");
 const TextEditor = require("../../../../src/editor/text-editor");
 const { useEditorComponents } = require("../../../helpers/editor-component");
@@ -35,10 +36,51 @@ describe("First keyboard edit", () => {
       assert.equal(callbacks.size, 1);
       const [id, callback] = callbacks.entries().next().value;
       callbacks.delete(id);
-      callback({ timeRemaining: () => budget });
+      callback({ timeRemaining: typeof budget === "function" ? budget : () => budget });
     };
     return { env, startup, callbacks, run };
   }
+
+  it("uses a shorter idle period for the keyboard map only once", (t) => {
+    const { startup, callbacks, run } = fixture(t);
+    const layout = t.mock.method(keymapHelpers, "prepareKeyboardLayout", () => {});
+    startup.scheduleFirstEdit();
+    run(2);
+    assert.equal(layout.mock.callCount(), 0);
+    run(8);
+    assert.equal(layout.mock.callCount(), 1);
+    assert.equal(dispatch.hasHandledTextInput, false);
+    run(8);
+    run(40);
+    assert.equal(layout.mock.callCount(), 1);
+    assert.equal(dispatch.hasHandledTextInput, true);
+    assert.equal(callbacks.size, 0);
+  });
+
+  it("checks the remaining idle time again after preparing the editor", (t) => {
+    const { startup, callbacks, run } = fixture(t);
+    const layout = t.mock.method(keymapHelpers, "prepareKeyboardLayout", () => {});
+    startup.scheduleFirstEdit();
+    run(() => (dispatch.hasHandledTextInput ? 2 : 14));
+    assert.equal(dispatch.hasHandledTextInput, true);
+    assert.equal(layout.mock.callCount(), 0);
+    run(8);
+    assert.equal(layout.mock.callCount(), 1);
+    assert.equal(callbacks.size, 0);
+  });
+
+  it("keeps edit preparation available if loading the keyboard map fails", (t) => {
+    const { startup, run } = fixture(t);
+    const warn = t.mock.method(console, "warn", () => {});
+    t.mock.method(keymapHelpers, "prepareKeyboardLayout", () => {
+      throw new Error("layout unavailable");
+    });
+    startup.scheduleFirstEdit();
+    run(8);
+    run(40);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.equal(dispatch.hasHandledTextInput, true);
+  });
 
   it("uses one detached model after a sufficiently long idle period", (t) => {
     const { editor, component } = buildComponent({ text: "original", height: 160 });
@@ -73,6 +115,7 @@ describe("First keyboard edit", () => {
     component.didFocus();
     component.updateSync();
     const { startup, callbacks, run } = fixture(t);
+    const layout = t.mock.method(keymapHelpers, "prepareKeyboardLayout", () => {});
     const prepare = t.mock.method(TextEditor.prototype, "insertText");
     const render = t.mock.method(component, "updateSync");
     startup.scheduleFirstEdit();
@@ -80,6 +123,7 @@ describe("First keyboard edit", () => {
       component.didTextInput({ data, preventDefault() {}, stopPropagation() {} });
     run(40);
     assert.equal(prepare.mock.callCount(), 2);
+    assert.equal(layout.mock.callCount(), 0);
     assert.equal(callbacks.size, 0);
     assert.equal(editor.getText(), "xyabc");
     assert.equal(render.mock.callCount(), 0);

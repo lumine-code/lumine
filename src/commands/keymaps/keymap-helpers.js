@@ -1,12 +1,3 @@
-/*
- * decaffeinate suggestions:
- * DS101: Remove unnecessary use of Array.from
- * DS102: Remove unnecessary code created because of implicit returns
- * DS103: Rewrite code to no longer use __guard__, or convert again using --optional-chaining
- * DS205: Consider reworking code to avoid use of IIFEs
- * DS207: Consider shorter variations of null checks
- * Full docs: https://github.com/decaffeinate/decaffeinate/blob/main/docs/suggestions.md
- */
 const {
   normalizeKeystroke,
   normalizeKeystrokes,
@@ -112,17 +103,22 @@ const slovakCmdCharactersForKeyCode = function (code, layout) {
 
 exports.normalizeKeystrokes = normalizeKeystrokes;
 
+// Only the renderer opts in during idle time. Let the native module own
+// invalidation so the very next physical key can use a different layout.
+exports.prepareKeyboardLayout = function () {
+  if (!keyboardLayout) isLatinKeymap(nativeLayout().getCurrentKeymap());
+};
+
 exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
-  let characters;
+  let characters, keymap;
   let { key, code, ctrlKey, altKey, shiftKey, metaKey } = event;
 
   const currentLayout = code ? nativeLayout().getCurrentKeyboardLayout() : null;
 
-  if (key === "Dead" && code) {
-    if (
-      process.platform === "darwin" &&
-      (characters = __guard__(nativeLayout().getCurrentKeymap(), (x) => x[event.code]))
-    ) {
+  if (key === "Dead" && code && process.platform === "darwin") {
+    keymap = nativeLayout().getCurrentKeymap();
+    characters = keymap?.[code];
+    if (characters) {
       if (altKey && shiftKey && characters.withAltGraphShift != null) {
         key = characters.withAltGraphShift;
       } else if (altKey && characters.withAltGraph != null) {
@@ -166,6 +162,9 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
       key = "alt";
     }
   } else {
+    // AltGr, script detection and physical key translation must all use
+    // the same mapping. A native lookup also reads the current OS layout.
+    if (code && keymap === undefined) keymap = nativeLayout().getCurrentKeymap() ?? null;
     // Deal with caps-lock issues. Whether a binding includes `shift` must follow
     // the shiftKey state and never the state of the caps-lock key. The primary
     // key itself is lowercased before the keystroke is returned.
@@ -184,7 +183,7 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
       // basic ASCII character.
       let nonAltModifiedKey;
       if (process.platform === "darwin" && event.code) {
-        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event);
+        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event, keymap);
         if (nonAltModifiedKey && (ctrlKey || metaKey || !isASCIICharacter(key))) {
           key = nonAltModifiedKey;
         } else if (key !== nonAltModifiedKey) {
@@ -198,10 +197,10 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
         // interpret it as such rather than favoring a `ctrl-alt-*` binding
         // interpretation, including non-ASCII letters such as Polish ż.
       } else if (process.platform === "win32" && event.code) {
-        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event);
+        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event, keymap);
         if (nonAltModifiedKey && metaKey) {
           key = nonAltModifiedKey;
-        } else if (isWindowsAltGraphCharacter(event)) {
+        } else if (isWindowsAltGraphCharacter(event, keymap)) {
           ctrlKey = false;
           altKey = false;
           isAltModifiedKey = true;
@@ -211,7 +210,7 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
         // combination with other modifiers, we want to treat it as a modifier and
         // fall back to the non-alt-modified character.
       } else if (process.platform === "linux") {
-        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event);
+        nonAltModifiedKey = nonAltModifiedKeyForKeyboardEvent(event, keymap);
         if (nonAltModifiedKey && (ctrlKey || altKey || metaKey)) {
           key = nonAltModifiedKey;
           altKey = event.getModifierState("AltGraph");
@@ -222,27 +221,11 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
   }
 
   // Ensure that shifted writing system characters are reported correctly
-  if (event.code && key.length === 1) {
-    characters =
-      // TODO: Remove the com.apple.keylayout.DVORAK-QWERTYCMD
-      // case when we are using an Electron version based on Chromium M62
-      // That issue was fixed in https://bugs.chromium.org/p/chromium/issues/detail?id=747358
-      // Use US equivalent character for non-latin characters in keystrokes with modifiers
-      // or when using the dvorak-qwertycmd layout and holding down the command key.
-      // if (key.length is 1 and not isLatinKeymap(nativeLayout().getCurrentKeymap())) or
-      (() => {
-        if (
-          (!isAltModifiedKey && !isLatinKeymap(nativeLayout().getCurrentKeymap())) ||
-          (metaKey && currentLayout.indexOf("DVORAK-QWERTYCMD") > -1)
-        ) {
-          return usCharactersForKeyCode(event.code);
-          // As of Chromium ~62, KeyboardEvent.key is now sent in its un-shifted
-          // for writing system characters (`8` vs `*`) so we need to manually
-          // fetch the shifted version to maintain our former keystroke output
-        } else if (!isAltModifiedKey) {
-          return __guard__(nativeLayout().getCurrentKeymap(), (x1) => x1[event.code]);
-        }
-      })();
+  if (code && key.length === 1) {
+    const useUS =
+      (!isAltModifiedKey && !isLatinKeymap(keymap)) ||
+      (metaKey && currentLayout.includes("DVORAK-QWERTYCMD"));
+    characters = useUS ? usCharactersForKeyCode(code) : isAltModifiedKey ? null : keymap?.[code];
 
     if (characters) {
       if (event.shiftKey) {
@@ -329,21 +312,12 @@ exports.keystrokeForKeyboardEvent = function (event, customKeystrokeResolvers) {
   return keystroke;
 };
 
-var nonAltModifiedKeyForKeyboardEvent = function (event) {
-  let characters;
-  if (
-    event.code &&
-    (characters = __guard__(nativeLayout().getCurrentKeymap(), (x) => x[event.code]))
-  ) {
-    if (event.shiftKey) {
-      return characters.withShift;
-    } else {
-      return characters.unmodified;
-    }
-  }
-};
+function nonAltModifiedKeyForKeyboardEvent(event, keymap) {
+  const characters = keymap?.[event.code];
+  return event.shiftKey ? characters?.withShift : characters?.unmodified;
+}
 
-function isWindowsAltGraphCharacter(event) {
+function isWindowsAltGraphCharacter(event, keymap) {
   if (
     process.platform !== "win32" ||
     !event.code ||
@@ -354,7 +328,8 @@ function isWindowsAltGraphCharacter(event) {
     return false;
   }
   const key = event.shiftKey ? event.key.toUpperCase() : event.key.toLowerCase();
-  return key !== nonAltModifiedKeyForKeyboardEvent(event);
+  if (keymap === undefined) keymap = nativeLayout().getCurrentKeymap();
+  return key !== nonAltModifiedKeyForKeyboardEvent(event, keymap);
 }
 
 exports.MODIFIERS = MODIFIERS;
@@ -426,7 +401,3 @@ var buildKeyboardEvent = function (key, eventType, param) {
   }
   return event;
 };
-
-function __guard__(value, transform) {
-  return typeof value !== "undefined" && value !== null ? transform(value) : undefined;
-}

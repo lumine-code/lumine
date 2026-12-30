@@ -5,6 +5,20 @@ const RecentProjectsMenu = require("../../../commands/menus/recent-projects-menu
 const StartupTime = require("../../startup-time");
 const { removeWindowSplash } = require("../window-splash");
 const dispatchEditorInput = require("../../../editor/input/input-queue");
+const keymapHelpers = require("../../../commands/keymaps/keymap-helpers");
+
+// Loading the native keyboard map can open a display connection. It takes
+// a few milliseconds on the first physical key, before textInput fires.
+function prepareKeyboardLayout(deadline, pending) {
+  if (pending.triedLayout || deadline.timeRemaining() < 6) return;
+  pending.triedLayout = true;
+  try {
+    keymapHelpers.prepareKeyboardLayout();
+  } catch (error) {
+    // A failed optional load must not prevent the normal lookup on input.
+    console.warn("Unable to prepare the keyboard layout", error);
+  }
+}
 
 // Exercise the real synchronous edit path without registering a document,
 // resolving a grammar or constructing a view. Keep the public editor ID
@@ -84,22 +98,23 @@ module.exports = class WindowStartup {
       env.unloading
     )
       return;
-    const pending = (this.#editIdle = { attempts: 0 });
+    const pending = (this.#editIdle = { attempts: 0, preparedEditor: false, triedLayout: false });
     const prepare = (deadline) => {
       if (this.#editIdle !== pending) return;
       this.#editIdle = null;
-      if (dispatchEditorInput.hasHandledTextInput || this.#session.destroyed || env.unloading)
-        return;
-      // The transaction cannot yield once started. Leave headroom for
-      // cleanup and give up if the window only offers brief idle periods.
-      if (deadline.timeRemaining() < 12) {
-        if (++pending.attempts < 8) {
-          this.#editIdle = pending;
-          pending.id = env.domWindow.requestIdleCallback(prepare);
-        }
-        return;
+      if (this.#session.destroyed || env.unloading) return;
+      if (!pending.preparedEditor && dispatchEditorInput.hasHandledTextInput) return;
+      // Prioritize the transaction when it fits. A shorter idle period can
+      // still prepare the keyboard map, before or after the transaction.
+      if (!pending.preparedEditor && deadline.timeRemaining() >= 12) {
+        prepareFirstEdit();
+        pending.preparedEditor = true;
       }
-      prepareFirstEdit();
+      prepareKeyboardLayout(deadline, pending);
+      if ((!pending.preparedEditor || !pending.triedLayout) && ++pending.attempts < 8) {
+        this.#editIdle = pending;
+        pending.id = env.domWindow.requestIdleCallback(prepare);
+      }
     };
     pending.id = env.domWindow.requestIdleCallback(prepare);
   }

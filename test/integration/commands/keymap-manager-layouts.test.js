@@ -67,6 +67,22 @@ describe("KeymapManager", () => {
           return currentKeymap;
         });
       });
+      it("reads one map per physical stroke and observes a layout change on the next key", () => {
+        mockProcessPlatform("win32");
+        const reads = KeyboardLayout.getCurrentKeymap.mock;
+        const key = { code: "KeyZ", key: "z" };
+        currentKeymap = { KeyZ: { unmodified: "z" } };
+        checkKey(key, "z");
+        assert.equal(reads.callCount(), 1);
+        currentKeymap = { KeyZ: { unmodified: "y", withShift: "Y" } };
+        checkKey({ ...key, shiftKey: true }, "shift-y");
+        assert.equal(reads.callCount(), 2);
+        checkKey(
+          { ...key, key: "ż", ctrlKey: true, altKey: true, modifierState: { AltGraph: true } },
+          "ż",
+        );
+        assert.equal(reads.callCount(), 3);
+      });
       it("correctly resolves to AltGraph to ctrl-alt when key is AltGraph on Windows", () => {
         mockProcessPlatform("win32");
         checkKey({ key: "AltGraph", code: "AltRight", ctrlKey: true, altKey: true }, "ctrl-alt");
