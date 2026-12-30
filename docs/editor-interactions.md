@@ -40,7 +40,24 @@ Choose `--expressions`, `--identifiers` or `--multicursor` for a focused typing 
 
 Use `--suggestions` with the development fleet and the active Autocomplete package. Leave its suggestion list anchored to the word. The benchmark supplies twelve matching completions, opens the popup before the first character and removes the provider after the trial. Before the timed inputs, it scrolls down and back up with the popup open. Each time, the edge carrying the arrow must meet the cursor line within one CSS pixel. It then verifies all 24 trusted inputs arrived with the popup active. Compare `frameMs` alongside `inputToLayoutMs` because moving the popup arrow can trigger a second style calculation after the edit reaches the view.
 
+To isolate the first edit with the popup visible, run `--first-input py --suggestions --rows 12000` and repeat in another fresh window with `--without-popup` added. Both runs open two Python files and use the same wheel reversal and sequence of 24 keys. The control temporarily disables automatic suggestions in that window and checks that no key arrived with the popup active. Compare the first two keys separately from the rest of each visit. The supplied provider bypasses language server completions, so measure server startup and time to the first real result separately.
+
 The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
+
+### First Python completion
+
+On Windows with Electron 45.8.2, 253 active development packages, One Day themes, wrapping enabled and a 525 × 1276 editor, the idle interval was 6.07 ms. Each condition below started in a fresh window with 12000 lines. Each time column gives median / p95 / maximum in milliseconds over one visit.
+
+| Popup  | File   | Input to layout      | Frame interval       | Estimated missed callbacks |
+| ------ | ------ | -------------------- | -------------------- | -------------------------: |
+| Open   | First  | 6.41 / 12.01 / 26.22 | 6.07 / 12.17 / 42.52 |                         19 |
+| Open   | Second | 5.41 / 8.39 / 11.67  | 6.07 / 12.16 / 18.23 |                         16 |
+| Closed | First  | 5.63 / 13.52 / 25.90 | 6.07 / 12.14 / 42.45 |                         16 |
+| Closed | Second | 5.52 / 7.23 / 7.54   | 6.07 / 12.14 / 18.18 |                          8 |
+
+The first character took 26.22 ms with the popup and 25.90 ms without it. Both runs show an initial edit cost. The single pair gives no reliable estimate of a difference that small.
+
+A separate check used the bundled Basedpyright 1.40.3 server in a fresh three-file project. Each file contained `value: str = "Word"` followed by `value.ca`. Request completions immediately after the grammar settles and time the first visible `casefold` row, ignoring earlier snippets. Alternate the initial settings notification on, off, off, on across four fresh windows. The server requested the Python and Basedpyright sections twice with the notification (1482 and 1695 ms to the first result) and once without it (1189 and 1223 ms). The adapter now relies on the bundled server's initial requests. Later configuration changes still send a notification.
 
 ## Workloads
 

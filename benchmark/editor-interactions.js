@@ -42,7 +42,8 @@ function fixture(extension, rows) {
 
 // Serialized into the renderer. Keep documents, paths, input events and individual
 // samples here. Geometry reads that can force layout stay outside timed gestures.
-function install(home, typed, suggestions, includeSamples) {
+function install(home, typed, popup, includeSamples) {
+  const suggestions = popup === "open";
   const check = (ok, reason) => {
     if (!ok) throw new Error(`Interaction check failed: ${reason}`);
   };
@@ -267,25 +268,28 @@ function install(home, typed, suggestions, includeSamples) {
     if (previous != null) {
       const limit = now() + 5000;
       while (view.getScrollTop() === previous) {
-        check(now() < limit, "wheel never reached the editor under the open popup");
+        check(now() < limit, "wheel never reached the editor");
         await frame();
       }
       await settle();
       check((view.getScrollTop() - previous) * direction > 0, "suggestion wheel direction");
     }
-    const wrapper = element.querySelector("lumine-overlay.autocomplete");
-    const anchor = line(editor.getCursorScreenPosition().row);
-    check(
-      anchor &&
-        wrapper?.checkVisibility({ visibilityProperty: true }) &&
-        !wrapper.hasAttribute("data-overlay-displaced"),
-      "missing or displaced suggestion popup",
-    );
-    const rect = anchor.getBoundingClientRect();
-    const box = wrapper.getBoundingClientRect();
-    const above = wrapper.dataset.overlayPosition === "above";
-    const gap = above ? rect.top - box.bottom : box.top - rect.bottom;
-    check(Math.abs(gap) <= 1, `suggestion popup drifted by ${gap}px`);
+    let above = false;
+    if (suggestions) {
+      const wrapper = element.querySelector("lumine-overlay.autocomplete");
+      const anchor = line(editor.getCursorScreenPosition().row);
+      check(
+        anchor &&
+          wrapper?.checkVisibility({ visibilityProperty: true }) &&
+          !wrapper.hasAttribute("data-overlay-displaced"),
+        "missing or displaced suggestion popup",
+      );
+      const rect = anchor.getBoundingClientRect();
+      const box = wrapper.getBoundingClientRect();
+      above = wrapper.dataset.overlayPosition === "above";
+      const gap = above ? rect.top - box.bottom : box.top - rect.bottom;
+      check(Math.abs(gap) <= 1, `suggestion popup drifted by ${gap}px`);
+    }
     const viewport = view.refs.contentViewport;
     const bounds = viewport.getBoundingClientRect();
     const x = Math.floor(bounds.left + bounds.width * 0.7);
@@ -343,8 +347,7 @@ function install(home, typed, suggestions, includeSamples) {
         first ??= last;
         if (type === "textInput") {
           inputs.push(last);
-          if (suggestions && element.classList.contains("autocomplete-active"))
-            inputsWithSuggestions++;
+          if (popup && element.classList.contains("autocomplete-active")) inputsWithSuggestions++;
         }
       },
       { capture: true, passive: true, signal: abort.signal },
@@ -352,7 +355,7 @@ function install(home, typed, suggestions, includeSamples) {
 
     const subscriptions = [
       element.onDidChangeScrollTop((next) => {
-        if (suggestions && first == null) return;
+        if (popup && first == null) return;
         high = Math.max(high, next);
         scrollChanges++;
         activity();
@@ -401,6 +404,11 @@ function install(home, typed, suggestions, includeSamples) {
       if (op === "typing") {
         check(inputs.length === typed.length && latency.length === typed.length, "typing layouts");
         if (suggestions) check(inputsWithSuggestions === inputs.length, "suggestions closed");
+        if (popup === "closed")
+          check(
+            !inputsWithSuggestions && !element.classList.contains("autocomplete-active"),
+            "unexpected suggestions",
+          );
         if (batch) {
           const positions = editor.getCursorBufferPositions();
           check(
@@ -441,7 +449,8 @@ function install(home, typed, suggestions, includeSamples) {
         deltaPx: round(delta),
         scrollChanges,
         selectionChanges,
-        inputsWithSuggestions: suggestions ? inputsWithSuggestions : undefined,
+        popup,
+        inputsWithSuggestions: popup ? inputsWithSuggestions : undefined,
         frameMs: summary(intervals),
         missed: intervals.reduce((sum, ms) => sum + Math.max(0, Math.round(ms / cadence) - 1), 0),
         inputToLayoutMs: latency.length ? summary(latency) : undefined,
@@ -459,6 +468,13 @@ function install(home, typed, suggestions, includeSamples) {
     return { x, y, height: rect.height, edge: Math.floor(rect.bottom) - 3 };
   }
 
+  const activation = "autocomplete.enableAutoActivation";
+  let priorActivation;
+  if (popup === "closed") {
+    check(lumine.packages.getActivePackage("autocomplete"), "inactive autocomplete package");
+    priorActivation = lumine.config.inspect(activation).localValue;
+    check(lumine.config.set(activation, false, { local: true }), "cannot disable suggestions");
+  }
   // A Linux selection normally writes PRIMARY even without a copy command.
   const clipboard = lumine.clipboard;
   const previous = Object.getOwnPropertyDescriptor(clipboard, "writeSelectionText");
@@ -478,6 +494,7 @@ function install(home, typed, suggestions, includeSamples) {
     },
     dispose() {
       this.close();
+      if (popup === "closed") lumine.config.set(activation, priorActivation, { local: true });
       if (process.platform === "linux") {
         if (previous) Object.defineProperty(clipboard, "writeSelectionText", previous);
         else delete clipboard.writeSelectionText;
@@ -667,6 +684,7 @@ async function main() {
       identifiers: { type: "boolean" },
       multicursor: { type: "boolean" },
       suggestions: { type: "boolean" },
+      "without-popup": { type: "boolean" },
     },
   });
   const firstInput = values["first-input"];
@@ -690,7 +708,10 @@ async function main() {
   if (
     !values.home ||
     (firstInput !== undefined &&
-      (!Object.hasOwn(scopes, firstInput) || values.sofistik || modes.length)) ||
+      (!Object.hasOwn(scopes, firstInput) ||
+        values.sofistik ||
+        (modes.length && !values.suggestions))) ||
+    (values["without-popup"] && !values.suggestions) ||
     modes.length > 1 ||
     !Number.isInteger(port) ||
     port < 1 ||
@@ -698,18 +719,19 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik] [--first-input js|py|ipy|dat | --typing-only | --expressions | --identifiers | --multicursor | --suggestions] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
   const typed = inputs[modes[0]] ?? word;
+  const popup = values.suggestions ? (values["without-popup"] ? "closed" : "open") : undefined;
   const includeSamples = values.samples || Boolean(firstInput);
   const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
-      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${typed === completion}, ${includeSamples})`,
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples})`,
     );
     try {
       for (const rows of sizes) {
@@ -717,7 +739,7 @@ async function main() {
           // Both files see the same language, position and input. Only the
           // first one exercises the renderer before any earlier gesture.
           for (const visit of [1, 2])
-            await exercise(client, home, rows, firstInput, word, true, visit);
+            await exercise(client, home, rows, firstInput, typed, true, visit);
           continue;
         }
         for (const extension of extensions) {
