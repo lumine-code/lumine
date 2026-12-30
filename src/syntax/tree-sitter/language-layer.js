@@ -1311,6 +1311,25 @@ class LanguageLayer {
         return this._applyParsedTree(reused, context);
       }
     }
+    const member = this.grammar.queryPaths?.memberIdentifier;
+    if (
+      member &&
+      this.languageMode.scopedPresentation &&
+      this.treeIsDirty &&
+      this.backgroundTree?.language === language &&
+      !this.grammar.queryPaths.parseBoundariesQuery &&
+      !this.rootRangesRestricted &&
+      !this.languageMode.hasExternalInjectionContent &&
+      (!includedRanges || includedRanges.length === 1)
+    ) {
+      const capture = this.languageMode.document.capture(this.backgroundTree);
+      const reused = TreeSitterParser.reuseMember(capture, includedRanges, member);
+      if (reused) {
+        this.languageMode.backgroundSnapshots.add(reused);
+        this.languageMode.parseDetails.set(reused, { incremental: true, verifiedEdit: true });
+        return this._applyParsedTree(reused, context);
+      }
+    }
     const parseRanges = this.getParseRanges(includedRanges);
     if (this.languageMode.shouldParseSynchronously()) {
       const controller = new AbortController();

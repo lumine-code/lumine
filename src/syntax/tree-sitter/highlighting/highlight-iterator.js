@@ -189,7 +189,12 @@ class HighlightIterator {
     let [result, openScopes] = iterator.seek(start, endRow);
     this.limitedReason ??= iterator.limitedReason;
 
-    if (rootLanguageLayer?.tree?.rootNode.hasChanges) {
+    // An edited copy with a verified syntax shape is already final. Its
+    // native change flags are for the next incremental parse, not a repaint.
+    if (
+      rootLanguageLayer?.tree?.rootNode.hasChanges &&
+      !this.languageMode.parseDetails?.get(rootLanguageLayer.tree)?.verifiedEdit
+    ) {
       // The tree is dirty. We should keep going — if we stop now, then the
       // user will see a flash of unhighlighted text over this whole range. But
       // we should also schedule a re-highlight at the end of the transaction,

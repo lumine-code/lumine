@@ -254,6 +254,12 @@ Set `treeSitter.interchangeableAsciiGraphicCharacters` to `true` only if replaci
 
 For dense, disjoint replacements in an unrestricted root without injected layers, the editor can check the changed text within its parse budget and reuse the tree structure with a new text snapshot. Queries run against the updated text. Changes in length, whitespace or non-ASCII characters require parsing as usual. Grammars without this declaration use the regular parser.
 
+### Edits to member names
+
+The optional `treeSitter.memberIdentifier` declaration names the `parent` node type, its `field`, and the `reserved` words that require parsing. Python uses the `attribute` field of an `attribute` node. Only opt in if replacing the end of one ASCII identifier in that field preserves the entire syntax tree structure and scanner state. Review the excluded words when updating the grammar.
+
+The worker checks the original leaf, the preceding dot, the unchanged first character and the line ending. Both names must fit in 256 characters. The worker edits a private tree copy and checks its new bounds and included ranges. Queries read the new text, so capitalization can change highlighting even when node types stay the same. The native change flags on that copy describe the edit for the next parse. They do not require another paint. The first character after a dot, keywords and edits in a tree with syntax errors use the regular parser.
+
 ### Runtime snapshots and updates
 
 The editor loads portable grammar `.wasm` files through `web-tree-sitter`. Grammar packages remain platform-independent. The native Node-API and Wasmtime experiment is archived; it is not an editor dependency.

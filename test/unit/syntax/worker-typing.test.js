@@ -39,7 +39,8 @@ for (const [name, files, newline] of [
 ]) {
   test(`a new key retires the pending ${name} parse and its exact caret read`, async (t) => {
     const pad = ('value = "sample text 🦉"' + newline).repeat(1500);
-    const line = "result = math.s";
+    // A standalone identifier requires parsing even with member reuse enabled.
+    const line = "result = math_s";
     const text = pad + line + newline + pad;
     const { host, data } = await openDocument({ text, files });
     t.after(() => host.close());

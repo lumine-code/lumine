@@ -26,6 +26,14 @@ const nodeTextInput = (text) => {
 };
 const sourceOf = (tree) => metadata.get(tree)?.text ?? tree.input;
 
+function endsLine(text, offset) {
+  return (
+    offset === text.length ||
+    text.charCodeAt(offset) === 10 ||
+    (text.charCodeAt(offset) === 13 && text.charCodeAt(offset + 1) === 10)
+  );
+}
+
 // web-tree-sitter 0.27 retains its module-global callbacks when parsing throws.
 // Keep their closure separate from the parse frame and detach every captured
 // resource even on failure. A returned tree receives its own text reader.
@@ -389,6 +397,72 @@ class TreeSitterParser {
       runtime.observe(error);
       if (!runtime.failure) tree.delete();
       throw error;
+    }
+  }
+
+  // An opted-in grammar guarantees that changing only the tail of this
+  // field cannot change its production or the scanner state at the newline.
+  // Keep the first character and the preceding dot outside the edit.
+  static reuseMember({ previous, text, edits, revision }, ranges, policy) {
+    if (
+      !previous ||
+      edits.length !== 1 ||
+      typeof policy.parent !== "string" ||
+      typeof policy.field !== "string" ||
+      !Array.isArray(policy.reserved)
+    )
+      return null;
+    const { startIndex, oldEndIndex, newEndIndex } = edits[0];
+    const source = sourceOf(previous);
+    if (
+      startIndex < 2 ||
+      oldEndIndex - startIndex > 256 ||
+      newEndIndex - startIndex > 256 ||
+      !endsLine(text, newEndIndex) ||
+      !endsLine(source, oldEndIndex)
+    )
+      return null;
+    const root = previous.rootNode;
+    if (root.hasError) return null;
+    const leaf = root.descendantForIndex(startIndex - 1);
+    if (
+      leaf?.type !== "identifier" ||
+      leaf.grammarType !== "identifier" ||
+      leaf.childCount ||
+      leaf.endIndex !== oldEndIndex ||
+      leaf.startIndex >= startIndex ||
+      leaf.startIndex < 1 ||
+      Math.max(oldEndIndex, newEndIndex) - leaf.startIndex > 256 ||
+      source.charCodeAt(leaf.startIndex - 1) !== ".".charCodeAt(0)
+    )
+      return null;
+    const parent = leaf.parent;
+    if (parent?.type !== policy.parent || parent.childForFieldName(policy.field)?.id !== leaf.id)
+      return null;
+    const before = source.slice(leaf.startIndex, oldEndIndex);
+    const after = text.slice(leaf.startIndex, newEndIndex);
+    if (
+      !/^[A-Za-z_][A-Za-z_0-9]*$/.test(before) ||
+      !/^[A-Za-z_][A-Za-z_0-9]*$/.test(after) ||
+      policy.reserved.includes(before) ||
+      policy.reserved.includes(after)
+    )
+      return null;
+
+    // Native edit replay moves all subsequent coordinates, including
+    // included ranges. Never modify a tree retained by an earlier reader.
+    const tree = this.prepareTree(previous, text, { edits });
+    let verified = false;
+    try {
+      const updated = tree.rootNode.descendantForIndex(startIndex - 1);
+      verified =
+        updated?.startIndex === leaf.startIndex &&
+        updated.endIndex === newEndIndex &&
+        sameRanges(tree.getIncludedRanges(), ranges);
+      if (!verified) return null;
+      return publish(tree, text, revision, true, ranges?.length === 1, [], previous.revision);
+    } finally {
+      if (!verified && !runtime.failure) tree.delete();
     }
   }
 
