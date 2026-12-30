@@ -119,7 +119,9 @@ lumine-dock {
 .lumine-dock-mask {
   position: relative;
   background-color: var(--tool-panel-background-color);
-  overflow: hidden; /* Mask the content. */
+  /* Only the lists and tab strip should scroll. A reveal in an oversized
+     child must not move the entire dock inside its mask. */
+  overflow: clip;
 
   /* One of these will be overridden by the component with an explicit size.
      Which depends on the position of the dock. */

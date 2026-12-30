@@ -916,6 +916,44 @@ describe("Dock", () => {
       assert.equal(dock.refs.wrapperElement.offsetWidth, width);
     }
 
+    it("clips oversized dock content without scrolling the mask or moving fixed overlays", async (t) => {
+      for (const dock of [left, right, bottom]) {
+        dock.setState({ visible: true, size: 180 });
+        const mask = dock.refs.maskElement;
+        const wrapper = dock.refs.wrapperElement;
+        const target = document.createElement("button");
+        target.style.cssText = "position:absolute;left:120%;top:120%;width:30px;height:20px";
+        const overlay = document.createElement("span");
+        overlay.style.cssText = "position:fixed;left:45px;top:50px;width:10px;height:10px";
+        const reference = overlay.cloneNode();
+        mask.parentElement.append(reference);
+        wrapper.append(target, overlay);
+        t.after(() => {
+          target.remove();
+          overlay.remove();
+          reference.remove();
+        });
+        const before = wrapper.getBoundingClientRect();
+        assert.ok(before.width > 0 && before.height > 0);
+        const outside = target.getBoundingClientRect();
+        assert.ok(outside.left > before.right && outside.top > before.bottom);
+        target.scrollIntoView({ block: "nearest", inline: "nearest" });
+        const check = () => {
+          assert.equal(mask.scrollLeft, 0);
+          assert.equal(mask.scrollTop, 0);
+          assert.equal(wrapper.getBoundingClientRect().left, before.left);
+          assert.equal(wrapper.getBoundingClientRect().top, before.top);
+          const fixed = overlay.getBoundingClientRect();
+          const expected = reference.getBoundingClientRect();
+          assert.equal(fixed.left, expected.left);
+          assert.equal(fixed.top, expected.top);
+        };
+        check();
+        await new Promise(requestAnimationFrame);
+        check();
+      }
+    });
+
     it("applies size-only changes without rendering the dock and preserves them on reattach", async (t) => {
       for (const dock of [left, right, bottom]) {
         const dimension = dock === bottom ? "height" : "width";
