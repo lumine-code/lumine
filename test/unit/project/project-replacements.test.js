@@ -67,6 +67,7 @@ test("multi-root search publishes captures before the replacement digests are re
       assert.equal(offered.snapshot, undefined);
       assert.equal(offered.error.code, "ERR_PROJECT_REPLACE_NOT_READY");
       assert.equal(result.previewReplacement(0, "<$1>"), "<word>");
+      assert.equal(result.previewUniformReplacement("draft"), "draft");
       results.push({ result, offered });
     },
   });
@@ -78,6 +79,12 @@ test("multi-root search publishes captures before the replacement digests are re
     assert.equal(verified.snapshot.digest, digest);
     assert.equal(verified.error, undefined);
     assert.equal(result.previewReplacement(0, "<$1>"), "<word>");
+    for (const text of ["", "literal", "ż🦉\r\nnew line"]) {
+      assert.equal(result.previewUniformReplacement(text), result.previewReplacement(0, text));
+    }
+    for (const text of ["$1", "$&", "$$", "$<name>", "$'", "$`"]) {
+      assert.equal(result.previewUniformReplacement(text), undefined);
+    }
   }
   const { result, offered } = results[0];
   const [[event, error]] = await runReplace(offered);
@@ -109,6 +116,8 @@ test("replacement rejects a same-size edit after the search result becomes visib
   const plan = plans.get(published);
   assert.equal(plan.snapshot, undefined);
   assert.equal(plan.error.code, "ERR_PROJECT_REPLACE_STALE");
+  assert.equal(published.previewUniformReplacement("draft"), "");
+  assert.equal(published.previewReplacement(0, "draft"), "");
   const [[event, error]] = await runReplace(plan);
   assert.equal(event, "replace:file-error");
   assert.equal(error.code, "ERR_PROJECT_REPLACE_STALE");
@@ -134,6 +143,7 @@ test("cancelling the first visible result stops publication and leaves no usable
   assert.equal(results.length, 1);
   assert.equal(plans.get(results[0]).snapshot, undefined);
   assert.ok(plans.get(results[0]).error);
+  assert.equal(results[0].previewUniformReplacement("draft"), "");
 });
 
 test("small files need one bounded read and still verify the whole revision", async (t) => {

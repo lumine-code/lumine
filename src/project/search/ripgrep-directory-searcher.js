@@ -9,6 +9,7 @@ const {
   captureLayout,
   captureValues,
   previewReplacement,
+  previewUniformReplacement,
   fingerprint,
 } = require("./project-search-replacements");
 const MAX_MATCHES_PER_FILE = 100000;
@@ -196,6 +197,7 @@ function prepareReplacement(result, plan, end, layout, signal) {
             },
           });
           result.previewReplacement = previewReplacement;
+          result.previewUniformReplacement = previewUniformReplacement;
           markReady();
         },
       );

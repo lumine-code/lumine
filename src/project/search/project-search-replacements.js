@@ -56,6 +56,15 @@ function namedCaptures(names, captures, named = Object.create(null)) {
   return named;
 }
 
+// A scan can publish previews before file verification finishes. Consult
+// the current plan each time, including after a failed or cancelled read.
+function previewUniformReplacement(replacementText) {
+  const plan = plans.get(this);
+  if (!plan) return;
+  if (!plan.matches) return "";
+  if (!replacementText.includes("$")) return replacementText;
+}
+
 function previewReplacement(index, replacementText) {
   const plan = plans.get(this);
   if (!plan?.matches) return "";
@@ -174,6 +183,7 @@ module.exports = {
   captureValues,
   namedCaptures,
   previewReplacement,
+  previewUniformReplacement,
   fileChanged,
   stamp,
   bomLength,

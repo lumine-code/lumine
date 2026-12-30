@@ -3602,7 +3602,11 @@ module.exports = class Workspace extends Model {
    * Performs a search across all files in the workspace as they exist on disk.
    * Open text buffers are not searched.
    *
-   *
+   * With `prepareReplacement`, a result may offer `previewReplacement(index, text)`
+   * for an entry in `result.matches`. Its optional `previewUniformReplacement(text)`
+   * returns the same preview string for all entries, or `undefined` to request
+   * per-match expansion. An empty string omits the inline replacement.
+   * Read previews afresh on each render as file verification may invalidate them.
    *
    * #### Caveats
    *
