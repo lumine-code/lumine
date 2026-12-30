@@ -386,7 +386,7 @@ module.exports = class ListViewport {
         batch = null;
       };
       const place = (el) => {
-        if (!force && !el.parentNode) {
+        if (!el.parentNode) {
           batch ??= this.body.ownerDocument.createDocumentFragment();
           batch.appendChild(el);
           return;

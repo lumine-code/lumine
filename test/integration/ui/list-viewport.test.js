@@ -228,7 +228,7 @@ describe("List geometry and viewport", () => {
       const additions = observer.takeRecords().filter((r) => r.addedNodes.length);
       assert.equal(additions.length, 1);
       assert.equal(additions[0].addedNodes.length, 12);
-      assert.equal(list.elementAt(105), kept);
+      assert.ok(list.elementAt(105) === kept, "Scroll replaced a retained row");
       assert.ok(kept.isConnected);
       assert.deepEqual(
         [...port.children]
@@ -237,6 +237,39 @@ describe("List geometry and viewport", () => {
         Array.from({ length: list.end - list.start }, (_, i) => list.start + i),
       );
     }
+  });
+
+  it("publishes a distant reveal in one insertion and keeps a focused row in place", async (t) => {
+    const { port, body, list } = longList(t);
+    const kept = list.elementAt(1000);
+    kept.tabIndex = -1;
+    kept.focus({ preventScroll: true });
+    const observer = new MutationObserver(() => {});
+    observer.observe(body, { childList: true });
+    t.after(() => observer.disconnect());
+    const selected = list.reveal(4300);
+    const changes = observer.takeRecords();
+    const added = changes.filter(({ addedNodes }) =>
+      Array.from(addedNodes).some((row) => row === selected || row.textContent),
+    );
+    assert.equal(added.length, 1);
+    assert.ok(added[0].addedNodes.length > 1);
+    assert.ok(
+      !changes.some((change) => Array.from(change.removedNodes).includes(kept)),
+      "Focus owner detached",
+    );
+    const check = () => {
+      assert.ok(document.activeElement === kept, "Moving the list lost focus");
+      assert.ok(list.elementAt(4300) === selected, "Replaced the requested row");
+      const rect = selected.getBoundingClientRect();
+      const bounds = port.getBoundingClientRect();
+      assert.ok(rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom);
+    };
+    check();
+    port.dispatchEvent(new Event("scroll"));
+    check();
+    await new Promise(requestAnimationFrame);
+    check();
   });
 
   it("skips layout reads on scroll when the full list is mounted", (t) => {
