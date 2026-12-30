@@ -2189,11 +2189,14 @@ module.exports = class TextEditorComponent {
     // left the DOM — and blurring already stopped the blink. Restarting the
     // interval here would tick it forever on an editor nobody is looking at.
     // Focusing the editor again starts it through didFocus.
-    if (!this.focused || !this.attached) return;
+    if (!this.focused || !this.attached || this.cursorsBlinking) return;
     this.cursorsBlinkedOff = true;
     this.startCursorBlinking();
+    this.scheduleUpdate(true);
   }
 
+  // Focus, blur and selection changes already request a complete update.
+  // Starting or stopping the clock must not publish an intermediate layout.
   stopCursorBlinking() {
     if (this.cursorsBlinking) {
       this.cursorsBlinkedOff = false;
@@ -2201,7 +2204,6 @@ module.exports = class TextEditorComponent {
       this.cursorBlinkWindow.clearInterval(this.cursorBlinkIntervalHandle);
       this.cursorBlinkWindow = null;
       this.cursorBlinkIntervalHandle = null;
-      this.scheduleUpdate();
     }
   }
 
@@ -2216,7 +2218,6 @@ module.exports = class TextEditorComponent {
         (this.props.cursorBlinkPeriod || CURSOR_BLINK_PERIOD) / 2,
       );
       this.cursorsBlinking = true;
-      this.scheduleUpdate(true);
     }
   }
 

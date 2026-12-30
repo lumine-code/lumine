@@ -279,12 +279,24 @@ module.exports = {
 
   updateOffscreenAutoHeightLayout(view) {
     const { model } = view.props;
+    if (model.getAutoWidth() || view.blockDecorationElements.size > 0) return false;
+    // ResizeObserver sees newly opened search fields before their first
+    // intersection. A fresh, empty mini editor already owns its placeholder
+    // and has no scrollbar or gutter to size. Give it its full line height
+    // now, leaving text and caret measurement to didShow (also on focus).
+    const emptyInput =
+      model.isMini() &&
+      !model.usesBoundedAutoSize() &&
+      !view.focused &&
+      !view.pendingAutoscroll &&
+      !view.lineTileComponentsById.size &&
+      model.isEmpty() &&
+      view.placeholderTextElement &&
+      view.lastPlaceholderText === model.getPlaceholderText();
     // Wrapping within the viewport needs no longest-line DOM measurement or
     // horizontal scrollbar space. A minimum/fixed column wider than the view
     // retains the full measurement path, including its horizontal rail.
-    if (!model.isSoftWrapped() || model.getAutoWidth() || view.blockDecorationElements.size > 0) {
-      return false;
-    }
+    if (!emptyInput && !model.isSoftWrapped()) return false;
 
     view.queryMaxLineNumberDigits();
     view.queryGuttersToRender();
@@ -303,7 +315,7 @@ module.exports = {
 
     view.derivedDimensionsCache = {};
     view.updateModelSoftWrapColumn();
-    if (!view.softWrapFitsViewport()) return false;
+    if (!emptyInput && !view.softWrapFitsViewport()) return false;
     // Auto-height is part of the parent's layout, so its full wrapped extent
     // must be exact even though none of its lines needs to paint yet.
     model.getScreenLineCount();
