@@ -14,7 +14,7 @@ equation.replaceChildren(
 );
 ```
 
-Use `renderBatch` for multiple expressions. The result has one run per expression in the same order. Expressions can use macros defined earlier in that batch. Each new call starts with fresh definitions. A bounded cache can reuse the last complete portable batch when an edit leaves every expression and display flag unchanged.
+Use `renderBatch` for multiple expressions. The result has one run per expression in the same order. Expressions can use macros defined earlier in that batch. Each new call starts with fresh definitions.
 
 ```js
 const runs = await lumine.tools.math.renderBatch(
@@ -24,6 +24,14 @@ const runs = await lumine.tools.math.renderBatch(
 ```
 
 Use `renderLatexRuns(source, { signal })` for mixed text and delimited math such as a Jupyter `text/latex` result. It recognizes LaTeX environments and combines expressions separated by TeX row breaks. Place literal runs (`kind: "text"`) with `textContent`. Only the `svg` field of a math run has passed the SVG filter. A bare `x^2` in mixed input is literal text.
+
+## Incremental rendering
+
+The renderer converts repeated independent expressions once and reuses their sanitized SVG across edits, undo and redo. Both the exact TeX source and display mode must match. Each occurrence gets its own result record, so changing one result leaves later calls unaffected.
+
+The first expression that might change TeX state starts an ordered group containing the rest of the batch. A definition can even change the meaning of a built-in symbol such as `\gamma`. The renderer reuses this group only when the entire sequence matches. Unrecognized commands take the conservative path. Persistent sessions and mixed LaTeX strings always run in order.
+
+Each environment keeps up to 4,096 cached expressions and 4 Mi UTF-16 units of serialized keys, sources and sanitized SVG. The least recently used results are evicted first. Every occurrence counts toward the output limits, including repetitions, even on a cache hit.
 
 ## Markdown
 
@@ -38,6 +46,10 @@ const html = await lumine.tools.markdown.renderAsync(source, {
 ```
 
 A host with its own Markdown pipeline can create one `lumine.tools.markdown.createMathRenderer()` per parse. Install its `markdownIt` plugin or its `marked` extension before parsing. Sanitize the HTML as usual, remove discarded sections, then await `renderer.apply(fragment, { signal, checkHTML })` on the detached document fragment. The optional `checkHTML` callback receives each generated formula as serialized markup and can throw to enforce the host's document budget. A rejected or cancelled parse should discard its fragment.
+
+The optional `onPending(firstPlaceholder, count)` callback runs before conversion, after collecting the surviving equations in document order. A viewer can display complete, sanitized introductory blocks before the first placeholder while later equations are being converted. Keep the placeholder and all later content in the detached fragment. Remove any provisional content if the request is cancelled or fails.
+
+Hosts that reconcile a detached fragment with a live view may also supply `deferSVG(wrapper, svg)` to `apply`. The callback receives the new, empty wrapper and validated SVG after the budget check. Returning `true` leaves the wrapper empty. The host must then either preserve an identical mounted result or insert the supplied markup during reconciliation. Keep this association outside authored HTML, compare the actual SVG as well as the source, and handle newly inserted subtrees. Leave the callback out for standalone output.
 
 Equations use `.lumine-math-inline` and `.lumine-math-display` wrappers with the original expression in `data-tex` and an accessible name. The SVG filter allows generated geometry and rejects active content and external references. The input HTML sanitizer stays independent. Use `lumine.tools.markdown.getSelectionText(selection)` in a copy handler to keep the selected equations as TeX. Calling `selection.toString()` directly can lose glyphs drawn as paths.
 

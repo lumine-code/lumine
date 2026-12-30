@@ -137,7 +137,7 @@ function mayContainMath(source) {
  *
  * @memberof lumine.tools.markdown
  * @desc Create math extensions for one Markdown parse. Install markdownIt or marked, then await apply on the sanitized fragment.
- * @returns {Object} Parser extensions, a hasMath flag and apply(fragment, {signal, checkHTML}). The optional checkHTML callback receives each generated formula before insertion.
+ * @returns {Object} Parser extensions, a hasMath flag and apply(fragment, options). The optional onPending(firstPlaceholder, count) callback identifies the start of pending math. Pass a signal to cancel. The checkHTML callback receives each generated formula before insertion. A host that reconciles existing elements can return true from deferSVG(wrapper, svg) to take responsibility for inserting that sanitized SVG.
  */
 function createMathRenderer() {
   return require("./markdown/math").createRenderer();

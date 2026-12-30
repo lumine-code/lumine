@@ -9,7 +9,7 @@ function markSanitized(run) {
   return run;
 }
 
-function createRunElement(run, { document: owner = document, tex = run.tex } = {}) {
+function createRunElement(run, { document: owner = document, tex = run.tex } = {}, deferSVG) {
   if (run.kind === "text") {
     const span = owner.createElement("span");
     span.style.whiteSpace = "pre-wrap";
@@ -26,7 +26,8 @@ function createRunElement(run, { document: owner = document, tex = run.tex } = {
     wrapper.setAttribute("aria-label", tex);
   }
   if (display) wrapper.style.cssText = "text-align:center;overflow-x:auto;margin:0.5em 0";
-  wrapper.innerHTML = verified.get(run) === svg ? svg : require("./sanitize").sanitizeMath(svg);
+  const markup = verified.get(run) === svg ? svg : require("./sanitize").sanitizeMath(svg);
+  if (!deferSVG?.(wrapper, markup)) wrapper.innerHTML = markup;
   return wrapper;
 }
 

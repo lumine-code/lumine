@@ -1,13 +1,10 @@
 "use strict";
 
 const { MathWorkerClient } = require("./math/client");
+const { BatchCache } = require("./math/batch-cache");
 const { markSanitized, createRunElement } = require("./math/presentation");
 
 const { MAX_EXPRESSIONS, MAX_TEX_UNITS, MAX_INPUT_UNITS } = require("./math/limits");
-
-// Prose edits often leave all equations untouched. Cache one complete
-// portable result, because changing an earlier macro can change later SVGs.
-const MAX_CACHED_UNITS = 1024 * 1024;
 
 function checkInput(units, count = 1) {
   if (units > MAX_INPUT_UNITS || count > MAX_EXPRESSIONS) {
@@ -42,8 +39,8 @@ function snapshot(expressions) {
 
 function createMath() {
   const client = new MathWorkerClient();
+  const cache = new BatchCache();
   let nextSession = 0;
-  let previous;
 
   function renderer(sessionId, inlineBreaks) {
     let disposed = false;
@@ -56,6 +53,12 @@ function createMath() {
     async function convert(type, payload, signal) {
       const runs = await client.request(type, payload, { sessionId, inlineBreaks, signal });
       check(signal);
+      await sanitize(runs, signal);
+      check(signal);
+      return runs;
+    }
+
+    async function sanitize(runs, signal) {
       const { sanitizeMath } = require("./math/sanitize");
       // Chromium parsing and validation are on the renderer thread. Give
       // interactive edits a chance to abort long batches between slices.
@@ -71,7 +74,6 @@ function createMath() {
           until = performance.now() + 6;
         }
       }
-      return runs;
     }
 
     /**
@@ -116,21 +118,18 @@ function createMath() {
         const payload = snapshot(expressions);
         if (!payload.length) return [];
         if (sessionId != null) return convert("batch", payload, signal);
-        if (
-          previous?.payload.length === payload.length &&
-          payload.every(
-            ({ tex, display }, i) =>
-              tex === previous.payload[i].tex && display === previous.payload[i].display,
-          )
-        )
-          return previous.runs.map((run) => markSanitized({ ...run }));
-
-        const runs = await convert("batch", payload, signal);
+        const groups = await cache.render(
+          payload,
+          (missing) => client.request("batch", missing, { signal }),
+          (raw) => sanitize(raw, signal),
+          () => check(signal),
+        );
         check(signal);
-        const units = runs.reduce((n, run, i) => n + run.svg.length + payload[i].tex.length, 0);
-        if (units <= MAX_CACHED_UNITS)
-          previous = { payload, runs: runs.map((run) => ({ ...run })) };
-        return runs;
+        const result = [];
+        for (const group of groups) {
+          for (const run of group.runs) result.push(markSanitized({ ...run }));
+        }
+        return result;
       },
 
       /**
@@ -212,7 +211,7 @@ function createMath() {
   return {
     api: renderer(undefined, false),
     dispose() {
-      previous = null;
+      cache.clear();
       client.dispose();
     },
   };

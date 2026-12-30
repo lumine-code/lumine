@@ -2,6 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { createMathSyntax } = require("./math-syntax");
+const { createRunElement } = require("../math/presentation");
 const { MAX_EXPRESSIONS, MAX_TEX_UNITS } = require("../math/limits");
 
 function escape(text) {
@@ -26,7 +27,7 @@ function createRenderer() {
     return "<" + tag + " " + key + '="' + index + '">' + escape(source) + "</" + tag + ">";
   });
 
-  async function apply(fragment, { signal, checkHTML } = {}) {
+  async function apply(fragment, { signal, checkHTML, deferSVG, onPending } = {}) {
     signal?.throwIfAborted();
     if (!tokens.length) return fragment;
     // Only collect surviving placeholders, in document order. Parsers can
@@ -47,6 +48,8 @@ function createRenderer() {
     }
     tokens.length = 0;
     if (!jobs.length) return fragment;
+    onPending?.(jobs[0].node, jobs.length);
+    signal?.throwIfAborted();
 
     let runs;
     try {
@@ -64,6 +67,17 @@ function createRenderer() {
       return fragment;
     }
     signal?.throwIfAborted();
+    // Account for the exact markup even when the host reuses mounted paths.
+    // Serializing the small empty wrapper avoids walking every SVG subtree.
+    function prepare(wrapper, markup) {
+      if (checkHTML) {
+        const shell = wrapper.outerHTML;
+        const close = shell.lastIndexOf("</");
+        checkHTML(shell.slice(0, close) + markup + shell.slice(close));
+      }
+      return deferSVG?.(wrapper, markup) === true;
+    }
+
     let deadline = performance.now() + 6;
     for (const [index, { node, token }] of jobs.entries()) {
       if (performance.now() >= deadline) {
@@ -77,11 +91,7 @@ function createRenderer() {
         node.replaceWith(token.source);
         continue;
       }
-      const wrapper = lumine.tools.math.createElement(runs[index], {
-        document: node.ownerDocument,
-        tex,
-      });
-      checkHTML?.(wrapper.outerHTML);
+      const wrapper = createRunElement(runs[index], { document: node.ownerDocument, tex }, prepare);
       signal?.throwIfAborted();
       node.replaceWith(wrapper);
     }
