@@ -537,7 +537,7 @@ describe("Native scroll state in background tabs", () => {
     }
   });
 
-  it("starts the cursor and reserves rows without requesting a second focus render", (t) => {
+  it("shows a solid cursor and reserves rows without requesting a second focus render", (t) => {
     const { editor, element, view, show, switchAway } = documents();
     editor.setCursorBufferPosition([120, 25]);
     const top = Math.round(115 * view.getLineHeight());
@@ -547,7 +547,8 @@ describe("Native scroll state in background tabs", () => {
     switchAway();
     const update = t.mock.method(view, "updateSyncBeforeMeasuringContent");
     show();
-    assert.ok(view.focused && view.cursorsBlinking);
+    assert.ok(view.focused && !view.cursorsBlinking);
+    assert.ok(element.querySelector(".cursors:not(.is-blinking):not(.blink-off)"));
     assert.ok(view.nativeScroll.reserveTimer != null, "prepare additional rows after focus");
     assert.ok(element.classList.contains("is-focused"));
     assert.ok(document.activeElement === view.getHiddenInput(), "restore input focus");

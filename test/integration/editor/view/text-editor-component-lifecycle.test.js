@@ -99,6 +99,8 @@ describe("Mounted text editor component lifecycle", () => {
       const { editor, element, component } = buildFixture();
       element.focus();
       assert.equal(component.focused, true);
+      assert.equal(component.cursorsBlinking, false);
+      component.resumeCursorBlinking();
       assert.equal(component.cursorsBlinking, true);
       const build = t.mock.method(lumine.workspace, "buildTextEditor");
 

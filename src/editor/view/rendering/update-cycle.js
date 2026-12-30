@@ -193,7 +193,7 @@ module.exports = {
     const onlyBlinkingCursors = view.nextUpdateOnlyBlinksCursors;
     view.nextUpdateOnlyBlinksCursors = null;
     if (useScheduler && onlyBlinkingCursors && !scrollbarPresentationChanged) {
-      view.refs.cursorsAndInput.updateCursorBlinkSync(view.cursorsBlinkedOff);
+      view.refs.cursorsAndInput.updateCursorBlinkSync(view);
       if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
       view.updateScheduled = false;
       return;

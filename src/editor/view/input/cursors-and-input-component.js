@@ -30,11 +30,7 @@ module.exports = class CursorsAndInputComponent {
       this.props = props;
 
       const { scrollWidth, scrollHeight } = props;
-      const className = this.getCursorsClassName();
-      if (className !== this.lastClassName) {
-        this.element.className = className;
-        this.lastClassName = className;
-      }
+      this.updateCursorBlinkSync(props);
       if (scrollWidth !== this.lastScrollWidth) {
         this.element.style.width = scrollWidth + "px";
         this.lastScrollWidth = scrollWidth;
@@ -49,9 +45,11 @@ module.exports = class CursorsAndInputComponent {
     }
   }
 
-  updateCursorBlinkSync(cursorsBlinkedOff) {
+  updateCursorBlinkSync({ cursorsBlinking, cursorsBlinkedOff }) {
+    this.props.cursorsBlinking = cursorsBlinking;
     this.props.cursorsBlinkedOff = cursorsBlinkedOff;
     const className = this.getCursorsClassName();
+    if (className === this.lastClassName) return;
     this.refs.cursors.className = className;
     this.lastClassName = className;
   }
@@ -117,7 +115,8 @@ module.exports = class CursorsAndInputComponent {
   }
 
   getCursorsClassName() {
-    return this.props.cursorsBlinkedOff ? "cursors blink-off" : "cursors";
+    if (!this.props.cursorsBlinking) return "cursors";
+    return this.props.cursorsBlinkedOff ? "cursors is-blinking blink-off" : "cursors is-blinking";
   }
 
   updateCursors() {

@@ -51,7 +51,7 @@ const NORMAL_WIDTH_CHARACTER = "x";
 const DOUBLE_WIDTH_CHARACTER = "我";
 const HALF_WIDTH_CHARACTER = "ﾊ";
 const KOREAN_CHARACTER = "세";
-const CURSOR_BLINK_RESUME_DELAY = 300;
+const CURSOR_BLINK_RESUME_DELAY = 500;
 const CURSOR_BLINK_PERIOD = 800;
 
 module.exports = class TextEditorComponent {
@@ -1033,6 +1033,7 @@ module.exports = class TextEditorComponent {
       renderOriginLeft: this.renderOriginLeft,
       scrollWidth: this.getPhysicalScrollWidth(),
       decorationsToRender: this.decorationsToRender,
+      cursorsBlinking: this.cursorsBlinking,
       cursorsBlinkedOff: this.cursorsBlinkedOff,
       hiddenInputPosition: this.hiddenInputPosition,
       tabIndex: this.tabIndex,
@@ -1485,8 +1486,6 @@ module.exports = class TextEditorComponent {
       this.highlightsComponent?.cancelFlashes();
       this.stopDragging?.();
       this.focused = false;
-      this.stopCursorBlinking();
-      this.debouncedResumeCursorBlinking.cancel();
       if (this.softWrapDebounceTimer) {
         clearTimeout(this.softWrapDebounceTimer);
         this.softWrapDebounceTimer = null;
@@ -1557,6 +1556,7 @@ module.exports = class TextEditorComponent {
       }
       this.preparingOffscreenLines = false;
       this.visible = true;
+      if (this.focused) this.debouncedResumeCursorBlinking();
       this.props.model.setVisible(true);
       // Dispatched marker changes can add a widget while the model wakes.
       // Its dimensions and font probes are needed before the first render.
@@ -1595,6 +1595,8 @@ module.exports = class TextEditorComponent {
     // It must see the hidden state before the old controller is released.
     const wasVisible = this.visible;
     this.visible = false;
+    this.stopCursorBlinking();
+    this.debouncedResumeCursorBlinking.cancel();
     if (wasVisible || detaching || retainFrame) updateCycle.cancelScheduledRender(this);
     this.disableNativeScroll(retainFrame);
     this.endScrollbarDrags();
@@ -1651,7 +1653,7 @@ module.exports = class TextEditorComponent {
 
     if (!this.focused) {
       this.focused = true;
-      this.startCursorBlinking();
+      this.debouncedResumeCursorBlinking();
       // A focused tab can return with the caret and focus styling already
       // drawn by didShow. Keep any update requested during that render.
       if (
@@ -1681,6 +1683,7 @@ module.exports = class TextEditorComponent {
     if (this.element !== event.relatedTarget && !this.element.contains(event.relatedTarget)) {
       this.focused = false;
       this.stopCursorBlinking();
+      this.debouncedResumeCursorBlinking.cancel();
       this.scheduleUpdate();
       this.element.dispatchEvent(new FocusEvent(event.type, event));
     }
@@ -1694,7 +1697,7 @@ module.exports = class TextEditorComponent {
 
     if (!this.focused) {
       this.focused = true;
-      this.startCursorBlinking();
+      this.debouncedResumeCursorBlinking();
       this.scheduleUpdate();
     }
   }
@@ -2197,16 +2200,13 @@ module.exports = class TextEditorComponent {
 
   pauseCursorBlinking() {
     this.stopCursorBlinking();
-    this.debouncedResumeCursorBlinking();
+    if (this.focused && this.visible) this.debouncedResumeCursorBlinking();
   }
 
   resumeCursorBlinking() {
-    // Typing pauses the blink and schedules this resume on a debounce that
-    // nothing cancels, so by the time it fires the editor may have blurred or
-    // left the DOM — and blurring already stopped the blink. Restarting the
-    // interval here would tick it forever on an editor nobody is looking at.
-    // Focusing the editor again starts it through didFocus.
-    if (!this.focused || !this.attached || this.cursorsBlinking) return;
+    // Focus and input both start with a solid caret. The first idle tick
+    // fades it out, then one interval drives every cursor in this view.
+    if (!this.focused || !this.attached || !this.visible || this.cursorsBlinking) return;
     this.cursorsBlinkedOff = true;
     this.startCursorBlinking();
     this.scheduleUpdate(true);

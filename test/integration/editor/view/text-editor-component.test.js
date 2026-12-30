@@ -1025,11 +1025,7 @@ describe("TextEditorComponent", () => {
         });
         t.mock.method(window, "clearInterval", () => {});
 
-        // Every selection change here schedules a blink resume on a real timer,
-        // and a resume blinks the cursors back off. At the default 300ms that is
-        // a race the assertions below lose whenever a frame runs long under
-        // full-suite load. No spec covers resumption, so push it out of reach
-        // rather than depending on the wall clock.
+        // Drive the first idle tick explicitly after verifying the solid caret.
         const { component, element, editor } = buildComponent({
           cursorBlinkPeriod,
           cursorBlinkResumeDelay: 10000,
@@ -1048,23 +1044,30 @@ describe("TextEditorComponent", () => {
         component.didFocus();
         component.updateSync();
         const [cursor1, cursor2] = element.querySelectorAll(".cursor");
+        const layer = cursor1.parentElement;
 
+        assert.ok(!layer.classList.contains("is-blinking"));
         assert.equal(getComputedStyle(cursor1).opacity, "1");
         assert.equal(getComputedStyle(cursor2).opacity, "1");
 
-        blink();
+        component.resumeCursorBlinking();
         component.updateSync();
+        assert.ok(layer.matches(".is-blinking.blink-off"));
         assert.equal(getComputedStyle(cursor1).opacity, "0");
         assert.equal(getComputedStyle(cursor2).opacity, "0");
 
         blink();
         component.updateSync();
+        assert.ok(layer.matches(".is-blinking:not(.blink-off)"));
         assert.equal(getComputedStyle(cursor1).opacity, "1");
         assert.equal(getComputedStyle(cursor2).opacity, "1");
 
+        blink();
+        component.updateSync();
         editor.moveRight();
         component.updateSync();
 
+        assert.ok(!layer.matches(".is-blinking, .blink-off"));
         assert.equal(getComputedStyle(cursor1).opacity, "1");
         assert.equal(getComputedStyle(cursor2).opacity, "1");
         globalThis.assertCalledWith(window.clearInterval, 1);
