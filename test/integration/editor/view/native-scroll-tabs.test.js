@@ -494,6 +494,96 @@ describe("Native scroll state in background tabs", () => {
     assert.ok(text.startsWith("Edit "));
   });
 
+  it("keeps a resting scrollport intact until the retained tab returns", async (t) => {
+    const { editor, element, view, port, show, switchAway } = documents();
+    editor.setCursorBufferPosition([120, 25]);
+    const top = Math.round(115 * view.getLineHeight());
+    element.setScrollTop(top);
+    element.setScrollLeft(40);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    assert.ok(element.classList.contains("is-focused"));
+    const { bands } = view.nativeScroll;
+    const styles = () => bands.map((band) => [band.style.height, band.style.transform]);
+    const before = styles();
+    const changes = new MutationObserver(() => {});
+    t.after(() => changes.disconnect());
+    changes.observe(port, { attributes: true, attributeFilter: ["class"] });
+    switchAway();
+    assert.ok(!view.nativeScroll);
+    assert.deepEqual(styles(), before);
+    assert.equal(port.style.overflow, "auto");
+    assert.ok(port.classList.contains("editor-native-scroll"));
+    show();
+    assert.equal(changes.takeRecords().length, 0);
+    assert.ok(view.nativeScroll);
+    assert.equal(port.scrollTop, top);
+    assert.equal(port.scrollLeft, 40);
+    for (let frame = 1; frame <= 2; frame++) {
+      await new Promise(requestAnimationFrame);
+      const row = editor.getCursorScreenPosition().row;
+      const line = view.lineComponentForRow(row).element.getBoundingClientRect();
+      assert.ok(row >= view.getFirstVisibleRow() && row <= view.getLastVisibleRow());
+      const caret = element.querySelector(".cursor").getBoundingClientRect();
+      const number = element.querySelector('.line-number[data-screen-row="' + row + '"]');
+      assert.ok(Math.abs(line.top - caret.top) <= 1, "caret on frame " + frame);
+      assert.ok(
+        Math.abs(line.top - number.getBoundingClientRect().top) <= 1,
+        "gutter on frame " + frame,
+      );
+      assert.ok(element.contains(document.activeElement), "focus on frame " + frame);
+      assert.equal(element.getScrollTop(), top);
+      assert.equal(element.getScrollLeft(), 40);
+    }
+  });
+
+  it("starts the cursor and reserves rows without requesting a second focus render", (t) => {
+    const { editor, element, view, show, switchAway } = documents();
+    editor.setCursorBufferPosition([120, 25]);
+    const top = Math.round(115 * view.getLineHeight());
+    element.setScrollTop(top);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    switchAway();
+    const update = t.mock.method(view, "updateSyncBeforeMeasuringContent");
+    show();
+    assert.ok(view.focused && view.cursorsBlinking);
+    assert.ok(view.nativeScroll.reserveTimer != null, "prepare additional rows after focus");
+    assert.ok(element.classList.contains("is-focused"));
+    assert.ok(document.activeElement === view.getHiddenInput(), "restore input focus");
+    assert.equal(update.mock.callCount(), 1);
+    assert.equal(view.updateScheduled, false);
+  });
+
+  it("keeps an edit requested by the first layout callback on focus", async (t) => {
+    const { editor, element, view, show, switchAway } = documents();
+    editor.setCursorBufferPosition([120, 25]);
+    const top = Math.round(115 * view.getLineHeight());
+    element.setScrollTop(top);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    switchAway();
+    const subscription = element.onDidLayoutVisibleLines(() => {
+      subscription.dispose();
+      editor.getBuffer().setTextInRange(
+        [
+          [120, 0],
+          [120, 4],
+        ],
+        "Edit",
+      );
+    });
+    t.after(() => subscription.dispose());
+    show();
+    await waitForFrames(
+      () => view.lineComponentForRow(120)?.element.textContent.startsWith("Edit "),
+      {
+        description: "an edit requested while restoring the first visible layout",
+      },
+    );
+    assert.ok(document.activeElement === view.getHiddenInput(), "keep editor focus after the edit");
+  });
+
   it("reuses just the wrappers and releases the active gesture, timer and layers", (t) => {
     const { workspace, editor, element, view, port, show, switchAway, other } = documents();
     const layer = document.createElement("div");

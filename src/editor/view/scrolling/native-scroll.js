@@ -128,6 +128,9 @@ class NativeScroll {
     const frame = view.nativeScrollFrame;
     if (!frame) return;
     view.nativeScrollFrame = null;
+    const port = view.refs.clientContainer;
+    port.style.overflow = "clip";
+    port.classList.remove("editor-native-scroll");
     for (const band of frame.bands) unwrap(band);
     unwrap(frame.clip);
     unwrap(frame.track);
@@ -185,8 +188,9 @@ class NativeScroll {
     this.layers = new Map();
     for (const band of this.bands) this.addLayer(band);
     for (const layer of view.element.verticalScrollLayers ?? []) this.addLayer(layer);
-    port.classList.add("editor-native-scroll");
-    port.style.overflow = "auto";
+    if (!port.classList.contains("editor-native-scroll"))
+      port.classList.add("editor-native-scroll");
+    if (port.style.overflow !== "auto") port.style.overflow = "auto";
     view.element.removeEventListener("wheel", view.didMouseWheel);
     this.bindWheel();
     this.onScroll = this.onScroll.bind(this);
@@ -203,10 +207,18 @@ class NativeScroll {
     this.wheel?.dispose({ retire: view.props.model.isDestroyed() && this.hasNativeInput() });
     view.element.addEventListener("wheel", view.didMouseWheel, { passive: false });
     if (this.reserveTimer != null) this.window.clearTimeout(this.reserveTimer);
-    for (const layer of this.layers.keys()) this.removeLayer(layer);
-    port.style.overflow = "clip";
-    port.classList.remove("editor-native-scroll");
+    // A resting tab keeps its layout until the next controller reconciles
+    // both offsets. Interrupt any outstanding native gesture on hide.
+    const keepLayout =
+      retainFrame &&
+      !view.visible &&
+      !this.active &&
+      !this.hasNativeInput() &&
+      this.wheelTimer == null;
+    for (const layer of this.layers.keys())
+      this.removeLayer(layer, keepLayout && this.bands.includes(layer));
     if (!retainFrame) NativeScroll.releaseFrame(view);
+    else if (!keepLayout) port.style.overflow = "clip";
     this.onEnd();
   }
 
@@ -416,9 +428,10 @@ class NativeScroll {
     if (this.height != null) this.updateLayer(layer, animation);
   }
 
-  removeLayer(layer) {
+  removeLayer(layer, keepLayout = false) {
     this.layers.get(layer)?.cancel();
     this.layers.delete(layer);
+    if (keepLayout) return;
     layer.style.height = "";
     layer.style.transform = "";
   }
@@ -429,7 +442,8 @@ class NativeScroll {
     // A layer bound during the scroll callback can paint before its
     // ScrollTimeline is sampled. Give it the same underlying position as
     // the text and gutter. The active animation replaces this transform.
-    layer.style.transform = this.directTransform();
+    const transform = this.directTransform();
+    if (layer.style.transform !== transform) layer.style.transform = transform;
     if (!this.verticalActive || !this.frames) {
       if (animation.effect.target) animation.effect.target = null;
     } else {
@@ -591,7 +605,7 @@ class NativeScroll {
     return FOCUSED_TILES;
   }
 
-  scheduleReserve(delay) {
+  scheduleReserve(delay = RESERVE_IDLE) {
     if (this.reserveTimer != null || (!this.active && this.extra === this.restingTiles())) return;
     this.reserveTimer = this.window.setTimeout(() => {
       this.reserveTimer = null;

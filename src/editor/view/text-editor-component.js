@@ -1614,6 +1614,7 @@ module.exports = class TextEditorComponent {
   // Called by TextEditorElement so that focus events can be handled before
   // the element is attached to the DOM.
   didFocus() {
+    let renderedFocus = false;
     if (!this.visible) {
       // A visibility observer can deliberately focus another field or
       // switch documents before this event reaches the editor input.
@@ -1625,6 +1626,7 @@ module.exports = class TextEditorComponent {
       this.revealingFocus = redirecting && this.element.classList.contains("is-focused");
       try {
         this.didShow();
+        renderedFocus = this.revealingFocus && this.visible;
       } finally {
         if (this.revealingFocus) {
           this.revealingFocus = false;
@@ -1650,7 +1652,16 @@ module.exports = class TextEditorComponent {
     if (!this.focused) {
       this.focused = true;
       this.startCursorBlinking();
-      this.scheduleUpdate();
+      // A focused tab can return with the caret and focus styling already
+      // drawn by didShow. Keep any update requested during that render.
+      if (
+        renderedFocus &&
+        this.nativeScroll &&
+        this.nextUpdateOnlyBlinksCursors == null &&
+        !this.resolveNextUpdatePromise
+      )
+        this.nativeScroll.scheduleReserve();
+      else this.scheduleUpdate();
     }
 
     this.getHiddenInput().focus({ preventScroll: true });
