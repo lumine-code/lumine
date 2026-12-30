@@ -138,21 +138,25 @@ describe("KeymapManager", () => {
           async (t) => {
             // Wait for delivery of a real filesystem change to a second observer.
             const witness = lumine.fileWatchClient.watchFile(keymapFilePath);
-            t.after(() => witness.dispose());
-            await witness.ready;
-            subscription.dispose();
-            const reloaded = t.mock.fn();
-            const listener = keymapManager.onDidReloadKeymap(reloaded);
-            t.after(() => listener.dispose());
-            const delivered = Promise.withResolvers();
-            witness.onDidChange(delivered.resolve);
-            fs.writeFileSync(
-              keymapFilePath,
-              JSON.stringify({ ".a": { "ctrl-a": "y" }, ".b": { "ctrl-b": "z" } }),
-            );
-            await delivered.promise;
-            assert.equal(reloaded.mock.callCount(), 0);
-            assert.equal(bindingsFor("x"), 1);
+            try {
+              await witness.ready;
+              subscription.dispose();
+              const reloaded = t.mock.fn();
+              const listener = keymapManager.onDidReloadKeymap(reloaded);
+              t.after(() => listener.dispose());
+              const delivered = Promise.withResolvers();
+              witness.onDidChange(delivered.resolve);
+              fs.writeFileSync(
+                keymapFilePath,
+                JSON.stringify({ ".a": { "ctrl-a": "y" }, ".b": { "ctrl-b": "z" } }),
+              );
+              await delivered.promise;
+              assert.equal(reloaded.mock.callCount(), 0);
+              assert.equal(bindingsFor("x"), 1);
+            } finally {
+              // The renderer checks for open file watches before t.after runs.
+              witness.dispose();
+            }
           },
         );
       });
