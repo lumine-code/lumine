@@ -494,6 +494,7 @@ module.exports = {
       screenRange,
       key,
       className,
+      groupHighlights: decoration.groupHighlights === true,
       flashRequested,
       flashClass,
       flashDuration,

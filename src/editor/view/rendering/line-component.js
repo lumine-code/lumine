@@ -387,6 +387,27 @@ module.exports = class LineComponent {
     );
   }
 
+  // A scroll can recycle the same single text run in a different row.
+  // Keep the tag sequence, including empty scopes and the blank placeholder.
+  // Retarget still checks the live DOM and the identity of the measured node.
+  canMoveTextRun(screenLine, screenRow, textDecorations) {
+    const previous = this.props.screenLine;
+    return (
+      !this.unpooledContents &&
+      screenRow !== this.props.screenRow &&
+      !this.cursorLinePinned &&
+      !this.props.textDecorations?.length &&
+      !textDecorations?.length &&
+      this.cachedTextNodes?.length === 1 &&
+      screenLine.tags.length < 8 &&
+      previous.tags.length === screenLine.tags.length &&
+      !screenLine.lineText.endsWith(this.props.displayLayer.foldCharacter) &&
+      screenLine.tags.every(
+        (tag, i) => tag === previous.tags[i] || (tag > 0 && previous.tags[i] > 0),
+      )
+    );
+  }
+
   reconcileContents(props) {
     if (
       !this.unpooledContents ||
@@ -439,19 +460,25 @@ module.exports = class LineComponent {
   retarget(newProps) {
     const props = { ...this.props, ...newProps };
     if (!this.unpooledContents) {
+      const moving = this.canMoveTextRun(props.screenLine, props.screenRow, props.textDecorations);
       if (
-        !this.canKeepWrappedRow(props.screenLine, props.screenRow, props.textDecorations) ||
+        (!moving &&
+          !this.canKeepWrappedRow(props.screenLine, props.screenRow, props.textDecorations)) ||
         this.props.displayLayer !== props.displayLayer ||
         this.element.matches(":hover, :active")
       )
         return false;
       const nodes = [];
       if (
-        !this.matchesSavedContents(props, nodes) ||
+        !this.matchesSavedContents(moving ? this.props : props, nodes) ||
         nodes.length !== this.cachedTextNodes.length ||
         nodes.some((node, i) => node !== this.cachedTextNodes[i])
       )
         return false;
+      if (moving) {
+        const text = props.screenLine.lineText || " ";
+        if (nodes[0].data !== text) nodes[0].data = text;
+      }
     } else if (!this.reconcileContents(props)) return false;
     const previous = this.props.screenLine;
     if (this.props.lineComponentsByScreenLineId.get(previous.id) === this)

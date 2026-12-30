@@ -12,6 +12,8 @@ module.exports = class HighlightsComponent {
   }
 
   destroy() {
+    this.groups?.forEach(({ element }) => element.remove());
+    this.groups?.clear();
     this.highlightComponentsByKey.forEach((highlightComponent) => {
       highlightComponent.destroy();
     });
@@ -31,9 +33,29 @@ module.exports = class HighlightsComponent {
       this.element.style.width = width + "px";
 
       const visibleHighlightDecorations = new Set();
+      let paths;
       if (highlightDecorations) {
         for (let i = 0; i < highlightDecorations.length; i++) {
           const highlightDecoration = highlightDecorations[i];
+          const { screenRange, className } = highlightDecoration;
+          if (
+            highlightDecoration.groupHighlights &&
+            className &&
+            !highlightDecoration.flashRequested &&
+            screenRange.start.row === screenRange.end.row
+          ) {
+            // Rectangles come from the same DOM ranges as regular highlights,
+            // including separate runs of bidirectional text. Paint the union
+            // of each class once, behind interactive selections.
+            paths ??= new Map();
+            let path = paths.get(className) ?? "";
+            const top = highlightDecoration.startPixelTop - (newProps.renderOriginTop || 0);
+            for (const { left, width } of highlightDecoration.startRects) {
+              if (width > 0) path += `M${left} ${top}h${width}v${lineHeight}h${-width}Z`;
+            }
+            paths.set(className, path);
+            continue;
+          }
           const highlightProps = Object.assign(
             { lineHeight, renderOriginTop: newProps.renderOriginTop || 0 },
             highlightDecorations[i],
@@ -53,12 +75,45 @@ module.exports = class HighlightsComponent {
         }
       }
 
+      if (paths || this.groups?.size) this.updateGroups(paths);
       this.highlightComponentsByKey.forEach((highlightComponent, key) => {
         if (!visibleHighlightDecorations.has(key)) {
           highlightComponent.destroy();
           this.highlightComponentsByKey.delete(key);
         }
       });
+    }
+  }
+
+  updateGroups(paths) {
+    const groups = (this.groups ??= new Map());
+    for (const [name, group] of groups) {
+      if (!paths?.has(name)) {
+        group.element.remove();
+        groups.delete(name);
+      }
+    }
+    if (!paths) return;
+    const doc = this.element.ownerDocument;
+    for (const [name, d] of paths) {
+      let group = groups.get(name);
+      if (!group) {
+        const element = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+        element.setAttribute("class", "highlight " + name);
+        element.setAttribute("aria-hidden", "true");
+        element.style.cssText =
+          "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-2";
+        const path = doc.createElementNS(element.namespaceURI, "path");
+        path.setAttribute("class", "region " + name);
+        path.setAttribute("shape-rendering", "crispEdges");
+        element.appendChild(path);
+        this.element.appendChild(element);
+        groups.set(name, (group = { element, path }));
+      }
+      if (group.d !== d) {
+        group.path.setAttribute("d", d);
+        group.d = d;
+      }
     }
   }
 
@@ -82,6 +137,7 @@ module.exports = class HighlightsComponent {
         const newHighlight = newProps.highlightDecorations[i];
         if (oldHighlight.key !== newHighlight.key) return true;
         if (oldHighlight.className !== newHighlight.className) return true;
+        if (oldHighlight.groupHighlights !== newHighlight.groupHighlights) return true;
         if (newHighlight.flashRequested) return true;
         if (oldHighlight.startRects !== newHighlight.startRects) return true;
         if (oldHighlight.endRects !== newHighlight.endRects) return true;

@@ -485,7 +485,7 @@ module.exports = {
     }
     clampScrollLeft(view);
     view.measureHorizontalPositions();
-    view.updateAbsolutePositionedDecorations();
+    view.updateAbsolutePositionedDecorations(updateMode);
 
     const isHorizontalScrollbarVisible =
       view.canScrollHorizontally() && view.getHorizontalScrollbarHeight() > 0;

@@ -1,7 +1,7 @@
 "use strict";
 
 const { rectRelativeToOrigin, clientRectsForTextNodes } = require("../measurement/dom-measurement");
-const { roundToPhysicalPixelBoundary } = require("../component-helpers");
+const { roundToPhysicalPixelBoundary, UPDATE_MODE_SCROLL_TILES } = require("../component-helpers");
 const { updateOverlaysToRender } = require("./overlay-layout");
 const OverlayComponent = require("./overlay-component");
 
@@ -31,18 +31,25 @@ module.exports = {
     return true;
   },
 
-  updateAbsolutePositionedDecorations(view) {
-    view.updateHighlightsToRender();
+  updateAbsolutePositionedDecorations(view, updateMode) {
+    view.updateHighlightsToRender(updateMode);
     view.updateCursorsToRender();
     view.updateOverlaysToRender();
   },
 
-  updateHighlightsToRender(view) {
+  updateHighlightsToRender(view, updateMode) {
     // HighlightsComponent compares against the previous list. Publish a new
     // list per measurement so both render passes can share it safely.
+    const previous = view.decorationsToRender.highlights;
     view.decorationsToRender.highlights = [];
     if (view.decorationsToMeasure.highlights.length === 0) return;
-    const originRect = view.refs.lineTiles.getBoundingClientRect();
+    let retained;
+    if (updateMode === UPDATE_MODE_SCROLL_TILES) {
+      for (const item of previous) {
+        if (item.groupHighlights && item.measuredLine) (retained ??= new Map()).set(item.key, item);
+      }
+    }
+    let originRect;
     const lineHeight = view.getLineHeight();
     const relativeRect = (rect) => rectRelativeToOrigin(rect, originRect);
     for (let i = 0; i < view.decorationsToMeasure.highlights.length; i++) {
@@ -64,6 +71,28 @@ module.exports = {
         ? startComponent
         : screenLineEnd && view.lineComponentsByScreenLineId.get(screenLineEnd.id);
       if (!startComponent || !endComponent) continue;
+      // Only a scroll-only refill guarantees that the retained text has
+      // the same layout. A normal render remeasures after edits, font or
+      // decoration changes. Block positions always come from this pass.
+      if (highlight.groupHighlights && singleRow) {
+        highlight.measuredLine = screenLineStart;
+        highlight.measuredElement = startComponent.element;
+        const old = retained?.get(highlight.key);
+        if (
+          old &&
+          old.measuredLine === screenLineStart &&
+          old.measuredElement === startComponent.element &&
+          old.screenRange.isEqual(highlight.screenRange)
+        ) {
+          highlight.startRects = old.startRects;
+          highlight.endRects = null;
+          highlight.startPixelTop = view.pixelPositionAfterBlocksForRow(start.row);
+          highlight.endPixelTop = highlight.startPixelTop + lineHeight;
+          view.decorationsToRender.highlights.push(highlight);
+          continue;
+        }
+      }
+      originRect ??= view.refs.lineTiles.getBoundingClientRect();
       const { textNodes: startTextNodes } = startComponent;
       const { textNodes: endTextNodes } = endComponent;
 

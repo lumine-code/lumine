@@ -169,6 +169,75 @@ describe("LinesTileComponent row replacement", () => {
     }
   });
 
+  it("scrolls pooled single-run lines without detaching their text or leaking old geometry", () => {
+    const simple = (lineText) => ({
+      id: ++id,
+      lineText,
+      tags: lineText ? [-1, -3, lineText.length, -4, -2] : [0],
+    });
+    const original = [simple("old"), simple(""), simple("same")];
+    tile = new LinesTileComponent(props(original, { lineDecorations: ["removed"] }));
+    attachToDOM(tile.element);
+    const {
+      displayLayer,
+      lineComponentsByScreenLineId: lines,
+      horizontalPixelPositionsByScreenLineId: pixels,
+    } = tile.props;
+    const nodes = tile.lineComponents.map((line) => line.textNodes[0]);
+    for (const row of original) pixels.set(row.id, [0, 10]);
+    const next = [simple("😀 new text"), simple(""), simple("same")];
+    tile.update(
+      props(next, {
+        displayLayer,
+        tileStartRow: 60,
+        tileEndRow: 63,
+        lineDecorations: [null, null, "added"],
+      }),
+    );
+    for (const [index, line] of tile.lineComponents.entries()) {
+      assert.ok(
+        line.textNodes[0] === nodes[index] && nodes[index].isConnected,
+        "kept the original measured text",
+      );
+      assert.equal(line.element.dataset.screenRow, String(60 + index));
+      assert.equal(line.element.textContent, next[index].lineText || " ");
+      assert.equal(lines.has(original[index].id), false);
+      assert.equal(pixels.has(original[index].id), false);
+      assert.ok(lines.get(next[index].id) === line, "registered the replacement row");
+    }
+    assert.equal(tile.lineComponents[0].element.className, "line");
+    assert.equal(tile.lineComponents[2].element.className, "line added");
+  });
+
+  it("replaces hovered, decorated and externally modified pooled rows on scroll", (t) => {
+    const make = (text) => Array.from({ length: 6 }, () => wrapped(text));
+    tile = new LinesTileComponent(props(make("before")));
+    const old = tile.lineComponents.slice();
+    t.mock.method(old[0].element, "matches", () => true);
+    old[1].element.firstChild.setAttribute("data-package", "test");
+    old[2].textNodes[0].replaceWith(old[2].textNodes[0].cloneNode());
+    const next = make("after");
+    next[3].tags = [-3, 5, -4];
+    const textDecorations = [];
+    textDecorations[4] = [{ column: 0, className: "warning" }];
+    tile.update(
+      props(next, {
+        displayLayer: tile.props.displayLayer,
+        tileStartRow: 42,
+        tileEndRow: 48,
+        textDecorations,
+      }),
+    );
+    for (let i = 0; i < 5; i++)
+      assert.ok(tile.lineComponents[i] !== old[i], "retired stale row " + i);
+    assert.ok(tile.lineComponents[5] === old[5], "kept the unaffected row");
+    assert.equal(
+      tile.lineComponents[3].element.querySelector(".syntax--keyword").textContent,
+      "after",
+    );
+    assert.equal(tile.lineComponents[4].element.querySelector(".warning").textContent, "after");
+  });
+
   it("rechecks scopes, external markup and text-node identity on wrapped rows", () => {
     const rows = () => [wrapped("first"), wrapped("second"), wrapped("third")];
     tile = new LinesTileComponent(props(rows()));

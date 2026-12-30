@@ -1331,12 +1331,12 @@ module.exports = class TextEditorComponent {
     return decorationProjection.getBlockDecorationSelectionRanges(this);
   }
 
-  updateAbsolutePositionedDecorations() {
-    return decorationLayout.updateAbsolutePositionedDecorations(this);
+  updateAbsolutePositionedDecorations(updateMode) {
+    return decorationLayout.updateAbsolutePositionedDecorations(this, updateMode);
   }
 
-  updateHighlightsToRender() {
-    return decorationLayout.updateHighlightsToRender(this);
+  updateHighlightsToRender(updateMode) {
+    return decorationLayout.updateHighlightsToRender(this, updateMode);
   }
 
   updateCursorsToRender() {

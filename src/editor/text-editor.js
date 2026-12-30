@@ -3393,6 +3393,7 @@ module.exports = class TextEditor {
    * @param {Object} decorationParams - An `Object` representing the decoration e.g. `{type: 'line-number', class: 'linter-error'}`
    * @param {String|Array<String>} decorationParams.type - Determines the behavior and appearance of this {@link Decoration}. Supported decoration types and their uses are listed above.
    * @param {String} [decorationParams.class] - This CSS class will be applied to the decorated line number, line, text spans, highlight regions, cursors, or overlay.
+   * @param {Boolean} [decorationParams.groupHighlights=false] - Paint the union of single-row highlights with the same class as one SVG path behind selections. Style the region with both `fill` and `background-color` for the regular multiline fallback. Use for static highlights without flashes.
    * @param {Object} [decorationParams.style] - An `Object` containing CSS style properties to apply to the relevant DOM node. Currently this only works with a `type` of `cursor` or `text`.
    * @param {HTMLElement|Object} [decorationParams.item] - An `HTMLElement` or a model `Object` with a corresponding view registered. Only applicable to the `gutter`, `overlay` and `block` decoration types.
    * @param {Boolean} [decorationParams.onlyHead] - If `true`, the decoration will only be applied to the head of the `DisplayMarker`. Only applicable to the `line` and `line-number` decoration types.
