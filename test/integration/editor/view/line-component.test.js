@@ -68,6 +68,34 @@ describe("LineComponent token markup", () => {
     assert.equal(line.props.lineComponentsByScreenLineId.get(fresh.props.screenLine.id), line);
   });
 
+  it("updates token colors in place and invalidates geometry in the same pass", () => {
+    const line = build("abcd efgh");
+    const { screenLine, horizontalPixelPositionsByScreenLineId: pixels } = line.props;
+    const geometry = (line.props.geometryUpdates = new Set());
+    const stable = line.element.querySelector(".syntax--keyword");
+    const untouched = stable.firstChild;
+    const nodes = line.textNodes;
+    for (const textDecorations of [
+      [{ column: 5, className: "first" }, { column: 8 }],
+      [{ column: 5, className: "second" }, { column: 8 }],
+      [{ column: 6, className: "second" }, { column: 9 }],
+      [],
+    ]) {
+      pixels.set(screenLine.id, [0]);
+      geometry.clear();
+      line.update({ screenRow: 0, textDecorations });
+      const fresh = build(screenLine.lineText, screenLine.tags, textDecorations);
+      assert.equal(line.element.innerHTML, fresh.element.innerHTML);
+      assert.ok(stable === line.element.querySelector(".syntax--keyword"), "retains keyword");
+      assert.ok(nodes[0] === untouched, "retains the unaffected keyword text");
+      assert.ok(nodes === line.textNodes, "retains exposed node list");
+      assert.ok(nodes.every((node) => line.element.contains(node)));
+      assert.equal(nodes.map((node) => node.data).join(""), screenLine.lineText);
+      assert.equal(pixels.has(screenLine.id), false);
+      assert.ok(geometry.has(line));
+    }
+  });
+
   it("rejects foreign token DOM and unsupported styles before changing retained content", () => {
     for (const modify of [
       (element) => element.firstChild.setAttribute("data-package", "owned"),
@@ -167,9 +195,11 @@ describe("LineComponent token markup", () => {
     const component = build("const value = 123;");
     const nodes = component.textNodes;
     const originalNodes = [...nodes];
+    // Inline styles require a full rebuild even when a class-only change
+    // could retain the surrounding syntax nodes.
     component.update({
       screenRow: 0,
-      textDecorations: [{ column: 0, className: "marked" }, { column: 2 }],
+      textDecorations: [{ column: 0, className: "marked", style: { color: "red" } }, { column: 2 }],
     });
     assert.equal(component.textNodes, nodes);
     assert.equal(
@@ -281,6 +311,12 @@ describe("LineComponent token markup", () => {
     assert.equal(queued(build("a界bc", tags)), false);
     assert.equal(queued(build("a=>b", tags)), true);
     assert.equal(queued(build("abcd", [4], [{ column: 2, className: "marked" }])), true);
+    assert.equal(
+      queued(build("ab c", tags, [{ column: 0, className: "marked" }, { column: 2 }])),
+      false,
+    );
+    assert.equal(queued(build("ab c", tags, [{ column: 1, className: "marked" }])), true);
+    assert.equal(queued(build("a=>b", tags, [{ column: 0, className: "marked" }])), true);
 
     const line = build("a=>b", tags);
     document.body.append(line.element);

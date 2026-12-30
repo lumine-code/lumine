@@ -16,20 +16,55 @@ function collectTextDecoration(state, decoration, screenRange, marker) {
   if (!decorationsForMarker) {
     decorationsForMarker = [];
     state.byMarker.set(marker, decorationsForMarker);
-    state.boundaries.push({
-      position: screenRange.start,
-      starting: [marker],
-    });
-    state.boundaries.push({
-      position: screenRange.end,
-      ending: [marker],
-    });
+    // Keep the endpoints together until we know whether ranges overlap.
+    const { start, end } = screenRange;
+    state.boundaries.push({ start, end, marker, decorations: decorationsForMarker });
   }
   decorationsForMarker.push(decoration);
 }
 
+// Semantic tokens and inlay hints arrive in separate runs. Sort whole
+// ranges, keeping the original order for the general sweep on overlap.
+function disjointTokens(ranges) {
+  const sorted = ranges.toSorted((a, b) => a.start.compare(b.start));
+  for (let i = 0; i < sorted.length; i++) {
+    const { start, end, decorations } = sorted[i];
+    if (
+      decorations.length !== 1 ||
+      start.row !== end.row ||
+      (i && sorted[i - 1].end.compare(start) > 0)
+    )
+      return;
+  }
+  return sorted;
+}
+
 function renderTextDecorations(view, target) {
-  const { boundaries, byMarker } = target ?? view.textDecorationState;
+  const { boundaries: ranges, byMarker } = target ?? view.textDecorationState;
+  if (!ranges.length) return;
+  const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
+  const renderedEndRow = target?.endRow ?? view.getRenderedEndRow();
+  const tokens = disjointTokens(ranges);
+  if (tokens) {
+    for (let i = 0; i < tokens.length; i++) {
+      const { start, end, decorations } = tokens[i];
+      const decoration = decorations[0];
+      const className = decoration.class || undefined;
+      const style = decoration.style ? Object.assign({}, decoration.style) : undefined;
+      if (start.row < renderedStartRow || start.row >= renderedEndRow) continue;
+      addTextDecorationStart(view, start.row, start.column, className, style, target);
+      // Touching tokens share a single boundary, including any caret anchor.
+      if (i + 1 === tokens.length || !end.isEqual(tokens[i + 1].start))
+        addTextDecorationStart(view, end.row, end.column, undefined, undefined, target);
+    }
+    return;
+  }
+
+  const boundaries = [];
+  for (const { start, end, marker } of ranges) {
+    boundaries.push({ position: start, starting: [marker] });
+    boundaries.push({ position: end, ending: [marker] });
+  }
   // Sort all boundaries in ascending order of position
   boundaries.sort((a, b) => a.position.compare(b.position));
 
@@ -47,8 +82,6 @@ function renderTextDecorations(view, target) {
   }
   boundaries.length = count;
 
-  const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
-  const renderedEndRow = target?.endRow ?? view.getRenderedEndRow();
   const containingMarkers = [];
 
   // Iterate over boundaries to build up text decorations.

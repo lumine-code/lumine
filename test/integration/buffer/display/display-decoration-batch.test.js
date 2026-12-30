@@ -70,6 +70,44 @@ describe("Decoration screen-range batches", () => {
     return { markers, decoration, style, layer, project };
   }
 
+  it("projects touching tokens, gaps and anchors exactly like unordered layers", () => {
+    build(0, "abcdefghij\nabcdefghij");
+    const style = { color: "red" };
+    const tokens = [
+      [0, 0, 2, { class: "a", cursorAnchor: "end" }],
+      [0, 2, 4, { class: "b", cursorAnchor: "start", style }],
+      [0, 6, 8, { class: "c" }],
+      [1, 0, 3, { class: "d" }],
+    ];
+    function project(entries) {
+      const layers = entries.map(([row, start, end, properties]) => {
+        const layer = editor.addMarkerLayer();
+        const marker = layer.markBufferRange([
+          [row, start],
+          [row, end],
+        ]);
+        editor.decorateMarker(marker, { type: "text", ...properties });
+        return layer;
+      });
+      component.queryDecorationsToRender();
+      const result = component.decorationsToRender.text;
+      for (const layer of layers) layer.destroy();
+      return result;
+    }
+    const ordered = project(tokens);
+    assert.deepEqual(
+      ordered[0].map((item) => item.column),
+      [0, 2, 4, 6, 8],
+    );
+    assert.equal(ordered[0][1].cursorAnchor, "end");
+    assert.deepEqual(ordered, project(tokens.toReversed()));
+    style.color = "blue";
+    assert.equal(ordered[0][1].style.color, "red");
+    const overlap = project([...tokens, [0, 1, 3, { class: "warning" }]]);
+    assert.equal(overlap[0][1].className, "a warning");
+    assert.equal(overlap[0][2].className, "warning b");
+  });
+
   it("reuses fixed hints while still projecting mixed diagnostic and gutter markers", (t) => {
     let diagnostic;
     const text = { type: "text", class: "warning" };

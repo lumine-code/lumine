@@ -14,7 +14,16 @@ function isAsciiGraphic(code) {
 // Positive tags give the lengths of text runs. A join across whitespace
 // or a non-ASCII character can never qualify in readShapingBoundaries.
 // Check the runs before walking the DOM or asking Blink for token colors.
-function hasShapingCandidate({ lineText, tags }) {
+function hasShapingCandidate({ lineText, tags }, decorations) {
+  if (decorations) {
+    for (const { column } of decorations) {
+      if (
+        isAsciiGraphic(lineText.charCodeAt(column - 1)) &&
+        isAsciiGraphic(lineText.charCodeAt(column))
+      )
+        return true;
+    }
+  }
   let column = 0;
   for (const tag of tags) {
     if (tag <= 0) continue;
@@ -94,11 +103,11 @@ module.exports = class LineComponent {
 
     if (!textDecorationsEqual(this.props.textDecorations, newProps.textDecorations)) {
       this.props.textDecorations = newProps.textDecorations;
-      // Remove every child, not just the scope span: appendContents() adds
-      // the empty-line placeholder and fold-marker text nodes directly to
-      // the element, and any survivor shifts all subsequent renders right.
-      while (this.element.firstChild) this.element.firstChild.remove();
-      this.appendContents();
+      if (!this.reconcileContents(this.props)) {
+        // Clear placeholders and fold markers as well as the scope span.
+        this.element.replaceChildren();
+        this.appendContents();
+      }
       this.queueShapingUpdate();
       // The rebuild can change rendered glyph widths (bold ranges, injected
       // ::before content), so this line's cached horizontal pixel positions
@@ -119,7 +128,7 @@ module.exports = class LineComponent {
     // remove obsolete markers even when it no longer has any candidates.
     if (
       shapingUpdates &&
-      (this.shapingBoundaries || textDecorations?.length || hasShapingCandidate(screenLine))
+      (this.shapingBoundaries || hasShapingCandidate(screenLine, textDecorations))
     ) {
       shapingUpdates.add(this);
     }
@@ -363,19 +372,18 @@ module.exports = class LineComponent {
     return visit(this.element, plan, false, null, markers);
   }
 
-  retarget(newProps) {
+  reconcileContents(props) {
     if (
       !this.unpooledContents ||
       !this.contentPlan ||
       this.element.contains(this.element.ownerDocument.activeElement) ||
       this.element.matches(":hover, :active") ||
-      newProps.screenLine.tags.length < 8 ||
-      newProps.screenLine.lineText.includes("\0") ||
-      !this.canRenderHTMLDecorations(newProps.textDecorations) ||
+      props.screenLine.tags.length < 8 ||
+      props.screenLine.lineText.includes("\0") ||
+      !this.canRenderHTMLDecorations(props.textDecorations) ||
       !this.hasOwnedShell()
     )
       return false;
-    const props = { ...this.props, ...newProps };
     const plan = buildPlan(props);
     if (!plan) return false;
     const sameShape =
@@ -390,7 +398,6 @@ module.exports = class LineComponent {
     const nodes = sameShape || this.cachedTextNodes != null ? [] : null;
     if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null, markers))
       return false;
-    const previous = this.props.screenLine;
     if (sameShape) {
       let index = 0;
       for (const part of plan)
@@ -404,6 +411,20 @@ module.exports = class LineComponent {
       visit(this.element, plan, true, nodes, markers);
     }
     this.contentPlan = plan;
+    if (nodes) {
+      if (this.cachedTextNodes == null) this.cachedTextNodes = nodes;
+      else {
+        this.cachedTextNodes.length = 0;
+        for (const node of nodes) this.cachedTextNodes.push(node);
+      }
+    }
+    return true;
+  }
+
+  retarget(newProps) {
+    const props = { ...this.props, ...newProps };
+    if (!this.reconcileContents(props)) return false;
+    const previous = this.props.screenLine;
     if (this.props.lineComponentsByScreenLineId.get(previous.id) === this)
       this.props.lineComponentsByScreenLineId.delete(previous.id);
     this.props.horizontalPixelPositionsByScreenLineId?.delete(previous.id);
@@ -413,13 +434,6 @@ module.exports = class LineComponent {
     if (this.element.dataset.screenRow !== String(props.screenRow))
       this.element.dataset.screenRow = props.screenRow;
     this.updateHorizontalPosition(props);
-    if (nodes) {
-      if (this.cachedTextNodes == null) this.cachedTextNodes = nodes;
-      else {
-        this.cachedTextNodes.length = 0;
-        for (const node of nodes) this.cachedTextNodes.push(node);
-      }
-    }
     props.lineComponentsByScreenLineId.set(props.screenLine.id, this);
     this.queueShapingUpdate();
     return true;

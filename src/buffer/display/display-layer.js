@@ -670,7 +670,13 @@ class DisplayLayer {
     return clipped.map((position, index) => {
       const offset = index * 9;
       let screenPosition = position;
-      if (changes[offset]) {
+      if (changes[offset] && position.row > changes[offset + 3]) {
+        // Beyond the last affected row only the row offset survives.
+        screenPosition = Point(
+          position.row - changes[offset + 3] + changes[offset + 7],
+          position.column,
+        );
+      } else if (changes[offset]) {
         hunk.oldStart.row = changes[offset + 1];
         hunk.oldStart.column = changes[offset + 2];
         hunk.oldEnd.row = changes[offset + 3];

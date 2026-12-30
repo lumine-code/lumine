@@ -8,6 +8,18 @@ const { spawnSync } = require("node:child_process");
 const TextStore = require("../../../src/buffer/text-store");
 const Patch = require("../../../src/text/model/text-patch");
 
+test("reads clipped UTF-16 units including line endings and the last empty position", () => {
+  const store = new TextStore("x😀\r\n\0a\u0301\nend");
+  assert.equal(store.getCharacterAtPosition({ row: 0, column: 3 }), "\r");
+  for (const row of [-1, 0, 1, 1.5, 2, Infinity]) {
+    for (const column of [-1, 0, 1, 2, 2.5, 3, Infinity]) {
+      const position = { row, column };
+      const index = store.characterIndexForPosition(position);
+      assert.equal(store.getCharacterAtPosition(position), store.getText().charAt(index));
+    }
+  }
+});
+
 test("synchronous loading decodes bounded chunks with BOM and split multibyte sequences intact", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lumine-stream-sync-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

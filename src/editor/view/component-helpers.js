@@ -4,6 +4,7 @@ const UPDATE_MODE_NORMAL = "normal";
 const UPDATE_MODE_SCROLL_TILES = "scroll-tiles";
 
 function textDecorationsEqual(oldDecorations, newDecorations) {
+  if (oldDecorations === newDecorations) return true;
   if (!oldDecorations && newDecorations) return false;
   if (oldDecorations && !newDecorations) return false;
   if (oldDecorations && newDecorations) {

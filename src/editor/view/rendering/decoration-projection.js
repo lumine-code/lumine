@@ -90,7 +90,7 @@ function textWindow(view, decorations) {
   // number. They have already been projected in source order. Check their
   // actual endpoints too, since earlier callbacks can move them.
   const { boundaries, byMarker } = view.textDecorationState;
-  if (boundaries.length !== 2 * byMarker.size) return;
+  if (boundaries.length !== byMarker.size) return;
   matches = matches && previous.prefixSize === byMarker.size;
   const groups = [byMarker, decorations];
   let index = 0;
@@ -118,8 +118,7 @@ function textWindow(view, decorations) {
           old.buffer === marker.layer.bufferMarkerPositionGeneration &&
           old.screen === marker.layer.screenPositionGeneration;
         if (matches && group === byMarker) {
-          const left = boundaries[index * 2].position;
-          const right = boundaries[index * 2 + 1].position;
+          const { start: left, end: right } = boundaries[index];
           matches =
             old.startRow === left.row &&
             old.startColumn === left.column &&
@@ -147,8 +146,7 @@ function textWindow(view, decorations) {
         screen: marker.layer.screenPositionGeneration,
       };
       if (group === byMarker) {
-        const left = boundaries[index * 2].position;
-        const right = boundaries[index * 2 + 1].position;
+        const { start: left, end: right } = boundaries[index];
         stamp.startRow = left.row;
         stamp.startColumn = left.column;
         stamp.endRow = right.row;
@@ -307,7 +305,6 @@ module.exports = {
       return null;
 
     let batch;
-    let markers;
     let points;
     decorationsByMarker.forEach((_decorations, marker) => {
       if (marker.hasChangeObservers || marker.isDestroyed() || marker.layer.projectionOptions)
@@ -323,13 +320,12 @@ module.exports = {
           isWrapBoundary: displayLayer.isWrapBoundary,
           atomicSoftTabs: displayLayer.atomicSoftTabs,
         };
-        markers = [];
         points = [];
       }
       const range = marker.getBufferRange();
-      markers.push(marker);
       points.push(range.start, range.end);
       batch.ranges.set(marker, {
+        range: null,
         screenGeneration: marker.layer.screenPositionGeneration,
         bufferGeneration: marker.layer.bufferMarkerPositionGeneration,
         markerGeneration: marker.bufferMarker.positionGeneration,
@@ -337,9 +333,10 @@ module.exports = {
     });
     if (!batch || points.length < 64) return null;
     const positions = displayLayer.translateBufferPositions(points);
-    for (let index = 0; index < markers.length; index++) {
-      const marker = markers[index];
-      batch.ranges.get(marker).range = Range(positions[index * 2], positions[index * 2 + 1]);
+    let index = 0;
+    for (const entry of batch.ranges.values()) {
+      entry.range = Range(positions[index], positions[index + 1]);
+      index += 2;
     }
     return batch;
   },

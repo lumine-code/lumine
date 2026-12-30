@@ -645,8 +645,16 @@ class TextStore {
     return this.clipPosition(this.#text.positionAt(index));
   }
   getCharacterAtPosition(position) {
-    const index = this.characterIndexForPosition(position);
-    return this.#text.slice(index, index + 1);
+    // Display mapping probes every token endpoint. For an already clipped
+    // point, read one UTF-16 code unit without constructing a slice.
+    const line = this.#line(position.row);
+    const column = position.column;
+    const index =
+      line && Number.isInteger(column) && column >= 0 && column <= line.length
+        ? line.start + column
+        : this.characterIndexForPosition(position);
+    const code = this.#text.charCodeAt(index);
+    return Number.isNaN(code) ? "" : String.fromCharCode(code);
   }
   getTextInRange(range) {
     return this.#text.slice(
