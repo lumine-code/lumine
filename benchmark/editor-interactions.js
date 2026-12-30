@@ -343,11 +343,14 @@ function install(home, typed, popup, includeSamples) {
     // Chromium dispatches textInput. Only the paired typing trial sends
     // exactly one keydown per character without any modifier presses.
     const keydowns = visit ? [] : null;
+    const keydownTimes = visit ? [] : null;
     if (keydowns)
       window.addEventListener(
         "keydown",
         (event) => {
-          if (event.isTrusted) keydowns.push(now());
+          if (!event.isTrusted) return;
+          keydowns.push(now());
+          keydownTimes.push(event.timeStamp);
         },
         { capture: true, passive: true, signal: abort.signal },
       );
@@ -401,8 +404,12 @@ function install(home, typed, popup, includeSamples) {
       await settle();
       dispose();
       const intervals = [];
+      const frameStarts = [];
       for (let i = 1; i < frames.length; i++) {
-        if (frames[i] >= first && frames[i - 1] <= last) intervals.push(frames[i] - frames[i - 1]);
+        if (frames[i] >= first && frames[i - 1] <= last) {
+          intervals.push(frames[i] - frames[i - 1]);
+          if (includeSamples) frameStarts.push(round(frames[i - 1] - first));
+        }
       }
       check(focused() && !lostFocus, "window or editor lost focus");
       check(!gaps && covered(), "missing visible rows");
@@ -472,7 +479,11 @@ function install(home, typed, popup, includeSamples) {
         samples: includeSamples
           ? {
               frameMs: intervals.map(round),
+              frameStartMs: frameStarts,
+              inputStartMs: inputs.length ? inputs.map((time) => round(time - first)) : undefined,
               inputToLayoutMs: latency.length ? latency.map(round) : undefined,
+              keydownQueueMs: keydowns?.map((time, i) => round(time - keydownTimes[i])),
+              keydownToLayoutMs: keydowns?.map((time, i) => round(inputs[i] - time + latency[i])),
             }
           : undefined,
       };

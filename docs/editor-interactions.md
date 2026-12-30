@@ -38,6 +38,10 @@ Use `--first-input py` in a fresh window to measure the first edit before any sc
 
 For `--first-input`, compare `firstKeydownToInputMs` (captured keydown to textInput) and `firstKeydownToLayoutMs` (captured keydown to the verified row). The former includes keyboard layout resolution and shortcut matching. The existing `firstInputMs` clock starts at textInput. These measurements exclude time queued before the keydown reaches the renderer and time from layout to presentation.
 
+To investigate stalls after the first character, pair each `samples.frameStartMs` with its corresponding `frameMs`. Each interval starts relative to the first trusted input. A negative start identifies the interval already in progress. For typing, add `samples.inputStartMs[i]` to `samples.inputToLayoutMs[i]` to locate the first verified layout for that character on the same timeline. Several edits can reach layout together.
+
+The paired `--first-input` workload also reports `samples.keydownQueueMs` from the browser's event timestamp to keydown capture, and `samples.keydownToLayoutMs` from capture to the verified row. The former excludes any delay before the browser timestamps the event. Compare these with the frame intervals to distinguish late event delivery from an editor waiting to render. Frame timestamps describe animation callbacks, not display presentation.
+
 Choose `--expressions`, `--identifiers` or `--multicursor` for a focused typing pass in JavaScript, Python and IPython. Add `--sofistik` to include SOFiSTiK comments. Run these passes with the automatic pairing package active and check the same workloads with the bundled packages alone.
 
 Use `--suggestions` with the development fleet and the active Autocomplete package. Leave its suggestion list anchored to the word. The benchmark supplies twelve matching completions, opens the popup before the first character and removes the provider after the trial. Before the timed inputs, it scrolls down and back up with the popup open. Each time, the edge carrying the arrow must meet the cursor line within one CSS pixel. It then verifies all 24 trusted inputs arrived with the popup active. Compare `frameMs` alongside `inputToLayoutMs` because moving the popup arrow can trigger a second style calculation after the edit reaches the view.
@@ -45,6 +49,25 @@ Use `--suggestions` with the development fleet and the active Autocomplete packa
 To isolate the first edit with the popup visible, run `--first-input py --suggestions --rows 12000` and repeat in another fresh window with `--without-popup` added. Both runs open two Python files and use the same wheel reversal and sequence of 24 keys. The control temporarily disables automatic suggestions in that window and checks that no key arrived with the popup active. Compare the first two keys separately from the rest of each visit. The supplied provider bypasses language server completions, so measure server startup and time to the first real result separately.
 
 The script checks the explicit home, disabled window-state persistence and an empty workspace. The default empty untitled editor can stay open. Only synthetic files are created and removed in the scratch profile. On Linux the probe temporarily suppresses writes to the PRIMARY selection. Use `--rows N` for one size between 480 and 200000 rows. The default covers 480 and 12000 rows each in JavaScript and Python. `--sofistik` also requires the SOFiSTiK grammar.
+
+### Frame gaps during a typing burst
+
+The Windows comparison used Electron 45.8.2, 253 active development packages, One Day themes, a 525 × 1276 wrapped viewport and an idle interval of 6.06–6.07 ms. The two versions used the same installed dependencies and Autocomplete `b297db8`. Both ran `--first-input py --rows 12000 --suggestions` with 24 keys spaced 20 ms apart. A used the previous caches and B retained unchanged line geometry and indentation during single-row edits. Four pairs ran in A B B A B A A B order, each in a fresh window.
+
+The table pools the 23 inputs after the first character and the frame intervals starting at or after the first textInput in each visit. Times are median / p95 / maximum in milliseconds. The last column estimates missed callbacks from each window's measured idle interval.
+
+| File   | Version | Input to layout     | Frame interval       | Missed |
+| ------ | ------- | ------------------- | -------------------- | -----: |
+| First  | A       | 5.87 / 9.70 / 15.94 | 6.07 / 12.14 / 30.32 |     54 |
+| First  | B       | 5.68 / 9.56 / 15.48 | 6.07 / 12.16 / 30.34 |     54 |
+| Second | A       | 5.09 / 7.76 / 10.78 | 6.07 / 12.14 / 18.19 |     33 |
+| Second | B       | 4.50 / 7.78 / 10.69 | 6.07 / 12.13 / 18.21 |     31 |
+
+Including the interval that straddled the first input gives 87 missed callbacks for A and 91 for B across both files. Every first file had a 24–31 ms interval starting within 4 ms of the first input. Counting only intervals starting at or after the second input, the worst gap was 18.22 ms in both versions. With `--without-popup`, two pairs produced 14 and 13 missed callbacks across both files using the table's cutoff.
+
+The cache changes reduced repeated work, with no consistent improvement in frame p95. In separate instrumented passes the median number of line-start lookups by the first layout after a key in the second file fell from 450 to 252 with the Core change alone and to 152 with Indent Guide also updated. In a separate buffer benchmark, alternating insertion and deletion followed by reads across 168 rows took 32.1–33.5 µs per iteration for A and 25.0–27.5 µs for B (range of two medians each). Reading only the edited row took 5.8–6.1 µs and 5.7–6.0 µs respectively.
+
+Keep the original ordered samples when investigating rare stalls. In a separate trial a 72.77 ms gap began 1.98 ms after the first textInput. The next three characters arrived during the gap and reached the same layout. This stall did not recur in the four paired runs. Separate traces showed minor garbage collections lasting up to 5.11 ms and syntax worker message handlers lasting up to 5.11 ms. They cannot establish the cause of the longer gap.
 
 ### First edit after startup
 
