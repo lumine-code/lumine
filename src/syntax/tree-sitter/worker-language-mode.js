@@ -308,10 +308,20 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (!this.publicationPending) this.transactionIndentRequests = 0;
     this.publicationPending = true;
     this.cache.edit(change, { extendScopes: this.scopesForInsertion(change) });
-    const first = Math.max(0, change.newRange.start.row - 1);
+    // Inside a name, token extension can be unnecessary. Use geometry
+    // instead: typing within one line cannot move either neighbour. Paint
+    // publication still checks changed scopes, gaps and folds on all rows.
+    const { oldRange, newRange } = change;
+    const withinRow =
+      oldRange.isEmpty() &&
+      newRange.start.column > 0 &&
+      newRange.start.row === newRange.end.row &&
+      newRange.end.column > newRange.start.column;
+    const padding = withinRow ? 0 : 1;
+    const first = Math.max(0, change.newRange.start.row - padding);
     const dirtyRange = new Range(
       [first, 0],
-      this.buffer.clipPosition([change.newRange.end.row + 2, 0]),
+      this.buffer.clipPosition([change.newRange.end.row + 1 + padding, 0]),
     );
     if (dirtyRanges) dirtyRanges.push(dirtyRange);
     else this.dirtyRanges.add(dirtyRange);

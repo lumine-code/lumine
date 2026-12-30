@@ -4,8 +4,8 @@ const TreeSitterParser = require("./parser");
 const { rangeToTreeSitterRangeSpec } = require("./parse-ranges");
 const REUSE_SLICE_MS = 1;
 
-// A callback can read outside its own node. Only a complete query that found
-// no matching nodes lets us rule it out without invoking package code.
+// Unless a callback explicitly depends only on its node, it may read the
+// rest of the buffer. A complete negative scan rules it out as well.
 const emptyCallbackScans = new WeakMap();
 
 function recordEmptyCallbackScan(tree, version) {
@@ -55,7 +55,18 @@ function retainsChildOwners(layer, tree, ranges) {
     recordEmptyCallbackScan(tree, layer.injectionPointVersion);
     return true;
   }
-  return Object.keys(layer.grammar.injectionPointsByType).length === 0;
+  // The entire parent input has already been verified, including the
+  // translation of its native range. Fixed, node-local content moves with
+  // that input. Arbitrary language and grouping callbacks still run.
+  return Object.values(layer.grammar.injectionPointsByType).every((points) =>
+    points.every(
+      (point) =>
+        point.contentDependsOnlyOnNode === true &&
+        typeof point.language === "string" &&
+        !point.combined &&
+        typeof point.languageScope !== "function",
+    ),
+  );
 }
 
 // A newer edit needs the root update to retry before the next input message.

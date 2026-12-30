@@ -8,27 +8,44 @@ function comments(context, position) {
     : { line: commentStartString.trim() };
 }
 
-exports.points = async function (context, { positions, kind }, { signal, emit }) {
+// Transport packets hold 256 points. Check for input between smaller
+// groups without adding an acknowledgement round trip for each group.
+const POINTS_PER_SLICE = 64;
+
+exports.points = async function (context, { positions, kind }, { signal, emit, yieldTurn }) {
   const dictionary = new Map();
   for (let start = 0; start < positions.length; start += 512) {
     const end = Math.min(start + 512, positions.length);
     const labels = new Uint32Array((end - start) / 2);
     const values = [];
-    for (let index = start; index < end; index += 2) {
+    let deadline = performance.now() + 3;
+    for (let offset = start; offset < end; offset += 2 * POINTS_PER_SLICE) {
       signal.throwIfAborted();
-      const position = new context.Point(positions[index], positions[index + 1]);
-      const value =
-        kind === "scopes"
-          ? context.scopeDescriptorForBufferPosition(position).getScopesArray()
-          : comments(context, position);
-      const key = JSON.stringify(value);
-      let id = dictionary.get(key);
-      if (id === undefined) {
-        id = dictionary.size;
-        dictionary.set(key, id);
-        values.push(value);
+      const points = [];
+      const limit = Math.min(end, offset + 2 * POINTS_PER_SLICE);
+      for (let i = offset; i < limit; i += 2)
+        points.push(new context.Point(positions[i], positions[i + 1]));
+      const paths = kind === "scopes" ? context.scopeNamesForBufferPositions?.(points) : null;
+      for (let i = 0; i < points.length; i++) {
+        signal.throwIfAborted();
+        const value =
+          kind === "scopes"
+            ? (paths?.[i] ?? context.scopeDescriptorForBufferPosition(points[i]).getScopesArray())
+            : comments(context, points[i]);
+        const key = JSON.stringify(value);
+        let id = dictionary.get(key);
+        if (id === undefined) {
+          id = dictionary.size;
+          dictionary.set(key, id);
+          values.push(value);
+        }
+        labels[(offset - start) / 2 + i] = id;
       }
-      labels[(index - start) / 2] = id;
+      if (limit < end && performance.now() >= deadline) {
+        if (yieldTurn) await yieldTurn();
+        else await new Promise((resolve) => setImmediate(resolve));
+        deadline = performance.now() + 3;
+      }
     }
     await emit({ labels, values }, [labels.buffer]);
   }

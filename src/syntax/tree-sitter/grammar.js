@@ -968,6 +968,7 @@ module.exports = class TreeSitterGrammar {
    * @param {Boolean} [injectionPoint.coverShallowerScopes=false] - controlling whether the injection should prevent the parent grammar (and any of its ancestors) from applying scope boundaries within its injection range(s). Defaults to `false`.
    * @param {String|null|Function} [injectionPoint.languageScope] - A value that determines what scope, if any, is added to the injection as its “base” scope name. Can be a `String`, `null`, or a `Function` that returns either of these values. The base language scope that should be used by this injection. Defaults to the grammar's own `scopeName` property. Set this to a string to override the default scope name, or `null` to omit a base scope name altogether. Set this to a function if the scope name to be applied varies based on the grammar; the function will be called with a grammar instance as its only argument.
    * @param {Boolean} [injectionPoint.excludeChildrenLines=false] - When children are excluded, subtract their complete physical rows from the injection range.
+   * @param {Boolean} [injectionPoint.contentDependsOnlyOnNode=false] - For a fixed language, allow reuse of content derived solely from the node's text and subtree when the enclosing parser input moves unchanged. Callback results must move with the node.
    * @param {SyntaxNode} injectionPoint.content.node - The matching syntax node whose content is requested.
    * @returns {void}
    */

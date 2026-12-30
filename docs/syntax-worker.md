@@ -50,7 +50,11 @@ Interactive whitespace input captures an already-current forest immediately when
 
 ## Scheduling and resource budgets
 
-An incremental edit can revisit thousands of statements even when only one identifier changed. For a live worker layer spanning at least 65,536 UTF-16 units, a clean previous tree allows the parser to yield after its first time slice. A later keystroke can then cancel the obsolete parse. This also applies to Python inside an IPython cell. Small layers keep their synchronous updates. The existing large-document policy still takes precedence.
+An incremental edit can revisit thousands of statements even when only one identifier changed. For a live worker layer spanning at least 65,536 UTF-16 units or one contiguous injection spanning at least 512 row breaks, a clean previous tree allows the parser to yield after its first time slice. A later keystroke can then cancel the obsolete parse. This also applies to Markdown and Python inside IPython cells. Gaps between separate ranges do not count toward the row threshold. The existing large-document policy still takes precedence.
+
+An injection with a fixed language can declare `contentDependsOnlyOnNode: true` when its content depends solely on the matched node and its subtree. All returned ranges must move with that node. This lets a verified, unchanged parent retain its children after edits elsewhere. Leave the flag unset for callbacks that read absolute positions, other source text, configuration or external state. Combined injections and dynamic language callbacks keep their normal discovery path.
+
+Exact scope batches walk nearby ordered positions together once syntax has settled. Each walk spans at most 32 rows and about 1,024 UTF-16 units, with gaps of at most 128 units. Requests preserve input order, repeated positions and end-of-line lookup. A query budget failure retries the affected points individually. During partial settlement only the requested locations have guaranteed coverage, so they keep individual reads.
 
 The live worker counts physical splices before transaction compaction. A synchronized batch of 128 or more splices can require a full root parse even below the large document threshold. The first such batch starts on the cancellable parser path. Further batches that overtake it share the existing quiet period. Input that requires the current syntax can still wake the parser immediately. The buffer publishes every edit in order, including undo and redo. Private indentation drafts and synchronous editor history keep their ordinary scheduling.
 
@@ -195,6 +199,23 @@ Set `LUMINE_SYNTAX_EXECUTION=worker`, `LUMINE_EMBEDDED_INPUT_BENCH_CONFIG` to `{
 Run `node --expose-gc benchmark/syntax-input-lifetime.js 1000` to exercise one syntax host across repeated edits, completed indentation requests, cancellation and parent closure. Each JSON line reports sampled objects still reachable through weak references after explicit garbage collection, process memory and WASM capacity. The [continuous input report](continuous-input-performance-2026-12-27.md) describes the workloads, results and limits of both probes.
 
 The [typing queue follow-up](typing-queue-performance-2026-12-27.md) compares scheduling policies at 100 and 300 blocks and records their effects on visible text, individual commands and full syntax settlement.
+
+## IPython scope queries during typing
+
+The Windows comparison used two copies of Core `1cd6039bfb`, one with the syntax changes. Both loaded 253 active development packages, including IPython `f1a8100`, Markdown `5b78133`, Python `8d2030c` and Spell Check `59a72a4`. Four fresh focused windows ran in A B B A order on Electron 45.8.2 with One Day themes, soft wrap, a 724 × 1276 editor and a 6.07 ms frame interval. Other workloads were active. CPU usage at launch was 11%, 15%, 52% and 15%.
+
+The fixture starts with a Markdown cell containing `documnet`, a blank line and 900 repetitions of `thiss is a documnet with words.` followed by a blank line. The code cell contains 900 lines of `documnet = 'documnet'`. The packaged English dictionary produced 3,601 hits, three ordered scope paths and 1,801 diagnostics. Four settled reads per window took 126–158 ms before and 59–72 ms after, with pooled medians of 136 and 62 ms respectively.
+
+Type ` hello world` at [1, 8], then `xyzxyzxyzxyz` at [1904, 7] in zero-based coordinates. Use 22 ms between keys. After each burst wait 950 ms and send ten 100 px wheel pulses down and six up at 18 ms intervals. Record through 700 ms of rest. Times below are pooled median / p95 / maximum in milliseconds. Missed frame callbacks are estimated separately for the two visits.
+
+| Cell     | Core   | Input to visible text |      Frame interval | Missed | Scope lookup after typing |
+| -------- | ------ | --------------------: | ------------------: | -----: | ------------------------: |
+| Markdown | Before |  6.56 / 21.15 / 31.10 | 6.07 / 6.15 / 48.53 | 23, 24 |                  175, 170 |
+| Markdown | After  |  6.42 / 18.26 / 30.48 | 6.07 / 6.14 / 42.48 | 20, 20 |                    76, 70 |
+| Python   | Before |    6.18 / 8.24 / 8.94 | 6.07 / 6.14 / 12.18 | 17, 18 |                  167, 154 |
+| Python   | After  |   5.97 / 9.28 / 10.90 | 6.07 / 6.15 / 12.23 | 17, 19 |                    82, 70 |
+
+During ordinary typing the worker's highlight notifications covered one row per publication instead of three. The first spelling marker stayed present on every sample before scrolling. The reduction in scope lookup time was consistent. The small sample and varying load do not establish an overall gain in keystroke latency.
 
 ## Multicursor input benchmark
 

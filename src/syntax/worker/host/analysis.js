@@ -54,11 +54,13 @@ async function pointQueries(host, session, { kind, positions, inline }, { signal
     {
       Point,
       scopeDescriptorForBufferPosition: (point) => mode.scopeDescriptorForPosition(point, exact),
+      scopeNamesForBufferPositions: (points) => mode.scopeNamesForPositions(points, exact),
       getCommentStringsForBufferPosition: (point) => mode.commentStringsForPosition(point, exact),
     },
     { kind, positions },
     {
       signal,
+      yieldTurn: () => host.yieldForInput(current, signal),
       emit: async (packet, transfer) => {
         await emit(serialize(packet), transfer);
         current();

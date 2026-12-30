@@ -24,7 +24,23 @@ test("slicing ordinary edits leaves direct reads, small layers and error recover
     mode.shouldSliceLayerUpdate(previous, [{ startIndex: 90000, endIndex: 90100 }]),
     false,
   );
+  const cell = {
+    startIndex: 100,
+    endIndex: 20000,
+    startPosition: { row: 4, column: 0 },
+    endPosition: { row: 904, column: 0 },
+  };
+  assert.equal(mode.shouldSliceLayerUpdate(previous, [cell]), true, "a tall contiguous cell");
+  assert.equal(
+    mode.shouldSliceLayerUpdate(previous, [
+      { ...cell, endIndex: 200, endPosition: { row: 6, column: 0 } },
+      { ...cell, startIndex: 19900, startPosition: { row: 900, column: 0 } },
+    ]),
+    false,
+    "a distant gap between short ranges",
+  );
   previous.rootNode.hasError = true;
+  assert.equal(mode.shouldSliceLayerUpdate(previous, [cell]), false);
   assert.equal(mode.shouldSliceLayerUpdate(previous), false);
   length = 600000;
   assert.equal(mode.shouldSliceLayerUpdate(previous), true, "keep large-buffer limits");
@@ -33,22 +49,28 @@ test("slicing ordinary edits leaves direct reads, small layers and error recover
   assert.equal(mode.shouldSliceLayerUpdate(previous), false);
 });
 
-for (const [name, files, newline] of [
-  ["Python", [python], "\n"],
-  ["IPython", [ipython, python], "\r\n"],
+for (const [name, files, newline, scope] of [
+  ["Python", [python], "\n", "source.python"],
+  ["IPython", [ipython, python], "\r\n", "source.python"],
+  ["IPython Markdown", [ipython, "language-gfm/grammars/gfm.json"], "\n", "source.gfm"],
 ]) {
   test(`a new key retires the pending ${name} parse and its exact caret read`, async (t) => {
-    const pad = ('value = "sample text 🦉"' + newline).repeat(1500);
+    const markdown = scope === "source.gfm";
+    const pad = markdown
+      ? "prose\n\n".repeat(150)
+      : ('value = "sample text 🦉"' + newline).repeat(1500);
+    const prefix = markdown ? "# %% [markdown]\n" + pad : pad;
+    const row = markdown ? 301 : 1500;
     // A standalone identifier requires parsing even with member reuse enabled.
     const line = "result = math_s";
-    const text = pad + line + newline + pad;
+    const text = prefix + line + newline + pad;
+    if (markdown) assert.ok(text.length < 65536, "only the row threshold should apply");
     const { host, data } = await openDocument({ text, files });
     t.after(() => host.close());
     const session = host.sessions.get(data.session);
     const { mode, buffer } = session;
     const tree = (owner) =>
-      owner.getAllLanguageLayers().find((layer) => layer.grammar.scopeName === "source.python")
-        .tree;
+      owner.getAllLanguageLayers().find((layer) => layer.grammar.scopeName === scope).tree;
     const seed = tree(mode);
     const edit = (startIndex, oldEndIndex, text) =>
       host.dispatch("edit", {
@@ -62,7 +84,7 @@ for (const [name, files, newline] of [
         ...data,
         kind: "scopes",
         inline: true,
-        positions: new Float64Array([1500, column]),
+        positions: new Float64Array([row, column]),
       });
     // Exhaust one slice deterministically, even on a fast machine. The next
     // edit arrives before the scheduler grants the continuation another turn.
@@ -77,12 +99,12 @@ for (const [name, files, newline] of [
       }
       return attempt.call(this, source, options);
     });
-    const offset = pad.length + line.length;
+    const offset = prefix.length + line.length;
     await edit(offset, offset, "q");
     const stale = scopes(line.length + 1);
     assert.ok(
       await Promise.race([yielded.promise, stale.then(() => false)]),
-      "the worker should offer the edited Python layer a bounded slice",
+      "the worker should offer the edited layer a bounded slice",
     );
     const aborted = assert.rejects(stale, { name: "AbortError" });
     await edit(offset + 1, offset + 1, "rt");
@@ -91,7 +113,7 @@ for (const [name, files, newline] of [
     const current = await scopes(line.length + 3);
     assert.equal(current.revision, data.revision);
     assert.equal((await host.dispatch("settle", data)).syntaxReady, true);
-    assert.equal(buffer.getText(), pad + line + "qrt" + newline + pad);
+    assert.equal(buffer.getText(), prefix + line + "qrt" + newline + pad);
     assert.equal(seed.input, text);
     assert.ok(!mode.pendingRootUpdatePromise, "ordinary typing should not wait for a quiet period");
     const fresh = await openDocument({ text: buffer.getText(), files });
@@ -100,7 +122,7 @@ for (const [name, files, newline] of [
       ...fresh.data,
       kind: "scopes",
       inline: true,
-      positions: new Float64Array([1500, line.length + 3]),
+      positions: new Float64Array([row, line.length + 3]),
     });
     assert.deepEqual(current.value, expected.value);
     const freshMode = fresh.host.sessions.get(fresh.data.session).mode;

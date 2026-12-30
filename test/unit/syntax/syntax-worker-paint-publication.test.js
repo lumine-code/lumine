@@ -65,6 +65,32 @@ async function fixture() {
   };
 }
 
+test("typing retains equal adjacent paint and still publishes changes on both sides", async (t) => {
+  const state = await fixture();
+  t.after(() => state.dispose());
+  const { mode, buffer } = state;
+  await state.publish(0, 9, "exact", [3, 5]);
+  const before = state.lines();
+  const updates = [];
+  mode.onDidChangeHighlighting((range) => updates.push([range.start.row, range.end.row]));
+  buffer.insert([4, 2], "x");
+  await state.publish(0, 9, "exact", [3, 5]);
+  const typed = state.lines();
+  assert.deepEqual(updates, [[4, 4]]);
+  for (const row of [3, 5]) assert.ok(typed[row] === before[row], "adjacent line should survive");
+  updates.length = 0;
+  buffer.insert([4, 3], '"');
+  await state.publish(0, 9, "exact", [3, 5], 3);
+  const changed = state.lines();
+  for (const row of [3, 5]) {
+    assert.ok(
+      updates.some(([start, end]) => start <= row && end >= row),
+      "changed neighbour must repaint",
+    );
+    assert.notDeepEqual(changed[row].tags, typed[row].tags);
+  }
+});
+
 test("fold markers survive disjoint typing and retire on correction, replacement and reset", async (t) => {
   const state = await fixture();
   const { mode, buffer } = state;

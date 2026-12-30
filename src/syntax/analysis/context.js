@@ -158,6 +158,7 @@ function contextFor(mode, signal, revision = mode.buffer.getTextRevision()) {
       isFoldableAtBufferRow: (row) => mode.isFoldableAtRow?.(row) ?? false,
       isBufferRowCommented: (row) => mode.isRowCommented(row),
       scopeDescriptorForBufferPosition: (point) => mode.scopeDescriptorForPosition(point),
+      scopeNamesForBufferPositions: (points) => mode.scopeNamesForPositions?.(points),
       scopeRanges: (range) => require("./scope-ranges")(mode, range, signal),
       getCommentStringsForBufferPosition: (point) =>
         mode.commentStringsForPosition(Point.fromObject(point)),

@@ -47,6 +47,11 @@ const PARSE_JOB_LIMIT_MICROS = 5000;
 const EDIT_PARSE_LIMIT_MICROS = 2000;
 const LARGE_BUFFER_ASYNC_THRESHOLD = 512 * 1024;
 const WORKER_EDIT_SLICE_THRESHOLD = 64 * 1024;
+const WORKER_INJECTION_SLICE_ROWS = 512;
+// Keep exact scope queries local even on long lines or sparse selections.
+const SCOPE_WINDOW_ROWS = 32;
+const SCOPE_WINDOW_UNITS = 1024;
+const SCOPE_MAX_GAP = 128;
 // Parsing is only one subscriber on the input path. Even a completed 5 ms
 // update is too costly to repeat at every key event alongside the package fleet.
 const SLOW_SYNCHRONOUS_UPDATE_MS = 4;
@@ -1692,13 +1697,16 @@ class TreeSitterLanguageMode {
     // highlight iterator itself.
     const { start: queryStart, end: queryEnd } = this.scopeQueryRange(point);
     const iterator = this.buildHighlightIterator({ endPosition: queryEnd, allowPending });
-    const scopes = [];
+    const scopes = iterator
+      .seek(queryStart, queryEnd.row)
+      .map((id) => this.grammar.scopeNameForScopeId(id));
+    this.advanceScopes(iterator, scopes, point);
+    const descriptor = new ScopeDescriptor({ scopes: this.includeRootScope(scopes, point) });
+    if (settled) this.scopeDescriptorCache = { point: point.freeze(), descriptor };
+    return descriptor;
+  }
 
-    // Add scopes that were open already at this point.
-    for (const scope of iterator.seek(queryStart, queryEnd.row)) {
-      scopes.push(this.grammar.scopeNameForScopeId(scope));
-    }
-
+  advanceScopes(iterator, scopes, point) {
     while (comparePoints(iterator.getPosition(), point) <= 0) {
       for (const scope of iterator.getOpenScopeIds()) {
         scopes.push(this.grammar.scopeNameForScopeId(scope));
@@ -1709,7 +1717,9 @@ class TreeSitterLanguageMode {
       }
       iterator.moveToSuccessor();
     }
+  }
 
+  includeRootScope(scopes, point) {
     if (
       (!this.rootLanguageLayer.rootRangesRestricted ||
         this.rootLanguageLayer.containsPoint(point)) &&
@@ -1717,9 +1727,65 @@ class TreeSitterLanguageMode {
     ) {
       scopes.unshift(this.grammar.scopeName);
     }
-    const descriptor = new ScopeDescriptor({ scopes });
-    if (settled) this.scopeDescriptorCache = { point: point.freeze(), descriptor };
-    return descriptor;
+    return scopes;
+  }
+
+  // Read nearby ordered positions in one exact highlight walk. Never widen
+  // a partially settled request: only its individual points are known ready.
+  scopeNamesForPositions(positions, options) {
+    if (
+      !this.rootLanguageLayer ||
+      this.publicationPending ||
+      this.hasExternalInjectionContent ||
+      positions.length < 2
+    )
+      return positions.map((point) =>
+        this.scopeDescriptorForPosition(point, options).getScopesArray(),
+      );
+
+    const points = positions.map((point) => this.normalizePointForPositionQuery(point));
+    const results = [];
+    for (let first = 0; first < points.length;) {
+      const start = points[first];
+      const startIndex = this.buffer.characterIndexForPosition(start);
+      let previousIndex = startIndex;
+      let last = first;
+      while (last + 1 < points.length) {
+        const next = points[last + 1];
+        if (next.row - start.row >= SCOPE_WINDOW_ROWS || next.isLessThan(points[last])) break;
+        const index = this.buffer.characterIndexForPosition(next);
+        if (index - startIndex >= SCOPE_WINDOW_UNITS || index - previousIndex > SCOPE_MAX_GAP)
+          break;
+        previousIndex = index;
+        last++;
+      }
+
+      if (first === last) {
+        results.push(this.scopeDescriptorForPosition(start, options).getScopesArray());
+      } else {
+        const from = this.scopeQueryRange(start).start;
+        const endPosition = this.scopeQueryRange(points[last]).end;
+        const iterator = this.buildHighlightIterator({ endPosition });
+        try {
+          const scopes = iterator
+            .seek(from, endPosition.row)
+            .map((id) => this.grammar.scopeNameForScopeId(id));
+          for (let i = first; i <= last; i++) {
+            this.advanceScopes(iterator, scopes, points[i]);
+            results.push(this.includeRootScope(scopes.slice(), points[i]));
+          }
+        } catch (error) {
+          // An unrelated capture between two words can exceed a query
+          // limit even when both individual reads are within budget.
+          if (error.code !== "ERR_SYNTAX_QUERY_BUDGET") throw error;
+          results.length = first;
+          for (let i = first; i <= last; i++)
+            results.push(this.scopeDescriptorForPosition(points[i], options).getScopesArray());
+        }
+      }
+      first = last + 1;
+    }
+    return results;
   }
 
   scopeQueryRange(point) {
@@ -2471,8 +2537,13 @@ class TreeSitterLanguageMode {
     const span = ranges?.length
       ? ranges.at(-1).endIndex - ranges[0].startIndex
       : this.buffer.getLength();
-    // Resuming from a tree with errors would force a fresh parse.
-    return span >= WORKER_EDIT_SLICE_THRESHOLD && !previous.rootNode.hasError;
+    // A Markdown cell can have hundreds of short paragraphs well below
+    // the length threshold. Only count actual rows of a contiguous injection,
+    // not the gaps in a combined parser. Error recovery still parses fresh.
+    const tall =
+      ranges?.length === 1 &&
+      ranges[0].endPosition?.row - ranges[0].startPosition?.row >= WORKER_INJECTION_SLICE_ROWS;
+    return (tall || span >= WORKER_EDIT_SLICE_THRESHOLD) && !previous.rootNode.hasError;
   }
 
   // A timed-out slice or a slow non-interruptible stage switches subsequent
