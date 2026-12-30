@@ -74,6 +74,35 @@ test("prepared completion matches preserve UTF-16 indices, scores and independen
   assert.equal(createQuery("a".repeat(257)).match("a".repeat(257)), null);
 });
 
+test("repeated word prefixes share a run while preserving later boundary bonuses", () => {
+  for (const prefix of ["a", "ab", "aaaa", "a1b", "scaleabcdefghabc", "0123"]) {
+    const prepared = createQuery(prefix);
+    const first = prepared.match(prefix);
+    const score = scorer(prefix);
+    const tail = prefix.at(-1);
+    for (const suffix of [
+      prefix,
+      tail.repeat(10),
+      prefix + "Option0",
+      "abc",
+      "a" + tail.toUpperCase(),
+      "_" + tail,
+      "Σ" + tail,
+    ]) {
+      const text = prefix + suffix;
+      const result = prepared.match(text);
+      assert.equal(result.score, score(text), text);
+      assert.deepEqual(result.matchIndices, traceMatch(text, prefix).matchIndices, text);
+    }
+    assert.ok(
+      first.matchIndices === prepared.match(prefix + prefix).matchIndices,
+      "reuse the literal run",
+    );
+  }
+  const tooLong = "x".repeat(257);
+  assert.equal(createQuery(tooLong).match(tooLong), null);
+});
+
 test("lazy highlights share only unambiguous prefix runs and preserve boundary matches", () => {
   const query = createQuery("ab");
   const first = query.match("abacus");

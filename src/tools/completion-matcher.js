@@ -132,14 +132,19 @@ function createQuery(query) {
   let cachedUnits = 0;
   const folded = fold(query);
   const refinements = new Map();
+  const plainPrefix = query.length <= 256 && /^[a-z0-9]+$/.test(query);
   let prefixIndices;
-  function highlights(text) {
+  function contiguousIndices() {
+    return (prefixIndices ??= Object.freeze(Array.from({ length: query.length }, (_, i) => i)));
+  }
+  function highlights(text, contiguous) {
+    if (contiguous) return contiguousIndices();
     const word = fold(text);
     // A match is already known to exist. If its last character cannot
     // occur beyond the prefix, there is only one possible alignment. A
     // repeated letter at a later word boundary still needs the full trace.
     if (!query || !word.includes(folded.at(-1), folded.length)) {
-      return (prefixIndices ??= Object.freeze(Array.from({ length: query.length }, (_, i) => i)));
+      return contiguousIndices();
     }
     return Object.freeze(traceMatch(text, query, folded, word).matchIndices);
   }
@@ -156,17 +161,25 @@ function createQuery(query) {
       if (typeof text !== "string") throw new TypeError("Completion candidate must be a string");
       if (cache.has(text)) return cache.get(text);
       const lowerText = fold(text);
-      const value = score(text, lowerText);
+      const literal = text.startsWith(query);
+      // In one lowercase run, a literal prefix gets the first boundary
+      // and every adjacency bonus. No later alignment can improve it.
+      // Stop at the last possible match, before unrelated label suffixes.
+      const contiguous =
+        plainPrefix &&
+        literal &&
+        /^[a-z0-9]*$/.test(text.slice(query.length, lowerText.lastIndexOf(query.at(-1)) + 1));
+      const value = contiguous ? 10 + 5 * (query.length - 1) : score(text, lowerText);
       let indices;
       const result = Number.isFinite(value)
         ? Object.freeze({
             score: value,
             exact: lowerText === folded,
             prefix: lowerText.startsWith(folded),
-            caseSensitivePrefix: text.startsWith(query),
+            caseSensitivePrefix: literal,
             firstCharacterMatches: lowerText.codePointAt(0) === folded.codePointAt(0),
             get matchIndices() {
-              return (indices ??= highlights(text));
+              return (indices ??= highlights(text, contiguous));
             },
           })
         : null;
