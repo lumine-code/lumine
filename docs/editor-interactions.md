@@ -69,6 +69,23 @@ The cache changes reduced repeated work, with no consistent improvement in frame
 
 Keep the original ordered samples when investigating rare stalls. In a separate trial a 72.77 ms gap began 1.98 ms after the first textInput. The next three characters arrived during the gap and reached the same layout. This stall did not recur in the four paired runs. Separate traces showed minor garbage collections lasting up to 5.11 ms and syntax worker message handlers lasting up to 5.11 ms. They cannot establish the cause of the longer gap.
 
+### Typing immediately after a wheel reversal
+
+The wheel probe finishes before typing starts, but the first caret reveal still falls within the native gesture deadline. Previously the reveal switched the editor to a blocking wheel listener and hid native overflow for 160 ms. Chromium repainted `.editor-scroll-frame` at takeover and again on release. Keeping overflow unchanged while switching listeners reproduced both paints. Keeping the passive listener after both axes reached their targets eliminated both. The editor still checks late physical offsets and takes over if they move. A new native pulse starts a new target immediately. An active gesture or a premature scroll end still requires the blocking path.
+
+The comparison used Core `ba401dde0a`, Autocomplete `7766a63`, 253 active development packages, Electron 45.8.2 on Windows, One Day themes, a 525 × 1276 wrapped viewport at scale 1 and a 6.06–6.07 ms idle interval. Four pairs ran `--first-input py --rows 12000 --suggestions` in A B B A B A A B order in fresh windows. A used the previous takeover and B guarded completed gestures. Each window opened two files. The table includes the frame straddling the first input. Times are median / p95 / maximum in milliseconds. Input latency covers keys 2–24.
+
+| File   | Version | Input to layout      | Frame interval       | Missed |
+| ------ | ------- | -------------------- | -------------------- | -----: |
+| First  | A       | 5.72 / 11.47 / 18.20 | 6.07 / 12.16 / 36.38 |     66 |
+| First  | B       | 5.83 / 10.04 / 14.88 | 6.07 / 12.16 / 36.39 |     58 |
+| Second | A       | 5.19 / 7.65 / 11.21  | 6.07 / 12.14 / 18.22 |     35 |
+| Second | B       | 5.07 / 7.91 / 8.79   | 6.07 / 12.13 / 18.19 |     31 |
+
+Across both files, estimated missed callbacks per window ranged from 22 to 32 before and 20 to 25 after. Host CPU usage ranged from 29% to 43% in both groups. Two further pairs with `--without-popup` gave 42 and 22 missed callbacks in total, but CPU usage was higher for A (46–51% versus 35–36%). Keep this control separate.
+
+In separate Chromium traces, count `Paint` events for the scroll frame in the first 450 ms. Across two visits with suggestions and two without, the count fell from eight to zero. The reversal ended 0.5 CSS px from the initial offset in both versions. Frame p95 stayed near 12 ms in the untraced suggestion runs. Presentation events still had occasional long gaps, including 42.42 ms across the first edit in a traced control without suggestions. The repeated repaints explain some rendering work but do not account for the earlier 72.77 ms stall.
+
 ### First edit after startup
 
 The renderer can prepare the first keyboard transaction in an idle callback after startup. It edits and destroys a private in-memory model with no view, project or language server. Preparation stops if input has already started, the window unloads, or eight consecutive idle callbacks offer less than 12 ms each. The budget is an admission check. Once the transaction starts it runs to completion.

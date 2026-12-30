@@ -265,6 +265,7 @@ class NativeScroll {
   // a scrollend. Keep the port in sync with the current renderer-owned
   // position until the previous native gesture has actually gone quiet.
   holdWheel() {
+    this.tailDeadline = null;
     this.fixedAxis = null;
     if (this.wheelTimer == null) {
       this.port.style.overflow = "hidden";
@@ -285,6 +286,7 @@ class NativeScroll {
   }
 
   rememberWheel(x, y, continuing) {
+    this.tailDeadline = null;
     const { view } = this;
     const top = view.getScrollTop();
     const left = view.getScrollLeft();
@@ -327,6 +329,19 @@ class NativeScroll {
   interruptWheel() {
     if (!this.hasNativeInput()) return;
     this.nativeDeadline = null;
+    // Replacing a passive wheel listener repaints the scroll frame both
+    // here and when the listener is restored. After a completed gesture
+    // guard against a late offset without changing the listener or port.
+    // An early scrollend can still leave either axis short of its target.
+    const tolerance = (HALF_PIXEL * this.gain) / this.scale;
+    if (
+      !this.active &&
+      (!this.wheelY || Math.abs(this.targetTop - this.top) <= tolerance) &&
+      (!this.wheelX || Math.abs(this.targetLeft - this.left) <= tolerance)
+    ) {
+      this.tailDeadline = this.window.performance.now() + GESTURE_GAP;
+      return;
+    }
     this.holdWheel();
     this.verticalActive = false;
     this.stopHorizontalMotion();
@@ -578,7 +593,7 @@ class NativeScroll {
   // threshold. Use the normal margin for this paint, then let idle frames
   // grow it back. The scrollport still covers the entire document.
   trimForReveal() {
-    if (this.wheelTimer == null || this.verticalActive || this.extra <= DEFAULT_TILES) return;
+    if (this.verticalActive || this.extra <= DEFAULT_TILES || !this.guardingWheelTail()) return;
     const { view } = this;
     if (
       this.height === view.getScrollContainerClientHeight() &&
@@ -830,13 +845,21 @@ class NativeScroll {
     if (this.active && (y || this.horizontalMotion)) this.onEnd();
   }
 
+  guardingWheelTail() {
+    if (this.tailDeadline != null) {
+      if (this.window.performance.now() < this.tailDeadline) return true;
+      this.tailDeadline = null;
+    }
+    return this.wheelTimer != null;
+  }
+
   // Mouseup can precede the scroll notification. Hit testing and the
   // eventual notification must interpret the pending port offsets alike.
   pendingPosition() {
     const { port, view, left } = this;
     if (
       view.nativeScroll !== this ||
-      this.wheelTimer != null ||
+      this.guardingWheelTail() ||
       !view.visible ||
       !view.attached ||
       view.props.model.isDestroyed()
@@ -865,7 +888,7 @@ class NativeScroll {
 
   onScroll() {
     if (this.view.nativeScroll !== this || !this.view.visible) return;
-    if (this.wheelTimer != null) {
+    if (this.guardingWheelTail()) {
       this.correctWheelTail();
       return;
     }

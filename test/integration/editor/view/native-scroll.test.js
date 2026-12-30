@@ -2268,6 +2268,129 @@ describe("Native document scrolling", () => {
     view.didMouseWheel(event, false);
   }
 
+  function finishWheel(port, dy, dx = 0) {
+    port.scrollTop += dy;
+    if (dx) port.scrollLeft += dx;
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+  }
+
+  it("keeps the native port stable when typing after a completed wheel reversal", (t) => {
+    const { editor, element, view, port } = mount(t);
+    editor.setCursorBufferPosition([105, 2], { autoscroll: false });
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const native = view.nativeScroll;
+    const end = t.mock.fn();
+    const subscription = element.onDidEndScrollAnimation(end);
+    t.after(() => subscription.dispose());
+    beginWheel(view, port, 40);
+    finishWheel(port, 40);
+    // The target can differ from Blink's final offset by half a device pixel.
+    beginWheel(view, port, -40 + 0.5 / window.devicePixelRatio);
+    finishWheel(port, -40);
+    assert.equal(end.mock.callCount(), 2);
+    assert.equal(native.active, false);
+    assert.equal(native.hasNativeInput(), true);
+    assert.equal(view.getScrollTop(), 2000);
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(editor.lineTextForBufferRow(105), "Lixne 105");
+    assert.equal(port.style.overflow, "auto");
+    assert.equal(native.wheel?.blocking, false);
+    assertRow(view, 105, 100);
+
+    // Blink may still report a late physical offset after scrollend.
+    port.scrollTop += 30;
+    assert.equal(native.pendingPosition(), undefined);
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(port.scrollTop, 4000);
+    assert.equal(view.getScrollTop(), 2000);
+    assert.equal(end.mock.callCount(), 2);
+    assertRow(view, 105, 100);
+  });
+
+  it("still blocks a wheel that ends short of its target before typing", (t) => {
+    const { editor, element, view, port } = mount(t);
+    editor.setCursorBufferPosition([105, 2], { autoscroll: false });
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    beginWheel(view, port, 120);
+    finishWheel(port, 40);
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(port.style.overflow, "hidden");
+    port.scrollTop += 80;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(port.scrollTop, 4040);
+    assert.equal(view.getScrollTop(), 2020);
+    assertRow(view, 105, 80);
+  });
+
+  it("trims a large replacement after scrollend and releases the offset guard at rest", (t) => {
+    const { editor, element, view, port } = mount(t, {}, 600);
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    element.setScrollTop(5000);
+    editor.setSelectedBufferRange(
+      [
+        [258, 0],
+        [304, 0],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    element.setUpdatedSynchronously(false);
+    native.resizeReserve(8);
+    view.updateSync();
+    beginWheel(view, port, 40);
+    finishWheel(port, 40);
+    assert.equal(native.extra, 8);
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(native.wheel?.blocking, false);
+    assert.equal(native.extra, initial);
+    assert.equal(editor.lineTextForBufferRow(258), "xLine 304");
+    const later = performance.now() + 500;
+    t.mock.method(window.performance, "now", () => later);
+    const top = view.getScrollTop();
+    port.scrollTop += 40;
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(view.getScrollTop(), top + 20);
+  });
+
+  it("accepts a new diagonal pulse immediately after a settled wheel and edit", (t) => {
+    const { editor, element, view, port } = mount(t);
+    editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
+    editor.setCursorBufferPosition([105, 30], { autoscroll: false });
+    element.setScrollTop(2000);
+    element.setScrollLeft(100);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    beginWheel(view, port, 40, 20);
+    finishWheel(port, 40, 20);
+    editor.insertText("x");
+    view.updateSync();
+    assert.equal(view.nativeScroll.wheel?.blocking, false);
+    assert.deepEqual([element.getScrollTop(), element.getScrollLeft()], [2020, 110]);
+    beginWheel(view, port, -40, -20);
+    finishWheel(port, -40, -20);
+    assert.deepEqual([element.getScrollTop(), element.getScrollLeft()], [2000, 100]);
+    assertRow(view, 105, 100);
+
+    // Only the horizontal component is still moving at this scrollend.
+    beginWheel(view, port, 40, 80);
+    finishWheel(port, 40, 20);
+    editor.insertText("y");
+    view.updateSync();
+    assert.equal(port.style.overflow, "hidden");
+    port.scrollLeft += 60;
+    port.dispatchEvent(new Event("scroll"));
+    assert.deepEqual([element.getScrollTop(), element.getScrollLeft()], [2020, 110]);
+    assert.deepEqual([port.scrollTop, port.scrollLeft], [4040, 220]);
+  });
+
   it("keeps a top command ahead of a pending offset even at the current logical position", (t) => {
     const { element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
     element.setUpdatedSynchronously(false);
