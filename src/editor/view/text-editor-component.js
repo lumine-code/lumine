@@ -193,7 +193,7 @@ module.exports = class TextEditorComponent {
     this.remeasureScrollbars = false;
     this.pendingAutoscroll = null;
     this.scrollIntentVersion = 0;
-    this.pendingScheduledUpdates = 0;
+    this.scheduledRender = null;
     this.scrollTopPending = false;
     this.scrollLeftPending = false;
     this.scrollTop = 0;
@@ -316,6 +316,7 @@ module.exports = class TextEditorComponent {
       this.takeOverScroll();
       this.pendingScrollLeftColumn = null;
       updateCycle.cancelOffscreenSyntax(this);
+      updateCycle.cancelScheduledRender(this);
       this.preparingOffscreenLines = false;
       previousProps.model.component = null;
       previousProps.model.setVisible(false);
@@ -407,6 +408,10 @@ module.exports = class TextEditorComponent {
 
   updateSync(options) {
     return updateCycle.updateSync(this, options);
+  }
+
+  get pendingScheduledUpdates() {
+    return this.scheduledRender ? 1 : 0;
   }
 
   prepareOffscreenLines() {
@@ -1590,6 +1595,7 @@ module.exports = class TextEditorComponent {
     // It must see the hidden state before the old controller is released.
     const wasVisible = this.visible;
     this.visible = false;
+    if (wasVisible || detaching || retainFrame) updateCycle.cancelScheduledRender(this);
     this.disableNativeScroll(retainFrame);
     this.endScrollbarDrags();
     this.stopDragging?.();
@@ -2876,6 +2882,13 @@ module.exports = class TextEditorComponent {
   // answers from the size, which by that point is real.
   isVisible() {
     if (this.element.hasAttribute("data-pane-layout-inactive")) return false;
+    // An evicted tab can still receive resize notifications. Its pane
+    // already hid it, so neither dimension needs a layout read.
+    if (
+      this.element.style.display === "none" &&
+      this.element.parentElement?.classList.contains("item-views")
+    )
+      return false;
     const { model } = this.props;
     if (!this.hasInitialMeasurements && model.getAutoWidth() && model.getAutoHeight()) {
       return this.element.isConnected;

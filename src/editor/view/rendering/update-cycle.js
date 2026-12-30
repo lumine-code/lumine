@@ -82,10 +82,36 @@ function cancelOffscreenSyntax(view) {
   if (!queue.views.size) queue.frame.cancel();
 }
 
+function retireHiddenPane(view) {
+  if (!view.visible || !view.isHiddenPaneItem()) return;
+  // Reactivation without focus can restore the same box before the browser
+  // observes a size change. Request a pre-paint notification even then.
+  view.resizeObserver.unobserve(view.element);
+  view.resizeObserver.observe(view.element);
+  view.didHide();
+}
+
+function cancelScheduledRender(view) {
+  if (!view.scheduledRender) return;
+  view.scheduledRender = null;
+  view.updateScheduled = false;
+  view.resolveNextUpdatePromise?.();
+}
+
+// Another writer may hide this pane before the read, or another reader may
+// hide it before the final write. Never measure a covered token tree.
+function ownsScheduledRender(view, render) {
+  if (view.scheduledRender !== render) return false;
+  if (view.props.model.isDestroyed()) cancelScheduledRender(view);
+  else retireHiddenPane(view);
+  return view.scheduledRender === render;
+}
+
 module.exports = {
   getScheduler,
   scheduleOffscreenSyntax,
   cancelOffscreenSyntax,
+  cancelScheduledRender,
 
   setScheduler(newScheduler) {
     scheduler = newScheduler;
@@ -127,14 +153,7 @@ module.exports = {
     // The pane can hide a tab between blur and its queued write. Retire
     // it before measuring the hidden token tree. A later intersection
     // notification is harmless and didShow renders any intervening edits.
-    if (useScheduler && view.visible && view.isHiddenPaneItem()) {
-      // The pane can restore the tab without focusing it before the browser
-      // observes a size change. Request a fresh pre-paint size observation
-      // so didResize can reveal even an unchanged box in that case.
-      view.resizeObserver.unobserve(view.element);
-      view.resizeObserver.observe(view.element);
-      view.didHide();
-    }
+    if (useScheduler) retireHiddenPane(view);
     // Don't proceed if the model was destroyed (see scheduleUpdate; an
     // already-scheduled update can also land after a synchronous destroy).
     if (view.props.model.isDestroyed()) {
@@ -222,45 +241,46 @@ module.exports = {
     )
       view.measureBlockDecorations();
 
-    const autoscroll = view.updateSyncBeforeMeasuringContent(updateMode);
+    // Both phases consume the most recent render's shared rows and requests.
+    // Claim them before mounting decorations, which can hide or rebind the
+    // editor synchronously. A newer render takes over the existing waiter.
+    const render = (view.scheduledRender = useScheduler === true ? {} : null);
+    let autoscroll;
+    try {
+      autoscroll = view.updateSyncBeforeMeasuringContent(updateMode);
+    } catch (error) {
+      if (view.scheduledRender === render) cancelScheduledRender(view);
+      throw error;
+    }
+    if (view.scheduledRender !== render) return;
     if (autoscroll === false) {
+      cancelScheduledRender(view);
       view.updateScheduled = false;
       return;
     }
     if (useScheduler === true) {
       const documentScheduler = getScheduler();
-      view.pendingScheduledUpdates++;
       documentScheduler.readDocument(() => {
-        // The scheduler flushes on a later animation frame, so the editor can
-        // be destroyed between scheduling and this read. A destroyed editor
-        // must never render (see scheduleUpdate); resolve rather than leak the
-        // pending update promise, as every other bail-out in this method does.
         let queuedWriter = false;
         try {
-          if (view.props.model.isDestroyed()) {
-            if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
-            return;
-          }
+          if (!ownsScheduledRender(view, render)) return;
           const restartFrame = view.measureContentDuringUpdateSync(autoscroll);
+          if (view.scheduledRender !== render) return;
           documentScheduler.updateDocument(() => {
             try {
-              // Another writer can destroy the editor after the read above.
-              if (view.props.model.isDestroyed()) {
-                if (view.resolveNextUpdatePromise) view.resolveNextUpdatePromise();
-                return;
-              }
+              if (!ownsScheduledRender(view, render)) return;
               if (restartFrame) {
                 view.updateSync({ useScheduler: true, updateMode });
               } else {
                 view.updateSyncAfterMeasuringContent(updateMode);
               }
             } finally {
-              view.pendingScheduledUpdates--;
+              if (view.scheduledRender === render) view.scheduledRender = null;
             }
           });
           queuedWriter = true;
         } finally {
-          if (!queuedWriter) view.pendingScheduledUpdates--;
+          if (!queuedWriter && view.scheduledRender === render) view.scheduledRender = null;
         }
       });
     } else {
