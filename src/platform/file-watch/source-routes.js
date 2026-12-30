@@ -7,6 +7,10 @@ function add(index, key, route) {
   matches.add(route);
 }
 
+function include(members, routes) {
+  if (routes) for (const route of routes) members.add(route);
+}
+
 // A recursive native source can cover hundreds of expanded folders and
 // documents. Build its reverse lookup only on first delivery after the set
 // of bindings changes. Presence and cancellation remain live on the member.
@@ -47,29 +51,48 @@ module.exports = class FileWatchSourceRoutes {
   }
 
   matches(event) {
-    // A member can match multiple guards, a guard and its main binding, or
-    // both directory bindings during a rebind. Deliver each native hint once.
-    const members = new Set();
-    const include = (routes) => {
-      if (routes) for (const route of routes) members.add(route);
-    };
-    const guards = event.action === "updated" ? null : this.guards.get(event.path.toLowerCase());
+    const guards =
+      event.action === "updated" || !this.guards.size
+        ? null
+        : this.guards.get(event.path.toLowerCase());
     const removals = event.action === "deleted" ? this.removals.get(event.path) : null;
-    include(guards);
-    include(removals);
-    include(this.files.get(event.path));
-    include(this.shallow.get(event.path));
-    let current = event.path;
-    if (this.shallow.size && current !== this.root)
-      include(this.shallow.get(path.dirname(current)));
-    if (this.recursive.size) {
+    const files = this.files.get(event.path);
+    const shallow = this.shallow.get(event.path);
+    const recursive = this.recursive.get(event.path);
+    const parent =
+      event.path !== this.root && (this.shallow.size || this.recursive.size)
+        ? path.dirname(event.path)
+        : null;
+    // Siblings share only inherited directory routes. Never cache an exact
+    // match, a folded guard or a pending removal. Rebinding replaces this
+    // entire index, and the worker still checks each member's live state.
+    const sibling = parent && !guards && !removals && !files && !shallow && !recursive;
+    if (sibling && this.lastParent === parent) {
+      return { members: this.lastMembers, guards, removals };
+    }
+
+    // A member may be reached through several bindings. Preserve the order
+    // of first matches while delivering each native hint just once.
+    const members = new Set();
+    include(members, guards);
+    include(members, removals);
+    include(members, files);
+    include(members, shallow);
+    if (parent) include(members, this.shallow.get(parent));
+    include(members, recursive);
+    if (parent && this.recursive.size) {
+      let current = parent;
       while (true) {
-        include(this.recursive.get(current));
+        include(members, this.recursive.get(current));
         if (current === this.root) break;
-        const parent = path.dirname(current);
-        if (parent === current) break;
-        current = parent;
+        const next = path.dirname(current);
+        if (next === current) break;
+        current = next;
       }
+    }
+    if (sibling) {
+      this.lastParent = parent;
+      this.lastMembers = members;
     }
     return { members, guards, removals };
   }

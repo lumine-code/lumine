@@ -52,6 +52,12 @@ test("a burst outside expanded folders visits only matching subscriptions", asyn
   project.events.clear();
   const routes = source().routes;
   const match = routes.matches.bind(routes);
+  const recursive = routes.recursive.get.bind(routes.recursive);
+  let rootLookups = 0;
+  t.mock.method(routes.recursive, "get", (key) => {
+    if (key === root) rootLookups++;
+    return recursive(key);
+  });
   let candidates = 0;
   t.mock.method(routes, "matches", (event) => {
     const result = match(event);
@@ -65,7 +71,41 @@ test("a burst outside expanded folders visits only matching subscriptions", asyn
   emit(...burst);
   assert.equal(source().routes, routes);
   assert.equal(candidates, burst.length);
+  assert.equal(rootLookups, 1, "siblings share the ancestor walk");
   assert.equal(project.events.size, burst.length);
+});
+
+test("sibling routing keeps exact paths, folded guards and live bindings separate", async (t) => {
+  const { worker, subscribe, emit } = fixture(t);
+  const project = await subscribe("project", root, true);
+  const folder = await subscribe("folder", location("src"));
+  const nested = await subscribe("nested", location("src", "dir"), true);
+  const target = location("src", "open.txt");
+  const file = await subscribe("file", target);
+  const sibling = (name) => ({ action: "updated", path: location("src", name) });
+  emit(sibling("a.txt"), sibling("dir"), sibling("b.txt"), sibling("open.txt"), {
+    action: "deleted",
+    path: location("src", "c.txt"),
+  });
+  assert.equal(project.events.size, 5);
+  assert.equal(folder.events.size, 5);
+  assert.deepEqual([...nested.events.keys()], [location("src", "dir")]);
+  assert.equal(file.checkFile, true);
+  assert.equal(file.nativePresence, true);
+  file.checkFile = false;
+  emit(sibling("d.txt"), { action: "deleted", path: target });
+  assert.equal(file.nativePresence, false);
+  await worker.unsubscribe("folder");
+  emit(sibling("e.txt"), sibling("f.txt"));
+  assert.equal(folder.events.size, 0);
+  assert.equal(project.events.size, 8);
+  assert.equal(project.events.get(target).action, "deleted");
+  await subscribe("replacement", location("src"));
+  emit(sibling("g.txt"), sibling("h.txt"));
+  assert.equal(worker.subscriptions.get("replacement").events.size, 2);
+  nested.rebind = false;
+  emit({ action: "deleted", path: location("src", "DIR") });
+  assert.equal(nested.rebind, true);
 });
 
 test("a pooled source preserves shallow scope, exact path case and folded relocation guards", async (t) => {
