@@ -541,6 +541,38 @@ test("piece summaries recognize surrogate pairs formed and split at edit and buf
   assert.equal(store.hasAstral(), true);
 });
 
+test("typing on one row keeps other cached line geometry and shifts their UTF-16 offsets", (t) => {
+  const rows = Array.from({ length: 600 }, (_, i) => `row-${i}😀`);
+  const store = new TextStore(rows.join("\r\n"));
+  const source = store.getTextSnapshot();
+  const lineStart = t.mock.method(Object.getPrototypeOf(source), "lineStart");
+  const verify = () => {
+    let offset = rows.slice(0, 200).join("\r\n").length + 2;
+    for (let i = 200; i < 360; i++) {
+      assert.equal(store.lineForRow(i), rows[i]);
+      assert.equal(store.lineEndingForRow(i), "\r\n");
+      assert.equal(store.characterIndexForPosition({ row: i, column: 2 }), offset + 2);
+      assert.equal(store.getCharacterAtPosition({ row: i, column: 4 }), rows[i][4]);
+      offset += rows[i].length + 2;
+    }
+  };
+  verify();
+  for (const text of ["x", "😀", "długi", ""]) {
+    const row = 255;
+    store.setTextInRange({ start: { row, column: 1 }, end: { row, column: 3 } }, text);
+    rows[row] = rows[row].slice(0, 1) + text + rows[row].slice(3);
+    lineStart.mock.resetCalls();
+    verify();
+    assert.ok(lineStart.mock.callCount() <= 2, "only the edited line needs fresh geometry");
+    // Force a suffix row to miss the cache while its start is shifted.
+    assert.equal(store.lineForRow(556), rows[556]);
+    assert.equal(store.lineForRow(300), rows[300]);
+  }
+  store.setTextInRange({ start: { row: 270, column: 0 }, end: { row: 270, column: 0 } }, "z");
+  rows[270] = "z" + rows[270];
+  verify();
+});
+
 test("cached line reads remain current after edits, history replay, eviction and reset", () => {
   const store = new TextStore(Array.from({ length: 300 }, (_, i) => `line ${i}\r\n`).join(""));
   const verify = () => {

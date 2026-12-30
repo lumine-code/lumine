@@ -559,6 +559,8 @@ class TextStore {
   #resetGeneration = 0;
   #lines = [];
   #lastLine = null;
+  #editRow = -1;
+  #suffixShift = 0;
   #wordIndex;
 
   constructor(text = "", { wordIndex = true } = {}) {
@@ -594,19 +596,44 @@ class TextStore {
     // Replace the collided slot directly, keeping the same 256-row bound.
     const slot = row % 256;
     let line = this.#lines[slot];
-    if (line?.row === row) return line;
+    if (line?.row === row) {
+      if (row > this.#editRow && line.shift !== this.#suffixShift) {
+        line.start += this.#suffixShift - line.shift;
+        line.shift = this.#suffixShift;
+      }
+      return line;
+    }
     const text = this.#text;
     const start = text.lineStart(row);
     const last = row === text.lineCount - 1;
     const end = last ? text.length : text.lineStart(row + 1);
     const ending = last ? "" : text.charCodeAt(end - 2) === 13 ? "\r\n" : "\n";
-    line = { row, start, length: end - start - ending.length, ending };
+    line = { row, start, length: end - start - ending.length, ending, shift: this.#suffixShift };
     this.#lines[slot] = line;
     return line;
   }
-  #invalidateLines() {
-    this.#lines.length = 0;
+  #invalidateLines(change) {
     this.#lastLine = null;
+    // Typing on one line leaves all other lengths and endings intact. Move
+    // later starts lazily by the physical UTF-16 delta, including on undo.
+    // Keep a single pivot, so neither typing nor distant edits scan the cache.
+    if (change) {
+      const row = change.oldStart.row;
+      if (
+        row === change.oldEnd.row &&
+        row === change.newEnd.row &&
+        (this.#editRow === -1 || this.#editRow === row)
+      ) {
+        this.#editRow = row;
+        this.#suffixShift += change.newEndIndex - change.oldEndIndex;
+        const slot = row % 256;
+        if (this.#lines[slot]?.row === row) this.#lines[slot] = undefined;
+        return;
+      }
+    }
+    this.#lines.length = 0;
+    this.#editRow = -1;
+    this.#suffixShift = 0;
   }
   lineEndingForRow(row) {
     return this.#line(row)?.ending;
@@ -1001,7 +1028,7 @@ class TextStore {
         this.#changes.splice(oldStart, extent(removed), extent(inserted), removed, inserted);
         draft.commit();
         this.#wordIndex?.invalidate(oldStart.row, oldEnd.row, newEnd.row);
-        this.#invalidateLines();
+        this.#invalidateLines(change);
         this.#revision++;
       },
       dispose: () => {
