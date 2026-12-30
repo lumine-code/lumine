@@ -403,16 +403,26 @@ class TreeSitterParser {
   // An opted-in grammar guarantees that changing only the tail of this
   // field cannot change its production or the scanner state at the newline.
   // Keep the first character and the preceding dot outside the edit.
-  static reuseMember({ previous, text, edits, revision }, ranges, policy) {
+  static reuseMember({ previous, text, edits, revision }, ranges, policy, comparison = null) {
     if (
       !previous ||
-      edits.length !== 1 ||
+      !edits.length ||
+      (edits.length !== 1 && !comparison) ||
       typeof policy.parent !== "string" ||
       typeof policy.field !== "string" ||
       !Array.isArray(policy.reserved)
     )
       return null;
-    const { startIndex, oldEndIndex, newEndIndex } = edits[0];
+    const { startIndex, oldEndIndex } = edits[0];
+    const newEndIndex = edits.at(-1).newEndIndex;
+    if (comparison) {
+      let end = startIndex;
+      for (const edit of edits) {
+        if (edit.startIndex !== end || edit.oldEndIndex !== end || edit.newEndIndex <= end)
+          return null;
+        end = edit.newEndIndex;
+      }
+    }
     const source = sourceOf(previous);
     if (
       startIndex < 2 ||
@@ -453,15 +463,29 @@ class TreeSitterParser {
     // included ranges. Never modify a tree retained by an earlier reader.
     const tree = this.prepareTree(previous, text, { edits });
     let verified = false;
+    let baseline;
     try {
       const updated = tree.rootNode.descendantForIndex(startIndex - 1);
-      verified =
-        updated?.startIndex === leaf.startIndex &&
-        updated.endIndex === newEndIndex &&
-        sameRanges(tree.getIncludedRanges(), ranges);
-      if (!verified) return null;
-      return publish(tree, text, revision, true, ranges?.length === 1, [], previous.revision);
+      if (
+        updated?.startIndex !== leaf.startIndex ||
+        updated.endIndex !== newEndIndex ||
+        !sameRanges(tree.getIncludedRanges(), ranges)
+      )
+        return null;
+      if (comparison) baseline = this.prepareTree(comparison.previous, text, comparison);
+      const changed = baseline ? baseline.getChangedRanges(tree) : [];
+      verified = true;
+      return publish(
+        tree,
+        text,
+        revision,
+        true,
+        ranges?.length === 1,
+        changed,
+        (comparison?.previous ?? previous).revision,
+      );
     } finally {
+      if (!runtime.failure) baseline?.delete();
       if (!verified && !runtime.failure) tree.delete();
     }
   }

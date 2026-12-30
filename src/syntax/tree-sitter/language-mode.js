@@ -2,6 +2,7 @@ const { Node } = require("web-tree-sitter");
 const runtime = require("./runtime");
 const { boundedQueryRange, QueryBudgetExceeded } = require("./query/query-budget");
 const TreeSitterParser = require("./parser");
+const pendingMember = require("./pending-member");
 const treeReuse = require("./tree-reuse");
 const HighlightCache = require("./highlighting/highlight-cache");
 const {
@@ -235,6 +236,10 @@ class TreeSitterLanguageMode {
         }
         this.wakeLayerReuse?.();
         for (const layer of this.getAllLanguageLayers()) {
+          if (layer?.pendingMember) {
+            if (pendingMember.extend(layer, batch)) continue;
+            layer.pendingMember = null;
+          }
           layer?.parseAbort?.abort();
         }
         queueMicrotask(() => {

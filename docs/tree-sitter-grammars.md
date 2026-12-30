@@ -260,6 +260,8 @@ The optional `treeSitter.memberIdentifier` declaration names the `parent` node t
 
 The worker checks the original leaf, the preceding dot, the unchanged first character and the line ending. Both names must fit in 256 characters. The worker edits a private tree copy and checks its new bounds and included ranges. Queries read the new text, so capitalization can change highlighting even when node types stay the same. The native change flags on that copy describe the edit for the next parse. They do not require another paint. The first character after a dot, keywords and edits in a tree with syntax errors use the regular parser.
 
+If another key arrives during the first parse after the dot, the worker can finish that parse privately while adjacent ASCII identifier characters are appended. Only the result for the latest revision can be published. The worker verifies the completed leaf and current parser ranges, then computes changes against the last published tree. This matters when an unfinished expression previously included part of the next line. A deletion, a separate edit or a change of syntax configuration ends the reuse opportunity.
+
 ### Runtime snapshots and updates
 
 The editor loads portable grammar `.wasm` files through `web-tree-sitter`. Grammar packages remain platform-independent. The native Node-API and Wasmtime experiment is archived; it is not an editor dependency.

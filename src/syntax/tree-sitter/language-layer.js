@@ -18,6 +18,7 @@ const {
   QueryBudgetExceeded,
 } = require("./query/query-budget");
 const TreeSitterParser = require("./parser");
+const pendingMember = require("./pending-member");
 const { moveCheckpoint, rootMoveCheckpoint } = require("./input/pending-move");
 const treeReuse = require("./tree-reuse");
 const {
@@ -302,6 +303,7 @@ class LanguageLayer {
     const release = (callback) => captureLifecycleError(failures, callback);
     release(() => this.languageMode.invalidateSyntaxSnapshot());
     release(() => this.parseAbort?.abort());
+    this.pendingMember = null;
     this.backgroundTree = null;
     this.errorFreeTree = null;
     this.moveCheckpoint = null;
@@ -1312,6 +1314,9 @@ class LanguageLayer {
       }
     }
     const member = this.grammar.queryPaths?.memberIdentifier;
+    const pending = this.pendingMember;
+    this.pendingMember = null;
+    let memberCapture;
     if (
       member &&
       this.languageMode.scopedPresentation &&
@@ -1323,7 +1328,21 @@ class LanguageLayer {
       (!includedRanges || includedRanges.length === 1)
     ) {
       const capture = this.languageMode.document.capture(this.backgroundTree);
-      const reused = TreeSitterParser.reuseMember(capture, includedRanges, member);
+      memberCapture = capture;
+      // The first letter may have changed syntax beyond the edited line.
+      // Compare against the last published tree, never the intermediate one.
+      const reused =
+        pending?.tree &&
+        pending.revision === revision &&
+        pendingMember.current(this, pending) &&
+        capture.previous
+          ? TreeSitterParser.reuseMember(
+              this.languageMode.document.capture(pending.tree),
+              includedRanges,
+              member,
+              capture,
+            )
+          : TreeSitterParser.reuseMember(capture, includedRanges, member);
       if (reused) {
         this.languageMode.backgroundSnapshots.add(reused);
         this.languageMode.parseDetails.set(reused, { incremental: true, verifiedEdit: true });
@@ -1344,9 +1363,26 @@ class LanguageLayer {
       });
       if (tree?.then) {
         params.async = true;
+        if (memberCapture) this.pendingMember = pendingMember.start(this, memberCapture);
         return tree
-          .then((result) => this._applyParsedTree(result, context))
+          .then((result) => {
+            const candidate = this.pendingMember;
+            if (
+              candidate &&
+              result &&
+              !controller.signal.aborted &&
+              candidate.revision > revision &&
+              result.revision === revision
+            ) {
+              // Only the retry can publish, after checking the new layer ranges.
+              candidate.tree = result;
+              return;
+            }
+            this.pendingMember = null;
+            return this._applyParsedTree(result, context);
+          })
           .finally(() => {
+            if (!this.pendingMember?.tree) this.pendingMember = null;
             if (this.parseAbort === controller) this.parseAbort = null;
           });
       }
