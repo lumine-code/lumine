@@ -108,8 +108,6 @@ function applyEdits(editor, selections, edits, { step, options }, expectedRevisi
 module.exports = function mutateSelections(editor, fn, groupingInterval = 0, operation) {
   return editor.transact(groupingInterval, () =>
     editor.mergeIntersectingSelections(() => {
-      // Capture the only target before callbacks can add another cursor.
-      if (editor.selections.length === 1) return [fn(editor.selections[0], 0)];
       const selections = editor.getSelectionsOrderedByBufferPosition();
       if (selections.length >= MIN_EDITS && operation) {
         const revision = editor.getBuffer().getTextRevision();

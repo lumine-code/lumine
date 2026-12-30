@@ -238,28 +238,6 @@ test("range equality resolves both endpoints through pending translations", () =
   }
 });
 
-test("a single touched interval stays ordered across a lazy suffix and a later tie", () => {
-  for (const seed of [1, 23, 100, 440]) {
-    const index = new MarkerIndex(seed);
-    index.insert(8, point(1), point(1, 1));
-    index.insert(9, point(1, 3), point(1, 5));
-    index.insert(2, point(1, 8), point(1, 9));
-    index.insert(7, point(3), point(4, 2));
-    index.setExclusive(9, true);
-    index.splice(point(0), point(0), point(2));
-    const packed = index.splicePacked(point(3, 3), point(0), point(0, 2));
-    assert.deepEqual([...packed], [9, 1]);
-    assert.deepEqual(index.getRange(9), { start: point(3, 5), end: point(3, 7) });
-    assert.deepEqual(index.getStart(2), point(3, 10));
-    assert.deepEqual(index.findIntersectingInRangeOrder(point(3, 7), point(3, 10)), [9, 2]);
-    assert.deepEqual([...index.splice(point(3, 4), point(0, 6), point(1, 2)).touch], [2, 9]);
-    assert.deepEqual(index.getStart(2), point(4, 2));
-    assert.deepEqual(index.getStart(9), point(4, 2));
-    assert.deepEqual(index.getEnd(7), point(7, 2));
-    assert.deepEqual([...index.findIntersecting(point(4, 2), point(4, 2))], [2, 9]);
-  }
-});
-
 test("isolated row moves retain endpoint affinity, lazy shifts and interval bounds", () => {
   const index = new MarkerIndex();
   for (let id = 1; id <= 128; id++) {

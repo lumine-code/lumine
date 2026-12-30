@@ -14,35 +14,6 @@ describe("TextEditor", () => {
     beforeEach(() => {
       selection = editor.getLastSelection();
     });
-    it("edits a single selection without sorting and rechecks overlaps created by a listener", async (t) => {
-      const sorted = t.mock.method(editor, "getSelectionsOrderedByBufferPosition");
-      const before = editor.getText();
-      await editor.insertText("x");
-      assert.equal(sorted.mock.callCount(), 0);
-      assert.equal(editor.getText(), "x" + before);
-      await editor.undo();
-      assert.equal(editor.getText(), before);
-      const inserted = t.mock.fn(() => {
-        editor.addSelectionForBufferRange([
-          [0, 0],
-          [0, 2],
-        ]);
-      });
-      const subscription = editor.onDidInsertText(inserted);
-      try {
-        await editor.insertText("y");
-      } finally {
-        subscription.dispose();
-      }
-      assert.equal(inserted.mock.callCount(), 1);
-      assert.equal(editor.getText(), "y" + before);
-      assert.equal(editor.getCursorCount(), 1);
-      assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
-        [0, 0],
-        [0, 2],
-      ]);
-    });
-
     describe(".splitSelectionsIntoLines()", () => {
       it("splits all multi-line selections into one selection per line", () => {
         editor.setSelectedBufferRange([

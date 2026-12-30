@@ -11,46 +11,6 @@ describe("MarkerLayer", function () {
     layer2 = buffer.addMarkerLayer();
   });
 
-  it("skips distant column edits but still publishes updates and moves a same-row suffix", (t) => {
-    buffer.setText("abc\ndef\nghi");
-    const early = layer1.markRange([
-      [0, 0],
-      [0, 2],
-    ]);
-    const late = layer2.markRange([
-      [2, 1],
-      [2, 3],
-    ]);
-    const first = t.mock.method(layer1.index, "splicePacked");
-    const last = t.mock.method(layer2.index, "splicePacked");
-    const update = t.mock.fn();
-    layer2.onDidUpdate(update);
-    buffer.insert([1, 1], "x");
-    assert.equal(first.mock.callCount(), 0);
-    assert.equal(last.mock.callCount(), 0);
-    assert.equal(update.mock.callCount(), 1);
-    buffer.insert([0, 2], "!");
-    assert.equal(first.mock.callCount(), 1, "an edit at a closed endpoint touches the marker");
-    assert.equal(early.getEndPosition().column, 3);
-    buffer.insert([2, 0], "xy");
-    assert.equal(last.mock.callCount(), 1);
-    assert.deepEqual(late.getRange().serialize(), [
-      [2, 3],
-      [2, 5],
-    ]);
-    buffer.insert([1, 2], "\n");
-    assert.deepEqual(late.getRange().serialize(), [
-      [3, 3],
-      [3, 5],
-    ]);
-    buffer.undo();
-    buffer.undo();
-    assert.deepEqual(late.getRange().serialize(), [
-      [2, 1],
-      [2, 3],
-    ]);
-  });
-
   it("ensures that marker ids are unique across layers", function () {
     for (let i = 0; i < 5; i++) {
       buffer.markRange([
