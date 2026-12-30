@@ -45,6 +45,7 @@ const FEATURE_ASYNC_PARSE = true;
 const PARSE_JOB_LIMIT_MICROS = 5000;
 const EDIT_PARSE_LIMIT_MICROS = 2000;
 const LARGE_BUFFER_ASYNC_THRESHOLD = 512 * 1024;
+const WORKER_EDIT_SLICE_THRESHOLD = 64 * 1024;
 // Parsing is only one subscriber on the input path. Even a completed 5 ms
 // update is too costly to repeat at every key event alongside the package fleet.
 const SLOW_SYNCHRONOUS_UPDATE_MS = 4;
@@ -164,6 +165,7 @@ class TreeSitterLanguageMode {
     this.syntaxRequestEpoch = 0;
     this.publicationPending = true;
     this.publicationRanges = new TreeSitterRangeList();
+    this.scopedPresentation = scopedPresentation;
     this.highlightRangeWaiters = scopedPresentation ? new Set() : null;
     this.grammar = grammar;
     this.grammarRegistry = grammars ?? grammar.registry;
@@ -2453,6 +2455,19 @@ class TreeSitterLanguageMode {
 
   shouldBudgetSynchronousParse() {
     return this.useAsyncParsing && this.isLargeBuffer();
+  }
+
+  shouldSliceLayerUpdate(previous, ranges) {
+    if (this.shouldBudgetSynchronousParse()) return true;
+    if (!this.scopedPresentation || !this.useAsyncParsing || !previous) return false;
+    // A one-character edit can revisit thousands of statements in a flat
+    // module. Let a newer worker edit interrupt it without imposing the
+    // large-document quiet period on ordinary typing or small injections.
+    const span = ranges?.length
+      ? ranges.at(-1).endIndex - ranges[0].startIndex
+      : this.buffer.getLength();
+    // Resuming from a tree with errors would force a fresh parse.
+    return span >= WORKER_EDIT_SLICE_THRESHOLD && !previous.rootNode.hasError;
   }
 
   // A timed-out slice or a slow non-interruptible stage switches subsequent

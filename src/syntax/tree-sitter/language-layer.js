@@ -1321,7 +1321,7 @@ class LanguageLayer {
         signal: controller.signal,
         depth: this.depth,
         layer: this,
-        resumable: this.languageMode.shouldBudgetSynchronousParse(),
+        resumable: this.languageMode.shouldSliceLayerUpdate(this.backgroundTree, parseRanges),
       });
       if (tree?.then) {
         params.async = true;

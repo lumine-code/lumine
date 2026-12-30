@@ -50,6 +50,8 @@ Interactive whitespace input captures an already-current forest immediately when
 
 ## Scheduling and resource budgets
 
+An incremental edit can revisit thousands of statements even when only one identifier changed. For a live worker layer spanning at least 65,536 UTF-16 units, a clean previous tree allows the parser to yield after its first time slice. A later keystroke can then cancel the obsolete parse. This also applies to Python inside an IPython cell. Small layers keep their synchronous updates. The existing large-document policy still takes precedence.
+
 The live worker counts physical splices before transaction compaction. A synchronized batch of 128 or more splices can require a full root parse even below the large document threshold. The first such batch starts on the cancellable parser path. Further batches that overtake it share the existing quiet period. Input that requires the current syntax can still wake the parser immediately. The buffer publishes every edit in order, including undo and redo. Private indentation drafts and synchronous editor history keep their ordinary scheduling.
 
 The renderer waits for a pause in editing before releasing collected syntax trees. The dedicated worker can release them between jobs during continuous input. It uses the same asynchronous disposal queue and two millisecond allowance per turn. A single native destructor can take longer. A tree still referenced by a node or cursor stays alive.
