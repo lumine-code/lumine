@@ -31,8 +31,19 @@ function releaseLayout(view) {
   view.removeAttribute("data-pane-layout-inactive");
 }
 
+function choseAnotherTarget(document, previous) {
+  const current = document.activeElement;
+  return (
+    current &&
+    current !== previous &&
+    current !== document.body &&
+    current !== document.documentElement
+  );
+}
+
 class PaneElement extends HTMLElement {
   #activation = 0;
+  #fallbackView;
   #fileProgress;
   #retainedEditors = new Map();
   #lastHidden = new WeakMap();
@@ -98,7 +109,7 @@ class PaneElement extends HTMLElement {
       if (event.target !== this) return;
       const view = this.getActiveView();
       if (view) {
-        view.focus();
+        if (view !== this.#fallbackView) view.focus();
         event.stopPropagation();
       }
     };
@@ -190,22 +201,32 @@ class PaneElement extends HTMLElement {
   // context beyond `body`. The pane element itself (tabindex -1) is what keeps
   // keystrokes in this pane. A view can also move focus to a separate field.
   focusActiveView() {
-    const view = this.getActiveView();
+    this.#focusView(this.getActiveView());
+  }
+
+  #focusView(view, preserveScroll = false) {
+    const activation = this.#activation;
     if (view) {
       const document = this.ownerDocument;
       const previous = document.activeElement;
-      view.focus();
-      const current = document.activeElement;
+      if (preserveScroll && view.localName === "lumine-text-editor")
+        view.focus({ preventScroll: true });
+      else view.focus();
       if (
-        view.contains(current) ||
-        (current &&
-          current !== previous &&
-          current !== document.body &&
-          current !== document.documentElement)
+        activation !== this.#activation ||
+        view.contains(document.activeElement) ||
+        choseAnotherTarget(document, previous)
       )
         return;
     }
-    this.focus();
+    // The pane's focus handler must not retry a no-op on the same item.
+    const fallback = this.#fallbackView;
+    this.#fallbackView = view;
+    try {
+      this.focus({ preventScroll: true });
+    } finally {
+      this.#fallbackView = fallback;
+    }
   }
 
   activated() {
@@ -258,7 +279,8 @@ class PaneElement extends HTMLElement {
         this.visibleItemView.removeAttribute("data-active-pane-item");
       return;
     }
-    const hasFocus = this.hasFocus();
+    const previousFocus = this.ownerDocument.activeElement;
+    const hasFocus = this.contains(previousFocus);
     const movingView = this.model.movingItem && this.views.getView(this.model.movingItem);
     const retainsMovingFocus = movingView?.contains(this.ownerDocument.activeElement);
     const itemView = this.views.getView(item);
@@ -297,12 +319,12 @@ class PaneElement extends HTMLElement {
       activation === this.#activation &&
       hasFocus &&
       !retainsMovingFocus &&
+      !choseAnotherTarget(this.ownerDocument, previousFocus) &&
       !itemView.contains(this.ownerDocument.activeElement)
     ) {
       // The pane already owned focus. Preserve the surrounding viewport
       // while the editor restores its own scroll position and hidden input.
-      if (itemView.localName === "lumine-text-editor") itemView.focus({ preventScroll: true });
-      else itemView.focus();
+      this.#focusView(itemView, true);
     }
   }
 

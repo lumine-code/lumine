@@ -722,6 +722,40 @@ describe("PaneElement", function () {
   });
 
   describe("when the pane element is focused", function () {
+    it("keeps keyboard input in the pane when switching to an unfocusable tab", async () => {
+      const previous = copyableElement("div");
+      const input = document.createElement("input");
+      previous.appendChild(input);
+      previous.setAttribute("data-retain-pane-layout", "");
+      pane.activateItem(previous);
+      globalThis.attachToDOM(paneElement);
+      input.focus();
+      assert.ok(document.activeElement === input);
+      pane.activateItem(copyableElement("div"));
+      assert.ok(document.activeElement === paneElement, "immediate pane fallback");
+      await new Promise(requestAnimationFrame);
+      assert.ok(document.activeElement === paneElement, "fallback survived layout");
+    });
+
+    it("honors focus chosen by an attachment hook during a tab switch", (t) => {
+      const previous = copyableElement("div");
+      const next = copyableElement("div");
+      previous.tabIndex = next.tabIndex = -1;
+      const field = document.createElement("input");
+      pane.activateItem(previous);
+      globalThis.attachToDOM(paneElement);
+      globalThis.attachToDOM(field);
+      previous.focus();
+      assert.ok(document.activeElement === previous);
+      const attach = lumine.views.didAttachPaneItem.bind(lumine.views);
+      t.mock.method(lumine.views, "didAttachPaneItem", (...args) => {
+        attach(...args);
+        if (args[0] === next) field.focus();
+      });
+      pane.activateItem(next);
+      assert.ok(document.activeElement === field, "the newer focus must win");
+    });
+
     it("transfers focus to the active view", function () {
       const item = copyableElement("div");
       item.tabIndex = -1;
