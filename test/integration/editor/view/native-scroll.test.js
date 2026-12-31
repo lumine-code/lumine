@@ -884,6 +884,41 @@ describe("Native document scrolling", () => {
     assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(point));
   });
 
+  it("extends a gutter selection through a reversal without measuring text columns", (t) => {
+    const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const point = { clientX: rect.left - 10, clientY: rect.top + 90 };
+    const anchor = view.screenPositionForMouseEvent(point).row;
+    const hit = t.mock.method(view, "screenPositionForPixelPosition");
+    view.didMouseDownOnLineNumberGutter({ ...point, button: 0, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    view.updateSync();
+
+    port.scrollTop += 100;
+    port.dispatchEvent(new Event("scroll"));
+    assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+      [anchor, 0],
+      [anchor + 6, 0],
+    ]);
+
+    // The port can move in the other direction before the release reaches
+    // the application. Resolve the final row even over the middle of a line.
+    port.scrollTop -= 160;
+    window.dispatchEvent(new MouseEvent("mouseup", { ...point, clientX: rect.left + 90 }));
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.deepEqual(editor.getSelectedBufferRange().serialize(), [
+      [anchor - 3, 0],
+      [anchor + 1, 0],
+    ]);
+    assert.ok(editor.getLastSelection().isReversed());
+    assert.equal(hit.mock.callCount(), 0, "row selection does not need a glyph hit test");
+    assert.equal(view.stopDragging, null);
+  });
+
   it("integrates edge motion over elapsed time at different refresh rates", (t) => {
     const { view, element } = mount(t);
     const rect = view.refs.contentViewport.getBoundingClientRect();
@@ -896,6 +931,49 @@ describe("Native document scrolling", () => {
     const at60 = travel(60);
     assert.ok(at60 > 0);
     assert.ok(Math.abs(travel(120) - at60) < 0.01);
+  });
+
+  it("moves the mounted rows between selection changes during a slow edge drag", (t) => {
+    const { editor, element, view, port } = mount(t);
+    element.setScrollTop(2000);
+    element.setUpdatedSynchronously(false);
+    view.updateSync();
+    const rect = view.refs.contentViewport.getBoundingClientRect();
+    const press = { clientX: rect.left + 70, clientY: rect.top + 90, detail: 1, button: 0 };
+    const edge = { clientX: press.clientX, clientY: rect.bottom - 30 };
+    const drag = t.mock.method(view, "handleMouseDragUntilMouseUp");
+    view.didMouseDownOnContent(press);
+    t.after(() => view.stopDragging?.());
+    const { didDrag } = drag.mock.calls[0].arguments[0];
+    didDrag(edge);
+    const anchor = editor.getLastSelection().getTailScreenPosition();
+    const head = editor.getCursorScreenPosition();
+    const before = element.getScrollTop();
+    const query = t.mock.method(view, "queryDecorationsToRender");
+    const layouts = [];
+    const subscription = element.onDidLayoutVisibleLines(({ scrollTop }) =>
+      layouts.push(scrollTop),
+    );
+    t.after(() => subscription.dispose());
+    for (let i = 0; i < 4; i++) {
+      didDrag(edge, true, 1000 / 120);
+      assert.deepEqual(view.screenPositionForMouseEvent(edge), head);
+      assert.deepEqual(editor.getCursorScreenPosition(), head);
+      assert.equal(layouts.at(-1), element.getScrollTop());
+      assertRow(view, head.row, head.row * view.getLineHeight() - element.getScrollTop());
+      assertThumb(view, element.getScrollTop());
+    }
+    assert.ok(element.getScrollTop() > before);
+    assert.ok(Math.abs(port.scrollTop - element.getScrollTop() * 2) <= 1);
+    assert.equal(layouts.length, 4);
+    assert.equal(query.mock.callCount(), 0, "a stationary head needs no new decorations");
+
+    const moved = { ...edge, clientY: edge.clientY + 20 };
+    didDrag(moved);
+    assert.ok(query.mock.callCount() > 0, "advancing the head must repaint the selection");
+    assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+    assert.deepEqual(editor.getCursorScreenPosition(), view.screenPositionForMouseEvent(moved));
+    assert.ok(editor.getCursorScreenPosition().row > head.row);
   });
 
   it("keeps modified wheel input on the editor clock and updates both selection endpoints", async (t) => {

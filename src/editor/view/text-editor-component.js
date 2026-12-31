@@ -428,11 +428,6 @@ module.exports = class TextEditorComponent {
     return updateCycle.updateOffscreenAutoHeightLayout(this);
   }
 
-  // Smooth scrolling normally changes only the viewport position. If the
-  // mounted tiles still cover that viewport and no other editor work is
-  // pending, update the three position-dependent DOM regions directly.
-  // Everything else retains the complete update path as its correctness
-  // fallback.
   updateScrollAnimationFrame({ horizontal, vertical }) {
     if (this.extendSelectionOnScroll) {
       const model = this.props.model;
@@ -440,6 +435,13 @@ module.exports = class TextEditorComponent {
       if (this.props.model !== model || model.isDestroyed() || !this.attached || !this.visible)
         return false;
     }
+    return this.renderScrollFrame(horizontal, vertical);
+  }
+
+  // Edge drags have already extended the selection. Share the position-only
+  // path without processing that pointer again as an incoming wheel event.
+  // Moving the head or changing a decoration schedules a normal render.
+  renderScrollFrame(horizontal, vertical) {
     if (!this.canUpdateForScrollOnly(horizontal, vertical)) {
       this.updateSync({ updateMode: UPDATE_MODE_NORMAL });
       return false;

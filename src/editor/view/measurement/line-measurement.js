@@ -106,10 +106,17 @@ function measureHorizontalPositionsOnLine(
   }
 }
 
-function screenPositionForPixelPosition(view, { top, left }, options) {
+function screenRowForPixelPosition(view, top) {
   view.flushBlockProjection();
+  return Math.min(
+    view.rowForPixelPosition(top),
+    view.props.model.getApproximateScreenLineCount() - 1,
+  );
+}
+
+function screenPositionForPixelPosition(view, { top, left }, options) {
+  const row = screenRowForPixelPosition(view, top);
   const { model } = view.props;
-  const row = Math.min(view.rowForPixelPosition(top), model.getApproximateScreenLineCount() - 1);
 
   let screenLine = view.renderedScreenLineForRow(row);
   if (!screenLine) {
@@ -210,4 +217,8 @@ function screenPositionForPixelPosition(view, { top, left }, options) {
   return Point(row, Math.min(endColumn, startColumn + column));
 }
 
-module.exports = { measureHorizontalPositionsOnLine, screenPositionForPixelPosition };
+module.exports = {
+  measureHorizontalPositionsOnLine,
+  screenRowForPixelPosition,
+  screenPositionForPixelPosition,
+};

@@ -2,6 +2,7 @@ const Point = require("../../../text/point");
 const Range = require("../../../text/range");
 const AnimationFrame = require("../../../ui/animation-frame");
 const { ceilToPhysicalPixelBoundary } = require("../component-helpers");
+const { screenRowForPixelPosition } = require("../measurement/line-measurement");
 
 const MOUSE_DRAG_AUTOSCROLL_MARGIN = 40;
 const DRAG_FRAME_MS = 1000 / 60;
@@ -72,7 +73,8 @@ function dragSelection(view, event, moved, extend, verticalOnly, elapsed) {
   if (view.stopDragging !== owner) return false;
   extend(event);
   if (view.stopDragging !== owner) return false;
-  if (scrolled || view.updateScheduled) view.updateSync();
+  if (scrolled) view.renderScrollFrame(view.scrollLeftPending, view.scrollTopPending);
+  else if (view.updateScheduled) view.updateSync();
   return scrolled;
 }
 
@@ -225,7 +227,11 @@ function didMouseDownOnLineNumberGutter(view, event) {
   // Only handle mousedown events for left mouse button
   if (button !== 0) return;
 
-  const clickedScreenRow = view.screenPositionForMouseEvent(event).row;
+  // The gutter selects whole rows even if the drag crosses a very long
+  // or bidirectional line. Only its vertical position is relevant.
+  const rowAt = (event) =>
+    screenRowForPixelPosition(view, view.pixelPositionForMouseEvent(event).top);
+  const clickedScreenRow = rowAt(event);
   const startBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, 0]).row;
 
   if (
@@ -268,7 +274,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
   if (model.isDestroyed()) return;
   const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
   const extend = (event) => {
-    const dragRow = view.screenPositionForMouseEvent(event).row;
+    const dragRow = rowAt(event);
     const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
     model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
       reversed: dragRow < initialScreenRange.start.row,

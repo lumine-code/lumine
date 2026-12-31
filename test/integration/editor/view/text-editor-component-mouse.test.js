@@ -1892,7 +1892,9 @@ describe("TextEditorComponent", () => {
         else component.didMouseDownOnContent(at);
         t.after(() => component.stopDragging?.());
         const start = editor.getSelectedBufferRange();
-        const hit = t.mock.method(component, "screenPositionForMouseEvent");
+        // Both gestures project the pointer into the viewport. Only a text
+        // selection needs to resolve the column in the resulting row.
+        const hit = t.mock.method(component, "pixelPositionForMouseEvent");
         await getNextAnimationFramePromise();
         assert.equal(hit.mock.callCount(), 0);
 
