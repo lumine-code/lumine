@@ -96,6 +96,28 @@ function assertThumb(view, top) {
 describe("Native document scrolling", () => {
   beforeEach((t) => enableScrollMotion(t));
 
+  it("keeps status animations paused across a handoff between scrolling and typing", async (t) => {
+    const { editor, element, view } = mount(t, { cursorBlinkResumeDelay: 10000 });
+    const active = () => document.body.hasAttribute("data-lumine-input-active");
+    const activity = require("../../../../src/ui/input-activity");
+    t.after(() => activity.stopScrolling(window));
+    element.focus();
+    view.resumeCursorBlinking();
+    await conditionPromise(() => !active(), "wait for any previous gesture to end");
+
+    // A keyboard or thumb step can arrive without a wheel event.
+    assert.ok(view.applyScrollDelta(0, 20, { smooth: false }));
+    assert.ok(active());
+    editor.setCursorBufferPosition([4, 1], { autoscroll: false });
+    assert.equal(view.cursorsBlinking, false);
+    activity.stopScrolling(window);
+    assert.ok(active(), "the active caret still owns the pause");
+    assert.ok(view.applyScrollDelta(0, 20, { smooth: false }));
+    view.resumeCursorBlinking();
+    assert.ok(active(), "resuming blinking must not end the second gesture");
+    await conditionPromise(() => !active(), "resume status animation after scrolling stops");
+  });
+
   for (const action of ["scrollToBottom", "thumb", "native"])
     it(`reaches the exact wrapped end via ${action} before background indexing finishes`, (t) => {
       const { editor, element, view, port } = narrowDocument(t);

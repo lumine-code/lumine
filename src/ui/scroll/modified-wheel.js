@@ -1,5 +1,7 @@
 "use strict";
 
+const inputActivity = require("../input-activity");
+
 // An always-cancelable wheel handler anywhere above a scrollport makes
 // Chromium wait for the renderer. Switch to blocking only where the editor
 // must take over a gesture from the browser.
@@ -127,6 +129,7 @@ function watch(window) {
     (event) => {
       if (event.target !== window) return;
       modified = false;
+      inputActivity.stopScrolling(window);
       release();
     },
     options,
@@ -135,6 +138,7 @@ function watch(window) {
   window.addEventListener(
     "wheel",
     (event) => {
+      if (event.deltaX || event.deltaY) inputActivity.noteScroll(window);
       if (event.isTrusted) {
         trackOwner(event);
         return modifiers(event);
@@ -174,6 +178,7 @@ function watch(window) {
           if (binding.panel) setPassThrough(binding.element, false);
           if (!bindings.size) {
             if (timer != null) window.clearTimeout(timer);
+            inputActivity.stopScrolling(window);
             controller.abort();
             windows.delete(window);
           }

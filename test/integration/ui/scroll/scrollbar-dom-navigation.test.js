@@ -662,6 +662,28 @@ describe("DOM scrollbar navigation", () => {
     assert.equal(repaint.mock.callCount(), 1);
   });
 
+  it("pauses status animation for a moving keyboard page, including a non-editor list", (t) => {
+    const activity = require("../../../../src/ui/input-activity");
+    const active = () => document.body.hasAttribute("data-lumine-input-active");
+    enableMotion();
+    element.focus();
+    activity.stopScrolling(window);
+    t.after(() => activity.stopScrolling(window));
+    element.dispatchEvent(new Event("scroll"));
+    assert.equal(active(), false, "an idle scroll notification must not start a gesture");
+    element.dispatchEvent(new Event("scrollend"));
+    sendKey(element, "keydown", "PageDown");
+    try {
+      assert.equal(binding.active, true);
+      element.scrollTop = 10;
+      element.dispatchEvent(new Event("scroll"));
+      assert.ok(active());
+    } finally {
+      sendKey(element, "keyup", "PageDown");
+      binding.interrupt();
+    }
+  });
+
   it("reports step completion across queued taps, interruption and disposal", async () => {
     enableMotion();
     element.focus();

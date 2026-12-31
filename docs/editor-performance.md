@@ -16,7 +16,9 @@ The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) c
 
 ### Measuring stylesheet invalidation
 
-For an indicator that should pause while the focused editor holds a steady caret, match `body:is(.is-blurred, [data-lumine-input-active])` followed by the indicator's own class. The editor updates this state on focus, input, idle blinking and release. It is local to the document. Repeated changes to the selection within one typing burst leave the attribute untouched.
+For an indicator that should pause during input, match `body:is(.is-blurred, [data-lumine-input-active])` followed by the indicator's own class. The signal is local to the document. It stays active while the focused editor holds a steady caret or scrolling is in progress. Repeated selection changes, frames and wheel reversals extend the same pause without rewriting the attribute. Typing can keep an animation paused after scrolling stops and vice versa.
+
+Measure scrolling immediately after a typing burst while the language server reports progress. Repeat with just the status animation paused and again after the server goes idle. Even a small icon with stepped timing can compete with the compositor. Check both the indicator and the editor after a keyboard scroll, a wheel gesture over a nested list and a move to another window.
 
 Compare fresh windows as well as toggling rules in one document. With three status animations listening for focus through `body:has()`, replacing a child of a neighboring line in a dense JavaScript editor could take over a millisecond even when the indicators were idle. Removing one rule after startup left much of that cost in place. Start a new window with the proposed styles and verify the actual input path, including a job in progress, tab changes and reduced motion.
 

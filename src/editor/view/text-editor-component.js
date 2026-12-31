@@ -30,6 +30,7 @@ const ScrollAnimator = require("../../ui/scroll/scroll-animator");
 const WheelInput = require("../../ui/scroll/wheel-input");
 const KeyboardScroll = require("../../ui/scroll/keyboard-scroll");
 const { originForOffset, physicalExtent } = require("./scrolling/scroll-coordinate-space");
+const inputActivity = require("../../ui/input-activity");
 const NativeScroll = require("./scrolling/native-scroll");
 const observeScrollPreferences = require("./scrolling/scroll-preferences");
 const { idleDisposals } = require("../../base/idle-disposal-queue");
@@ -53,7 +54,6 @@ const HALF_WIDTH_CHARACTER = "ﾊ";
 const KOREAN_CHARACTER = "세";
 const CURSOR_BLINK_RESUME_DELAY = 500;
 const CURSOR_BLINK_PERIOD = 800;
-const activeInputs = new WeakMap();
 
 module.exports = class TextEditorComponent {
   get document() {
@@ -444,6 +444,9 @@ module.exports = class TextEditorComponent {
   // path without processing that pointer again as an incoming wheel event.
   // Moving the head or changing a decoration schedules a normal render.
   renderScrollFrame(horizontal, vertical) {
+    // Keyboard navigation, edge drags and scrollbar thumbs can move the
+    // editor without a wheel event. A native tail can outlive that event.
+    inputActivity.noteScroll(this.window);
     if (!this.canUpdateForScrollOnly(horizontal, vertical)) {
       this.updateSync({ updateMode: UPDATE_MODE_NORMAL });
       return false;
@@ -1675,7 +1678,13 @@ module.exports = class TextEditorComponent {
       else this.scheduleUpdate();
     }
 
-    this.getHiddenInput().focus({ preventScroll: true });
+    try {
+      this.getHiddenInput().focus({ preventScroll: true });
+    } finally {
+      // If the input declined focus, the host cannot keep its caret pause.
+      if (this.activeInputBody?.ownerDocument.activeElement === this.element)
+        this.setInputActivity(false);
+    }
   }
 
   // Called by TextEditorElement so that this function is always the first
@@ -1684,11 +1693,13 @@ module.exports = class TextEditorComponent {
   didBlur(event) {
     if (event.relatedTarget === this.getHiddenInput()) {
       event.stopImmediatePropagation();
-    }
+    } else this.setInputActivity(false);
   }
 
   didBlurHiddenInput(event) {
-    this.setInputActivity(false);
+    // On a pointer press Chromium can focus the host, which immediately
+    // forwards focus to this same input. Keep the pause across that round trip.
+    if (event.relatedTarget !== this.element) this.setInputActivity(false);
     this.keyboardScroll.blur();
     if (this.element !== event.relatedTarget && !this.element.contains(event.relatedTarget)) {
       this.focused = false;
@@ -1713,24 +1724,13 @@ module.exports = class TextEditorComponent {
     this.setInputActivity(!this.cursorsBlinking);
   }
 
-  // Status icons pause while the focused editor holds a steady caret.
-  // A body:has() query for the focused input walks the editor's token DOM
-  // on unrelated insertions. Publish only the two transitions instead.
+  // Report focus and caret changes without a body:has() query over editor lines.
   setInputActivity(active) {
     const input = active && this.visible && this.getHiddenInput();
     const body =
       input && input.ownerDocument.activeElement === input ? input.ownerDocument.body : null;
-    const previous = this.activeInputBody;
-    if (previous === body && (!body || activeInputs.get(body) === this)) return;
-    if (previous && activeInputs.get(previous) === this) {
-      activeInputs.delete(previous);
-      previous.removeAttribute("data-lumine-input-active");
-    }
+    inputActivity.setFocusedEditor(this, this.activeInputBody, body);
     this.activeInputBody = body;
-    if (body) {
-      activeInputs.set(body, this);
-      body.toggleAttribute("data-lumine-input-active", true);
-    }
   }
 
   didMouseWheel(event, blocking = true) {

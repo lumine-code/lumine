@@ -1,4 +1,5 @@
 const AnimationFrame = require("../animation-frame");
+const inputActivity = require("../input-activity");
 const PageScroll = require("./page-scroll");
 
 // A view can own focus on its root while a child owns the native scroll offset.
@@ -18,7 +19,14 @@ module.exports = class DOMPageScroll extends PageScroll {
       const DOMWheelScroll = require("./dom-wheel-scroll");
       this.wheel = new DOMWheelScroll(this, options.wheel, signal);
     }
-    this.viewport.addEventListener("scroll", () => (this.scrolling = true), { signal });
+    this.viewport.addEventListener(
+      "scroll",
+      () => {
+        this.scrolling = true;
+        if (this.page || this.wheel?.active) inputActivity.noteScroll(this.window);
+      },
+      { signal },
+    );
     this.viewport.addEventListener("scrollend", () => (this.scrolling = false), { signal });
     element.addEventListener(
       "keydown",

@@ -139,6 +139,32 @@ describe("Mini editors in a newly opened panel", () => {
     assert.ok(!active());
   });
 
+  it("keeps a steady input state while the host forwards focus back to its own input", (t) => {
+    const { component, element } = field({ text: "term", cursorBlinkResumeDelay: 10000 });
+    const body = element.ownerDocument.body;
+    const name = "data-lumine-input-active";
+    element.focus();
+    assert.ok(body.hasAttribute(name));
+    const observer = new MutationObserver(() => {});
+    observer.observe(body, { attributeFilter: [name] });
+    t.after(() => observer.disconnect());
+    element.focus();
+    assert.ok(document.activeElement === component.getHiddenInput(), "host forwarded focus");
+    assert.equal(observer.takeRecords().length, 0, "avoid restarting status animations");
+    component.resumeCursorBlinking();
+    assert.ok(!body.hasAttribute(name));
+  });
+
+  it("releases a paused indicator if the hidden input cannot take focus back", (t) => {
+    const { component, element } = field({ text: "term", cursorBlinkResumeDelay: 10000 });
+    element.focus();
+    assert.ok(document.body.hasAttribute("data-lumine-input-active"));
+    t.mock.method(component.getHiddenInput(), "focus", () => {});
+    element.focus();
+    assert.ok(document.activeElement === element, "focus stayed on the host");
+    assert.ok(!document.body.hasAttribute("data-lumine-input-active"));
+  });
+
   it("releases the input state when focus moves to another control inside the editor", (t) => {
     const { component, element } = field({ text: "term", cursorBlinkResumeDelay: 10000 });
     const button = element.appendChild(document.createElement("button"));
