@@ -35,6 +35,10 @@ const bufferGitStatus = require("./buffer-git-status");
 const { inspectRepositoryDescriptorAsync } = require("./git-repository-descriptor");
 
 const DEFAULT_EXCLUDED_DIRECTORIES = new Set([".git", "node_modules"]);
+// One successful initialization can notify us about .git, config, HEAD,
+// refs and objects in separate batches. Allow a fresh read after each
+// invalidated positive result, but never spin on a continuously changing path.
+const MAX_DISCOVERY_ATTEMPTS = 6;
 
 const {
   normalizePath,
@@ -870,7 +874,7 @@ module.exports = class RepositoryRegistry {
     if (!filePath) return { repository: null, revision };
     if (!this.project) return { repository: this.getForPath(filePath), revision };
     const project = this.project;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < MAX_DISCOVERY_ATTEMPTS; attempt++) {
       if (this.destroyed || this.project !== project) return { repository: null, revision };
       revision = this.repositoryDiscoveryRevision;
       const repository = await project.repositoryForPathFromProviders(
@@ -887,11 +891,9 @@ module.exports = class RepositoryRegistry {
         return { repository, revision };
       }
       this.abandonDiscoveredRepository(repository, filePath, project);
-      // A delayed creation event can veto a descriptor that already describes
-      // the finished checkout. Revalidate once against the current metadata,
-      // after abandonment has released the provider's stale pending facade.
-      // Continuing changes still veto the retry instead of spinning forever.
-      if (attempt === 0) await Promise.resolve();
+      // Abandonment releases a pending provider facade in a microtask.
+      // Only repeat discovery. The creating operation must never run twice.
+      if (attempt + 1 < MAX_DISCOVERY_ATTEMPTS) await Promise.resolve();
     }
     return { repository: null, revision };
   }

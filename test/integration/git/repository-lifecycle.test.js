@@ -256,6 +256,54 @@ describe("Repository filesystem lifecycle", () => {
     assert.deepEqual(registry.getRepositories(), []);
   });
 
+  it("registers an initialized repository after separate directory and metadata notices", async (t) => {
+    const workdir = path.join(rootPath, "separate-init-notices");
+    const initializeRepository = t.mock.fn((directory) => gitInit(directory));
+    registry.addOperationProvider({ initializeRepository });
+    const hints = [".git", ".git/config", ".git/refs", ".git/HEAD", ".git/objects"];
+    const attempts = [];
+    t.mock.method(project, "repositoryForPathFromProviders", async (filePath, options) => {
+      const repository = await provider.repositoryForPath(filePath);
+      if (filePath === workdir) {
+        assert.ok(repository);
+        const hint = hints[attempts.length];
+        attempts.push({ repository, options });
+        if (hint)
+          registry.recordRepositoryDiscoveryChanges([
+            { action: "created", path: path.join(workdir, hint) },
+          ]);
+      }
+      return repository;
+    });
+
+    const registered = await registry.initialize(workdir);
+    assert.equal(initializeRepository.mock.callCount(), 1);
+    assert.equal(attempts.length, hints.length + 1);
+    assert.ok(attempts.slice(1).every(({ options }) => options.refresh && !options.joinPending));
+    assert.ok(attempts.slice(0, -1).every(({ repository }) => repository.isDestroyed()));
+    assert.ok(registered === attempts.at(-1).repository);
+    assert.ok(registry.getForPath(workdir) === registered);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+  });
+
+  it("never registers a stale result under continuous repository changes", async (t) => {
+    const workdir = copyRepository(path.join(rootPath, "continuous-notices"));
+    let attempts = 0;
+    t.mock.method(project, "repositoryForPathFromProviders", async (filePath) => {
+      assert.ok(++attempts <= 6, "discovery must stop when the metadata never settles");
+      const repository = await provider.repositoryForPath(filePath);
+      registry.recordRepositoryDiscoveryChanges([
+        { action: "updated", path: path.join(workdir, ".git", "config") },
+      ]);
+      return repository;
+    });
+    assert.equal(await registry.resolveForPath(workdir), null);
+    await Promise.resolve();
+    assert.ok(attempts > 1);
+    assert.deepEqual(registry.getRepositories(), []);
+    assert.equal(provider.pendingDescriptorsByPath.size, 0);
+  });
+
   it("does not retry a provider facade destroyed before its discovery returns", async (t) => {
     const workdir = copyRepository(path.join(rootPath, "destroyed-discovery"));
     const lookup = t.mock.method(project, "repositoryForPathFromProviders", async (filePath) => {
