@@ -72,6 +72,26 @@ function normalizeLexicalPath(filePath) {
   return IS_WINDOWS ? resolved.replace(/\\/g, "/") : resolved;
 }
 
+// Each tree entry asks about the same file several times (subscriptions,
+// status and ignore rules). Keep only the last lexical input in each role.
+// Relative aliases and Windows paths rooted on the current drive depend on
+// the process directory. Never remember the matching alias or Git state.
+function lexicalNormalizer() {
+  let previous, result;
+  return (input) => {
+    if (input === previous) return result;
+    const normalized = normalizeLexicalPath(input);
+    if (IS_WINDOWS ? /^[A-Za-z]:[\\/]/.test(input) : path.isAbsolute(input)) {
+      previous = input;
+      result = normalized;
+    }
+    return normalized;
+  };
+}
+
+const normalizeFile = lexicalNormalizer();
+const normalizeDirectory = lexicalNormalizer();
+
 // Resolve a (possibly non-existent) path to its real path by walking up to the
 // first existing ancestor and reattaching the remainder.
 function realpathRecursive(unrealPath) {
@@ -142,39 +162,45 @@ function pathsAreEqual(pathA, pathB, caseInsensitive = false, useRealpath = true
   return statA.ino === statB.ino && statA.dev === statB.dev;
 }
 
+function relativeToDirectory(filePath, directory, caseInsensitive) {
+  if (filePath === directory) return "";
+  const prefix = directory.endsWith("/") ? directory : directory + "/";
+  if (filePath.startsWith(prefix)) return filePath.slice(prefix.length);
+  if (!caseInsensitive) return null;
+
+  const lower = filePath.toLowerCase();
+  if (lower === directory.toLowerCase()) return "";
+  const lowerPrefix = prefix.toLowerCase();
+  if (!lower.startsWith(lowerPrefix)) return null;
+  if (lower.length === filePath.length && lowerPrefix.length === prefix.length)
+    return filePath.slice(prefix.length);
+
+  // Lowercasing can expand a character (e.g. U+0130). Count path components
+  // when offsets in the compared spellings can differ.
+  const components = prefix.split("/").length - 1;
+  return filePath.split("/").slice(components).join("/");
+}
+
 // Make `filePath` relative to the repository working directory. Return "" for
 // the working directory itself and pass paths outside it through unchanged.
 function relativize(filePath, workingDirectories, caseInsensitive) {
   if (!filePath) return filePath;
   if (!path.isAbsolute(filePath)) return filePath;
-  filePath = normalizeLexicalPath(filePath);
+  filePath = normalizeFile(filePath);
 
-  let bestMatch = null;
+  let bestMatch = filePath;
+  let longest = -1;
   for (let directory of workingDirectories) {
     if (!directory) continue;
-    directory = normalizeLexicalPath(directory);
-    let comparablePath = filePath;
-    let comparableDirectory = directory;
-    if (IS_WINDOWS || caseInsensitive) {
-      comparablePath = comparablePath.toLowerCase();
-      comparableDirectory = comparableDirectory.toLowerCase();
-    }
-    const directoryPrefix = directory.endsWith("/") ? directory : `${directory}/`;
-    const comparablePrefix = comparableDirectory.endsWith("/")
-      ? comparableDirectory
-      : `${comparableDirectory}/`;
-    const relativePath =
-      comparablePath === comparableDirectory
-        ? ""
-        : comparablePath.startsWith(comparablePrefix)
-          ? filePath.slice(directoryPrefix.length)
-          : null;
-    if (relativePath != null && (!bestMatch || directory.length > bestMatch.directoryLength)) {
-      bestMatch = { directoryLength: directory.length, relativePath };
-    }
+    directory = normalizeDirectory(directory);
+    if (directory.length <= longest) continue;
+    const relative = relativeToDirectory(filePath, directory, IS_WINDOWS || caseInsensitive);
+    if (relative == null) continue;
+    bestMatch = relative;
+    longest = directory.length;
   }
 
-  return bestMatch?.relativePath ?? filePath;
+  return bestMatch;
 }
 
 module.exports = {
