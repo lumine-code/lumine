@@ -4,7 +4,7 @@ const parentPort = (typeof require === "function"
   on: (_name, callback) => {
     globalThis.onmessage = ({ data }) => callback(data);
   },
-  postMessage: (message) => globalThis.postMessage(message),
+  postMessage: (message, transfer) => globalThis.postMessage(message, transfer),
 };
 
 let text, expression, counting;
@@ -28,8 +28,15 @@ parentPort.on("message", (request) => {
       counting = request.counting ? { ...request.counting, count: 0 } : null;
     }
     if (counting) {
-      const checkpoints = [],
-        preview = [];
+      const checkpoints = [];
+      // Transfer the offsets directly. Keep larger absolute positions
+      // lossless even when a window starts beyond the 32-bit boundary.
+      const Offsets =
+        counting.contextStart + text.length <= 0xffffffff ? Uint32Array : Float64Array;
+      const preview = new Offsets(
+        2 * Math.min(50000, text.length + 1, Math.ceil(counting.preview)),
+      );
+      let written = 0;
       let count = 0,
         done = false;
       for (let i = 0; i < 50000; i++) {
@@ -68,21 +75,25 @@ parentPort.on("message", (request) => {
         const index = counting.base + counting.count;
         if (index % 1024 === 0) checkpoints.push({ index, offset: start });
         if (counting.preview > 0) {
-          preview.push({ start, end });
+          preview[written++] = start;
+          preview[written++] = end;
           counting.preview--;
         }
         counting.count++;
         count++;
       }
-      parentPort.postMessage({
-        count,
-        checkpoints,
-        preview,
-        done,
-        cursor: counting.cursor,
-        previousStart: counting.previousStart,
-        previousEnd: counting.previousEnd,
-      });
+      parentPort.postMessage(
+        {
+          count,
+          checkpoints,
+          preview: preview.subarray(0, written),
+          done,
+          cursor: counting.cursor,
+          previousStart: counting.previousStart,
+          previousEnd: counting.previousEnd,
+        },
+        [preview.buffer],
+      );
       if (done) reset();
       return;
     }

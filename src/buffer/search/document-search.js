@@ -499,9 +499,10 @@ class DocumentSearch {
     }
   }
 
-  async collect({ limit = 2000, onProgress } = {}) {
+  async collect({ limit = 2000, onProgress, indexMatches = false } = {}) {
     this.count = 0;
     this.complete = false;
+    this.matchOffsets = null;
     this.checkpoints = [];
     const ranges = [];
     const checkpoint = (offset) => {
@@ -563,6 +564,11 @@ class DocumentSearch {
       }
     } else {
       const SearchWorker = require("./search-worker-client");
+      // The interactive caller can trade at most 256 KiB for immediate
+      // viewport refills. Keep only offsets, never captures or worker text.
+      const capacity =
+        indexMatches && this.end <= 0xffffffff ? Math.min(32768, this.end - this.start + 1) : 0;
+      const offsets = capacity > limit ? new Uint32Array(2 * capacity) : null;
       const worker = SearchWorker.acquire(this.signal);
       const windows = this.windows(this.start);
       let cursor = this.start,
@@ -585,14 +591,19 @@ class DocumentSearch {
               previousStart,
               previousEnd,
               base: this.count,
-              preview: Math.max(0, limit - ranges.length),
+              preview: Math.max(0, Math.max(limit, capacity) - this.count),
             },
           });
           for (;;) {
             this.check();
+            // Waiting for a worker already yielded to the renderer. Only
+            // charge delivery and projection to this turn's work budget.
+            deadline = performance.now() + 4;
+            if (offsets && batch.preview.length) offsets.set(batch.preview, 2 * this.count);
             this.count += batch.count;
             this.checkpoints.push(...batch.checkpoints);
-            for (const match of batch.preview) ranges.push(this.range(match));
+            for (let i = 0; i < batch.preview.length && ranges.length < limit; i += 2)
+              ranges.push(this.range({ start: batch.preview[i], end: batch.preview[i + 1] }));
             cursor = batch.cursor;
             previousStart = batch.previousStart;
             previousEnd = batch.previousEnd;
@@ -616,11 +627,32 @@ class DocumentSearch {
       } finally {
         worker.release();
       }
+      if (offsets && this.count > limit && this.count <= capacity)
+        this.matchOffsets = offsets.subarray(0, this.count * 2);
     }
     this.check();
     this.complete = true;
     onProgress?.({ count: this.count, complete: true, ranges: ranges.slice(notified) });
     return { count: this.count, ranges, complete: true };
+  }
+
+  // An absent index is distinct from an indexed window with no hits.
+  // Both boundaries are closed to include matches spanning the first row.
+  indexedMatches(start, end, limit) {
+    const offsets = this.matchOffsets;
+    if (!this.complete || !offsets) return;
+    this.check();
+    let low = 0,
+      high = this.count;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (offsets[mid * 2 + 1] < start) low = mid + 1;
+      else high = mid;
+    }
+    const hits = new Map();
+    for (let i = low * 2; i < offsets.length && offsets[i] <= end && hits.size < limit; i += 2)
+      hits.set(offsets[i], offsets[i + 1]);
+    return hits;
   }
 
   async matchAt(index) {

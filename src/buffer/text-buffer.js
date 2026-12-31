@@ -3125,6 +3125,18 @@ class TextBuffer {
    * @public
    * @status experimental
    *
+   * Prepare an idle regex worker without reading the buffer. Dispose the
+   * optional handle to retire an unused preparation. An active search owns
+   * its worker independently.
+   */
+  prepareSearchWorker() {
+    if (!this.isDestroyed()) return require("./search/search-worker-client").prepare();
+  }
+
+  /**
+   * @public
+   * @status experimental
+   *
    * Search an immutable revision without flattening the document. The returned
    * session provides cancellable iteration, exact counting, sparse navigation
    * checkpoints and a separately bounded list of presentation ranges.

@@ -353,6 +353,81 @@ test("the startup deadline is independent of the regex execution deadline", asyn
   await Promise.all([startup, execution]);
 });
 
+test("a prepared worker belongs to the scan once acquired", async (t) => {
+  SearchWorker.clearIdle();
+  t.after(() => SearchWorker.clearIdle());
+  const buffer = new TextBuffer("abc");
+  t.after(() => buffer.destroy());
+  const lease = buffer.prepareSearchWorker();
+  assert.ok(lease);
+  assert.equal(buffer.prepareSearchWorker(), undefined);
+  const active = SearchWorker.acquire();
+  lease.dispose();
+  const result = await active.request({ text: "needle", source: "ne.d", flags: "g", lastIndex: 0 });
+  assert.equal(result.matches[0][0], "need");
+  active.release();
+  lease.dispose();
+  assert.ok(active.worker, "the used worker stays available");
+  SearchWorker.clearIdle();
+  const unused = buffer.prepareSearchWorker();
+  unused.dispose();
+  assert.ok(buffer.prepareSearchWorker(), "retiring an unused preparation frees the slot");
+});
+
+test("bounded regex indices preserve the preview, window edges and disjoint global phase", async () => {
+  const snapshot = new PieceTree("abc\ndef\n".repeat(3000));
+  const s = new DocumentSearch(snapshot, /a.c\ndef/g);
+  const summary = await s.collect({ limit: 3, indexMatches: true });
+  assert.equal(summary.count, 3000);
+  assert.equal(summary.ranges.length, 3);
+  const start = 2800 * 8;
+  assert.deepEqual(
+    [...s.indexedMatches(start + 4, start + 8, 2)],
+    [
+      [start, start + 7],
+      [start + 8, start + 15],
+    ],
+  );
+  assert.deepEqual([...s.indexedMatches(start + 7, start + 7, 2)], [[start, start + 7]]);
+  assert.equal(s.indexedMatches(0, snapshot.length, 10).size, 10);
+  await s.collect({ limit: 0 });
+  assert.equal(s.indexedMatches(0, 100, 10), undefined);
+  const dense = new DocumentSearch(new PieceTree("aaaaaaa\n".repeat(9000)), /a.a/g, null, {
+    windowUnits: 257,
+  });
+  const { count } = await dense.collect({ limit: 0, indexMatches: true });
+  assert.equal(count, 18000);
+  assert.deepEqual(
+    [...dense.indexedMatches(72000 - 8, 72000, 10)],
+    [
+      [71992, 71995],
+      [71995, 71998],
+    ],
+  );
+});
+
+test("overflow drops the offset index and cancelled indices cannot be read", async () => {
+  const s = new DocumentSearch(new PieceTree("x".repeat(53000)), /(?=x)/g);
+  const summary = await s.collect({ limit: 1, indexMatches: true });
+  assert.equal(summary.count, 53000);
+  assert.equal(summary.ranges.length, 1);
+  assert.equal(s.indexedMatches(0, 10, 5), undefined);
+  const controller = new AbortController();
+  const valid = new DocumentSearch(new PieceTree("abc\r\n".repeat(300)), /(?=abc)/g, null, {
+    signal: controller.signal,
+  });
+  await valid.collect({ limit: 0, indexMatches: true });
+  assert.deepEqual(
+    [...valid.indexedMatches(500, 505, 3)],
+    [
+      [500, 500],
+      [505, 505],
+    ],
+  );
+  controller.abort();
+  assert.throws(() => valid.indexedMatches(0, 10, 5), { name: "AbortError" });
+});
+
 test("unexpected native worker exit rejects search without reporting a regex timeout", async (t) => {
   const search = new SearchWorker();
   t.after(() => search.dispose());

@@ -4,12 +4,35 @@ const STARTUP_MS = 5000;
 const EXECUTION_MS = 1000;
 const IDLE_MS = 5000;
 let idle;
+let rendererSource;
 
 function abortError() {
   return Object.assign(new Error("Search was cancelled"), { name: "AbortError" });
 }
 
 module.exports = class SearchWorker {
+  // A visible regex field can pay startup while the user is still composing
+  // the pattern. No text is sent and no work waits behind another scan.
+  static prepare() {
+    if (idle) return;
+    let client;
+    try {
+      client = new SearchWorker();
+    } catch {
+      // Speculative startup is optional. A real request retries and reports
+      // any launch failure through the usual search error path.
+      return;
+    }
+    const token = Symbol();
+    client.preparation = token;
+    client.park();
+    return {
+      dispose() {
+        if (idle?.preparation === token) idle.dispose();
+      },
+    };
+  }
+
   // Only clean workers may be reused. A second search
   // never waits behind a running expression or borrows its continuation.
   static acquire(signal) {
@@ -17,6 +40,7 @@ module.exports = class SearchWorker {
     const client = idle;
     idle = null;
     clearTimeout(client.idleTimer);
+    client.preparation = null;
     client.signal = signal;
     signal?.addEventListener("abort", client.abort, { once: true });
     return client;
@@ -38,8 +62,11 @@ module.exports = class SearchWorker {
 
     // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Detect Chromium's Worker, not Node's experimental global.
     if (process.type === "renderer" && typeof globalThis.Worker === "function") {
-      const source = require("node:fs").readFileSync(require.resolve("./search-worker"), "utf8");
-      const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+      rendererSource ??= require("node:fs").readFileSync(
+        require.resolve("./search-worker"),
+        "utf8",
+      );
+      const url = URL.createObjectURL(new Blob([rendererSource], { type: "text/javascript" }));
       try {
         // eslint-disable-next-line n/no-unsupported-features/node-builtins -- Chromium Worker in the renderer.
         this.worker = new globalThis.Worker(url);
@@ -144,6 +171,10 @@ module.exports = class SearchWorker {
     }
     this.signal?.removeEventListener("abort", this.abort);
     this.signal = null;
+    this.park();
+  }
+
+  park() {
     idle = this;
     this.worker.unref?.();
     this.idleTimer = setTimeout(() => this.dispose(), IDLE_MS);

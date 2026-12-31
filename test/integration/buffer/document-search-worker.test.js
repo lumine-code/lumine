@@ -3,6 +3,25 @@ const assert = require("node:assert/strict");
 const SearchWorker = require("../../../src/buffer/search/search-worker-client");
 
 describe("Document search worker in the renderer", () => {
+  it("uses a prepared worker for the first scan and keeps it alive when the field closes", async (t) => {
+    SearchWorker.clearIdle();
+    t.after(() => SearchWorker.clearIdle());
+    const create = t.mock.method(URL, "createObjectURL");
+    const preparation = SearchWorker.prepare();
+    const worker = SearchWorker.acquire();
+    preparation.dispose();
+    const request = { text: "aa bb", source: "a+", flags: "g", lastIndex: 0 };
+    assert.equal((await worker.request(request)).matches[0][0], "aa");
+    worker.release();
+    assert.equal(create.mock.callCount(), 1);
+    SearchWorker.clearIdle();
+    const revoke = t.mock.method(URL, "revokeObjectURL");
+    const unused = SearchWorker.prepare();
+    unused.dispose();
+    unused.dispose();
+    assert.equal(revoke.mock.callCount(), 1);
+  });
+
   it("reuses a completed renderer scan and revokes its URL on retirement", async (t) => {
     SearchWorker.clearIdle();
     t.after(() => SearchWorker.clearIdle());
