@@ -227,6 +227,31 @@ describe("Bounded tokens for auxiliary renderers", () => {
     assert.equal(mode.requestHighlighting.mock.calls.at(-1).arguments[3].windows, undefined);
   });
 
+  it("builds a complete band without testing each short unwrapped row for a window", (t) => {
+    editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });
+    editor.setText("abc\n".repeat(300));
+    const element = editor.element;
+    element.style.cssText = "width:640px;height:300px";
+    attachToDOM(element);
+    element.setUpdatedSynchronously(true);
+    const view = element.component;
+    view.updateSync();
+    const layer = editor.displayLayer;
+    assert.equal(layer.softWrapColumn, Infinity);
+    const check = t.mock.method(layer, "requiresScreenLineWindow");
+    const rows = view.screenLinesForRendering(0, 100);
+    assert.equal(rows.length, 100);
+    assert.ok(rows.every((line) => line.lineText === "abc"));
+    assert.equal(check.mock.callCount(), 0);
+
+    editor.getBuffer().insert([55, 2], "x".repeat(20000));
+    const bounded = view.screenLinesForRendering(0, 100);
+    assert.equal(bounded.length, 100);
+    assert.ok(bounded[55].lineText.startsWith("abx"));
+    assert.ok(bounded[55].lineText.length < 8192);
+    assert.equal(bounded[56].lineText, "abc");
+  });
+
   it("column preparation does not query a folded interior between two long visible fragments", (testContext) => {
     editor.setText("x".repeat(20000) + "\n" + "hidden\n".repeat(1000) + "y".repeat(20000));
     editor.update({ softWrapped: false, unwrappedLineLengthLimit: Infinity });

@@ -1161,15 +1161,18 @@ class DisplayLayer {
     );
   }
 
-  requiresScreenLineWindow(screenRow, length) {
-    if (this.softWrapColumn !== Infinity) return false;
+  rendersWholeScreenRows() {
     // An unfolded row can expand by at most one tab stop per source unit.
-    if (
-      this.hasStableUnfoldedRows() &&
-      this.buffer.getTextSnapshot().maxLineSpan * Math.max(1, this.tabLength) <=
-        SCREEN_LINE_WINDOW_THRESHOLD
-    )
-      return false;
+    return (
+      this.softWrapColumn !== Infinity ||
+      (this.hasStableUnfoldedRows() &&
+        this.buffer.getTextSnapshot().maxLineSpan * Math.max(1, this.tabLength) <=
+          SCREEN_LINE_WINDOW_THRESHOLD)
+    );
+  }
+
+  requiresScreenLineWindow(screenRow, length) {
+    if (this.rendersWholeScreenRows()) return false;
     length ??= this.lineLengthForScreenRow(screenRow);
     return (
       length > SCREEN_LINE_WINDOW_THRESHOLD ||
@@ -1241,6 +1244,7 @@ class DisplayLayer {
 
   highlightingWindows(startRow, endRow, options) {
     const windows = [];
+    if (startRow >= endRow) return windows;
     const add = (start, end) => {
       if (start.compare(end) >= 0) return;
       const previous = windows.at(-1);
@@ -1251,20 +1255,14 @@ class DisplayLayer {
         previous.end = Point.max(previous.end, end);
       } else windows.push({ start, end });
     };
-    for (let row = startRow; row < endRow; row++) {
-      const length = this.lineLengthForScreenRow(row);
-      const columns = this.requiresScreenLineWindow(row, length)
-        ? (options.columnsForRow?.(row, length) ?? {
-            start: 0,
-            end: Math.min(length, options.maxColumns ?? 4096),
-          })
-        : { start: 0, end: length };
-      let start = this.translateScreenPosition(Point(row, columns.start), {
-        clipDirection: "backward",
-      });
-      let end = this.translateScreenPosition(Point(row, columns.end), { clipDirection: "forward" });
-      if (end.column === this.buffer.lineLengthForRow(end.row))
-        end = this.buffer.clipPosition([end.row + 1, 0]);
+    const rightEdge = (row, column) => {
+      const end = this.translateScreenPosition(Point(row, column), { clipDirection: "forward" });
+      return end.column === this.buffer.lineLengthForRow(end.row)
+        ? this.buffer.clipPosition([end.row + 1, 0])
+        : end;
+    };
+    const collect = (first, end) => {
+      let start = this.translateScreenPosition(first, { clipDirection: "backward" });
       // The fold glyph has its own scope. Only visible source needs paint;
       // the full syntax tree supplies context on both sides of the fold.
       const folds = this.foldsIntersectingBufferRange(new Range(start, end))
@@ -1276,7 +1274,37 @@ class DisplayLayer {
         start = Point.max(start, fold.end);
       }
       add(start, end);
+    };
+    // Consecutive complete rows cover one source interval, apart from the
+    // folds removed by collect. Only horizontally windowed lines can leave
+    // another gap between the first and last rendered columns.
+    const completeRows = (first, last) => {
+      if (first > last) return;
+      const end = rightEdge(last, this.lineLengthForScreenRow(last));
+      // In a narrow wrap an earlier fragment of leading spaces can snap
+      // forward to a soft tab stop beyond the final fragment's right edge.
+      if (this.atomicSoftTabs && end.column && this.buffer.getCharacterAtPosition(end) === " ") {
+        for (let row = first; row < last; row++)
+          collect(Point(row, 0), rightEdge(row, this.lineLengthForScreenRow(row)));
+        first = last;
+      }
+      collect(Point(first, 0), end);
+    };
+    let first = startRow;
+    if (!this.rendersWholeScreenRows()) {
+      for (let row = startRow; row < endRow; row++) {
+        const length = this.lineLengthForScreenRow(row);
+        if (!this.requiresScreenLineWindow(row, length)) continue;
+        completeRows(first, row - 1);
+        const columns = options.columnsForRow?.(row, length) ?? {
+          start: 0,
+          end: Math.min(length, options.maxColumns ?? 4096),
+        };
+        collect(Point(row, columns.start), rightEdge(row, columns.end));
+        first = row + 1;
+      }
     }
+    completeRows(first, endRow - 1);
     return windows;
   }
 

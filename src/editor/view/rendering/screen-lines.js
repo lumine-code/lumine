@@ -47,7 +47,7 @@ module.exports = {
 
   screenLinesForRendering(view, startRow, endRow, windows) {
     const layer = view.props.model.displayLayer;
-    if (layer.softWrapColumn !== Infinity) {
+    if (!windows?.size && layer.rendersWholeScreenRows()) {
       return layer.screenLineBuilder.buildScreenLines(startRow, endRow);
     }
     const lines = [];
