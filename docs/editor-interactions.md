@@ -2,6 +2,14 @@
 
 [editor-interactions.js](../benchmark/editor-interactions.js) sends mouse and keyboard events through the Chrome DevTools Protocol to an isolated Lumine window. Use it alongside [editor performance diagnostics](editor-performance.md) to compare the bundled editor with an active development fleet.
 
+## Type immediately after a wheel selection
+
+Use the isolated launch below with `--drag-replace js --rows 12000 --samples`. In another fresh window start with `--drag-replace ipy`. The argument selects the first document. Each run also covers the other languages in the set of JavaScript, IPython and Python. Add `--sofistik` for SOFiSTiK or use `--drag-replace dat` to open it first.
+
+The fixture places an assignment at the same column on successive rows. The SOFiSTiK probe edits a comment. Each file gets a downward selection under a stationary pointer and an upward selection with the pointer moving. Both reverse wheel direction. The driver queues the mouse release and the key without waiting for scrolling to settle. It verifies the anchor and head at input, the exact new text, the visible caret and one undo restoring the range and its direction.
+
+Compare `releasedRows` and `reversed` before comparing timings. `releaseToInputMs` measures delivery from mouseup to text input. `replacementToLayoutMs` ends at the first matching visible row, and `releaseToLayoutMs` covers both intervals. A single replacement gives one latency. Keep the first use of each grammar separate when collecting a distribution. These are renderer observations with precise CDP input. Run the [wheel handoff probe](wheel-input-audit-2026-12-29.md) separately for discrete compositor motion.
+
 ## Dense JavaScript
 
 Use `--dense --samples` in the same isolated window for a stress case with 3000 JavaScript lines and 120 numeric literals per line. The benchmark disables soft wrapping for this fixture and edits the beginning of a long declaration. The display layer can still split a long buffer row into multiple screen lines. The ordinary gestures check the selection endpoints, undo, visible lines and gutter alignment on these rows.

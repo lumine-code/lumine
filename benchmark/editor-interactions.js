@@ -24,7 +24,25 @@ const scopes = {
   dat: "source.sofistik",
 };
 
-function fixture(extension, rows, dense) {
+function fixture(extension, rows, dense, dragReplace) {
+  if (dragReplace && extension !== "dat") {
+    // Keep both pointer endpoints inside ordinary identifiers, even when
+    // the final wheel notification changes which line is under the pointer.
+    const js = extension === "js";
+    return [
+      js ? "function compute(values) {" : "def compute(values):",
+      ...Array.from(
+        { length: rows - 2 },
+        (_, i) =>
+          (js ? "  const " : "    ") +
+          "scale" +
+          String(i).padStart(6, "0") +
+          " = values[0]" +
+          (js ? ";" : ""),
+      ),
+      js ? "}" : "    return values",
+    ].join("\n");
+  }
   if (dense) {
     const values = Array.from({ length: 120 }, (_, i) => i).join(", ");
     return Array.from(
@@ -313,7 +331,90 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     return { x, y, top: view.getScrollTop() };
   }
 
+  function watchReplacement(signal, anchor, activity, readTurn) {
+    let up, input, layout, expected, before, head, range, caret, top, turn;
+    const options = { capture: true, passive: true, signal };
+    window.addEventListener(
+      "mouseup",
+      (event) => {
+        if (!event.isTrusted || event.button !== 0) return;
+        up = now();
+        expected = hit(event.clientX, event.clientY);
+      },
+      options,
+    );
+    window.addEventListener(
+      "textInput",
+      (event) => {
+        if (!event.isTrusted || event.data !== "x") return;
+        input = now();
+        top = view.getScrollTop();
+        turn = readTurn();
+        const selection = editor.getLastSelection();
+        before = editor.captureSelectionState();
+        head = selection.getHeadBufferPosition();
+        const selected = selection.getBufferRange();
+        const offset = (point) => editor.getBuffer().characterIndexForPosition(point);
+        range = {
+          start: offset(selected.start),
+          end: offset(selected.end),
+          tail: selection.getTailBufferPosition(),
+          rows: selected.end.row - selected.start.row + 1,
+        };
+        caret = selected.start.translate([0, 1]);
+      },
+      options,
+    );
+    const subscription = element.onDidLayoutVisibleLines(() => {
+      if (!caret || layout != null || !editor.getCursorBufferPosition().isEqual(caret)) return;
+      const r = editor.getCursorScreenPosition().row;
+      if (r < view.getFirstVisibleRow() || r > view.getLastVisibleRow()) return;
+      if (line(r)?.textContent !== editor.screenLineForScreenRow(r).lineText) return;
+      layout = now();
+      activity();
+    });
+    return {
+      subscription,
+      async verify() {
+        check(
+          up != null && input >= up && layout >= input,
+          "missing mouse release or replacement layout",
+        );
+        check(
+          range.rows > 1 && range.tail.isEqual(anchor) && head.isEqual(expected),
+          "selection at input",
+        );
+        check(
+          editor.getText() === source.slice(0, range.start) + "x" + source.slice(range.end),
+          "replacement text",
+        );
+        check(
+          editor.getCursorBufferPosition().isEqual(caret) && editor.getLastSelection().isEmpty(),
+          "caret after replacement",
+        );
+        const row = editor.getCursorScreenPosition().row;
+        check(
+          row >= view.getFirstVisibleRow() && row <= view.getLastVisibleRow(),
+          "hidden caret after release",
+        );
+        await lumine.commands.dispatch(element, "core:undo");
+        check(editor.getText() === source && before(), "undo the exact released selection");
+        await editor.whenGrammarSettled();
+        return {
+          releasedRows: range.rows,
+          reversed: head.isLessThan(anchor),
+          scrollTopAtInput: round(top),
+          scrollTopAtTurn: round(turn),
+          releaseToInputMs: round(input - up),
+          replacementToLayoutMs: round(layout - input),
+          releaseToLayoutMs: round(layout - up),
+        };
+      },
+    };
+  }
+
   async function begin(op, count, replace, visit) {
+    const replacing = op === "replace-held" || op === "replace-moving";
     const page = op === "down" || op === "up";
     const batch = count && prepareCursors(count, replace);
     if (page)
@@ -328,13 +429,19 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     editor.scrollToCursorPosition({ mode: "center" });
     await wait(600);
     const rect = view.refs.scrollContainer.getBoundingClientRect();
-    const x = Math.floor(rect.left + rect.width * 0.3);
-    const y = Math.floor(rect.top + rect.height * 0.4);
+    let x = Math.floor(rect.left + rect.width * 0.3);
+    let y = Math.floor(rect.top + rect.height * 0.4);
+    if (replacing) {
+      const position = view.pixelPositionForScreenPosition(editor.getCursorScreenPosition());
+      x = Math.round(rect.left + position.left - view.getScrollLeft());
+      y = Math.floor(rect.top + position.top - view.renderedScrollTop + view.getLineHeight() / 2);
+    }
     check(
       focused() && element.contains(document.elementFromPoint(x, y)),
       "editor focus or hit test",
     );
     const anchor = hit(x, y);
+    if (replacing) check(anchor.row === row && anchor.column === column, "drag start");
     if (suggestions) await showSuggestions();
     const unchanged = editor.captureSelectionState();
     const checkpoint = op === "typing" ? editor.createCheckpoint() : null;
@@ -344,6 +451,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     const top = view.getScrollTop();
     let first, last, command, extendedWhileScrolling, raf, lostFocus;
     let high = top,
+      low = top,
       inputsWithSuggestions = 0,
       gaps = 0,
       selectionChanges = 0,
@@ -415,6 +523,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
       element.onDidChangeScrollTop((next) => {
         if (popup && first == null) return;
         high = Math.max(high, next);
+        low = Math.min(low, next);
         scrollChanges++;
         activity();
       }),
@@ -427,6 +536,12 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
         if (type === `editor:scroll-${op}`) command = true;
       }),
     ];
+    const replacement =
+      replacing &&
+      watchReplacement(abort.signal, anchor, activity, () =>
+        op === "replace-moving" ? low : high,
+      );
+    if (replacement) subscriptions.push(replacement.subscription);
     if (op === "typing") {
       const target = batch?.targets.at(-1) ?? { row, column, end: column };
       subscriptions.push(onTypingLayout(inputs, latency, activity, target));
@@ -461,7 +576,8 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
       const delta = view.getScrollTop() - top;
       const selection = editor.getLastSelection();
       if (page) check(command && delta * (op === "down" ? 1 : -1) > 0, "page command or direction");
-      if (type === "wheel") check(high > top && high > view.getScrollTop(), "wheel reversal");
+      if (type === "wheel" && !replacing)
+        check(high > top && high > view.getScrollTop(), "wheel reversal");
       if (type === "wheel" && op !== "wheel")
         check(extendedWhileScrolling, "selection froze during scroll");
       if (op === "edge") check(delta > 0, "edge autoscroll");
@@ -489,7 +605,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
           const at = editor.getBuffer().characterIndexForPosition({ row, column });
           check(editor.getText() === source.slice(0, at) + typed + source.slice(at), "typed text");
         }
-      } else {
+      } else if (!replacing) {
         check(editor.getText() === source, "scroll or selection edited text");
         if (page || op === "wheel") check(unchanged(), "selection moved");
         else
@@ -502,6 +618,16 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
           );
       }
       checkGeometry();
+      const handoff = replacement ? await replacement.verify() : undefined;
+      if (handoff) {
+        const up = op === "replace-moving";
+        const end = handoff.scrollTopAtInput;
+        const turn = handoff.scrollTopAtTurn;
+        check(
+          handoff.reversed === up && (up ? turn < end && end < top : turn > end && end > top),
+          "reversal before replacement",
+        );
+      }
       if (op === "select") await checkUndo(selection);
       if (op === "typing") {
         // Keep the last edit on screen while the compositor returns feedback.
@@ -517,6 +643,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
       }
       return {
         op,
+        ...handoff,
         first60Ms,
         elapsedMs: round(last - first),
         deltaPx: round(delta),
@@ -623,6 +750,7 @@ async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs)
     return { x, y };
   }
   const drag = op !== "wheel" && op !== "typing";
+  let releaseSent = false;
   const mouse = (type, options) =>
     client.send("Input.dispatchMouseEvent", { type, x, y, ...options });
   try {
@@ -658,8 +786,12 @@ async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs)
           return mouse("mouseMoved", { button: "left", buttons: 1 });
         }
         const wheel = { buttons: drag ? 1 : 0, deltaX: 0, deltaY: i < 24 ? 100 : -100 };
-        if (op === "moving") {
-          x = initialX + 35 + Math.round(25 * Math.sin(i / 5));
+        if (op === "moving" || op === "replace-moving") {
+          if (op === "replace-moving") wheel.deltaY *= -1;
+          x =
+            op === "moving"
+              ? initialX + 35 + Math.round(25 * Math.sin(i / 5))
+              : initialX + Math.round(8 * Math.sin(i / 5));
           y = initialY + Math.round(height * 0.1 * Math.sin(i / 9));
           return Promise.all([
             mouse("mouseMoved", { button: "left", buttons: 1 }),
@@ -670,10 +802,18 @@ async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs)
       },
     );
     await acknowledge(pending);
-    if (op === "drag" || op === "held" || op === "moving")
+    if (op === "replace-held" || op === "replace-moving") {
+      // Queue all three events together, before waiting for the release.
+      // Chromium can still have an unpublished wheel offset at this point.
+      const release = mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+      releaseSent = true;
+      const letter = keyFor("x");
+      await acknowledge([release, key("keyDown", { ...letter, text: "x" }), key("keyUp", letter)]);
+    } else if (op === "drag" || op === "held" || op === "moving")
       await client.evaluate("window.editorInteractions.settle()");
   } finally {
-    if (drag) await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+    if (drag && !releaseSent)
+      await mouse("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
   }
   return { x, y };
 }
@@ -686,7 +826,9 @@ async function exercise(client, home, rows, extension, options, visit) {
   // editor closes. Use the existing isolated directory for each fixture.
   const file = path.join(home, `score-${randomUUID()}.${extension}`);
   let workload = "open";
-  fs.writeFileSync(file, fixture(extension, rows, options.dense), { flag: "wx" });
+  fs.writeFileSync(file, fixture(extension, rows, options.dense, options.dragReplace), {
+    flag: "wx",
+  });
   try {
     const metadata = await call(
       "open",
@@ -724,7 +866,10 @@ async function exercise(client, home, rows, extension, options, visit) {
       }
       console.log(JSON.stringify({ ...metadata, ...result, op: name, cursors }));
     };
-    if (typed === multicursor) {
+    if (options.dragReplace) {
+      await run("replace-held");
+      await run("replace-moving");
+    } else if (typed === multicursor) {
       for (const count of [2, 16, 128]) {
         await run("typing", "multicursor-append", count, false);
         await run("typing", "multicursor-replace", count, true);
@@ -773,6 +918,7 @@ async function main() {
       "typing-only": { type: "boolean" },
       "typing-interval": { type: "string" },
       "first-input": { type: "string" },
+      "drag-replace": { type: "string" },
       presentation: { type: "boolean" },
       expressions: { type: "boolean" },
       identifiers: { type: "boolean" },
@@ -782,6 +928,7 @@ async function main() {
     },
   });
   const firstInput = values["first-input"];
+  const dragReplace = values["drag-replace"];
   const typingIntervalMs = Number(values["typing-interval"] ?? spacingMs);
   const port = Number(values.port),
     sizes =
@@ -804,6 +951,12 @@ async function main() {
   const modes = Object.keys(inputs).filter((key) => values[key]);
   if (
     !values.home ||
+    (dragReplace !== undefined &&
+      (!Object.hasOwn(scopes, dragReplace) ||
+        firstInput ||
+        values.dense ||
+        modes.length ||
+        values["typing-interval"] !== undefined)) ||
     !Number.isInteger(typingIntervalMs) ||
     typingIntervalMs < 1 ||
     typingIntervalMs > 1000 ||
@@ -824,13 +977,14 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--dense] [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--typing-interval MS] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--dense] [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup] | --drag-replace js|py|ipy|dat] [--typing-interval MS] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
   const typed = inputs[modes[0]] ?? word;
   const options = {
     dense: values.dense,
+    dragReplace,
     typed,
     typingIntervalMs,
     typingOnly: Boolean(firstInput || values["typing-only"]),
@@ -838,8 +992,14 @@ async function main() {
   };
   const popup = values.suggestions ? (values["without-popup"] ? "closed" : "open") : undefined;
   const includeSamples = values.samples || Boolean(firstInput);
-  const extensions = values.dense ? ["js"] : typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
-  if (values.sofistik) extensions.push("dat");
+  const extensions = dragReplace
+    ? [dragReplace, ...["js", "ipy", "py"].filter((key) => key !== dragReplace)]
+    : values.dense
+      ? ["js"]
+      : typed !== word
+        ? ["js", "py", "ipy"]
+        : ["js", "py"];
+  if (values.sofistik && dragReplace !== "dat") extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
