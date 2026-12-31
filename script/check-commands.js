@@ -37,10 +37,9 @@
 // than a defect, and a check that demanded one everywhere would buy a fleet of
 // lines restating their own titles.
 //
-// The inventory is static: command names come from menus/, keymaps/ and the
-// `"<pkg>:<name>":` keys registered in lib/ and src/. A name built at runtime
-// from a variable is invisible here, and so is metadata a helper forwards
-// rather than writing literally.
+// The static inventory combines menus, keymaps, literal registrations,
+// command tables and Command components in JSX and direct Etch calls.
+// It never evaluates package code to discover dynamic command names.
 //
 // Command names are lowercase dash-separated words, so the literal pattern can
 // end at the closing quote without mistaking punctuation for part of a name.
@@ -87,15 +86,6 @@ const descriptionPattern = (command) =>
     `["'\`]${RegExp.escape(command)}["'\`]\\s*[:,]\\s*\\{` +
       `(?:\\s*//[^\\n]*)*` +
       `\\s*description\\s*:\\s*(["'\`])((?:\\\\.|(?!\\1).)*)\\1`,
-  );
-
-// The same convention in JSX, where a component registers the command for its
-// subtree: `<Command command="pkg:cmd" description="…" callback={…} />`. The
-// description still comes first, directly after the name it belongs to.
-const jsxDescriptionPattern = (command) =>
-  new RegExp(
-    `command=(["'\`])${RegExp.escape(command)}\\1` +
-      `\\s*description=(["'\`])((?:\\\\.|(?!\\2).)*)\\2`,
   );
 
 const comparable = (label) => label.replace(/\s+/g, "").toLowerCase();
@@ -381,13 +371,12 @@ function tableDrivenCommandMetadata(dir, moduleCache = new Map()) {
 
 // Read the descriptor itself: notification options inside a handler and an
 // adapter declared after the registration have their own display names.
-function literalCommandDisplayNames(model) {
-  const labels = new Map();
-  if (!model.ast) return labels;
-  const record = (command, descriptor) => {
+function visitCommandMetadata(model, record) {
+  if (!model.ast) return;
+  const recordLabel = (command, descriptor) => {
     const value = staticValue(descriptor, model.environment);
     if (typeof command === "string" && typeof value?.displayName === "string") {
-      labels.set(command, value.displayName);
+      record(command, { displayName: value.displayName });
     }
   };
   walkAst(model.ast.program, (node) => {
@@ -395,13 +384,22 @@ function literalCommandDisplayNames(model) {
       const command = node.computed
         ? staticValue(node.key, model.environment)
         : (node.key.name ?? node.key.value);
-      record(command, node.value);
-    } else if (
-      node.type === "CallExpression" &&
-      /(?:^|\.)commands\.add$/.test(memberPath(node.callee))
-    ) {
-      record(staticValue(node.arguments[1], model.environment), node.arguments[2]);
-    } else if (node.type === "JSXOpeningElement") {
+      recordLabel(command, node.value);
+    } else if (node.type === "CallExpression") {
+      const factory = memberPath(node.callee);
+      if (/(?:^|\.)commands\.add$/.test(factory)) {
+        recordLabel(staticValue(node.arguments[1], model.environment), node.arguments[2]);
+      } else if (
+        (factory === "h" || factory === "dom" || factory === "etch.dom") &&
+        node.arguments[0]?.type === "Identifier" &&
+        node.arguments[0].name === "Command"
+      ) {
+        // Panels can call the Etch factory directly to avoid compiling JSX
+        // on first use. Visit every registration so conflicts stay visible.
+        const props = staticValue(node.arguments[1], model.environment);
+        if (typeof props?.command === "string") record(props.command, props);
+      }
+    } else if (node.type === "JSXOpeningElement" && node.name.name === "Command") {
       const attributes = new Map(
         node.attributes
           .filter((attribute) => attribute.type === "JSXAttribute")
@@ -413,11 +411,14 @@ function literalCommandDisplayNames(model) {
           model.environment,
         );
       const command = value(attributes.get("command"));
-      const label = value(attributes.get("displayName"));
-      if (typeof command === "string" && typeof label === "string") labels.set(command, label);
+      if (typeof command === "string") {
+        record(command, {
+          displayName: value(attributes.get("displayName")),
+          description: value(attributes.get("description")),
+        });
+      }
     }
   });
-  return labels;
 }
 
 function bundledPackages() {
@@ -498,9 +499,7 @@ function inventory(name, dir) {
 
   for (const file of sourceFiles(dir)) {
     const text = fs.readFileSync(file, "utf8");
-    for (const [command, label] of literalCommandDisplayNames(staticModule(file, moduleCache))) {
-      recordRuntimeMetadata(command, { displayName: label });
-    }
+    visitCommandMetadata(staticModule(file, moduleCache), recordRuntimeMetadata);
     const matches = patterns
       .flatMap((pattern) => [...text.matchAll(pattern)])
       .sort((a, b) => a.index - b.index);
@@ -508,16 +507,11 @@ function inventory(name, dir) {
       const command = match[0].slice(1, -1);
       note(command);
 
-      // Anchored on the command itself rather than on the slice, so a
-      // descriptor split across the window boundary is still credited. The JSX
-      // form anchors on the `command=` attribute instead, which sits one token
-      // before the name rather than on it.
+      // Anchor an ordinary command descriptor on the command itself.
       const rest = text.slice(match.index);
       const described = rest.match(descriptionPattern(command));
-      const jsx = text.slice(Math.max(0, match.index - 16)).match(jsxDescriptionPattern(command));
-      const found = described && described.index === 0 ? described[2] : jsx ? jsx[3] : null;
-      if (found != null) {
-        recordRuntimeMetadata(command, { description: found });
+      if (described?.index === 0) {
+        recordRuntimeMetadata(command, { description: described[2] });
       }
     });
   }

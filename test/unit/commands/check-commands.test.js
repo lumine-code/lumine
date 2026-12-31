@@ -107,4 +107,47 @@ const view = <Command command="fixture:third" displayName="Fixture: Third" callb
     );
     assert.equal(commands.get("fixture:third").displayName, "Fixture: Third");
   });
+
+  it("reads the same metadata on a JSX command and its direct Etch calls", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
+    fs.mkdirSync(path.join(root, "lib"));
+    fs.writeFileSync(
+      path.join(root, "lib", "commands.jsx"),
+      `const title = "Fixture: View HTML";
+const text = "Show the generated markup.";
+const view = <Command command="fixture:jsx" isAvailable={ready}
+  description={text} displayName={title} callback={show} />;
+const attrs = { command: "fixture:direct", isAvailable: ready, description: text, displayName: title, callback: show };
+h(Command, attrs);
+dom(Command, { command: "fixture:other", description: text, displayName: title, callback: show });
+etch.dom(Command, { command: "fixture:member", displayName: title, description: text, callback: show });`,
+    );
+    const commands = inventory("fixture", root);
+    for (const key of ["jsx", "direct", "other", "member"]) {
+      assert.deepEqual(commands.get(`fixture:${key}`), {
+        displayName: "Fixture: View HTML",
+        description: "Show the generated markup.",
+      });
+    }
+  });
+
+  it("reports conflicting view descriptions without borrowing a callback or another view", (t) => {
+    const root = temporaryDirectory(t, "lumine-check-commands-");
+    fs.mkdirSync(path.join(root, "lib"));
+    fs.writeFileSync(
+      path.join(root, "lib", "commands.jsx"),
+      `h(Command, { command: "fixture:save", description: "Save this tab.", callback: save });
+const button = <Command command="fixture:save" description="Save this folder." callback={save} />;
+h(Command, { command: "fixture:run", callback() { notify({description: "Other."}); } });
+h(Hint, { command: "fixture:run", description: "Not a command." });
+const hint = <Hint command="fixture:run" description="Only a hint." />;
+render(Command, { command: "fixture:run", description: "Not an Etch call." });
+h(Command, { command: "foreign:run", description: "Other namespace." });`,
+    );
+    const commands = inventory("fixture", root);
+    assert.equal(commands.get("fixture:save").description, "Save this tab.");
+    assert.equal(commands.get("fixture:save").conflict, "Save this folder.");
+    assert.equal(commands.get("fixture:run").description, null);
+    assert.equal(commands.has("foreign:run"), false);
+  });
 });
