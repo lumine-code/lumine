@@ -472,6 +472,72 @@ describe("LinesTileComponent row replacement", () => {
     });
   }
 
+  it("reuses a projected tile only while its ordered block descriptors match", () => {
+    const lines = [line("old one"), line("old two")];
+    const before = { position: "before", item: document.createElement("div") };
+    const after = { position: "after", item: document.createElement("div") };
+    tile = new LinesTileComponent(
+      props(lines, {
+        blockDecorations: new Map([[lines[0].id, [before, after]]]),
+      }),
+    );
+    const reusable = (row, blocks) =>
+      tile.canReuseRows(
+        { ...tile.props, blockDecorations: new Map([[lines[row].id, blocks]]) },
+        lines,
+        { lines: [], text: [] },
+        0,
+        lines.length,
+      );
+    assert.ok(reusable(0, [before, after]));
+    assert.ok(!reusable(1, [before, after]));
+    assert.ok(!reusable(0, [after, before]));
+    assert.ok(!reusable(0, [before]));
+    assert.ok(!reusable(0, [before, { ...after }]));
+  });
+
+  it("recycles text across a block refill and reversal without moving an unchanged control", () => {
+    const old = [wrapped("one"), wrapped("two")];
+    const next = [wrapped("three"), wrapped("four")];
+    const { item } = scrollableBlock();
+    const before = { position: "before", item };
+    tile = new LinesTileComponent(props(old));
+    attachToDOM(tile.element);
+    const rows = tile.lineComponents.map((component) => component.element);
+    const texts = tile.lineComponents.map((component) => component.textNodes[0]);
+    const refill = (lines, start, blocks) => {
+      tile.update(
+        props(lines, {
+          displayLayer: tile.props.displayLayer,
+          tileStartRow: start,
+          tileEndRow: start + 2,
+          blockDecorations: blocks ? new Map([[lines[1].id, [before]]]) : undefined,
+          lineDecorations: ["changed"],
+        }),
+      );
+      for (const [i, component] of tile.lineComponents.entries()) {
+        assert.ok(component.element === rows[i], "retained the row shell");
+        assert.ok(component.textNodes[0] === texts[i], "retained the text node");
+        assert.equal(component.element.textContent, lines[i].lineText);
+        assert.equal(component.element.dataset.screenRow, String(start + i));
+        assert.ok(
+          tile.props.lineComponentsByScreenLineId.get(lines[i].id) === component,
+          "updated lookup",
+        );
+      }
+      assert.equal(tile.props.lineComponentsByScreenLineId.size, 2);
+      assert.equal(item.isConnected, blocks);
+      if (blocks) assert.ok(item.nextSibling === rows[1], "the block precedes the second line");
+    };
+    refill(next, 12, true);
+    item.scrollTop = 137;
+    refill(old, 0, true);
+    assert.equal(item.scrollTop, 137);
+    assert.equal(item.disconnects || 0, 0);
+    refill(next, 12, false);
+    assert.equal(item.disconnects, 1);
+  });
+
   it("preserves the block decoration reconciliation path", () => {
     const first = line("old one"),
       second = line("new one"),

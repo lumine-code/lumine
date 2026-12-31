@@ -5,6 +5,10 @@ const { roundToPhysicalPixelBoundary, UPDATE_MODE_SCROLL_TILES } = require("../c
 const { updateOverlaysToRender } = require("./overlay-layout");
 const OverlayComponent = require("./overlay-component");
 
+// Keep a small return path for grouped word marks. Never retain their DOM
+// nodes after a row leaves the mounted window.
+const MAX_RECENT_MARKS = 512;
+
 function needsPlacement(component, next) {
   const { props } = component;
   return (
@@ -56,13 +60,30 @@ module.exports = {
     // list per measurement so both render passes can share it safely.
     const previous = view.decorationsToRender.highlights;
     view.decorationsToRender.highlights = [];
-    if (view.decorationsToMeasure.highlights.length === 0) return;
     let retained;
-    if (updateMode === UPDATE_MODE_SCROLL_TILES) {
+    if (updateMode !== UPDATE_MODE_SCROLL_TILES) {
+      view.recentHighlightRects = null;
+    } else if (previous.length) {
+      const first = view.getRenderedStartRow();
+      const end = view.getRenderedEndRow();
       for (const item of previous) {
-        if (item.groupHighlights && item.measuredLine) (retained ??= new Map()).set(item.key, item);
+        if (!item.groupHighlights || !item.measuredLine) continue;
+        const row = item.screenRange.start.row;
+        if (row >= first && row < end) {
+          (retained ??= new Map()).set(item.key, item);
+        } else if (item.reusableRun && item.startRects.length <= 8) {
+          const recent = (view.recentHighlightRects ??= new Map());
+          recent.set(item.key, {
+            line: item.measuredLine,
+            range: item.screenRange,
+            decoration: item.lineDecoration,
+            rects: item.startRects,
+          });
+          if (recent.size > MAX_RECENT_MARKS) recent.delete(recent.keys().next().value);
+        }
       }
     }
+    if (view.decorationsToMeasure.highlights.length === 0) return;
     let originRect;
     const lineHeight = view.getLineHeight();
     const relativeRect = (rect) => rectRelativeToOrigin(rect, originRect);
@@ -91,14 +112,29 @@ module.exports = {
       if (highlight.groupHighlights && singleRow) {
         highlight.measuredLine = screenLineStart;
         highlight.measuredElement = startComponent.element;
+        highlight.lineDecoration = startComponent.props.lineDecoration;
+        highlight.reusableRun =
+          screenLineStart.startScreenColumn == null &&
+          screenLineStart.lineText.length <= 1024 &&
+          screenLineStart.tags.length < 8 &&
+          startComponent.cachedTextNodes?.length === 1 &&
+          !startComponent.props.textDecorations?.length &&
+          !startComponent.cursorLinePinned;
         const old = retained?.get(highlight.key);
+        const recent =
+          !old && highlight.reusableRun && view.recentHighlightRects?.get(highlight.key);
+        if (recent) view.recentHighlightRects.delete(highlight.key);
         if (
-          old &&
-          old.measuredLine === screenLineStart &&
-          old.measuredElement === startComponent.element &&
-          old.screenRange.isEqual(highlight.screenRange)
+          (old &&
+            old.measuredLine === screenLineStart &&
+            old.measuredElement === startComponent.element &&
+            old.screenRange.isEqual(highlight.screenRange)) ||
+          (recent &&
+            recent.line === screenLineStart &&
+            recent.decoration === highlight.lineDecoration &&
+            recent.range.isEqual(highlight.screenRange))
         ) {
-          highlight.startRects = old.startRects;
+          highlight.startRects = old ? old.startRects : recent.rects;
           highlight.endRects = null;
           highlight.startPixelTop = view.pixelPositionAfterBlocksForRow(start.row);
           highlight.endPixelTop = highlight.startPixelTop + lineHeight;

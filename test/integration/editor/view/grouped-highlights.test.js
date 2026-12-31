@@ -66,7 +66,75 @@ describe("grouped single-row highlights", () => {
     assert.equal(element.querySelectorAll("svg.changed,div.changed").length, 0);
   });
 
-  it("reuses only retained rows in scroll passes and remeasures on a normal update", () => {
+  it("reuses short word runs on reversal and discards measurements on a normal render", () => {
+    const { editor, component, element } = buildComponent({
+      text: "one שלום two\n".repeat(300),
+      height: 240,
+      width: 340,
+      rowsPerTile: 3,
+    });
+    const layer = editor.addMarkerLayer();
+    const marker = layer.markBufferRange([
+      [4, 2],
+      [4, 6],
+    ]);
+    editor.decorateMarkerLayer(layer, { type: "highlight", class: "word", groupHighlights: true });
+    component.updateSync();
+    const current = () =>
+      component.decorationsToRender.highlights.find((item) => item.key === marker.id);
+    const scroll = (row) => {
+      component.setScrollTop(row * editor.getLineHeightInPixels());
+      component.updateScrollAnimationFrame({ vertical: true, horizontal: false });
+    };
+    const original = current().startRects;
+    const path = () => element.querySelector("svg.word path")?.getAttribute("d");
+    const expected = path();
+    assert.ok(expected);
+    scroll(40);
+    assert.ok(!current() && !path(), "retired the offscreen mark");
+    scroll(0);
+    assert.ok(current().startRects === original, "reused horizontal runs after the turn");
+    assert.equal(path(), expected);
+    scroll(40);
+    marker.setBufferRange([
+      [4, 0],
+      [4, 2],
+    ]);
+    component.updateSync();
+    assert.ok(!component.recentHighlightRects);
+    scroll(0);
+    assert.ok(current().startRects !== original, "remeasured after a marker edit");
+    assert.notEqual(path(), expected);
+    const updated = path();
+    component.updateSync();
+    assert.equal(path(), updated);
+  });
+
+  it("bounds retired word runs during a long scan", () => {
+    const { editor, component } = buildComponent({
+      text: "one two three\n".repeat(1400),
+      height: 240,
+      width: 340,
+      rowsPerTile: 3,
+    });
+    const layer = editor.addMarkerLayer();
+    for (let i = 0; i < 1400; i++)
+      layer.markBufferRange([
+        [i, 4],
+        [i, 7],
+      ]);
+    editor.decorateMarkerLayer(layer, { type: "highlight", class: "word", groupHighlights: true });
+    component.updateSync();
+    for (let row = 10; row < 700; row += 10) {
+      component.setScrollTop(row * editor.getLineHeightInPixels());
+      component.updateScrollAnimationFrame({ vertical: true, horizontal: false });
+    }
+    assert.equal(component.recentHighlightRects.size, 512);
+    component.updateSync();
+    assert.ok(!component.recentHighlightRects);
+  });
+
+  it("reuses retained rows in scroll passes and remeasures on a normal update", () => {
     const { editor, component, element } = buildComponent({
       text: "one two three\n".repeat(300),
       height: 240,

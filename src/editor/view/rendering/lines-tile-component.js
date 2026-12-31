@@ -17,6 +17,18 @@ function matchesSlice(previous, source, start, end) {
   return true;
 }
 
+// Projection rebuilds the maps even when the same block views stay on the
+// same rows. Compare the ordered descriptors without slicing the row arrays.
+function sameBlocks(before, after) {
+  if (before === after) return true;
+  if (!before || !after || before.size !== after.size) return false;
+  for (const [id, blocks] of before) {
+    const next = after.get(id);
+    if (!next || !arraysEqual(blocks, next)) return false;
+  }
+  return true;
+}
+
 module.exports = class LinesTileComponent {
   constructor(props) {
     this.props = props;
@@ -244,12 +256,23 @@ module.exports = class LinesTileComponent {
     // then build the replacement off-document so the live tree sees two child
     // mutations instead of a remove/insert pair per row. Retain the incremental
     // path for overlapping rows, block items, focused content and extra DOM children.
+    const focused = this.element.contains(this.element.ownerDocument.activeElement);
     const canRecycle =
       !oldProps.blockDecorations?.size &&
       !newProps.blockDecorations?.size &&
-      !this.element.contains(this.element.ownerDocument.activeElement) &&
+      !focused &&
       this.element.childNodes.length === this.lineComponents.length;
-    if (canRecycle && !oldProps.screenLines.some((line) => newProps.screenLines.includes(line))) {
+    // On a scroll refill a header may enter or leave a tile. Reuse the
+    // owned rows in place and let updateBlockDecorations reconcile their
+    // siblings. Never clear a tile that contains a live block.
+    const movingBlocks =
+      !focused &&
+      oldProps.tileStartRow !== newProps.tileStartRow &&
+      (oldProps.blockDecorations?.size || newProps.blockDecorations?.size);
+    if (
+      (canRecycle || movingBlocks) &&
+      !oldProps.screenLines.some((line) => newProps.screenLines.includes(line))
+    ) {
       if (this.canRetargetRows(oldProps, newProps)) {
         for (let index = 0; index < this.lineComponents.length; index++) {
           const line = this.lineComponents[index];
@@ -274,12 +297,14 @@ module.exports = class LinesTileComponent {
         }
         return;
       }
-      this.element.replaceChildren();
-      for (const line of this.lineComponents) line.destroy();
-      const fragment = this.element.ownerDocument.createDocumentFragment();
-      this.createLines(fragment);
-      this.element.appendChild(fragment);
-      return;
+      if (canRecycle) {
+        this.element.replaceChildren();
+        for (const line of this.lineComponents) line.destroy();
+        const fragment = this.element.ownerDocument.createDocumentFragment();
+        this.createLines(fragment);
+        this.element.appendChild(fragment);
+        return;
+      }
     }
 
     const {
@@ -572,9 +597,8 @@ module.exports = class LinesTileComponent {
     return (
       !this.updating &&
       newProps.displayLayer === this.props.displayLayer &&
-      !this.props.blockDecorations &&
-      !newProps.blockDecorations &&
       !this.geometryChanged(newProps) &&
+      sameBlocks(this.props.blockDecorations, newProps.blockDecorations) &&
       // Only the first write reconciles rows. The measured pass can still
       // resize or reposition a tile, but never changes its line contents.
       (newProps.measuredContent ||
@@ -605,32 +629,7 @@ module.exports = class LinesTileComponent {
     if (!arraysEqual(oldProps.screenLines, newProps.screenLines)) return true;
     if (!arraysEqual(oldProps.lineDecorations, newProps.lineDecorations)) return true;
 
-    if (oldProps.blockDecorations && newProps.blockDecorations) {
-      if (oldProps.blockDecorations.size !== newProps.blockDecorations.size) return true;
-
-      let blockDecorationsChanged = false;
-
-      oldProps.blockDecorations.forEach((oldDecorations, screenLineId) => {
-        if (!blockDecorationsChanged) {
-          const newDecorations = newProps.blockDecorations.get(screenLineId);
-          blockDecorationsChanged =
-            newDecorations == null || !arraysEqual(oldDecorations, newDecorations);
-        }
-      });
-      if (blockDecorationsChanged) return true;
-
-      newProps.blockDecorations.forEach((newDecorations, screenLineId) => {
-        if (!blockDecorationsChanged) {
-          const oldDecorations = oldProps.blockDecorations.get(screenLineId);
-          blockDecorationsChanged = oldDecorations == null;
-        }
-      });
-      if (blockDecorationsChanged) return true;
-    } else if (oldProps.blockDecorations) {
-      return true;
-    } else if (newProps.blockDecorations) {
-      return true;
-    }
+    if (!sameBlocks(oldProps.blockDecorations, newProps.blockDecorations)) return true;
 
     if (oldProps.textDecorations.length !== newProps.textDecorations.length) return true;
     for (let i = 0; i < oldProps.textDecorations.length; i++) {
