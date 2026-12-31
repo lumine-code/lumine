@@ -9,7 +9,14 @@ module.exports = function createManager(DOMScrollbarController) {
   const excluded =
     "lumine-text-editor > :not(lumine-overlay),.lumine-scrollbar,.lumine-scrollbar-overlay,[data-scrollbar='none'],.xterm";
   const inactive = "data-pane-layout-inactive";
-  const paneHost = `[${inactive}], lumine-pane > .item-views > [style]`;
+  const dockWrapper = "lumine-dock-content-wrapper";
+  const paneHost = `[${inactive}], .${dockWrapper}[inert], lumine-pane > .item-views > [style]`;
+
+  // The dock collapses only its mask. Its mounted contents keep their full
+  // dimensions while hidden or restoring. A visible drop target is not inert.
+  function inactiveDock(element) {
+    return element.hasAttribute("inert") && element.classList.contains(dockWrapper);
+  }
 
   function collapsedItem(element) {
     return (
@@ -121,6 +128,8 @@ module.exports = function createManager(DOMScrollbarController) {
           // parent needs to be considered for layout and controller cleanup.
           if (!target?.isConnected || target.ownerDocument !== document || ignored.has(target))
             continue;
+          // Other inert controls can remain visible and scrollable.
+          if (record.attributeName === "inert" && !target.classList.contains(dockWrapper)) continue;
           if (target.closest(excluded)) {
             ignored.add(target);
             if (target.dataset.scrollbar === "none") {
@@ -205,6 +214,7 @@ module.exports = function createManager(DOMScrollbarController) {
           "data-scrollbar-kind",
           "data-scrollbar-z-index",
           inactive,
+          "inert",
           "hidden",
           "open",
         ],
@@ -352,7 +362,8 @@ module.exports = function createManager(DOMScrollbarController) {
     inactiveHost(element) {
       // An active nested pane may itself live in a hidden pane item.
       for (let host = element.closest(paneHost); host; host = host.parentElement?.closest(paneHost))
-        if (host.hasAttribute(inactive) || host.style?.display === "none") return host;
+        if (host.hasAttribute(inactive) || inactiveDock(host) || host.style?.display === "none")
+          return host;
       return null;
     }
 
@@ -360,8 +371,8 @@ module.exports = function createManager(DOMScrollbarController) {
       if (!root?.isConnected || root.closest(excluded)) return;
       const host = this.inactiveHost(root);
       if (host) {
-        // Restoring inline display already queues the whole item via the
-        // style observer. Only retained layouts need a deferred root list.
+        // Restoring inline display or removing inert queues the whole host.
+        // Only retained tabs need a deferred root list.
         if (host.hasAttribute(inactive)) this.deferScan(host, root);
         return;
       }
@@ -390,7 +401,7 @@ module.exports = function createManager(DOMScrollbarController) {
             this.deferScan(element, element);
             return NodeFilter.FILTER_REJECT;
           }
-          if (collapsedItem(element)) return NodeFilter.FILTER_REJECT;
+          if (inactiveDock(element) || collapsedItem(element)) return NodeFilter.FILTER_REJECT;
           return element.matches(candidates) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
         },
       });

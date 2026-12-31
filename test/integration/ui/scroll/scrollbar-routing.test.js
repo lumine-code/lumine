@@ -261,6 +261,107 @@ describe("Scrollbar event routing", () => {
     assert.notEqual(controller.layer.style.display, "none");
   });
 
+  it("suspends a collapsed dock without measuring its full-size content and resumes on drop reveal", async (t) => {
+    const f = await fixture({ deferWrites: true });
+    const inner = f.node();
+    inner.className = "lumine-dock-inner bottom lumine-dock-open";
+    const mask = f.node(inner, "position:relative;height:180px;overflow:clip");
+    const wrapper = f.node(mask, "position:absolute;width:260px;height:180px");
+    wrapper.className = "lumine-dock-content-wrapper bottom";
+    const { controller, element, content } = f.port({ owner: wrapper });
+    await f.flush();
+    element.scrollTop = 90;
+    element.scrollLeft = 24;
+    f.scroll(element);
+    f.manager.invalidate(controller);
+    await f.flush({ writes: false });
+    const read = t.mock.method(controller, "read");
+    const style = t.mock.method(f.window, "getComputedStyle");
+    inner.classList.remove("lumine-dock-open");
+    mask.style.height = "0px";
+    wrapper.inert = true;
+    f.drainWrites();
+    assert.equal(controller.layer.style.display, "none");
+    assert.equal(controller.vertical.motion, null);
+    assert.equal(controller.horizontal.motion, null);
+    assert.ok(!f.manager.visibilityTargets.get(wrapper)?.has(controller));
+    assert.equal(wrapper.clientHeight, 180);
+    content.style.height = "600px";
+    const extra = f.node(wrapper, "width:100px;height:40px;overflow:auto");
+    f.node(extra, "height:200px");
+    f.manager.refresh();
+    await f.flush();
+    f.manager.resizePort(controller);
+    f.scroll(element);
+    assert.equal(read.mock.callCount(), 0);
+    assert.ok(!style.mock.calls.some((call) => wrapper.contains(call.arguments[0])));
+    assert.ok(!f.manager.controllers.has(extra));
+
+    // Drop targets use the same open class and remove inert even though
+    // the dock's model visibility has not changed yet.
+    inner.classList.add("lumine-dock-open");
+    mask.style.height = "180px";
+    wrapper.inert = false;
+    await f.flush();
+    assert.ok(f.manager.controllers.get(element) === controller, "keep the dock controller");
+    assert.ok(f.manager.controllers.has(extra));
+    assert.ok(f.manager.visibilityTargets.get(wrapper)?.has(controller));
+    assert.equal(controller.geometry.scrollHeight, element.scrollHeight);
+    assert.equal(element.scrollTop, 90);
+    assert.equal(element.scrollLeft, 24);
+    assert.notEqual(controller.layer.style.display, "none");
+
+    // A scroll can suspend the controller before either inert mutation
+    // is delivered. A same-frame return still needs to rebind the rail.
+    wrapper.inert = true;
+    f.scroll(element);
+    assert.equal(controller.layer.style.display, "none");
+    wrapper.inert = false;
+    await f.flush();
+    assert.notEqual(controller.layer.style.display, "none");
+    assert.equal(element.scrollTop, 90);
+  });
+
+  for (const first of ["tab", "dock"]) {
+    it(`defers nested ports until both hosts return when the ${first} opens first`, async (t) => {
+      const f = await fixture();
+      const mask = f.node();
+      const wrapper = f.node(mask);
+      wrapper.className = "lumine-dock-content-wrapper left";
+      wrapper.inert = true;
+      const tab = f.node(wrapper);
+      tab.setAttribute("data-pane-layout-inactive", "");
+      const { controller, element } = f.port({ owner: tab });
+      const read = t.mock.method(controller, "read");
+      const automatic = f.node(tab, "width:100px;height:40px;overflow:auto");
+      f.node(automatic, "height:200px");
+      // The restoration placeholder is a sibling of the inert wrapper.
+      // An unrelated inert control can still need visible chrome.
+      const sibling = f.node(mask, "width:100px;height:40px;overflow:auto");
+      sibling.inert = true;
+      f.node(sibling, "height:200px");
+      await f.flush();
+      assert.ok(f.manager.controllers.has(sibling));
+      assert.equal(read.mock.callCount(), 0);
+      assert.ok(!f.manager.controllers.has(automatic));
+      const open = {
+        tab: () => tab.removeAttribute("data-pane-layout-inactive"),
+        dock: () => {
+          wrapper.inert = false;
+        },
+      };
+      open[first]();
+      await f.flush();
+      assert.equal(read.mock.callCount(), 0);
+      assert.ok(!f.manager.controllers.has(automatic));
+      open[first === "tab" ? "dock" : "tab"]();
+      await f.flush();
+      assert.ok(f.manager.controllers.get(element) === controller, "resume manual attachment");
+      assert.ok(controller.geometry?.visible);
+      assert.ok(f.manager.controllers.get(automatic)?.geometry?.visible);
+    });
+  }
+
   it("remeasures the known rail without scanning unchanged siblings on every tab switch", async (t) => {
     const f = await fixture();
     const { owner, controller } = f.port();

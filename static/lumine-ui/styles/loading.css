@@ -3,12 +3,41 @@
 .loading-spinner-medium,
 .loading-spinner-large {
   display: block;
-  background-image: url(images/loading-spinner-128.gif);
-  background-repeat: no-repeat;
-  background-size: cover;
+  position: relative;
+  overflow: clip;
 
   &.inline-block {
     display: inline-block;
+  }
+}
+
+/* Use a static ring in reduced motion. A theme can replace the glyph and
+   its animation without competing with an animated background image. */
+:where(
+  .loading-spinner-tiny,
+  .loading-spinner-small,
+  .loading-spinner-medium,
+  .loading-spinner-large
+) {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--accent-indicator-color);
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: dock-loading-spin 1.1s linear 200ms infinite;
+    }
+  }
+
+  &:where([data-loading-ready])::before {
+    animation-delay: 0s;
+  }
+
+  :where(.lumine-dock-content-wrapper[inert], [data-pane-layout-inactive]) &::before {
+    animation: none;
   }
 }
 

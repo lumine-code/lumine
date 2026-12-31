@@ -228,8 +228,12 @@ lumine-dock {
   border-inline-end-color: transparent;
   border-block-end-color: transparent;
   border-radius: 50%;
-  animation: dock-loading-spin 1.1s linear infinite;
+  animation: dock-loading-spin 1.1s linear 200ms infinite;
   content: "";
+}
+
+.dock-loading[data-loading-ready] > .dock-loading-icon::after {
+  animation-delay: 0s;
 }
 
 @keyframes dock-loading-spin {
@@ -285,8 +289,18 @@ lumine-dock {
 
   @media (prefers-reduced-motion: no-preference) {
     &::before {
-      animation: dock-loading-spin 1.1s linear infinite;
+      animation: dock-loading-spin 1.1s linear 200ms infinite;
     }
+  }
+}
+
+/* A closed dock retains its full layout behind the mask. Only stop the
+   covered indicators. The restoration placeholder is a sibling of the
+   inert wrapper and a dock opened as a drop target is still visible. */
+:is(.lumine-dock-content-wrapper[inert], [data-pane-layout-inactive]) {
+  .dock-loading-icon::after,
+  .dock-refresh-progress::before {
+    animation: none;
   }
 }
 
