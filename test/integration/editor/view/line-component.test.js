@@ -30,6 +30,7 @@ describe("LineComponent token markup", () => {
             [-1]: "syntax--source syntax--js",
             [-3]: "syntax--keyword",
             [-5]: 'syntax--string quote" amp& less<',
+            [-7]: "syntax--meta syntax--block",
           })[tag],
       },
     });
@@ -66,6 +67,93 @@ describe("LineComponent token markup", () => {
     assert.equal(nodes.map((node) => node.data).join(""), "abxy zzzz");
     assert.equal(line.props.lineComponentsByScreenLineId.has(oldId), false);
     assert.equal(line.props.lineComponentsByScreenLineId.get(fresh.props.screenLine.id), line);
+  });
+
+  it("retains token and decoration nodes when a block opens or closes on another row", () => {
+    const text = "abcd efgh";
+    const decorations = [
+      { column: 1, className: "marked", style: { "--label": '"hint"' } },
+      { column: 3 },
+    ];
+    const line = build(text, undefined, decorations);
+    const original = line.props.screenLine.tags;
+    const marked = line.element.querySelector(".marked");
+    const string = line.element.querySelector(".syntax--string");
+    const nodes = [...line.textNodes];
+    for (const depth of [1, 3, 1, 0]) {
+      const tags = [
+        -1,
+        ...Array(depth).fill(-7),
+        ...original.slice(1, -1),
+        ...Array(depth).fill(-8),
+        -2,
+      ];
+      const next = build(text, tags, decorations);
+      assert.ok(line.retarget({ ...line.props, screenLine: next.props.screenLine }));
+      assert.equal(line.element.innerHTML, next.element.innerHTML);
+      assert.ok(line.element.querySelector(".marked") === marked, "retained the styled span");
+      assert.ok(line.element.querySelector(".syntax--string") === string, "retained the string");
+      assert.equal(line.textNodes.length, nodes.length);
+      assert.ok(
+        nodes.every((node, i) => line.textNodes[i] === node),
+        "retained the text nodes",
+      );
+    }
+  });
+
+  it("reconciles partial scopes and changed decorations instead of wrapping a sibling", () => {
+    const text = "abcd efgh";
+    const line = build(text);
+    const partial = [-1, -7, -3, 4, -4, -8, 1, -5, 4, -6, -2];
+    const full = [-1, -7, -3, 4, -4, 1, -5, 4, -6, -8, -2];
+    for (const next of [
+      build(text, partial),
+      build(text),
+      build(text, full, [{ column: 5, className: "different" }]),
+      build(text, partial, [{ column: 1, className: "moved" }]),
+    ]) {
+      assert.ok(
+        line.retarget({
+          ...line.props,
+          screenLine: next.props.screenLine,
+          textDecorations: next.props.textDecorations,
+        }),
+      );
+      assert.equal(line.element.innerHTML, next.element.innerHTML);
+      assert.equal(line.textNodes.map((node) => node.data).join(""), text);
+    }
+  });
+
+  it("remeasures glyph boundaries when a new enclosing scope changes inherited colors", (t) => {
+    const text = "abcdwxyz";
+    const plain = [-1, -3, 4, -4, -5, 4, -6, -2];
+    const nested = [-1, -7, -3, 4, -4, -5, 4, -6, -8, -2];
+    const line = build(text, plain);
+    const host = document.createElement("div");
+    const style = document.createElement("style");
+    host.className = "scope-join-fixture";
+    style.textContent =
+      ".scope-join-fixture .syntax--keyword { color: green }" +
+      ".scope-join-fixture .syntax--string, .scope-join-fixture .syntax--block .syntax--keyword { color: red }";
+    host.append(style, line.element);
+    document.body.appendChild(host);
+    t.after(() => host.remove());
+    const shaping = (line.props.shapingUpdates = new Set());
+    const measure = () => line.applyShapingBoundaries(line.readShapingBoundaries(new Map()));
+    measure();
+    assert.ok(line.shapingBoundaries?.length);
+    const keyword = line.element.querySelector(".syntax--keyword");
+    for (const tags of [nested, plain]) {
+      shaping.clear();
+      const screenLine = { id: ++id, lineText: text, tags };
+      assert.ok(line.retarget({ ...line.props, screenLine }));
+      assert.ok(line.element.querySelector(".syntax--keyword") === keyword, "kept the keyword");
+      assert.ok(shaping.has(line), "queued the new cascade");
+      measure();
+      assert.equal(Boolean(line.shapingBoundaries?.length), tags === plain);
+      assert.ok(line.textNodes.every((node) => line.element.contains(node)));
+      assert.equal(line.textNodes.map((node) => node.data).join(""), text);
+    }
   });
 
   it("updates token colors in place and invalidates geometry in the same pass", () => {

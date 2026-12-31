@@ -5,7 +5,7 @@ const escapeHTML = (text) => text.replace(/[&<>"\r]/g, (character) => HTML_ESCAP
 const CURSOR_ANCHOR_STYLE = { display: "inline-block", width: "0px", height: "0px" };
 const scopeMarkup = new Map();
 const elementOwners = new WeakMap();
-const { buildPlan, visit, decorationProperty } = require("./line-content-plan");
+const { buildPlan, visit, rewrap, decorationProperty } = require("./line-content-plan");
 
 function isAsciiGraphic(code) {
   return code > 32 && code < 127;
@@ -434,8 +434,12 @@ module.exports = class LineComponent {
       this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
     const nodes = sameShape || this.cachedTextNodes != null ? [] : null;
     const wrappers = !sameShape && props.screenLine === this.props.screenLine ? new Set() : null;
-    if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null, markers, wrappers))
-      return false;
+    const mayRewrap =
+      props.screenLine !== this.props.screenLine &&
+      this.contentPlan.length !== plan.length &&
+      props.screenLine.lineText === this.props.screenLine.lineText;
+    const retained = sameShape || mayRewrap ? nodes : null;
+    if (!visit(this.element, this.contentPlan, false, retained, markers, wrappers)) return false;
     if (sameShape) {
       let index = 0;
       for (const part of plan)
@@ -443,7 +447,8 @@ module.exports = class LineComponent {
           const node = nodes[index++];
           if (node.data !== part.value) node.data = part.value;
         }
-    } else {
+    } else if (!mayRewrap || !rewrap(this.element, this.contentPlan, plan)) {
+      if (retained) retained.length = 0;
       // Leave owned markers in retained scopes. The next shaping pass keeps
       // valid joins and removes those that no longer have these neighbors.
       visit(this.element, plan, true, nodes, markers, wrappers);

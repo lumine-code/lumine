@@ -167,4 +167,66 @@ function visit(element, plan, update, textNodes, shapingMarkers, decorationNodes
   return !stack.length && finish();
 }
 
-module.exports = { buildPlan, visit, decorationProperty };
+function samePart(a, b) {
+  return (
+    a.kind === b.kind &&
+    a.className === b.className &&
+    a.value === b.value &&
+    a.property === b.property &&
+    a.decoration === b.decoration
+  );
+}
+
+// Splitting or joining a block can change the enclosing scopes of many
+// intact lines. Keep their inner tokens, including validated style and
+// shaping nodes, when the only difference is in the outer scope chain.
+function rewrap(element, before, after) {
+  if (!element.moveBefore) return false;
+  const change = (after.length - before.length) / 2;
+  if (!Number.isInteger(change) || !change) return false;
+  const chain = [];
+  let inner = element;
+  while (inner.firstChild?.nodeName === "SPAN" && inner.firstChild === inner.lastChild) {
+    const part = before[chain.length];
+    if (part?.kind !== "open" || part.decoration) break;
+    inner = inner.firstChild;
+    chain.push(inner);
+  }
+  // Each added wrapper contributes one opening and one closing tag.
+  const depth = chain.length + change;
+  // Preserve the anonymous line wrapper and a single span containing all
+  // of the unchanged children. Reject siblings outside either chain.
+  const keep = Math.min(chain.length, depth) - 1;
+  if (keep < 1) return false;
+  for (let i = 0; i < depth; i++) {
+    if (
+      after[i].kind !== "open" ||
+      after[i].decoration ||
+      after[after.length - i - 1].kind !== "close"
+    )
+      return false;
+    if (i < keep && !samePart(before[i], after[i])) return false;
+  }
+  for (let i = chain.length; i < before.length - chain.length; i++)
+    if (!samePart(before[i], after[i + change])) return false;
+  const parent = chain[keep - 1];
+  if (change > 0) {
+    const shells = element.ownerDocument.createDocumentFragment();
+    let target = shells;
+    for (let i = keep; i < depth - 1; i++) {
+      const span = element.ownerDocument.createElement("span");
+      span.className = after[i].className;
+      target.appendChild(span);
+      target = span;
+    }
+    parent.insertBefore(shells, inner);
+    target.moveBefore(inner, null);
+  } else {
+    parent.moveBefore(inner, chain[keep]);
+    chain[keep].remove();
+  }
+  if (inner.className !== after[depth - 1].className) inner.className = after[depth - 1].className;
+  return true;
+}
+
+module.exports = { buildPlan, visit, rewrap, decorationProperty };
