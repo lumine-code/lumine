@@ -9,4 +9,4 @@ module.exports.canAppendToWordLine = ({ scopeName, before, newText }) =>
 
 module.exports.canJoinWordLine = ({ scopeName, before, newText, after }) =>
   (scopeName === "source.child" || scopeName === "source.python") &&
-  before === "    na" && newText === "m" && after === "e = 1";
+  before === "    na" && ["m", "mł", "mło"].includes(newText) && after === "e = 1";

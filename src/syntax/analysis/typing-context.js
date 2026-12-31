@@ -139,6 +139,15 @@ function permits(
   const oldText = oldLine.slice(range.start.column, range.end.column);
   const after = oldLine.slice(range.end.column);
   const nextLine = before + newText + after;
+  if (snapshot.joinedWord) {
+    const word = snapshot.joinedWord;
+    return (
+      !multiple &&
+      newText.length > 0 &&
+      continuesJoin(word, range) &&
+      acceptsJoin(word, registry, nextLine, word.start, word.end + newText.length)
+    );
+  }
   const edit = Object.freeze({ before, oldText, newText, after });
   if (snapshot.wordLine) {
     const { row, rules, owner, policy } = snapshot.wordLine;
@@ -312,10 +321,57 @@ function permitsLineJoin(snapshot, registry, range, before, newText, nextLine) {
   if (snapshot.words)
     return wordIndentation.permitsLineJoin(snapshot, registry, before, newText, nextLine);
   const owner = interiorOwner(snapshot, range.start.row, rows);
-  if (!owner || filters.mayMatch(owner.rules, nextLine)) return false;
-  const after = nextLine.slice(before.length + newText.length);
-  const edit = Object.freeze({ scopeName: owner.scopeName, before, newText, after });
-  return policyAccepts(registry, owner.owner, owner.policy, edit, "canJoinWordLine");
+  return (
+    !!owner && acceptsJoin(owner, registry, nextLine, before.length, before.length + newText.length)
+  );
+}
+
+function acceptsJoin(context, registry, line, start, end) {
+  if (filters.mayMatch(context.rules, line)) return false;
+  const edit = Object.freeze({
+    scopeName: context.scopeName,
+    before: line.slice(0, start),
+    newText: line.slice(start, end),
+    after: line.slice(end),
+  });
+  return policyAccepts(registry, context.owner, context.policy, edit, "canJoinWordLine");
+}
+
+function continuesJoin(word, range) {
+  return (
+    range.start.row === word.row &&
+    range.start.column === word.end &&
+    compare(range.start, range.end) === 0
+  );
+}
+
+// Until the worker publishes new ranges, an insertion at the join can
+// be checked as one longer replacement in the original selection. Keep
+// only the current word's bounds and policy. Never reuse the old ranges.
+function wordAfterJoin(snapshot, registry, { oldRange, newRange }, buffer) {
+  const { row, column } = oldRange.start;
+  if (
+    snapshot.words ||
+    compare(oldRange.start, newRange.start) !== 0 ||
+    newRange.end.row !== row ||
+    newRange.end.column <= column
+  )
+    return null;
+  const word = snapshot.joinedWord;
+  if (word && !continuesJoin(word, oldRange)) return null;
+  const context = word ?? interiorOwner(snapshot, row, oldRange.end.row - row);
+  if (!context) return null;
+  const start = word?.start ?? column;
+  const end = newRange.end.column;
+  const length = buffer.lineLengthForRow(row);
+  if (
+    length > 4096 ||
+    end > length ||
+    !acceptsJoin(context, registry, buffer.lineForRow(row), start, end)
+  )
+    return null;
+  const { scopeName, rules, owner, policy } = context;
+  return { joinedWord: { row, start, end, scopeName, rules, owner, policy } };
 }
 
 function oneRow({ scopeName, rules, owner, policy }, row) {
@@ -390,7 +446,8 @@ function advance(snapshot, registry, change, buffer, previousRevision) {
       return null;
     return { words, rootOwner, wordRow: newRange.end.row };
   }
-  if (oldRange.start.row !== oldRange.end.row) return null;
+  if (snapshot.joinedWord || oldRange.start.row !== oldRange.end.row)
+    return edits.length === 1 ? wordAfterJoin(snapshot, registry, change, buffer) : null;
   if (edits.length !== 1 || newRange.start.row !== newRange.end.row)
     return wordAfterNewline(snapshot, registry, change, buffer, edits);
   const row = oldRange.start.row;

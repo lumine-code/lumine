@@ -810,6 +810,13 @@ describe("Atomic input indentation", () => {
       assert.equal(prepare.mock.callCount(), 0);
       assert.equal(editor.getText(), expected);
       assert.ok(!mode.typingContext?.contexts, "a join cannot carry the old injection ranges");
+      for (const letter of "ło") assert.equal(Boolean(editor.insertText(letter)?.then), false);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.lineTextForBufferRow(1), "    namłoe = 1");
+      const cursor = new Range([1, 9], [1, 9]);
+      assert.equal(mode.mayIndentEditedText(cursor, "x"), true);
+      editor.undo();
+      editor.undo();
       editor.undo();
       assert.equal(editor.getText(), source);
       assert.equal(editor.getLastSelection().isReversed(), true);

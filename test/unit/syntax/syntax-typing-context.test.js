@@ -61,6 +61,47 @@ test("a word join needs one controlling range over both rows and a current polic
   assert.equal(accepted(), false);
 });
 
+test("rechecks the whole inserted fragment while typing at a certified join", () => {
+  const context = snapshot();
+  const child = context.contexts[0];
+  child.scopeName = "source.child";
+  child.controlsIndentation = true;
+  const join = {
+    oldRange: new Range([2, 6], [3, 10]),
+    newRange: new Range([2, 6], [2, 7]),
+    get oldText() {
+      throw new Error("read the deleted rows");
+    },
+  };
+  let line = "    name = 1";
+  const buffer = { lineForRow: () => line, lineLengthForRow: () => line.length };
+  const caret = (column) => new Range([2, column], [2, column]);
+  const first = advance(context, registry, join, buffer);
+  assert.ok(first && !first.contexts, "retained only the current word");
+  assert.equal(permits(first, registry, caret(7), "ł", line), true);
+  assert.equal(permits(first, registry, caret(7), "x", line), false);
+  assert.equal(permits(first, registry, caret(6), "ł", line), false);
+  assert.equal(permits(first, registry, new Range([3, 7], [3, 7]), "ł", line), false);
+  assert.equal(permits(first, registry, new Range([2, 7], [2, 8]), "ł", line), false);
+  assert.equal(permits(first, registry, caret(7), "ł", "    name = 2"), false);
+  assert.equal(permits(first, { grammarForScopeName: () => null }, caret(7), "ł", line), false);
+  assert.equal(permitsBatch(first, registry, [caret(7), caret(8)], "ł", buffer, null), false);
+  const trigger = { ...child, rules: [{ value: "namłe", start: true, end: false }] };
+  const limited = advance({ ...context, contexts: [trigger] }, registry, join, buffer);
+  assert.ok(limited);
+  assert.equal(permits(limited, registry, caret(7), "ł", line), false);
+  const split = { oldRange: caret(7), newRange: new Range([2, 7], [3, 0]) };
+  assert.equal(advance(first, registry, split, buffer), null);
+  assert.equal(advance(first, registry, join, buffer), null);
+  assert.equal(advanceBatch(first, registry, [join], buffer), null);
+  const next = { oldRange: caret(7), newRange: new Range([2, 7], [2, 8]), oldText: "" };
+  line = "    namłe = 1";
+  const second = advance(first, registry, next, buffer);
+  assert.ok(permits(second, registry, caret(8), "o", line));
+  assert.equal(permits(second, registry, caret(8), "x", line), false);
+  assert.equal(advance(context, registry, join, { lineLengthForRow: () => 4097 }), null);
+});
+
 test("stable content uses child indentation rules and fails closed without a policy", () => {
   const context = snapshot();
   assert.equal(permits(context, registry, new Range([2, 10], [2, 10]), "a", "    value="), true);
