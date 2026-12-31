@@ -46,6 +46,52 @@ describe("DecorationManager", function () {
       );
     });
 
+    it("keeps dense layer overrides, individual decorations and marker positions current", () => {
+      buffer.setText("abcdef\n".repeat(90));
+      const markers = Array.from({ length: 80 }, (_, row) =>
+        markerLayer1.markBufferRange(
+          [
+            [row, 0],
+            [row, 3],
+          ],
+          { invalidate: "never" },
+        ),
+      );
+      const layer = decorationManager.decorateMarkerLayer(markerLayer1, {
+        type: "text",
+        class: "base",
+      });
+      const query = () => decorationManager.decorationPropertiesByMarkerForScreenRowRange(10, 70);
+      const target = markers[20];
+      const classes = () =>
+        query()
+          .get(target)
+          .map((properties) => properties.class);
+      assert.deepEqual(
+        [...query().keys()].map((marker) => marker.id),
+        markers.slice(10, 70).map((marker) => marker.id),
+      );
+      query().get(target).length = 0;
+      assert.deepEqual(classes(), ["base"]);
+      layer.setPropertiesForMarker(target, { type: "text", class: "override" });
+      assert.deepEqual(classes(), ["override"]);
+      const extra = decorationManager.decorateMarker(target, { type: "line", class: "local" });
+      const added = decorationManager.decorateMarkerLayer(markerLayer1, {
+        type: "text",
+        class: "also",
+      });
+      assert.deepEqual(classes(), ["override", "also", "local"]);
+      extra.destroy();
+      added.destroy();
+      assert.deepEqual(classes(), ["override"]);
+      buffer.insert([0, 0], "\n".repeat(55));
+      assert.equal(query().has(target), false);
+      buffer.undo();
+      assert.deepEqual(classes(), ["override"]);
+      target.destroy();
+      assert.equal(query().has(target), false);
+    });
+
     it("releases all layer bookkeeping when layer decorations are repeatedly destroyed", (t) => {
       for (let i = 0; i < 3; i++) {
         const layer = editor.addMarkerLayer();

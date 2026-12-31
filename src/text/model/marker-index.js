@@ -193,6 +193,7 @@ class MarkerIndex {
   #seed;
   #readGeneration = 0;
   #distinctPointRows = false;
+  #orderedWindow = null;
 
   constructor(seed = 1) {
     this.#seed = seed >>> 0 || 1;
@@ -225,6 +226,7 @@ class MarkerIndex {
   }
 
   #invalidateReadGeneration() {
+    this.#orderedWindow = null;
     this.#distinctPointRows = false;
     if (this.#readGeneration === Number.MAX_SAFE_INTEGER) {
       for (const node of this.#nodes.values()) node.readGeneration = -1;
@@ -486,6 +488,18 @@ class MarkerIndex {
     end = queryPoint(end);
     validate(start, true);
     validate(end, true);
+    // Cursor and selection changes query stable highlighting layers over
+    // the same rows. Keep only the IDs for one window, never marker objects,
+    // DOM nodes or caller-owned points. Every coordinate edit retires it.
+    const previous = this.#orderedWindow;
+    if (
+      previous &&
+      previous.start.row === start.row &&
+      previous.start.column === start.column &&
+      previous.end.row === end.row &&
+      previous.end.column === end.column
+    )
+      return previous.ids.slice();
     const matches = intersections(this.#root, start, end);
     for (let i = 1; i < matches.length; i++) {
       if (compare(matches[i - 1].start, matches[i].start) === 0) {
@@ -493,11 +507,18 @@ class MarkerIndex {
         break;
       }
     }
-    return matches.map((node) => {
-      // The intersection walk already pushed the whole path to each hit.
+    // Reuse the traversal array. Its paths are resolved, so subsequent
+    // endpoint reads can also use this generation.
+    for (let i = 0; i < matches.length; i++) {
+      const node = matches[i];
       node.readGeneration = this.#readGeneration;
-      return node.id;
-    });
+      matches[i] = node.id;
+    }
+    // Tiny layers rarely repay a copy. A folded viewport can include a
+    // complete document, so bound retained memory independently of file size.
+    if (matches.length >= 32 && matches.length <= 4096)
+      this.#orderedWindow = { start, end, ids: matches.slice() };
+    return matches;
   }
 
   // A conservative closed-range test for an entire layer. Lazy suffix

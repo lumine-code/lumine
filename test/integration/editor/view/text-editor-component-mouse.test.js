@@ -1919,6 +1919,70 @@ describe("TextEditorComponent", () => {
       });
     }
 
+    for (const gutter of [false, true]) {
+      for (const queued of [true, false]) {
+        it(`ends a ${queued ? "queued" : "painted"} ${gutter ? "gutter" : "text"} drag at the last held point after a lost release`, async (t) => {
+          const { component, editor } = buildComponent({
+            height: 300,
+            text: ("abcdefgh ".repeat(8) + "\n").repeat(80),
+          });
+          const rect = component.refs.scrollContainer.getBoundingClientRect();
+          const down = {
+            clientX: rect.left + 60,
+            clientY: rect.top + 60,
+            button: 0,
+            buttons: 1,
+            detail: 1,
+          };
+          if (gutter) component.didMouseDownOnLineNumberGutter(down);
+          else component.didMouseDownOnContent(down);
+          t.after(() => component.stopDragging?.());
+          const held = { clientX: rect.left + 100, clientY: rect.top + 145, buttons: 1 };
+          const target = component.screenPositionForMouseEvent(new MouseEvent("mousemove", held));
+          window.dispatchEvent(new MouseEvent("mousemove", held));
+          if (!queued) await getNextAnimationFramePromise();
+          window.dispatchEvent(new MouseEvent("mouseup", { ...held, button: 2 }));
+          assert.ok(component.stopDragging, "the primary button is still down");
+          const outside = { clientX: rect.left + 20, clientY: rect.bottom + 50 };
+          window.dispatchEvent(new MouseEvent("mousemove", outside));
+          assert.ok(!component.stopDragging, "a hover must not keep dragging");
+          const range = editor.getSelectedScreenRange();
+          assert.equal(range.end.row, target.row + (gutter ? 1 : 0));
+          if (!gutter) assert.equal(range.end.column, target.column);
+          window.dispatchEvent(new MouseEvent("mousemove", down));
+          await getNextAnimationFramePromise();
+          assert.ok(editor.getSelectedScreenRange().isEqual(range));
+          assert.equal(component.getScrollTop(), 0);
+        });
+      }
+    }
+
+    it("checks actual text bounds on a drag past a short row and inside a wide glyph run", (t) => {
+      const { component, editor, element } = buildComponent({
+        width: 650,
+        height: 300,
+        text: "start\nabc\nWWWWWWW\nend",
+      });
+      const row = component.lineComponentForRow(2).element;
+      row.style.letterSpacing = "15px";
+      const viewport = component.refs.scrollContainer.getBoundingClientRect();
+      const at = (row, column) => ({
+        clientX: clientLeftForCharacter(component, row, column),
+        clientY: clientTopForLine(component, row) + component.getLineHeight() / 2,
+      });
+      const wide = at(2, 5);
+      assert.ok(wide.clientX - viewport.left > 7 * component.getBaseCharacterWidth());
+      const expected = component.screenPositionForMouseEvent(wide);
+      assert.ok(expected.column < editor.lineLengthForScreenRow(2));
+      component.didMouseDownOnContent({ ...at(0, 1), button: 0, buttons: 1, detail: 1 });
+      t.after(() => component.stopDragging?.());
+      const hit = t.mock.method(element.ownerDocument, "caretRangeFromPoint");
+      const past = { ...at(1, 0), clientX: viewport.left + 280 };
+      assert.deepEqual(component.screenPositionForMouseEvent(past).serialize(), [1, 3]);
+      assert.equal(hit.mock.callCount(), 0);
+      assert.ok(component.screenPositionForMouseEvent(wide).isEqual(expected));
+    });
+
     it("pauses hit tests inside the viewport and wakes on scrolling or new input", async (t) => {
       const { component } = buildComponent({
         height: 300,
@@ -1933,6 +1997,9 @@ describe("TextEditorComponent", () => {
       await getNextAnimationFramePromise();
       await getNextAnimationFramePromise();
       assert.equal(hit.mock.callCount(), 1);
+      window.dispatchEvent(new MouseEvent("mousemove", { ...at, clientY: at.clientY + 50 }));
+      await getNextAnimationFramePromise();
+      assert.equal(hit.mock.callCount(), 1, "a duplicate move keeps the settled endpoint");
       assert.equal(component.setScrollTop(component.getLineHeight()), true);
       await getNextAnimationFramePromise();
       assert.equal(hit.mock.callCount(), 2);

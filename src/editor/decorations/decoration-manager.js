@@ -112,6 +112,20 @@ module.exports = class DecorationManager {
       const layerDecorations = this.layerDecorationsByMarkerLayer.get(markerLayer);
       const hasMarkerDecorations = this.markerDecorationCountsByLayer.get(markerLayer) > 0;
 
+      // Semantic highlighting usually has one layer decoration and many
+      // per-marker overrides. Read the current properties each time without
+      // allocating a Set callback or growing an empty array for each token.
+      if (markers.length >= 32 && !hasMarkerDecorations && layerDecorations?.size === 1) {
+        const [decoration] = layerDecorations;
+        for (const marker of markers) {
+          if (marker.isValid())
+            decorationPropertiesByMarker.set(marker, [
+              decoration.getPropertiesForMarker(marker) || decoration.getProperties(),
+            ]);
+        }
+        return;
+      }
+
       for (let i = 0; i < markers.length; i++) {
         const marker = markers[i];
         if (!marker.isValid()) continue;

@@ -159,7 +159,19 @@ function screenPositionForPixelPosition(view, { top, left }, options) {
     bidirectionalScreenLines.set(screenLine, mayBeBidirectional);
   }
 
+  let bounds;
   if (!mayBeBidirectional) {
+    // A drag often crosses shorter lines. Use the character count only
+    // to decide when to try the cheaper range measurement. The actual
+    // bounds still decide where tabs and wider glyphs end.
+    if (
+      view.extendSelectionOnScroll &&
+      endColumn === rowLength &&
+      left > rowLength * view.getBaseCharacterWidth()
+    ) {
+      bounds = boundingClientRectForTextNodes(textNodes);
+      if (targetClientLeft > bounds.right) return Point(row, rowLength);
+    }
     // The native hit test is the fast path for visible, unidirectional text.
     const targetClientTop = linesClientRect.top + Math.max(0, top) - view.renderOriginTop;
     const range = view.document.caretRangeFromPoint(targetClientLeft, targetClientTop);
@@ -176,7 +188,7 @@ function screenPositionForPixelPosition(view, { top, left }, options) {
     }
   }
 
-  const bounds = boundingClientRectForTextNodes(textNodes);
+  bounds ??= boundingClientRectForTextNodes(textNodes);
   const beforeText = targetClientLeft < bounds.left;
   const afterText = targetClientLeft > bounds.right;
   // A windowed row only contains a slice of the text. Keep the display

@@ -358,13 +358,18 @@ function handleMouseDragUntilMouseUp(
     if (pointer && !frame.pending) frame.schedule(dragWindow, advance);
   };
   const didMouseMove = (event) => {
+    // A native press can leave the window and return after a release that
+    // never reached this document. Keep the last point held with button 1.
+    // Programmatic presses may omit the buttons mask altogether.
+    if (extend && initialEvent?.buttons & 1 && !(event.buttons & 1)) return stop(event);
     // The browser can report another move at the press coordinates as
     // content slides underneath. It must not start edge autoscroll.
+    const previous = pointer ?? initialEvent;
     if (
       initialEvent &&
-      (!pointer || pointer === initialEvent) &&
-      event.clientX === initialEvent.clientX &&
-      event.clientY === initialEvent.clientY
+      (!pointer || pointer === initialEvent || (extend && pointer === processed)) &&
+      event.clientX === previous.clientX &&
+      event.clientY === previous.clientY
     )
       return;
     pointer = event;
@@ -383,13 +388,16 @@ function handleMouseDragUntilMouseUp(
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
     if (event?.type === "mouseup" && event.button !== 0 && event.buttons & 1) return;
-    if (extend && event?.type === "mouseup" && current()) {
+    const released = event?.type === "mouseup";
+    const applyEndpoint = released || event?.type === "mousemove";
+    if (extend && applyEndpoint && current()) {
       // The port can move before Blink dispatches the last scroll event.
       view.nativeScroll?.onScroll();
       if (view.stopDragging !== stop) return;
       // The window can coalesce the last move into the release. Only an
       // existing drag or scroll can extend the selection on mouseup.
       if (
+        released &&
         pointer &&
         current() &&
         Number.isFinite(event.clientX) &&
@@ -412,12 +420,7 @@ function handleMouseDragUntilMouseUp(
     if (pointer && !model.isDestroyed()) {
       // Mouseup can precede the frame for the final move or scroll. Apply that
       // endpoint without advancing autoscroll or replaying a cancelled drag.
-      const pending =
-        event?.type === "mouseup" &&
-        processed !== pointer &&
-        view.window === dragWindow &&
-        view.visible &&
-        view.isVisible();
+      const pending = applyEndpoint && processed !== pointer && current() && view.isVisible();
       didStopDragging(pending ? pointer : undefined);
     }
   };

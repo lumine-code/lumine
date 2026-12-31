@@ -81,6 +81,45 @@ test("viewport intersections keep closed endpoints and resolve ties by length an
   assert.throws(() => index.findIntersectingInRangeOrder(point(NaN), point(4)), RangeError);
 });
 
+test("repeated viewport queries own their results and follow edits, ties and moving endpoints", () => {
+  const index = new MarkerIndex();
+  for (let row = 1; row <= 100; row++) index.insert(101 - row, point(row, 1), point(row, 5));
+  const start = point(20, 5);
+  const end = point(70, 1);
+  const query = () => index.findIntersectingInRangeOrder(start, end);
+  const check = () => {
+    const ids = [...index.findIntersecting(start, end)];
+    assert.ok(ids.length > 32);
+    assert.deepEqual(
+      ids,
+      ids.toSorted((a, b) => a - b),
+    );
+    const expected = ids.toSorted((a, b) => index.compare(a, b) || a - b);
+    const first = query();
+    assert.deepEqual(first, expected);
+    first.length = 0;
+    const second = query();
+    assert.deepEqual(second, expected);
+    second.reverse();
+    assert.deepEqual(query(), expected);
+  };
+  check();
+  start.column++;
+  end.column--;
+  check();
+  index.insert(102, point(28, 1), point(29));
+  index.insert(101, point(28, 1), point(29));
+  check();
+  assert.ok(index.moveWithinOrder(102, point(28, 1), point(31)));
+  check();
+  index.remove(101);
+  check();
+  index.splice(point(1), point(0), point(7));
+  check();
+  index.splice(point(1), point(7), point(0));
+  check();
+});
+
 test("viewport hits and their descendants follow later lazy shifts in both directions", () => {
   const index = new MarkerIndex();
   for (let id = 1; id <= 250; id++) index.insert(id, point(id, 1), point(id, 5));
