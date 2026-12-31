@@ -160,6 +160,7 @@ module.exports = class SelectBoxView {
   open() {
     if (!this.enabled || this.destroyed || this.popup) return Promise.resolve(this.popup);
     if (this.opening) return this.opening.promise;
+    this.resetTypeahead();
     // Reserve ownership before calling the provider, which can itself
     // disable, close or reopen the control.
     const request = (this.opening = Promise.withResolvers());
@@ -237,9 +238,12 @@ module.exports = class SelectBoxView {
           if (this.activeIndex < 0 || this.items[this.activeIndex]?.disabled) {
             this.activeIndex = this.nextEnabledIndex(this.activeIndex, 1);
           }
-          this.updateActiveDescendant(this.activeIndex, { focus: true });
+          this.updateActiveDescendant(this.activeIndex);
+          // An empty or entirely disabled list still owns Escape and Tab.
+          this.listElement?.focus({ preventScroll: true });
         },
         onHide: ({ cancelled }) => {
+          this.resetTypeahead();
           this.popup = null;
           this.element.setAttribute("aria-expanded", "false");
           this.element.removeAttribute("aria-activedescendant");
@@ -395,7 +399,7 @@ module.exports = class SelectBoxView {
     return -1;
   }
 
-  updateActiveDescendant(index, { focus = false, reveal = true } = {}) {
+  updateActiveDescendant(index, { reveal = true } = {}) {
     if (!this.items[index] || this.items[index].disabled) return;
     if (index !== this.activeIndex)
       this.optionElements?.[this.activeIndex]?.classList.remove("active");
@@ -411,7 +415,6 @@ module.exports = class SelectBoxView {
       this.listElement?.setAttribute("aria-activedescendant", option.id);
       if (reveal && !this.viewport) option.scrollIntoView?.({ block: "nearest" });
     }
-    if (focus) this.listElement?.focus({ preventScroll: true });
   }
 
   commitIndex(index) {
@@ -580,14 +583,17 @@ module.exports = class SelectBoxView {
     if (index >= 0) this.setValue(this.items[index].value, { emit: true });
   }
 
+  resetTypeahead() {
+    clearTimeout(this.typeaheadTimer);
+    this.typeahead = "";
+    this.typeaheadTimer = null;
+  }
+
   handleTypeahead(key, { commit }) {
     if (typeof key !== "string" || key.length !== 1 || /\s/.test(key)) return false;
     clearTimeout(this.typeaheadTimer);
     this.typeahead += key.toLocaleLowerCase();
-    this.typeaheadTimer = setTimeout(() => {
-      this.typeahead = "";
-      this.typeaheadTimer = null;
-    }, 700);
+    this.typeaheadTimer = setTimeout(() => this.resetTypeahead(), 700);
     const index = this.items.findIndex(
       (item) => !item.disabled && item.label.toLocaleLowerCase().startsWith(this.typeahead),
     );
@@ -604,7 +610,7 @@ module.exports = class SelectBoxView {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
-    clearTimeout(this.typeaheadTimer);
+    this.resetTypeahead();
     this.close({ cancelled: true });
     this.element.remove();
     this.emitter.dispose();
