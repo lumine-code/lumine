@@ -195,6 +195,90 @@ describe("Native document scrolling", () => {
     assert.ok(!view.nativeScroll);
   });
 
+  for (const scrollPastEnd of [false, true]) {
+    it(`publishes the caret and both rails in the first layout after a join with scrollPastEnd=${scrollPastEnd}`, (t) => {
+      const { editor, element, view, port } = mount(t, { scrollPastEnd });
+      const row = 120;
+      const half = "x".repeat(
+        Math.floor((view.getContentViewportWidth() / view.getBaseCharacterWidth()) * 0.6),
+      );
+      const text = "line\n".repeat(row) + half + "\ncut\n" + half + "\nline".repeat(180);
+      editor.setText(text);
+      editor.setSelectedBufferRange(
+        [
+          [row, half.length],
+          [row + 2, 0],
+        ],
+        { autoscroll: false },
+      );
+      element.setScrollTop((row - 6) * view.getLineHeight());
+      view.updateSync();
+      assert.ok(view.nativeScroll && view.canScrollVertically());
+      assert.equal(view.canScrollHorizontally(), false);
+      const top = view.getScrollTop();
+      const scheduler = view.constructor.getScheduler();
+      element.setUpdatedSynchronously(false);
+      const published = [];
+      const layout = element.onDidLayoutVisibleLines(() => {
+        published.push({
+          horizontal: view.canScrollHorizontally(),
+          vertical: view.canScrollVertically(),
+          width: port.scrollWidth > port.clientWidth,
+          top: view.getScrollTop(),
+          text: view.lineComponentForRow(row)?.element.textContent,
+          caret: editor.getCursorBufferPosition().toArray(),
+        });
+      });
+      t.after(() => layout.dispose());
+      editor.insertText("q");
+      scheduler.performDocumentUpdate();
+      assert.deepEqual(published, [
+        {
+          horizontal: true,
+          vertical: true,
+          width: true,
+          top,
+          text: half + "q" + half,
+          caret: [row, half.length + 1],
+        },
+      ]);
+      assert.equal(view.pendingScheduledUpdates, 0);
+      assertRow(view, row, 6 * view.getLineHeight());
+      editor.undo();
+      scheduler.performDocumentUpdate();
+      assert.equal(editor.getText(), text);
+      assert.equal(published.length, 2);
+      assert.equal(published[1].horizontal, false);
+      assert.equal(published[1].width, false);
+      assert.equal(published[1].text, half);
+      assert.equal(view.pendingScheduledUpdates, 0);
+      assertRow(view, row, 6 * view.getLineHeight());
+    });
+  }
+
+  it("requeries the viewport if a new horizontal rail moves the bottom caret", (t) => {
+    const { editor, element, view, port } = mount(t, {}, 200);
+    editor.setVerticalScrollMargin(0);
+    editor.setCursorBufferPosition([199, 0], { autoscroll: false });
+    element.setScrollTop(Infinity);
+    view.updateSync();
+    const initial = view.getScrollTop();
+    assert.ok(view.nativeScroll && !view.canScrollHorizontally());
+    const scheduler = view.constructor.getScheduler();
+    element.setUpdatedSynchronously(false);
+    editor.insertText("x".repeat(150));
+    editor.scrollToCursorPosition({ mode: "nearest" });
+    scheduler.performDocumentUpdate();
+    scheduler.performDocumentUpdate();
+    assert.ok(view.canScrollHorizontally());
+    assert.equal(view.getScrollTop(), initial + view.getHorizontalScrollbarHeight());
+    assert.equal(view.getScrollTop(), view.getMaxScrollTop());
+    assert.equal(port.scrollTop, port.scrollHeight - port.clientHeight);
+    assert.equal(view.getLastVisibleRow(), 199);
+    assertRow(view, 199, view.getContentViewportHeight() - view.getLineHeight());
+    assertThumb(view, view.getScrollTop());
+  });
+
   for (const trigger of ["next scroll", "geometry read", "scrollend"]) {
     it(`finishes shaping new reserve rows on the ${trigger}`, (t) => {
       const { view, element, editor, port } = mount(t, { wheelScrollMultiplier: 1 });

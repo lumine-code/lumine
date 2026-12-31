@@ -551,7 +551,8 @@ module.exports = {
       gutterDimensionsChanged ||
       remeasureCursor ||
       retryAutoscroll ||
-      wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible ||
+      (wasHorizontalScrollbarVisible !== isHorizontalScrollbarVisible &&
+        !view.nativeScroll?.canFinishOverlayResize()) ||
       originForOffset(view.getScrollLeft()) !== (view.renderOriginLeft || 0) ||
       view.horizontalWindowMissesViewport()
     );

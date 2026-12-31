@@ -685,6 +685,22 @@ class NativeScroll {
     }
   }
 
+  // An overlay rail changes the usable inset, but leaves the scrollport
+  // and its tiles in place. The normal final write can fit both tracks
+  // unless measuring the line also moved the viewport or changed its owner.
+  canFinishOverlayResize() {
+    const { view } = this;
+    return (
+      NativeScroll.eligible(view) &&
+      view.getScrollTop() === this.top &&
+      view.getScrollLeft() === this.left &&
+      view.renderedRowGeometryVersion === view.rowGeometryVersion &&
+      view.getRenderedStartRow() === view.renderedScreenLinesStartRow &&
+      view.getRenderedEndRow() ===
+        view.renderedScreenLinesStartRow + view.renderedScreenLines.length
+    );
+  }
+
   resizeReserve(extra) {
     if (this.extra === extra) return;
     this.extra = extra;
