@@ -69,25 +69,31 @@ describe("Duplicated line presentation with worker syntax", () => {
         mode.requestHighlighting(editor, [[0, editor.getLastBufferRow()]]);
         await mode.refresh();
       };
-      const compareFresh = async () => {
+      const compareFresh = async (phase) => {
         await settle();
         const fresh = lumine.workspace.buildTextEditor();
         try {
           fresh.setText(editor.getText());
-          fresh.getBuffer().setLanguageMode(
-            new InlineMode({
-              buffer: fresh.getBuffer(),
-              grammar,
-              grammars: lumine.grammars,
-              config: lumine.config,
-            }),
-          );
-          fresh
-            .getBuffer()
-            .getLanguageMode()
-            .requestHighlighting(fresh, [[0, fresh.getLastBufferRow()]]);
-          await fresh.whenGrammarSettled();
-          assert.deepEqual(paint(editor), paint(fresh));
+          const reference = new InlineMode({
+            buffer: fresh.getBuffer(),
+            grammar,
+            grammars: lumine.grammars,
+            config: lumine.config,
+            // A runner pause must not turn a reference tile into plain text.
+            // The worker under test keeps its real query deadlines.
+            queryBudget: { now: () => 0 },
+          });
+          fresh.getBuffer().setLanguageMode(reference);
+          assert.ok(await fresh.whenGrammarSettled(), "reference grammar settled");
+          reference.requestHighlighting(fresh, [[0, fresh.getLastBufferRow()]]);
+          await reference.presentation.flush();
+          for (const tile of reference.highlightCache.snapshots)
+            assert.equal(tile.quality, "exact", `reference row ${tile.start.row}: ${tile.reason}`);
+          const actual = paint(editor);
+          const expected = paint(fresh);
+          assert.equal(actual.length, expected.length, phase);
+          for (let row = 0; row < expected.length; row++)
+            assert.deepEqual(actual[row], expected[row], `${phase} at row ${row}`);
         } finally {
           fresh.destroy();
         }
@@ -121,12 +127,12 @@ describe("Duplicated line presentation with worker syntax", () => {
             scenario.batchSize ? Array(3).fill(scenario.batchSize) : [],
           );
         }
-        await compareFresh();
+        await compareFresh("duplicate");
         editor.undo();
-        await compareFresh();
+        await compareFresh("undo");
         assert.equal(editor.getText(), scenario.text);
         editor.redo();
-        await compareFresh();
+        await compareFresh("redo");
       } finally {
         editor.destroy();
         await service.dispose();
