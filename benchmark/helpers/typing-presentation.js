@@ -1,6 +1,60 @@
 "use strict";
 
 const prefix = "lumine-typing-layout-";
+const marks = { layout: prefix, start: "lumine-typing-start" };
+
+// Serialized into the editor window to use the original unrounded samples.
+function firstTypingWindow(frames, inputs, latency, cadence) {
+  const first = inputs[0];
+  let missed = 0;
+  for (let i = 1; i < frames.length; i++) {
+    if (frames[i] < first) continue;
+    if (frames[i - 1] >= first + 60) break;
+    // Attribute each missing callback to its own slot. A long interval
+    // can start before the first input or end beyond the observation window.
+    const slots = Math.round((frames[i] - frames[i - 1]) / cadence);
+    for (let j = 1; j < slots; j++) {
+      const time = frames[i - 1] - first + j * cadence;
+      if (time >= 60) break;
+      if (time >= 0) missed++;
+    }
+  }
+  return {
+    inputs: inputs.filter((ms) => ms < first + 60).length,
+    laidOutInputs: inputs.filter((ms, i) => ms + latency[i] < first + 60).length,
+    missed,
+  };
+}
+
+function firstRenderingWork(events) {
+  const start = events.find((event) => event.name === marks.start);
+  if (!start) throw new Error("Missing first typing input in Chromium trace");
+  let styleUs = 0,
+    layoutUs = 0,
+    stylePasses = 0,
+    layouts = 0,
+    styledElements = 0;
+  for (const { name, ts, dur, tid, pid, args } of events) {
+    if (tid !== start.tid || pid !== start.pid || !dur) continue;
+    const overlap = Math.min(ts + dur, start.ts + 60000) - Math.max(ts, start.ts);
+    if (overlap <= 0) continue;
+    if (name === "UpdateLayoutTree") {
+      styleUs += overlap;
+      stylePasses++;
+      styledElements += args?.elementCount ?? 0;
+    } else if (name === "Layout") {
+      layoutUs += overlap;
+      layouts++;
+    }
+  }
+  return {
+    stylePasses,
+    styledElements,
+    styleMs: styleUs / 1000,
+    layouts,
+    layoutMs: layoutUs / 1000,
+  };
+}
 
 // Trace packets can arrive out of order. Presentation feedback for an older
 // frame can arrive while a different frame is rendering on the same thread.
@@ -62,6 +116,9 @@ async function traceTyping(client, run) {
       if (
         name === "AnimationFrame" ||
         name === "AnimationFrame::Presentation" ||
+        name === "Layout" ||
+        name === "UpdateLayoutTree" ||
+        name === marks.start ||
         name.startsWith(prefix)
       )
         events.push(event);
@@ -86,7 +143,15 @@ async function traceTyping(client, run) {
     }
   }
   result.presentation = presentationSamples(events, result.samples.inputToLayoutMs);
+  result.first60Ms = { ...result.first60Ms, ...firstRenderingWork(events) };
   return result;
 }
 
-module.exports = { presentationSamples, traceTyping, prefix };
+module.exports = {
+  presentationSamples,
+  traceTyping,
+  prefix,
+  marks,
+  firstTypingWindow,
+  firstRenderingWork,
+};

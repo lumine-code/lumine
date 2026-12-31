@@ -4,6 +4,9 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const {
   presentationSamples,
+  firstTypingWindow,
+  firstRenderingWork,
+  marks,
   prefix,
   traceTyping,
 } = require("../benchmark/helpers/typing-presentation");
@@ -15,6 +18,38 @@ const feedback = (ts, id, sequence) => ({
   name: "AnimationFrame::Presentation",
   ts,
   args: { id, begin_frame_id: { sequence_number: sequence } },
+});
+
+test("the first 60 ms count missed slots and only prefixes already shown", () => {
+  const inputs = [100, 108, 124, 152, 160];
+  const latency = [16, 8, 10, 8, 4];
+  const frames = [76, 106, 116, 126, 136, 146, 156, 186];
+  assert.deepEqual(firstTypingWindow(frames, inputs, latency, 10), {
+    inputs: 4,
+    laidOutInputs: 3,
+    missed: 0,
+  });
+  assert.equal(firstTypingWindow([95, 125, 145, 185], inputs, latency, 10).missed, 4);
+});
+
+test("early style and layout costs are clipped to input time on the renderer thread", () => {
+  const events = [
+    { name: "Layout", ts: 68000, dur: 7000 },
+    { name: marks.start, ts: 10000 },
+    { name: "UpdateLayoutTree", ts: 9000, dur: 2500, args: { elementCount: 6 } },
+    { name: "UpdateLayoutTree", ts: 15000, dur: 1800, tid: 2 },
+    { name: "Layout", ts: 15000, dur: 2000, pid: 3 },
+    { name: "Layout", ts: 70000, dur: 3000 },
+    { name: "Paint", ts: 11000, dur: 250 },
+  ].map((event) => ({ pid: 1, tid: 1, ...event }));
+  assert.deepEqual(firstRenderingWork(events), {
+    stylePasses: 1,
+    styledElements: 6,
+    styleMs: 1.5,
+    layouts: 1,
+    layoutMs: 2,
+  });
+  assert.throws(() => firstRenderingWork([]), /Missing first typing input/);
 });
 
 test("typing matches the rendered frame even when older feedback arrives after the layout", () => {

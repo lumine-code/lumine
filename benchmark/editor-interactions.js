@@ -7,7 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { parseArgs } = require("node:util");
 const { connect } = require("../script/drive");
-const { traceTyping, prefix: layoutMark } = require("./helpers/typing-presentation");
+const { traceTyping, marks, firstTypingWindow } = require("./helpers/typing-presentation");
 
 const pulses = 36;
 const word = "xyz".repeat(pulses / 3);
@@ -43,7 +43,7 @@ function fixture(extension, rows) {
 
 // Serialized into the renderer. Keep documents, paths, input events and individual
 // samples here. Geometry reads that can force layout stay outside timed gestures.
-function install(home, typed, popup, includeSamples, mark) {
+function install(home, typed, popup, includeSamples, mark, firstWindow) {
   const suggestions = popup === "open";
   const check = (ok, reason) => {
     if (!ok) throw new Error(`Interaction check failed: ${reason}`);
@@ -216,7 +216,7 @@ function install(home, typed, popup, includeSamples, mark) {
       )
         return;
       const shown = now();
-      if (mark) performance.mark(mark + n);
+      if (mark) performance.mark(mark.layout + n);
       activity();
       while (latency.length < n) latency.push(shown - inputs[latency.length]);
     });
@@ -341,6 +341,33 @@ function install(home, typed, popup, includeSamples, mark) {
     const move = op === "select" || op === "edge";
     const type = page ? "keydown" : move ? "mousemove" : op === "typing" ? "textInput" : "wheel";
     const abort = new AbortController();
+    // Keep probes out of untraced input. The projection includes marker
+    // lookup and range conversion, before the editor writes the line DOM.
+    const projection = mark ? { queries: 0, ms: 0 } : undefined;
+    if (projection) {
+      const owner = view;
+      const query = owner.queryDecorationsToRender;
+      const own = Object.hasOwn(owner, "queryDecorationsToRender");
+      const measure = function (...args) {
+        const start = now();
+        const result = query.apply(this, args);
+        if (first != null && start >= first && start < first + 60) {
+          projection.queries++;
+          projection.ms += Math.min(now(), first + 60) - start;
+        }
+        return result;
+      };
+      owner.queryDecorationsToRender = measure;
+      abort.signal.addEventListener(
+        "abort",
+        () => {
+          if (owner.queryDecorationsToRender !== measure) return;
+          if (own) owner.queryDecorationsToRender = query;
+          else delete owner.queryDecorationsToRender;
+        },
+        { once: true },
+      );
+    }
     // The first physical key can initialize the keyboard layout before
     // Chromium dispatches textInput. Only the paired typing trial sends
     // exactly one keydown per character without any modifier presses.
@@ -363,6 +390,7 @@ function install(home, typed, popup, includeSamples, mark) {
         last = now();
         first ??= last;
         if (type === "textInput") {
+          if (mark && !inputs.length) performance.mark(mark.start);
           inputs.push(last);
           if (popup && element.classList.contains("autocomplete-active")) inputsWithSuggestions++;
         }
@@ -404,6 +432,8 @@ function install(home, typed, popup, includeSamples, mark) {
     const finish = async (endX, endY) => {
       await editor.whenPendingTextInputSettled();
       await settle();
+      // Short bursts can finish before the observation window closes.
+      while (visit && first != null && !lostFocus && frames.at(-1) < first + 60) await frame();
       dispose();
       const intervals = [];
       const frameStarts = [];
@@ -467,8 +497,14 @@ function install(home, typed, popup, includeSamples, mark) {
         check(editor.getText() === source, "restore typed text");
         if (batch) check(unchanged(), "restore multicursor selection");
       }
+      const first60Ms = visit ? firstWindow(frames, inputs, latency, cadence) : undefined;
+      if (projection) {
+        first60Ms.decorationQueries = projection.queries;
+        first60Ms.decorationMs = round(projection.ms);
+      }
       return {
         op,
+        first60Ms,
         elapsedMs: round(last - first),
         deltaPx: round(delta),
         scrollChanges,
@@ -779,7 +815,7 @@ async function main() {
   const client = await connect({ port, requireLoadedPage: true });
   try {
     await client.evaluate(
-      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples}, ${JSON.stringify(values.presentation ? layoutMark : null)})`,
+      `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples}, ${JSON.stringify(values.presentation ? marks : null)}, ${firstTypingWindow})`,
     );
     try {
       for (const rows of sizes) {
