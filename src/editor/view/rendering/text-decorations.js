@@ -1,3 +1,5 @@
+const { objectsEqual } = require("../component-helpers");
+
 function collectTextDecoration(state, decoration, screenRange, marker) {
   if (screenRange.isEmpty()) return;
 
@@ -39,13 +41,70 @@ function disjointTokens(ranges) {
   return sorted;
 }
 
-function renderTextDecorations(view, target) {
+// A keystroke invalidates screen positions, even on unchanged rows. Compare
+// the freshly projected runs in order. Allocate a replacement row only from
+// its first difference and leave the arrays held by mounted tiles untouched.
+function renderTokenRows(text, previous, tokens, startRow, endRow) {
+  let before, next, count;
+  const append = (column, className, style) => {
+    if (!column && !className && !style) return;
+    if (!next) {
+      const old = before?.[count];
+      if (
+        old &&
+        old.column === column &&
+        old.className === className &&
+        !old.cursorAnchor &&
+        objectsEqual(old.style, style)
+      ) {
+        count++;
+        return;
+      }
+      next = count ? before.slice(0, count) : [];
+    }
+    next.push({ column, className, style });
+  };
+  for (let i = 0; i < tokens.length;) {
+    const row = tokens[i].start.row;
+    const index = row - startRow;
+    before = previous[index];
+    next = null;
+    count = 0;
+    do {
+      const { start, end, decorations } = tokens[i++];
+      const decoration = decorations[0];
+      const className = decoration.class || undefined;
+      const style = decoration.style ? Object.assign({}, decoration.style) : undefined;
+      if (row < startRow || row >= endRow) continue;
+      append(start.column, className, style);
+      if (i === tokens.length || !end.isEqual(tokens[i].start)) append(end.column);
+    } while (i < tokens.length && tokens[i].start.row === row);
+    if (next) text[index] = next;
+    else if (count) text[index] = count === before.length ? before : before.slice(0, count);
+  }
+}
+
+function renderTextDecorations(view, target, previous) {
   const { boundaries: ranges, byMarker } = target ?? view.textDecorationState;
   if (!ranges.length) return;
   const renderedStartRow = target?.startRow ?? view.getRenderedStartRow();
   const renderedEndRow = target?.endRow ?? view.getRenderedEndRow();
   const tokens = disjointTokens(ranges);
   if (tokens) {
+    if (
+      !target &&
+      previous?.length &&
+      tokens.length >= 32 &&
+      !view.textDecorationState.cursorAnchors.size &&
+      !view.renderedScreenLines.some((line) => line.startScreenColumn != null)
+    )
+      return renderTokenRows(
+        view.decorationsToRender.text,
+        previous,
+        tokens,
+        renderedStartRow,
+        renderedEndRow,
+      );
     for (let i = 0; i < tokens.length; i++) {
       const { start, end, decorations } = tokens[i];
       const decoration = decorations[0];

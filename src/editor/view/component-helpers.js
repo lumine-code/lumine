@@ -75,6 +75,7 @@ module.exports = {
   UPDATE_MODE_NORMAL,
   UPDATE_MODE_SCROLL_TILES,
   textDecorationsEqual,
+  objectsEqual,
   arraysEqual,
   roundToPhysicalPixelBoundary,
   ceilToPhysicalPixelBoundary,

@@ -251,6 +251,55 @@ describe("Decoration screen-range batches", () => {
     assert.deepEqual(project(), first);
   });
 
+  it("keeps unchanged token rows while typing through an overlay and changing split hints", () => {
+    const { markers, project } = textMarkers();
+    const hints = editor.addMarkerLayer();
+    const style = { "--hint": "first" };
+    const hint = hints.markBufferRange([
+      [4, 4],
+      [4, 5],
+    ]);
+    editor.decorateMarker(hint, { type: "text", class: "hint", style });
+    const popup = editor.addMarkerLayer().markBufferPosition([0, 3]);
+    editor.decorateMarker(popup, { type: "overlay", item: document.createElement("div") });
+    const before = project();
+    buffer.insert([0, 0], "xy");
+    const typed = project();
+    assert.ok(typed !== before && typed[0] !== before[0], "reproject the edited word");
+    assert.equal(typed[0][0].column, 3);
+    assert.ok(typed[4] === before[4], "retain the adjacent hint");
+    assert.ok(typed[20] === before[20], "retain distant tokens");
+    assert.deepEqual(
+      typed[4].map((entry) => entry.column),
+      [1, 4, 5],
+    );
+    assert.equal(component.decorationsToRender.overlays[0].screenPosition.column, 5);
+    style["--hint"] = "second";
+    const changed = project();
+    assert.equal(changed[4][1].style["--hint"], "second");
+    assert.equal(before[4][1].style["--hint"], "first");
+    hint.setBufferRange([
+      [4, 6],
+      [4, 8],
+    ]);
+    const moved = project();
+    assert.deepEqual(
+      moved[4].map((entry) => entry.column),
+      [1, 4, 6, 8],
+    );
+    hint.destroy();
+    const removed = project();
+    assert.deepEqual(
+      removed[4].map((entry) => entry.column),
+      [1, 4],
+    );
+    assert.equal(moved[4].length, 4);
+    markers[4].destroy();
+    assert.equal(project()[4], undefined);
+    buffer.undo();
+    assert.deepEqual(project()[0], before[0]);
+  });
+
   it("uses a move from an earlier cursor callback in the same selection frame", (t) => {
     const { markers, project } = textMarkers();
     const initial = project();

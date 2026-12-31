@@ -40,6 +40,9 @@ function splitTextSuffix(view, decorations) {
     textWindows.set(display, { revision });
     return;
   }
+  // An overlay after the text markers can prevent a reusable suffix from
+  // forming at all. Remember the attempt so the next edit skips this scan.
+  if (!previous) textWindows.set(display, { revision });
   if (
     !display.hasStandardCharacterWidth() ||
     !display.hasStandardWrapBoundary() ||
@@ -272,6 +275,7 @@ module.exports = {
     view.decorationsToRender.overlays.length = 0;
     view.decorationsToRender.customGutter.clear();
     view.decorationsToRender.blocks = new Map();
+    const previousText = view.decorationsToRender.text;
     view.decorationsToRender.text = [];
     view.decorationsToMeasure.highlights.length = 0;
     view.decorationsToMeasure.cursors.clear();
@@ -326,7 +330,7 @@ module.exports = {
 
     if (projection?.text) view.decorationsToRender.text = projection.text;
     else {
-      renderTextDecorations(view);
+      renderTextDecorations(view, undefined, previousText);
       if (projection) {
         projection.text = view.decorationsToRender.text;
         textWindows.set(model.displayLayer, projection);
