@@ -281,7 +281,10 @@ describe("File watch runtime", () => {
             source.callback({ type: "changes", events: exchangeEvents });
           }
 
-          await until(() => changes(1).length && (!watchFile || changes(2).length));
+          await until(
+            () => changes(1).length >= 2 && (!watchFile || changes(2).length),
+            "both exchange paths and any fixed-file notification",
+          );
           assert.deepEqual(
             changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
             [
@@ -300,7 +303,8 @@ describe("File watch runtime", () => {
       engine.emit({ action: "created", path: second });
       for (const event of exchange()) engine.emit(event);
 
-      await until(() => changes(1).length);
+      // The initial creation can settle before the other path's first hint.
+      await until(() => changes(1).length >= 2, "creation and update across the exchange");
       assert.deepEqual(
         changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
         [
@@ -308,6 +312,24 @@ describe("File watch runtime", () => {
           { action: "created", path: second },
         ].toSorted((a, b) => a.path.localeCompare(b.path)),
       );
+    });
+
+    it("delivers the newer exchange update after the creation settles separately", async (t) => {
+      await subscribe(1, "directory", directory, true);
+      t.mock.method(worker, "schedule", () => {});
+      const logical = worker.subscriptions.get(1);
+      fs.writeFileSync(second, "new second");
+      worker.queueDirectoryChange(logical, { action: "created", path: second }, "created", 0);
+      for (const event of exchange()) worker.queueDirectoryChange(logical, event, event.action, 1);
+
+      await worker.update(logical, 0);
+      assert.deepEqual(changes(1), [{ action: "created", path: second }]);
+      await worker.update(logical, 1);
+      assert.deepEqual(changes(1), [
+        { action: "created", path: second },
+        { action: "updated", path: first },
+      ]);
+      assert.equal(logical.events.size, 0);
     });
 
     it("suppresses a temporary file created, written and removed before delivery", async () => {
@@ -345,7 +367,7 @@ describe("File watch runtime", () => {
       fs.unlinkSync(second);
       engine.emit({ action: "deleted", path: second });
 
-      await until(() => changes(1).length);
+      await until(() => changes(1).length >= 2, "update and deletion across the exchange");
       assert.deepEqual(
         changes(1).toSorted((a, b) => a.path.localeCompare(b.path)),
         [
