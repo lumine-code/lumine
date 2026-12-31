@@ -5,7 +5,7 @@ const escapeHTML = (text) => text.replace(/[&<>"\r]/g, (character) => HTML_ESCAP
 const CURSOR_ANCHOR_STYLE = { display: "inline-block", width: "0px", height: "0px" };
 const scopeMarkup = new Map();
 const elementOwners = new WeakMap();
-const { buildPlan, visit } = require("./line-content-plan");
+const { buildPlan, visit, decorationProperty } = require("./line-content-plan");
 
 function isAsciiGraphic(code) {
   return code > 32 && code < 127;
@@ -269,12 +269,9 @@ module.exports = class LineComponent {
     this.contentPlan = null;
     this.shapingBoundaries = null;
     this.cursorAnchors?.clear();
-    const { screenLine, textDecorations } = this.props;
-    this.unpooledContents =
-      this.canRenderHTMLDecorations(textDecorations) &&
-      screenLine.tags.length >= 8 &&
-      !screenLine.lineText.includes("\0");
-    if (this.unpooledContents) return this.appendHTMLContents();
+    const { screenLine } = this.props;
+    this.unpooledContents = screenLine.tags.length >= 8 && !screenLine.lineText.includes("\0");
+    if (this.unpooledContents) return this.appendPlannedContents();
     this.appendPooledContents();
   }
 
@@ -296,15 +293,15 @@ module.exports = class LineComponent {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node);
   }
 
-  canRenderHTMLDecorations(decorations) {
+  canPlanDecorations(decorations) {
     if (!decorations) return true;
     let previous = -1;
     for (const { column, style, className, cursorAnchor } of decorations) {
-      // Keep arbitrary inline styles on the DOM path. Duplicate or malformed
-      // boundaries can produce empty Text nodes that HTML parsing would drop.
+      // Only a single custom property has a tracked DOM representation.
+      // Duplicate boundaries can create empty text nodes that HTML drops.
       // HTML also replaces NUL in attributes, unlike a direct className write.
       if (
-        style ||
+        (style && (!className || !decorationProperty(style))) ||
         cursorAnchor ||
         (className && String(className).includes("\0")) ||
         !Number.isSafeInteger(column) ||
@@ -317,30 +314,32 @@ module.exports = class LineComponent {
     return true;
   }
 
-  appendHTMLContents() {
+  appendPlannedContents() {
     const { textDecorations } = this.props;
-    if (!this.canRenderHTMLDecorations(textDecorations)) {
-      this.unpooledContents = false;
-      return this.appendPooledContents();
-    }
-    const plan = buildPlan(this.props);
+    const plan = this.canPlanDecorations(textDecorations) && buildPlan(this.props);
     if (!plan) {
       this.unpooledContents = false;
       return this.appendPooledContents();
     }
-    const html = plan
-      .map((part) =>
-        part.kind === "open"
-          ? part.className === null
-            ? "<span>"
-            : scopeOpeningTag(part.className)
-          : part.kind === "close"
-            ? "</span>"
-            : escapeHTML(part.value),
-      )
-      .join("");
     this.contentPlan = plan;
-    this.element.innerHTML = html;
+    if (textDecorations?.some((part) => part.style)) {
+      // Keep style values out of the HTML source. Inlay hints can still
+      // reuse this plan when semantic highlighting arrives later.
+      this.element.replaceChildren();
+      visit(this.element, plan, true);
+    } else {
+      this.element.innerHTML = plan
+        .map((part) =>
+          part.kind === "open"
+            ? part.className === null
+              ? "<span>"
+              : scopeOpeningTag(part.className)
+            : part.kind === "close"
+              ? "</span>"
+              : escapeHTML(part.value),
+        )
+        .join("");
+    }
     // Once exposed, keep the same array current through decoration rebuilds.
     if (this.cachedTextNodes != null) this.collectTextNodes();
   }
@@ -416,7 +415,7 @@ module.exports = class LineComponent {
       this.element.matches(":hover, :active") ||
       props.screenLine.tags.length < 8 ||
       props.screenLine.lineText.includes("\0") ||
-      !this.canRenderHTMLDecorations(props.textDecorations) ||
+      !this.canPlanDecorations(props.textDecorations) ||
       !this.hasOwnedShell()
     )
       return false;
@@ -427,12 +426,15 @@ module.exports = class LineComponent {
       plan.every(
         (part, index) =>
           part.kind === this.contentPlan[index].kind &&
-          part.className === this.contentPlan[index].className,
+          part.className === this.contentPlan[index].className &&
+          !part.property &&
+          !this.contentPlan[index].property,
       );
     const markers =
       this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
     const nodes = sameShape || this.cachedTextNodes != null ? [] : null;
-    if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null, markers))
+    const wrappers = !sameShape && props.screenLine === this.props.screenLine ? new Set() : null;
+    if (!visit(this.element, this.contentPlan, false, sameShape ? nodes : null, markers, wrappers))
       return false;
     if (sameShape) {
       let index = 0;
@@ -444,7 +446,7 @@ module.exports = class LineComponent {
     } else {
       // Leave owned markers in retained scopes. The next shaping pass keeps
       // valid joins and removes those that no longer have these neighbors.
-      visit(this.element, plan, true, nodes, markers);
+      visit(this.element, plan, true, nodes, markers, wrappers);
     }
     this.contentPlan = plan;
     if (nodes) {

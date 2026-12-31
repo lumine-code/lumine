@@ -1,5 +1,23 @@
 const { ZERO_WIDTH_NBSP_CHARACTER } = require("../component-helpers");
 
+function decorationProperty(style) {
+  let name;
+  for (const key in style) {
+    if (name || !/^--[a-zA-Z0-9_-]+$/.test(key) || typeof style[key] !== "string") return null;
+    name = key;
+  }
+  return name;
+}
+
+function matchesProperty(node, part) {
+  return (
+    node.style.length === 1 &&
+    node.style.item(0) === part.property &&
+    node.style.getPropertyValue(part.property) === part.value &&
+    !node.style.getPropertyPriority(part.property)
+  );
+}
+
 function buildPlan({ displayLayer, screenLine, textDecorations }) {
   const { lineText, tags } = screenLine;
   const plan = [{ kind: "open", className: null }];
@@ -9,7 +27,7 @@ function buildPlan({ displayLayer, screenLine, textDecorations }) {
     active = null;
   let next = textDecorations?.[index];
   if (next?.column === 0) {
-    active = next.className;
+    active = next;
     next = textDecorations[++index];
   }
   const text = (value) => {
@@ -19,9 +37,17 @@ function buildPlan({ displayLayer, screenLine, textDecorations }) {
     else plan.push({ kind: "text", value });
   };
   const decorated = (value) => {
-    if (active) plan.push({ kind: "open", className: String(active) });
+    const wrapped = active?.className;
+    if (wrapped) {
+      const part = { kind: "open", className: String(wrapped), decoration: true };
+      if (active.style) {
+        part.property = decorationProperty(active.style);
+        part.value = active.style[part.property];
+      }
+      plan.push(part);
+    }
     text(value);
-    if (active) plan.push({ kind: "close" });
+    if (wrapped) plan.push({ kind: "close" });
   };
   for (const tag of tags) {
     if (!tag) continue;
@@ -37,7 +63,7 @@ function buildPlan({ displayLayer, screenLine, textDecorations }) {
       while (next && next.column <= end) {
         decorated(lineText.substring(column, next.column));
         column = next.column;
-        active = next.className;
+        active = next;
         next = textDecorations[++index];
       }
       if (column < end) {
@@ -55,7 +81,7 @@ function buildPlan({ displayLayer, screenLine, textDecorations }) {
 // Validate the previous owned tree before mutating anything. Package-added
 // attributes/children, focused content and unsupported styles retain the
 // ordinary replacement path; no invisible shadow DOM or CSS approximation.
-function visit(element, plan, update, textNodes, shapingMarkers) {
+function visit(element, plan, update, textNodes, shapingMarkers, decorationNodes) {
   let parent = element,
     child = parent.firstChild;
   const stack = [];
@@ -77,21 +103,47 @@ function visit(element, plan, update, textNodes, shapingMarkers) {
       if (!finish() || !stack.length) return false;
       [parent, child] = stack.pop();
     } else if (part.kind === "open") {
+      // A decoration can split one text run before a syntax span. Keep that
+      // span in place instead of lending it to the wrapper and rewriting
+      // every following sibling. Only a validated, unchanged line opts in.
+      if (update && decorationNodes && !part.decoration) {
+        while (
+          child &&
+          (child.nodeType === 3 || decorationNodes.has(child) || shapingMarkers?.has(child))
+        ) {
+          const next = child.nextSibling;
+          child.remove();
+          child = next;
+        }
+      }
       let node = child;
+      if (update && part.decoration && decorationNodes && !decorationNodes.has(node)) node = null;
+      let created = false;
       if (!node || node.nodeType !== 1 || node.nodeName !== "SPAN") {
         if (!update) return false;
         node = element.ownerDocument.createElement("span");
-        parent.insertBefore(node, child);
+        created = true;
       }
       if (!update) {
+        if (part.decoration) decorationNodes?.add(node);
         if (
           node.getAttribute("class") !== part.className ||
-          node.attributes.length !== (part.className === null ? 0 : 1)
+          node.attributes.length !== (part.className === null ? 0 : 1) + (part.property ? 1 : 0) ||
+          (part.property && !matchesProperty(node, part))
         )
           return false;
-      } else if (node.getAttribute("class") !== part.className) {
-        if (part.className === null) node.removeAttribute("class");
-        else node.setAttribute("class", part.className);
+      } else {
+        if (node.getAttribute("class") !== part.className) {
+          if (part.className === null) node.removeAttribute("class");
+          else node.setAttribute("class", part.className);
+        }
+        if (part.property) {
+          if (!matchesProperty(node, part)) {
+            if (!created && node.style.length) node.removeAttribute("style");
+            node.style.setProperty(part.property, part.value);
+          }
+        } else if (!created && node.hasAttribute("style")) node.removeAttribute("style");
+        if (created) parent.insertBefore(node, child);
       }
       stack.push([parent, node.nextSibling]);
       parent = node;
@@ -115,4 +167,4 @@ function visit(element, plan, update, textNodes, shapingMarkers) {
   return !stack.length && finish();
 }
 
-module.exports = { buildPlan, visit };
+module.exports = { buildPlan, visit, decorationProperty };

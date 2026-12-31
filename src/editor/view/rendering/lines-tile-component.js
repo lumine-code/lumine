@@ -466,7 +466,7 @@ module.exports = class LinesTileComponent {
         (line, index) =>
           (line.unpooledContents &&
             newProps.screenLines[index].tags.length >= 8 &&
-            line.canRenderHTMLDecorations(newProps.textDecorations[index])) ||
+            line.canPlanDecorations(newProps.textDecorations[index])) ||
           line.canMoveTextRun(
             newProps.screenLines[index],
             newProps.tileStartRow + index,

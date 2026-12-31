@@ -171,11 +171,11 @@ describe("LineComponent token markup", () => {
     const component = build("const value = 123;");
     const unsafe = 'syntax--keyword" data-injected="yes';
     component.props.displayLayer.classNameForTag = () => unsafe;
-    component.appendHTMLContents();
+    component.appendPlannedContents();
     assert.equal(component.element.querySelector("[data-injected]"), null);
     assert.equal(component.element.querySelector("span[class]").className, unsafe);
     component.props.displayLayer.classNameForTag = () => "syntax--changed";
-    component.appendHTMLContents();
+    component.appendPlannedContents();
     assert.equal(component.element.querySelector("span[class]").className, "syntax--changed");
     assert.equal(component.element.textContent, "const value = 123;");
   });
@@ -223,7 +223,7 @@ describe("LineComponent token markup", () => {
     const component = build("const value = 123;");
     const nodes = [];
     component.textNodes = nodes;
-    component.appendHTMLContents();
+    component.appendPlannedContents();
     assert.equal(component.textNodes, nodes);
     assert.equal(nodes.map((node) => node.data).join(""), "const value = 123;");
   });
@@ -357,6 +357,93 @@ describe("LineComponent token markup", () => {
     apply();
     assert.equal(line.textNodes[1], newMiddle);
     assert.equal(line.element.textContent, "#{[");
+  });
+
+  it("keeps the following syntax spans and their shaping markers when a label splits a text run", () => {
+    const text = " values[0];";
+    const tags = [-1, 7, -3, 1, -4, -5, 1, -6, -3, 1, -4, -5, 1, -6, -2];
+    const line = build(text, tags);
+    const fixture = document.createElement("div");
+    const style = document.createElement("style");
+    fixture.className = "shaping-siblings-fixture";
+    style.textContent = `
+      .shaping-siblings-fixture .syntax--source,
+      .shaping-siblings-fixture .syntax--keyword { color: green; }
+      .shaping-siblings-fixture .syntax--string { color: red; }
+    `;
+    fixture.append(style, line.element);
+    document.body.appendChild(fixture);
+    const shape = (row) => row.applyShapingBoundaries(row.readShapingBoundaries(new Map()));
+    try {
+      shape(line);
+      const spans = [...line.element.querySelector(".syntax--source").children];
+      const suffix = line.textNodes.slice(-4);
+      const markers = [...line.element.querySelectorAll("[aria-hidden]")];
+      assert.equal(spans.length, 4);
+      assert.equal(markers.length, 3);
+      for (const textDecorations of [
+        [{ column: 1, className: "syntax--keyword" }, { column: 7 }],
+        [{ column: 0, className: "first" }, { column: 3, className: "second" }, { column: 6 }],
+        [{ column: 2, className: "nested" }, { column: 7 }],
+        [],
+      ]) {
+        line.update({ screenRow: 0, textDecorations });
+        shape(line);
+        const fresh = build(text, tags, textDecorations);
+        fixture.appendChild(fresh.element);
+        shape(fresh);
+        assert.equal(line.element.innerHTML, fresh.element.innerHTML);
+        assert.ok(
+          spans.every((span) => span.isConnected),
+          "retains following syntax",
+        );
+        assert.ok(
+          suffix.every((node) => node.isConnected),
+          "retains measured text",
+        );
+        assert.ok(
+          markers.every((marker) => marker.isConnected),
+          "retains shaping boundaries",
+        );
+        assert.equal(line.textNodes.map((node) => node.data).join(""), text);
+      }
+    } finally {
+      fixture.remove();
+    }
+  });
+
+  it("updates a custom property through the DOM and validates ownership before reuse", () => {
+    const text = " values[0]";
+    const tags = [-1, 7, -3, 1, -4, -5, 1, -6, -3, 1, -4, -2];
+    const hint = (name, value) => ({ column: 0, className: "hint", style: { [name]: value } });
+    const value = '": List<str> </span><b data-extra>bad</b>"';
+    const line = build(text, tags, [hint("--message", value), { column: 1 }]);
+    const sibling = line.element.querySelector(".syntax--string");
+    const label = line.element.querySelector(".hint");
+    const nodes = line.textNodes;
+    assert.equal(label.style.getPropertyValue("--message"), value);
+    assert.equal(line.element.querySelector("[data-extra]"), null);
+    for (const textDecorations of [
+      [hint("--message", '": bool"'), { column: 1 }],
+      [hint("--after", value), { column: 1, className: "name" }, { column: 7 }],
+      [{ column: 0, className: "hint" }, { column: 1 }],
+      [hint("--message", value), { column: 1 }],
+    ]) {
+      line.update({ screenRow: 0, textDecorations });
+      const fresh = build(text, tags, textDecorations);
+      assert.equal(line.element.innerHTML, fresh.element.innerHTML);
+      assert.ok(label === line.element.querySelector(".hint"), "retains hint span");
+      assert.ok(sibling === line.element.querySelector(".syntax--string"), "retains number");
+      assert.ok(nodes === line.textNodes, "retains the exposed text array");
+      assert.equal(nodes.map((node) => node.data).join(""), text);
+    }
+    label.style.setProperty("--message", '"replacement"', "important");
+    line.update({ screenRow: 0, textDecorations: [hint("--message", '": int"'), { column: 1 }] });
+    assert.ok(label !== line.element.querySelector(".hint"), "rejects a modified style");
+    assert.equal(
+      line.element.querySelector(".hint").style.getPropertyValue("--message"),
+      '": int"',
+    );
   });
 
   it("retargets rows with shaping boundaries as the scope tree changes", () => {
