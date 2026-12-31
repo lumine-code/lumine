@@ -403,10 +403,23 @@ module.exports = function createController({
         ({ element: ancestor }) =>
           ancestor !== element && ancestor !== element.ownerDocument.scrollingElement,
       );
+      // A static inline port and its horizontal gutter share the same scrolling
+      // and clipping box here. Chromium moves them together even on a jump.
+      // Keep observing size and content, but avoid hiding, measuring and
+      // remounting every table's rail as the document passes over it.
+      const sharedClip =
+        gutter &&
+        canScrollHorizontally &&
+        !canScrollVertically &&
+        anchorToPort &&
+        style.position === "static" &&
+        parent === element.parentElement &&
+        wheelChain[1]?.element === parent &&
+        /\b(?:paint|strict|content)\b/.test(styleFor(parent).contain);
       this.manager.updateScrollRouting(
         this,
         scrollAncestors,
-        documentTrack || canScrollHorizontally || canScrollVertically,
+        !sharedClip && (documentTrack || canScrollHorizontally || canScrollVertically),
         nested,
       );
       return {
@@ -417,6 +430,7 @@ module.exports = function createController({
         documentTrack,
         layerWidth,
         layerHeight,
+        sharedClip,
         anchorBorders: anchorToPort ? borders : null,
         followSibling,
         stacking: Number.isFinite(configuredZIndex)
@@ -507,9 +521,17 @@ module.exports = function createController({
         // if authored styling or reparenting makes the anchor unavailable.
         position.positionAnchor = this.anchorName;
         position.left = `calc(anchor(left, ${snapshot.left - left}px) + ${left}px)`;
-        position.top = `calc(anchor(top, ${snapshot.top - top}px) + ${top}px)`;
         position.width = `calc(anchor-size(width, ${snapshot.layerWidth + borderWidth}px) - ${borderWidth}px)`;
-        position.height = `calc(anchor-size(height, ${snapshot.layerHeight + borderHeight}px) - ${borderHeight}px)`;
+        if (snapshot.sharedClip) {
+          // A full-size transparent layer can make the whole table a blocking
+          // wheel region. Limit its bounds to the reserved horizontal strip.
+          const edge = snapshot.top + snapshot.layerHeight + bottom;
+          position.top = `calc(anchor(bottom, ${edge}px) - ${bottom + snapshot.horizontalSize}px)`;
+          position.height = `${snapshot.horizontalSize}px`;
+        } else {
+          position.top = `calc(anchor(top, ${snapshot.top - top}px) + ${top}px)`;
+          position.height = `calc(anchor-size(height, ${snapshot.layerHeight + borderHeight}px) - ${borderHeight}px)`;
+        }
       } else this.clearAnchor();
       const style = this.layer.style;
       for (const [key, value] of Object.entries(position))
@@ -668,6 +690,7 @@ module.exports = function createController({
       this.layer.classList.toggle("is-persistent", snapshot.persistent);
       this.layer.classList.toggle("is-document", snapshot.documentTrack);
       this.layer.classList.toggle("is-gutter", snapshot.layout === "gutter");
+      this.layer.classList.toggle("shares-scroll-clip", snapshot.sharedClip);
       this.layer.classList.toggle("is-left", snapshot.edge === "left");
       this.vertical.update({
         extent: snapshot.scrollHeight,

@@ -391,6 +391,104 @@ describe("Shared overlay scrollbars", () => {
     });
   }
 
+  it("moves a static child's anchored gutter with a paint-contained document", async (t) => {
+    const { fixture, element, content, controller } = scrollport({ layout: "gutter" });
+    fixture.style.cssText += "contain:paint; overflow:auto";
+    element.style.height = "80px";
+    content.style.height = "35px";
+    const spacer = document.createElement("div");
+    spacer.style.height = "3400px";
+    fixture.prepend(spacer);
+    fixture.append(spacer.cloneNode());
+    measure(controller);
+
+    const horizontal = controller.horizontal;
+    const routed = () => controller.manager.scrollDependents.get(fixture)?.has(controller) ?? false;
+    assert.ok(controller.geometry.anchorBorders, "The rail should be anchored to the child");
+    assert.ok(controller.layer.parentElement === fixture, "The port and rail share a parent");
+    assert.ok(controller.geometry.canScrollHorizontally);
+    assert.ok(!routed() && !controller.watchingIntersection);
+    assert.equal(getComputedStyle(horizontal.element).willChange, "auto");
+    const invalidate = t.mock.method(controller.manager, "invalidate");
+    const check = () => {
+      const rail = horizontal.element.getBoundingClientRect();
+      const bounds = element.getBoundingClientRect();
+      assert.ok(rail.width > 0 && rail.height > 0);
+      assert.equal(rail.left, bounds.left);
+      assert.equal(rail.right, bounds.right);
+      assert.equal(rail.bottom, bounds.bottom);
+      const layer = controller.layer.getBoundingClientRect();
+      assert.equal(layer.top, rail.top);
+      assert.equal(layer.height, rail.height);
+    };
+    for (const top of [3330, 0, 6400, 3370]) {
+      invalidate.mock.resetCalls();
+      fixture.scrollTop = top;
+      fixture.dispatchEvent(new Event("scroll"));
+      assert.equal(fixture.scrollTop, top);
+      assert.ok(!invalidate.mock.calls.some((call) => call.arguments[0] === controller));
+      check();
+    }
+    await new Promise(requestAnimationFrame);
+    check();
+    // Drag from the real thumb after a distant reveal.
+    const thumb = horizontal.thumb.getBoundingClientRect();
+    const x = thumb.left + thumb.width / 2;
+    const y = thumb.top + thumb.height / 2;
+    assert.ok(document.elementFromPoint(x, y) === horizontal.thumb, "Thumb must accept input");
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      horizontal.thumb.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 12,
+          button: 0,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: type === "pointerdown" ? x : x + horizontal.travel,
+          clientY: y,
+        }),
+      );
+    }
+    assert.equal(horizontal.drag, null);
+    assert.equal(element.scrollLeft, element.scrollWidth - element.clientWidth);
+    assert.equal(fixture.scrollTop, 3370);
+
+    element.style.width = "180px";
+    await globalThis.waitForFrames(() => controller.geometry.viewportWidth === 180, {
+      description: "an anchored gutter to track the resized port",
+    });
+    check();
+    assert.ok(!routed());
+    content.style.height = "500px";
+    measure(controller);
+    assert.ok(routed() && controller.watchingIntersection);
+    assert.equal(
+      controller.layer.getBoundingClientRect().height,
+      element.getBoundingClientRect().height,
+    );
+    content.style.height = "35px";
+    measure(controller);
+    check();
+    assert.ok(!routed());
+    // An intervening scrolling clip or a sticky child still needs routing.
+    const wrapper = document.createElement("div");
+    wrapper.style.cssText = "width:160px;overflow:hidden";
+    element.before(wrapper);
+    wrapper.append(element);
+    measure(controller);
+    assert.ok(routed() && controller.watchingIntersection);
+    assert.equal(getComputedStyle(horizontal.element).willChange, "transform");
+    wrapper.replaceWith(element);
+    measure(controller);
+    assert.ok(!routed() && !controller.watchingIntersection);
+    element.style.position = "sticky";
+    measure(controller);
+    assert.ok(routed() && controller.watchingIntersection);
+    element.style.position = "static";
+    fixture.style.contain = "layout";
+    measure(controller);
+    assert.ok(routed());
+  });
+
   it("preserves authored anchors through scrollbar measurement and disposal", () => {
     const { fixture, element, controller } = scrollport();
     const style = document.createElement("style");

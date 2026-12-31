@@ -101,8 +101,10 @@ lumine-text-editor ::-webkit-scrollbar-thumb {
   visibility: visible;
 }
 /* Give scrollable gutters separate hit regions without overriding
-   inherited visibility while a popup is being measured. */
-.lumine-scrollbar-overlay.is-gutter > .lumine-scrollbar.is-scrollable {
+   inherited visibility while a popup is being measured. Within a shared
+   scroll clip, Blink can keep the rail hit regions on the scrolling layer
+   without allocating a compositor layer for every distant table. */
+.lumine-scrollbar-overlay.is-gutter:not(.shares-scroll-clip) > .lumine-scrollbar.is-scrollable {
   will-change: transform;
 }
 .lumine-scrollbar {
