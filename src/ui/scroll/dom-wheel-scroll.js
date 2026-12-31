@@ -6,6 +6,14 @@ const managedPorts = new WeakMap();
 const nativePulses = new WeakSet();
 const handledPulses = new WeakSet();
 const QUIET_MS = 240;
+const END_CONFIRMATION_MS = 50;
+
+function shortOfStep(from, current, delta, min, max) {
+  // CSS pixels can round independently at the start and end.
+  if (delta > 0) return current + 1 < Math.min(from + delta, max);
+  if (delta < 0) return current - 1 > Math.max(from + delta, min);
+  return false;
+}
 
 // Keep exact subpixel positions between events even on a scrollport that
 // quantizes every write. External navigation always wins over a queued frame.
@@ -83,6 +91,7 @@ module.exports = class DOMWheelScroll {
           return;
         }
         if (this.native) {
+          this.cancelEndConfirmation();
           this.nativeMoved = true;
           this.awaitingScroll = false;
           navigation.options.onScroll?.(port.scrollTop, port.scrollLeft);
@@ -93,7 +102,14 @@ module.exports = class DOMWheelScroll {
     port.addEventListener(
       "scrollend",
       () => {
-        if (!this.awaitingScroll) this.endNative();
+        if (!this.native || this.awaitingScroll) return;
+        // After a jump Chromium can emit scrollend together with the very
+        // first few pixels of a new discrete impulse. Keep it interruptible
+        // until a further scroll arrives. A genuinely partial step (e.g.
+        // chaining from another port) still finishes after a short pause.
+        if (this.partialStep()) {
+          this.confirmEnd ??= this.owner.setTimeout(() => this.endNative(), END_CONFIRMATION_MS);
+        } else this.endNative();
       },
       { signal },
     );
@@ -174,6 +190,7 @@ module.exports = class DOMWheelScroll {
 
   endNative() {
     if (!this.native) return;
+    this.cancelEndConfirmation();
     this.native = false;
     this.nativeMoved = false;
     this.awaitingScroll = false;
@@ -183,6 +200,24 @@ module.exports = class DOMWheelScroll {
     this.owner.clearTimeout(this.endTimer);
     this.controller?.stopFollowing();
     this.navigation.endMotion();
+  }
+
+  cancelEndConfirmation() {
+    if (this.confirmEnd == null) return;
+    this.owner.clearTimeout(this.confirmEnd);
+    this.confirmEnd = null;
+  }
+
+  partialStep() {
+    const port = this.controller;
+    const geometry = port?.geometry;
+    if (!geometry) return false;
+    const x = Math.max(0, geometry.scrollWidth - geometry.viewportWidth);
+    const y = Math.max(0, geometry.scrollHeight - geometry.viewportHeight);
+    return (
+      shortOfStep(this.fromTop, port.scrollTop, this.stepY, 0, y) ||
+      shortOfStep(this.fromLeft, port.scrollLeft, this.stepX, port.rtl ? -x : 0, port.rtl ? 0 : x)
+    );
   }
 
   get controller() {
@@ -315,11 +350,19 @@ module.exports = class DOMWheelScroll {
     if (this.owner !== nav.window) this.configure?.();
     const native =
       this.binding && event.currentTarget === this.element && event.isTrusted && !event.altKey;
-    if (native && !DOMWheelScroll.canHandleWheel(this.controller?.geometry, event)) return;
+    const controller = native ? this.controller : null;
+    if (native && !DOMWheelScroll.canHandleWheel(controller?.geometry, event)) return;
     if (native && (nativePulses.has(event) || this.binding.claim())) {
       nativePulses.add(event);
       this.awaitingScroll = true;
       const shift = event.shiftKey && !event.deltaX && process.platform !== "darwin";
+      // The document's capturing scroll listener maintains both offsets.
+      // Reading the DOM in a passive wheel callback can force layout.
+      this.cancelEndConfirmation();
+      this.fromTop = controller?.scrollTop;
+      this.fromLeft = controller?.scrollLeft;
+      this.stepY = event.deltaMode || shift ? 0 : event.deltaY;
+      this.stepX = event.deltaMode ? 0 : shift ? event.deltaY : event.deltaX;
       const delta = shift ? 0 : Math.abs(event.deltaY);
       this.largestDelta = Math.max(this.largestDelta, delta);
       this.distance += delta;

@@ -86,6 +86,68 @@ describe("Wheel input on a managed DOM scrollport", () => {
   for (const declarative of [false, true]) {
     const kind = declarative ? "declarative" : "explicit";
 
+    for (const [direction, dx, dy, left, top] of [
+      ["down", 0, 240, 200, 1005],
+      ["left", -120, 0, 197, 1000],
+      ["diagonal", 100, -120, 300, 995],
+    ]) {
+      it(`stops a partial ${kind} ${direction} impulse even after an early scrollend`, async (t) => {
+        const { port, content, wheel, navigation } = mount(t, { declarative });
+        publish(port, 1000, 200);
+        const read = t.mock.getter(port, "scrollTop");
+        wheel.handle({ ...pulse(content, dy, dx), currentTarget: port }, false);
+        assert.equal(read.mock.callCount(), 0, "the passive handler reads cached offsets");
+        read.mock.restore();
+        const ended = navigation.finished;
+        // Blink reports both events in the first frame after a thumb jump,
+        // even though most of the discrete pulse is yet to be presented.
+        publish(port, top, left);
+        port.dispatchEvent(new Event("scrollend"));
+        assert.ok(navigation.active);
+        assert.ok(wheel.binding && !wheel.binding.blocking);
+        content.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        await ended;
+        assert.equal(navigation.active, false);
+        tail(port, top, left);
+      });
+    }
+
+    it(`completes full and clamped ${kind} impulses on their first scrollend`, (t) => {
+      const { port, content, wheel, navigation } = mount(t, { declarative });
+      const max = port.scrollHeight - port.clientHeight;
+      for (const [from, delta, to] of [
+        [1000, 240, 1240],
+        [max - 5, 240, max],
+        [5, -240, 0],
+      ]) {
+        publish(port, from);
+        wheel.handle({ ...pulse(content, delta), currentTarget: port }, false);
+        publish(port, to);
+        port.dispatchEvent(new Event("scrollend"));
+        assert.ok(!navigation.active, "completed the wheel at " + to);
+        assert.ok(wheel.binding && !wheel.binding.blocking);
+      }
+    });
+
+    it(`keeps ${kind} wheel pulses passive after a premature end and completes on the last offset`, async (t) => {
+      const { port, content, wheel, navigation } = mount(t, { declarative });
+      publish(port, 800);
+      wheel.handle({ ...pulse(content, 240), currentTarget: port }, false);
+      const ended = navigation.finished;
+      publish(port, 805);
+      port.dispatchEvent(new Event("scrollend"));
+      assert.ok(navigation.active);
+      wheel.handle({ ...pulse(content, 120), currentTarget: port }, false);
+      publish(port, 900);
+      publish(port, 1160);
+      port.dispatchEvent(new Event("scrollend"));
+      assert.ok(!navigation.active);
+      await ended;
+      assert.ok(wheel.binding && !wheel.binding.blocking);
+      publish(port, 1190);
+      assert.equal(port.scrollTop, 1190, "a completed gesture allows later navigation");
+    });
+
     it("stops " + kind + " wheel input on a dispatched edge command", async (t) => {
       const fixture = mount(t, { declarative });
       start(fixture);
@@ -202,6 +264,65 @@ describe("Wheel input on a managed DOM scrollport", () => {
       tail(port, 217, 245);
     });
   }
+
+  it("keeps the same thumb timeline through two partial scroll end notifications", (t) => {
+    const { port, content, wheel, navigation, controller } = mount(t);
+    publish(port, 500);
+    wheel.handle({ ...pulse(content, 240), currentTarget: port }, false);
+    publish(port, 505);
+    const animation = controller.vertical.motion;
+    assert.ok(animation, "the vertical thumb is following the port");
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(controller.vertical.motion === animation, "did not release on the first frame");
+    publish(port, 541);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(navigation.active);
+    assert.ok(
+      controller.vertical.motion === animation,
+      "the second partial step kept the timeline",
+    );
+    publish(port, 740);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(navigation.active, false);
+    assert.ok(!controller.vertical.motion, "released at the requested offset");
+  });
+
+  it("confirms a genuinely short pulse at rest without blocking the next one", async (t) => {
+    const { port, content, wheel, navigation, controller } = mount(t);
+    wheel.handle({ ...pulse(content, 240), currentTarget: port }, false);
+    publish(port, 18);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(navigation.active);
+    await navigation.finished;
+    assert.ok(!navigation.active && !controller.vertical.motion);
+    assert.ok(!wheel.binding.blocking);
+    wheel.handle({ ...pulse(content, 120), currentTarget: port }, false);
+    publish(port, 138);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(!navigation.active);
+    assert.equal(port.scrollTop, 138);
+  });
+
+  it("distinguishes partial horizontal movement from a clamped RTL edge", (t) => {
+    const { port, content, wheel, navigation, controller } = mount(t);
+    port.style.direction = "rtl";
+    for (let pass = 0; pass < 3; pass++) controller.write(controller.read());
+    const min = port.clientWidth - port.scrollWidth;
+    assert.ok(min < -100);
+    publish(port, 0, min + 40);
+    const step =
+      process.platform === "darwin"
+        ? pulse(content, 0, -180)
+        : { ...pulse(content, -180), shiftKey: true };
+    wheel.handle({ ...step, currentTarget: port }, false);
+    publish(port, 0, min + 37);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(navigation.active);
+    publish(port, 0, min);
+    port.dispatchEvent(new Event("scrollend"));
+    assert.ok(!navigation.active && !controller.horizontal.motion);
+    assert.ok(!wheel.binding.blocking);
+  });
 
   it("removes late scroll corrections with a disposed binding", (t) => {
     const fixture = mount(t);

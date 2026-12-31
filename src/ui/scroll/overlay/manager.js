@@ -35,6 +35,7 @@ module.exports = function createManager(DOMScrollbarController) {
       bindWheel,
       bindPanel,
       interruptNavigation,
+      ownsNativeWheel,
     } = {}) {
       this.document = document;
       this.bindWheel = bindWheel;
@@ -93,7 +94,11 @@ module.exports = function createManager(DOMScrollbarController) {
           const dependents = this.scrollDependents.get(event.target);
           if (dependents) for (const controller of dependents) this.invalidate(controller);
         },
-        scrollend: (event) => this.controllers.get(event.target)?.stopFollowing(),
+        // A managed wheel confirms its own end. The capture phase can still
+        // see an early notification from the first frame of a new impulse.
+        scrollend: (event) => {
+          if (!ownsNativeWheel?.(event.target)) this.controllers.get(event.target)?.stopFollowing();
+        },
         pointerover: (event) => {
           if (!this.pointerTarget && !this.hoverPort) this.trackPointer(event);
           this.syncVisibility(event);

@@ -52,6 +52,7 @@ module.exports = class ScrollbarManager {
         document,
         bindWheel: (port) => this.createPageScroller(port, { wheel: true }),
         interruptNavigation: (port) => this.interrupt(port),
+        ownsNativeWheel: (port) => DOMWheelScroll.forPort(port)?.native,
         bindPanel: (controller) => {
           const port = controller.element;
           const binding = bindModifiedWheel(
