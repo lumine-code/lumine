@@ -43,6 +43,27 @@ describe("Core icon buttons", () => {
     assert.equal(getComputedStyle(glyph, "::after").content, "none");
   });
 
+  it("scales only the dismiss glyph when a theme changes its visibility", (t) => {
+    const style = document.createElement("style");
+    style.textContent = `
+      #dismiss-probe::before { --_close-icon-visible: 0; transition: none; }
+      #dismiss-probe.shown::before { --_close-icon-visible: 1; }
+    `;
+    document.head.append(style);
+    t.after(() => style.remove());
+    button.id = "dismiss-probe";
+    button.className = "close-icon icon icon-x";
+    button.replaceChildren();
+    const bounds = button.getBoundingClientRect().toJSON();
+    const scale = () => new DOMMatrix(getComputedStyle(button, "::before").transform).a;
+    assert.equal(scale(), 0);
+    button.classList.add("shown");
+    assert.equal(scale(), 1);
+    assert.deepEqual(button.getBoundingClientRect().toJSON(), bounds);
+    button.classList.remove("close-icon", "shown");
+    assert.equal(getComputedStyle(button, "::before").transform, "none");
+  });
+
   it("scales the concealed action without changing a toolbar button that shows only a glyph", () => {
     const toolbarButton = document.createElement("button");
     toolbarButton.className = "btn icon icon-info";

@@ -47,6 +47,12 @@
   opacity: 0.65;
 }
 
+/* A theme can reveal the dismiss glyph without resizing the hit target or
+   taking over its alignment. Leave the transform unset outside that opt-in. */
+.close-icon:where(.icon-x, .icon-remove-close)::before {
+  transform: scale(var(--_close-icon-visible));
+}
+
 .icon-button.icon::before,
 .icon-button > :is(.icon-button-glyph, .icon)::before,
 .icon-button > :is(.icon-glyph, .icon-letter-glyph),
