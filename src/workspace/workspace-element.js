@@ -325,7 +325,13 @@ class WorkspaceElement extends HTMLElement {
   // Holding ctrl while wheel scrolling over a center-pane text editor scrolls
   // every visible center-pane text editor together.
   handleCtrlWheel(event) {
-    if (!event.ctrlKey || event.defaultPrevented || (!event.deltaX && !event.deltaY)) return;
+    if (
+      !event.ctrlKey ||
+      event.defaultPrevented ||
+      !event.cancelable ||
+      (!event.deltaX && !event.deltaY)
+    )
+      return;
     if (!this.config.get("editor.ctrlWheelScrollsAllPanes")) return;
     // A scrollable result must receive the pulse before pane synchronization.
     // The listener runs in capture, before a child can stop propagation.
@@ -341,14 +347,42 @@ class WorkspaceElement extends HTMLElement {
       .getComponent()
       .normalizedWheelDeltas(event);
 
-    let anyAccepted = false;
+    // A linked pair may span two text tabs or live inside one composite
+    // item. Prefer the hovered editor when starting a new gesture.
+    const targets = new Set([sourceEditorElement]);
     for (const pane of this.editorWindow?.getEditorContainer().getPanes() ??
       this.model.getCenter().getPanes()) {
       const item = pane.getActiveItem();
-      if (!this.model.isTextEditor(item)) continue;
-      const component = item.getElement().getComponent();
+      if (this.model.isTextEditor(item)) {
+        targets.add(item.getElement());
+      } else {
+        const root = pane.getElement().visibleItemView;
+        if (!root) continue;
+        for (const element of root.querySelectorAll("lumine-text-editor:not([mini])")) {
+          if (element.scrollLink && element.isVisible()) targets.add(element);
+        }
+      }
+    }
+    let anyAccepted = false;
+    const leaders = new Map();
+    for (const element of targets) {
+      const link = element.scrollLink;
+      const linked = link?.isActive();
+      const leader = linked && leaders.get(link);
+      // Vertical-only links still need the independent X delta on both sides.
+      if (leader && (!x || link.both.horizontal)) continue;
+      let target = element;
+      if (linked) {
+        target = leader ? link.other(leader) : link.wheelLeader(element);
+        if (!targets.has(target)) target = element;
+      }
+      const component = target.component;
+      if (!component || component.props.model.isDestroyed() || !this.paneContainer.contains(target))
+        continue;
+      if (linked && !leader) leaders.set(link, target);
       anyAccepted =
-        component.applyWheelScroll(x, y, event.timeStamp, direct, distanceScale) || anyAccepted;
+        component.applyWheelScroll(x, leader ? 0 : y, event.timeStamp, direct, distanceScale) ||
+        anyAccepted;
     }
     if (anyAccepted) {
       event.preventDefault();

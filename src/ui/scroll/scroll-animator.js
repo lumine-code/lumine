@@ -414,6 +414,21 @@ class ScrollAnimator {
     this.curveX = this.curveY = null;
   }
 
+  // A vertical-only link can supply Y while this controller is animating
+  // its own X. Publish the new baseline without cancelling the X curve or
+  // letting the next frame write the previous Y back to the leader.
+  followScrollTop(top) {
+    if (!this.animation || this.applyingFrame || this.animation.stepVertical || this.curveY)
+      return this.component.setScrollTop(top);
+    this.targetScrollTop = this.virtualScrollTop = clamp(top, 0, this.component.getMaxScrollTop());
+    this.applyingFrame = true;
+    try {
+      return this.component.setScrollTop(this.virtualScrollTop);
+    } finally {
+      this.applyingFrame = false;
+    }
+  }
+
   getInputScrollTop() {
     return this.component.getScrollTop();
   }

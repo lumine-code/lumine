@@ -5,7 +5,8 @@ const { CompositeDisposable } = require("@lumine-code/event-kit");
 // One link owns the two directions. Public scroll notifications remain
 // synchronous. A diagonal native sample publishes both axes in one render.
 module.exports = class EditorScrollLink {
-  constructor(first, second, horizontal) {
+  constructor(first, second, horizontal, isEnabled = () => true) {
+    this.isEnabled = isEnabled;
     this.views = [first, second];
     this.controller = new AbortController();
     const { signal } = this.controller;
@@ -41,17 +42,31 @@ module.exports = class EditorScrollLink {
     return view === this.views[0] ? this.views[1] : this.views[0];
   }
 
+  isActive() {
+    return this.visible.size === 2 && this.isEnabled() && !this.controller.signal.aborted;
+  }
+
+  // Keep the animator's pending distance when the pointer crosses the split.
+  // Otherwise its queued frame can cancel a reversal on the new side.
+  wheelLeader(view) {
+    const peer = this.other(view);
+    const animator = peer.component?.scrollAnimator;
+    if (animator?.isAnimating() && (this.both.horizontal || animator.curveY)) return peer;
+    return view;
+  }
+
   changed(view, axes) {
-    if (this.visible.size !== 2 || view.scrollSync?.source === this.other(view)) return;
+    if (view.scrollSync?.source === this.other(view)) return;
+    if (!this.isActive()) return this.release();
     if (this.sample?.view === view) {
       this.sample.axes = this.sample.axes && this.sample.axes !== axes ? this.both : axes;
       if (this.sample.diagonal) return;
     }
-    this.syncFrom(view, axes);
+    this.other(view).syncScrollFrom(view, axes);
   }
 
   syncFrom(view, axes = this.both) {
-    if (this.visible.size !== 2 || !this.visible.has(view)) return;
+    if (!this.visible.has(view) || !this.isActive()) return;
     this.other(view).syncScrollFrom(view, axes);
   }
 
@@ -79,7 +94,7 @@ module.exports = class EditorScrollLink {
       if (sample.diagonal) this.syncFrom(view, sample.axes);
       if (view.component?.nativeScroll !== source || source.view.scrollIntentVersion !== intent)
         return false;
-      if (this.visible.size !== 2 || view.scrollLink !== this) return applied;
+      if (view.scrollLink !== this || !this.isActive()) return applied;
       const target = this.other(view).component?.nativeScroll;
       if (target) source.shareMotion(target, this.both.horizontal);
     }
@@ -98,5 +113,6 @@ module.exports = class EditorScrollLink {
     this.release();
     for (const view of this.views) if (view.scrollLink === this) view.scrollLink = null;
     this.views = [];
+    this.isEnabled = () => false;
   }
 };

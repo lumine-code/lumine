@@ -116,6 +116,27 @@ describe("linked Chromium scroll timelines", () => {
     assert.equal(a.native.bands[0].getAnimations().length, 0);
   });
 
+  it("suspends native and explicit synchronization while a comparison realigns", (t) => {
+    const a = mount(t),
+      b = mount(t);
+    let enabled = true;
+    const link = a.element.linkScroll(b.element, { isEnabled: () => enabled });
+    hold(t, a, "scrollend");
+    scroll(a, 40);
+    assert.ok(a.native.linkedMotion);
+    enabled = false;
+    scroll(a, 80, 20);
+    link.syncFrom(a.element);
+    assert.ok(!a.native.linkedMotion);
+    assert.equal(b.element.getScrollTop(), 40);
+    assert.equal(b.element.getScrollLeft(), 0);
+    enabled = true;
+    link.syncFrom(a.element);
+    assert.equal(b.element.getScrollTop(), 80);
+    assert.equal(b.element.getScrollLeft(), 20);
+    link.dispose();
+  });
+
   it("renders a diagonal sample once and limits X to the shorter track", async (t) => {
     const a = mount(t, 1),
       b = mount(t, 0.5, 1500, 500);

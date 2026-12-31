@@ -1491,14 +1491,18 @@ describe("WorkspaceElement", () => {
     it("leaves empty and already consumed gestures out of pane synchronization", (t) => {
       const apply = t.mock.method(component2, "applyWheelScroll");
       const source = editor1.getElement();
-      for (const deltaY of [0, 100]) {
+      for (const [deltaY, cancelable] of [
+        [0, true],
+        [100, true],
+        [100, false],
+      ]) {
         const event = new WheelEvent("wheel", {
           bubbles: true,
-          cancelable: true,
+          cancelable,
           deltaY,
           ctrlKey: true,
         });
-        if (deltaY) event.preventDefault();
+        if (deltaY && cancelable) event.preventDefault();
         source.dispatchEvent(event);
       }
       assert.equal(apply.mock.callCount(), 0);
@@ -1572,6 +1576,122 @@ describe("WorkspaceElement", () => {
       driveAnimationToCompletion(component2);
       assert.ok(component1.getScrollTop() > 0);
       assert.equal(component2.getScrollTop(), 0);
+    });
+
+    for (const hovered of [0, 1]) {
+      it(`delivers Ctrl wheel only once to a linked pair from pane ${hovered + 1}`, (t) => {
+        const editors = [editor1, editor2];
+        const components = [component1, component2];
+        for (const editor of editors)
+          editor.update({ smoothScrolling: false, wheelScrollMultiplier: 1 });
+        const link = editor1.getElement().linkScroll(editor2.getElement());
+        t.after(() => link.dispose());
+        const calls = components.map((component) => t.mock.method(component, "applyWheelScroll"));
+        for (const deltaY of [90, -30]) {
+          const event = new WheelEvent("wheel", {
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+            deltaY,
+          });
+          editors[hovered].getElement().dispatchEvent(event);
+          assert.ok(event.defaultPrevented);
+        }
+        assert.equal(calls[hovered].mock.callCount(), 2);
+        assert.equal(calls[1 - hovered].mock.callCount(), 0);
+        assert.equal(component1.getScrollTop(), 60);
+        assert.equal(component2.getScrollTop(), 60);
+      });
+    }
+
+    it("reverses an unfinished linked Ctrl wheel glide over the other pane", (t) => {
+      for (const editor of [editor1, editor2]) {
+        editor.update({ smoothScrolling: true, wheelScrollMultiplier: 1 });
+      }
+      const link = editor1.getElement().linkScroll(editor2.getElement());
+      t.after(() => link.dispose());
+      const wheel = (editor, deltaY) =>
+        editor
+          .getElement()
+          .dispatchEvent(
+            new WheelEvent("wheel", { ctrlKey: true, bubbles: true, cancelable: true, deltaY }),
+          );
+      wheel(editor1, 200);
+      component1.scrollAnimator.advance(FRAME);
+      const start = component1.getScrollTop();
+      assert.ok(start > 0 && start < 200);
+      wheel(editor2, -100);
+      driveAnimationToCompletion(component1);
+      driveAnimationToCompletion(component2);
+      assert.ok(component1.getScrollTop() < start);
+      assert.equal(component1.getScrollTop(), component2.getScrollTop());
+    });
+
+    for (const smoothScrolling of [false, true]) {
+      it(`keeps independent horizontal motion on a vertical-only pair with smooth scrolling ${smoothScrolling}`, (t) => {
+        for (const editor of [editor1, editor2]) {
+          editor.setSoftWrapped(false);
+          editor.setText(("x".repeat(150) + "\n").repeat(100));
+          editor.update({ smoothScrolling, wheelScrollMultiplier: 1 });
+          editor.getElement().getComponent().updateSync();
+        }
+        const link = editor1.getElement().linkScroll(editor2.getElement(), { horizontal: false });
+        t.after(() => link.dispose());
+        const secondary = t.mock.method(component1, "applyWheelScroll");
+        editor2.getElement().dispatchEvent(
+          new WheelEvent("wheel", {
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+            deltaX: 20,
+            deltaY: 40,
+          }),
+        );
+        assert.deepEqual(secondary.mock.calls[0].arguments.slice(0, 2), [20, 0]);
+        driveAnimationToCompletion(component2);
+        driveAnimationToCompletion(component1);
+        for (const component of [component1, component2]) {
+          assert.equal(component.getScrollTop(), 40);
+          assert.equal(component.getScrollLeft(), 20);
+        }
+      });
+    }
+
+    it("includes a split comparison inside a single pane item in both directions", async (t) => {
+      const pane = lumine.workspace.paneForItem(editor1);
+      const host = document.createElement("div");
+      host.style.cssText = "display:flex;height:150px;width:280px";
+      const columns = [0, 1].map(() => {
+        const editor = lumine.workspace.buildTextEditor({ autoHeight: false });
+        editor.setText("patch\n".repeat(100));
+        editor.getElement().style.cssText = "height:150px;width:140px";
+        host.appendChild(editor.getElement());
+        t.after(() => editor.destroy());
+        return editor.getElement();
+      });
+      const item = { getElement: () => host, getTitle: () => "Comparison" };
+      pane.activateItem(item);
+      await conditionPromise(
+        () => columns.every((column) => column.isVisible()),
+        "both embedded editors visible",
+      );
+      const link = columns[0].linkScroll(columns[1]);
+      t.after(() => link.dispose());
+      for (const element of [...columns, editor2.getElement()])
+        element.getModel().update({ smoothScrolling: false, wheelScrollMultiplier: 1 });
+      for (const source of [columns[1], editor2.getElement()]) {
+        const top = columns[0].getScrollTop();
+        const event = new WheelEvent("wheel", {
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+          deltaY: 32,
+        });
+        source.dispatchEvent(event);
+        assert.ok(event.defaultPrevented);
+        for (const element of [...columns, editor2.getElement()])
+          assert.equal(element.getScrollTop(), top + 32);
+      }
     });
 
     it("carries the source Alt-wheel gain to every pane while preserving their wheel multipliers", (t) => {

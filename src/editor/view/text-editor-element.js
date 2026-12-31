@@ -455,15 +455,16 @@ class TextEditorElement extends HTMLElement {
    * @param {TextEditorElement} other - A second, initialized editor element.
    * @param {Object} [options] - Scroll axes.
    * @param {Boolean} [options.horizontal=true] - Also synchronize horizontal offsets.
+   * @param {Function} [options.isEnabled] - Return false while replacing or aligning the two documents.
    * @returns {Object} A link with syncFrom(element) and dispose() methods.
    */
-  linkScroll(other, { horizontal = true } = {}) {
+  linkScroll(other, { horizontal = true, isEnabled } = {}) {
     if (other === this || !this.getModelIfCreated() || !other.getModelIfCreated()) {
       throw new Error("Scroll linking requires two distinct editor views");
     }
     if (this.scrollLink || other.scrollLink) throw new Error("Editor already has a scroll link");
     const EditorScrollLink = require("./scrolling/editor-scroll-link");
-    return new EditorScrollLink(this, other, horizontal);
+    return new EditorScrollLink(this, other, horizontal, isEnabled);
   }
 
   /**
@@ -515,7 +516,11 @@ class TextEditorElement extends HTMLElement {
           request.vertical = false;
           const top = from.getScrollTop();
           if (!current()) return;
-          movedTop = to.setScrollTop(top) || movedTop;
+          const independentX =
+            this.scrollLink?.other(this) === source && !this.scrollLink.both.horizontal;
+          movedTop =
+            (independentX ? to.scrollAnimator.followScrollTop(top) : to.setScrollTop(top)) ||
+            movedTop;
         }
         if (request.horizontal && current()) {
           request.horizontal = false;
