@@ -21,7 +21,7 @@ const snapshotBytes = (snapshot) =>
   192 +
   snapshot.scopes.length * 8 +
   snapshot.events.reduce((bytes, event) => bytes + eventBytes(event), 0);
-const applyScopes = (scopes, event) => {
+const applyScopes = (scopes, event, unmatched) => {
   for (const id of event.close) {
     if (scopes[scopes.length - 1] === id) {
       scopes.pop();
@@ -29,6 +29,7 @@ const applyScopes = (scopes, event) => {
     }
     const index = scopes.lastIndexOf(id);
     if (index !== -1) scopes.splice(index, 1);
+    else unmatched?.push(id);
   }
   if (event.open.length) scopes.push(...event.open);
 };
@@ -219,8 +220,7 @@ class HighlightCache {
         this.materialize(snapshot);
         snapshot.start = copy(coordinateMap.mapPoint(snapshot.start));
         snapshot.end = copy(coordinateMap.mapPoint(snapshot.end, true));
-        for (const event of snapshot.events)
-          event.position = copy(coordinateMap.mapPoint(event.position));
+        this.mapEvents(snapshot, 0, snapshot.events.length, (p) => copy(coordinateMap.mapPoint(p)));
         snapshot.sequence = this.sequence;
         this.dropCheckpoints(snapshot);
       }
@@ -304,6 +304,18 @@ class HighlightCache {
           else high = middle;
         }
         if (edit.extendScopes) low = this.extendBoundary(snapshot, low, edit);
+        else if (compare(edit.start, edit.oldEnd) < 0 && low + 1 < snapshot.events.length) {
+          // The old end moves to the new end. Only a deletion maps that
+          // boundary to the same point as the interior of the removed text.
+          const deletion = compare(edit.start, edit.newEnd) === 0;
+          let end = low;
+          while (end < snapshot.events.length) {
+            const order = compare(snapshot.events[end].position, edit.oldEnd);
+            if (order > 0 || (order === 0 && !deletion)) break;
+            end++;
+          }
+          if (end > low + 1) low = this.mapEvents(snapshot, low, end, () => edit.start);
+        }
         const sameRows = edit.oldEnd.row === edit.newEnd.row;
         for (let i = low; i < snapshot.events.length; i++) {
           const event = snapshot.events[i];
@@ -316,6 +328,51 @@ class HighlightCache {
     this.edits.length = 0;
     this.editBytes = 0;
     this.evictColdSnapshots();
+  }
+  // Only combine events brought together by an edit. Existing zero-width
+  // captures retain their order. Reduce a deleted run against an empty
+  // stack so that closes belonging to the left prefix survive, even when
+  // the right suffix opens a different occurrence of the very same scope.
+  mapEvents(snapshot, start, end, project) {
+    if (start >= end) return start;
+    const { events } = snapshot;
+    const count = events.length;
+    let write = start;
+    let bytes = 0;
+    let position = project(events[start].position);
+    for (let first = start; first < end;) {
+      let next = first + 1;
+      let following;
+      while (next < end) {
+        following = project(events[next].position);
+        if (compare(position, following) !== 0) break;
+        next++;
+      }
+      if (next === first + 1 || compare(events[first].position, events[next - 1].position) === 0) {
+        for (let i = first; i < next; i++) {
+          events[i].position = position;
+          events[write++] = events[i];
+        }
+      } else {
+        const boundary = { position, close: [], open: [] };
+        for (let i = first; i < next; i++) {
+          bytes -= eventBytes(events[i]);
+          applyScopes(boundary.open, events[i], boundary.close);
+        }
+        if (boundary.close.length || boundary.open.length) {
+          events[write++] = boundary;
+          bytes += eventBytes(boundary);
+        }
+      }
+      first = next;
+      position = following;
+    }
+    if (write < end) {
+      events.splice(write, end - write);
+      this.adjustSnapshot(snapshot, bytes, write - end);
+      this.trimCheckpoints(snapshot, start, count);
+    }
+    return write;
   }
   extendBoundary(snapshot, start, edit) {
     if (compare(snapshot.start, edit.start) > 0) return start;

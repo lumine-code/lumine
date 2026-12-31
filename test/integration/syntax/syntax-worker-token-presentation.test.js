@@ -15,6 +15,65 @@ function scopesAt(editor, [row, column]) {
 }
 
 describe("Worker token boundary presentation", () => {
+  it("does not paint the deleted tokens as empty spans while a line join awaits syntax", async () => {
+    await lumine.packages.activatePackage("language-javascript");
+    const service = new Service(lumine.grammars);
+    const editor = lumine.workspace.buildTextEditor({ autoIndent: false });
+    const original = Array.from(
+      { length: 48 },
+      (_, i) => "const item" + i + ' = "value" + 42;',
+    ).join("\r\n");
+    try {
+      editor.setText(original);
+      const buffer = editor.getBuffer();
+      const mode = new WorkerMode({
+        buffer,
+        grammar: lumine.grammars.grammarForScopeName("source.js"),
+        service,
+      });
+      buffer.setLanguageMode(mode);
+      const element = editor.getElement();
+      element.style.cssText = "width:800px;height:340px";
+      globalThis.attachToDOM(element);
+      element.setUpdatedSynchronously(true);
+      const paint = async () => {
+        await editor.whenGrammarSettled();
+        mode.requestHighlighting(editor, [[0, editor.getLastBufferRow()]]);
+        await mode.refresh();
+        element.component.updateSync();
+      };
+      await paint();
+      const row = () => element.component.lineComponentForRow(0).element;
+      const spans = () => row().querySelectorAll("span").length;
+      const before = spans();
+      assert.ok(before > 4);
+      const selection = [
+        [0, 9],
+        [40, 9],
+      ];
+      editor.setSelectedBufferRange(selection, { reversed: true, autoscroll: false });
+      buffer.clearUndoStack();
+      // Check retained paint in the same turn, before the worker can answer.
+      editor.insertText("q", { autoDecreaseIndent: false });
+      assert.equal(row().textContent, 'const iteqm40 = "value" + 42;');
+      assert.equal(row().querySelector(".syntax--constant.syntax--numeric").textContent, "42");
+      assert.ok(spans() <= before + 2, "mounted scopes belonging to removed lines");
+      editor.insertText("z", { autoDecreaseIndent: false });
+      assert.equal(row().textContent, 'const iteqzm40 = "value" + 42;');
+      await paint();
+      assert.equal(row().querySelector(".syntax--constant.syntax--numeric").textContent, "42");
+      editor.undo();
+      editor.undo();
+      await paint();
+      assert.equal(editor.getText(), original);
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), selection);
+      assert.ok(editor.getLastSelection().isReversed());
+    } finally {
+      editor.destroy();
+      await service.dispose();
+    }
+  });
+
   it("repaints existing text when a typed slash changes a number into a comment", async (t) => {
     await lumine.packages.activatePackage("language-javascript");
     globalThis.attachToDOM(lumine.views.getView(lumine.workspace));

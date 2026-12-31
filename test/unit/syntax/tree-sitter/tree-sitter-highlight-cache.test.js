@@ -334,6 +334,56 @@ test("rebases painted scope boundaries through insert, delete and undo geometry"
   assert.deepEqual(at(cache, point(0, 1)), [1, 3]);
 });
 
+for (const length of [0, 1]) {
+  test(
+    "retires deleted scopes while preserving the two occurrences around a " +
+      length +
+      "-character join",
+    () => {
+      const cache = new HighlightCache();
+      const start = point(0, 2);
+      const oldEnd = point(50, 4);
+      const end = point(0, 2 + length);
+      const events = [{ position: start, close: [3], open: [4, 3] }];
+      for (let row = 1; row < 49; row++) {
+        events.push(
+          { position: point(row), open: [3, 5], close: [] },
+          { position: point(row, 2), open: [6], close: [3] },
+          { position: point(row, 4), open: [], close: [6, 5] },
+        );
+      }
+      events.push(
+        { position: point(49), open: [], close: [4] },
+        { position: oldEnd, open: [7], close: [3] },
+        { position: point(50, 8), open: [], close: [7] },
+      );
+      record(cache, point(0), point(51), [1, 2, 3], events);
+      assert.deepEqual(at(cache, point(50, 6)), [1, 2, 7]);
+      assert.ok(cache.checkpointBytes > 0);
+      cache.edit({ oldRange: { start, end: oldEnd }, newRange: { start, end } });
+      cache.rebase();
+      assert.equal(cache.eventCount, 2 + length);
+      assert.deepEqual(cache.insertionScopes(start, [1]), {
+        left: [1, 2, 3],
+        continuous: [1, 2],
+      });
+      assert.deepEqual(at(cache, point(0, 1)), [1, 2, 3]);
+      if (length) assert.deepEqual(at(cache, start), [1, 2, 3]);
+      assert.deepEqual(at(cache, end), [1, 2, 7]);
+      assert.deepEqual(at(cache, point(0, end.column + 4)), [1, 2]);
+      const reference = new HighlightCache();
+      const snapshot = cache.snapshots[0];
+      reference.replace([snapshot], {});
+      assert.equal(cache.snapshotBytes, reference.snapshotBytes);
+      cache.edit(insertion(0, 2), { extendScopes: [1, 2] });
+      assert.deepEqual(at(cache, start), [1, 2]);
+      assert.deepEqual(at(cache, point(0, 3)), length ? [1, 2, 3] : [1, 2, 7]);
+      cache.removeSnapshot(0);
+      assert.equal(cache.estimatedBytes, 0);
+    },
+  );
+}
+
 test("shifts cold fragments without visiting their events and resolves later partial edits", () => {
   const cache = new HighlightCache();
   let reads = 0;
