@@ -669,14 +669,14 @@ class NativeScroll {
     }
   }
 
-  // A large selection replacement shifts the wheel reserve as well as
-  // the visible lines. Parsing can delay the reveal beyond the fast-jump
-  // threshold. Use the normal margin for this paint, then let idle frames
-  // grow it back. The scrollport still covers the entire document.
+  // A large selection replacement shifts the reserve as well as the
+  // visible lines, even when the previous gesture has already settled.
+  // Use the normal margin for this paint. Keep the full scroll range.
   trimForReveal() {
-    if (this.verticalActive || this.extra <= DEFAULT_TILES || !this.guardingWheelTail()) return;
+    if (this.verticalActive || this.extra <= DEFAULT_TILES) return;
     const { view } = this;
     if (
+      (view.renderedRowGeometryVersion !== view.rowGeometryVersion || this.guardingWheelTail()) &&
       this.height === view.getScrollContainerClientHeight() &&
       this.maximum - view.getMaxScrollTop() >= view.getLineHeight() * view.getRowsPerTile()
     ) {
@@ -719,8 +719,10 @@ class NativeScroll {
 
   scheduleReserve(delay = RESERVE_IDLE) {
     if (this.reserveTimer != null || (!this.active && this.extra === this.restingTiles())) return;
+    const version = this.view.rowGeometryVersion;
     this.reserveTimer = this.window.setTimeout(() => {
       this.reserveTimer = null;
+      if (this.view.nativeScroll !== this) return;
       const elapsed = this.window.performance.now() - (this.time ?? -Infinity);
       if (elapsed < RESERVE_IDLE) return this.scheduleReserve(RESERVE_IDLE - elapsed);
       // On a busy renderer this timeout can overtake a native scroll event.
@@ -736,8 +738,15 @@ class NativeScroll {
       if (this.view.nativeScroll !== this) return;
       const target = this.restingTiles();
       if (target === this.extra) return;
-      if (this.view.updateScheduled) return this.scheduleReserve(RESERVE_IDLE);
-      const grow = this.extra > JUMP_TILES && this.extra < target;
+      // Rebuild one tile per side after a jump. Once the normal margin
+      // is ready, keep optional refills out of a burst of edits. An edit
+      // can already have painted by the time this callback runs.
+      const grow = this.extra < target;
+      if (
+        this.view.updateScheduled ||
+        (grow && this.extra >= DEFAULT_TILES && this.view.rowGeometryVersion !== version)
+      )
+        return this.scheduleReserve(RESERVE_IDLE);
       this.resizeReserve(grow ? this.extra + 1 : target);
       if (grow) this.scheduleReserve(GROW_INTERVAL);
       this.view.scheduleUpdate();

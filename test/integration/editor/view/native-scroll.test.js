@@ -587,6 +587,38 @@ describe("Native document scrolling", () => {
     assertRow(view, 401, 20);
   });
 
+  it("postpones optional reserve growth across a key without losing the next idle refill", async (t) => {
+    const { editor, element, view } = mount(t);
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    editor.setCursorBufferPosition([0, 0], { autoscroll: false });
+    element.focus();
+    element.setScrollTop(0);
+    view.updateSync();
+    assert.ok(view.focused);
+    assert.equal(view.lineComponentForRow(0).element.textContent, "Line 0");
+    // Deliver exactly one pending refill after the completed input. Further
+    // refills use the real window clock.
+    window.clearTimeout(native.reserveTimer);
+    native.reserveTimer = null;
+    const timer = t.mock.method(window, "setTimeout");
+    native.scheduleReserve();
+    const refill = timer.mock.calls.find((call) => call.result === native.reserveTimer);
+    timer.mock.restore();
+    window.clearTimeout(native.reserveTimer);
+    assert.ok(refill);
+    editor.insertText("q");
+    view.updateSync();
+    const later = performance.now() + 500;
+    const clock = t.mock.method(window.performance, "now", () => later);
+    refill.arguments[0]();
+    clock.mock.restore();
+    assert.equal(native.extra, initial);
+    assert.equal(view.lineComponentForRow(0).element.textContent, "qLine 0");
+    await conditionPromise(() => native.extra === 8, "restore focused reserve after typing");
+    assertRow(view, 0, 0);
+  });
+
   it("retires the thumb and text animations after a missing scrollend", async (t) => {
     const { view, port, element } = mount(t);
     port.addEventListener("scrollend", (event) => event.stopImmediatePropagation(), true);
@@ -895,6 +927,42 @@ describe("Native document scrolling", () => {
     const row = view.getFirstVisibleRow() + 2;
     assertRow(view, row, row * 20 - view.pixelScrollTop());
     assertThumb(view, top + 120);
+  });
+
+  it("avoids refilling the deleted rows on a large keyboard selection replacement", (t) => {
+    const { editor, element, view, port } = mount(t);
+    const native = view.nativeScroll;
+    const initial = native.extra;
+    element.focus();
+    element.setScrollTop(8000);
+    editor.setSelectedBufferRange(
+      [
+        [405, 2],
+        [445, 2],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    element.setUpdatedSynchronously(false);
+    native.resizeReserve(8);
+    view.updateSync();
+    const previousEnd = view.mountedTileEndRow;
+    assert.ok(native.wheelTimer == null);
+    editor.insertText("q");
+    view.updateSync();
+    assert.equal(native.extra, initial);
+    assert.ok(view.mountedTileEndRow < previousEnd);
+    assert.equal(view.lineComponentForRow(405).element.textContent, "Liqne 445");
+    assertRow(view, 405, 100);
+    assertThumb(view, 8000);
+    port.scrollTop += 240;
+    port.dispatchEvent(new Event("scroll"));
+    port.dispatchEvent(new Event("scrollend"));
+    assert.equal(element.getScrollTop(), 8120);
+    assertRow(view, 407, 20);
+    editor.undo();
+    view.updateSync();
+    assert.equal(editor.getLastSelection().isReversed(), true);
+    assert.equal(editor.lineTextForBufferRow(405), "Line 405");
   });
 
   it("keeps the larger reserve for a single-row edit during a wheel takeover", (t) => {
@@ -1921,7 +1989,12 @@ describe("Native document scrolling", () => {
     assert.ok(span() < initial / 2);
     assert.equal(element.getScrollTop(), 100000);
     assertRow(view, 5001, 20);
+    const resize = t.mock.method(view.nativeScroll, "resizeReserve");
     await conditionPromise(() => span() === initial, "restore scroll reserve");
+    assert.deepEqual(
+      resize.mock.calls.map((call) => call.arguments[0]),
+      [1, 2, 3],
+    );
     await frame();
     assertRow(view, 5001, 20);
   });
