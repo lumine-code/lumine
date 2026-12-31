@@ -558,7 +558,7 @@ function keyFor(text) {
   return { key: text, code, windowsVirtualKeyCode, modifiers };
 }
 
-async function play(client, op, { x, y, height, edge }, typed) {
+async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs) {
   const key = (type, options) => client.send("Input.dispatchKeyEvent", { type, ...options });
   if (op === "down" || op === "up") {
     const down = op === "down";
@@ -597,7 +597,7 @@ async function play(client, op, { x, y, height, edge }, typed) {
     const pending = Array.from(
       { length: op === "typing" ? typed.length : pulses },
       async (_, i) => {
-        await delay(i * spacingMs);
+        await delay(i * (op === "typing" ? typingIntervalMs : spacingMs));
         if (op === "typing") {
           const text = typed[i];
           if (typed === identifier) return client.send("Input.insertText", { text });
@@ -629,7 +629,8 @@ async function play(client, op, { x, y, height, edge }, typed) {
   return { x, y };
 }
 
-async function exercise(client, home, rows, extension, typed, typingOnly, visit, presentation) {
+async function exercise(client, home, rows, extension, options, visit) {
+  const { typed, typingOnly, presentation, typingIntervalMs } = options;
   const call = (method, ...args) =>
     client.evaluate(`window.editorInteractions.${method}(...${JSON.stringify(args)})`);
   // Language servers can keep their working directory open after the
@@ -656,10 +657,11 @@ async function exercise(client, home, rows, extension, typed, typingOnly, visit,
         }
       }
       const measure = async () => {
-        const { x, y } = await play(client, op, point, typed);
+        const { x, y } = await play(client, op, point, typed, typingIntervalMs);
         return call("finish", x, y);
       };
       const result = presentation ? await traceTyping(client, measure) : await measure();
+      if (op === "typing") result.typingIntervalMs = typingIntervalMs;
       if (visit) {
         const [firstInputMs, secondInputMs] = result.samples.inputToLayoutMs;
         Object.assign(result, { visit, firstInputMs, secondInputMs });
@@ -712,6 +714,7 @@ async function main() {
       sofistik: { type: "boolean" },
       samples: { type: "boolean", default: false },
       "typing-only": { type: "boolean" },
+      "typing-interval": { type: "string" },
       "first-input": { type: "string" },
       presentation: { type: "boolean" },
       expressions: { type: "boolean" },
@@ -722,6 +725,7 @@ async function main() {
     },
   });
   const firstInput = values["first-input"];
+  const typingIntervalMs = Number(values["typing-interval"] ?? spacingMs);
   const port = Number(values.port),
     sizes =
       values.rows === undefined
@@ -741,6 +745,9 @@ async function main() {
   const modes = Object.keys(inputs).filter((key) => values[key]);
   if (
     !values.home ||
+    !Number.isInteger(typingIntervalMs) ||
+    typingIntervalMs < 1 ||
+    typingIntervalMs > 1000 ||
     (firstInput !== undefined &&
       (!Object.hasOwn(scopes, firstInput) ||
         values.sofistik ||
@@ -754,11 +761,17 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--typing-interval MS] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
   const typed = inputs[modes[0]] ?? word;
+  const options = {
+    typed,
+    typingIntervalMs,
+    typingOnly: Boolean(firstInput || values["typing-only"]),
+    presentation: values.presentation,
+  };
   const popup = values.suggestions ? (values["without-popup"] ? "closed" : "open") : undefined;
   const includeSamples = values.samples || Boolean(firstInput);
   const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
@@ -774,11 +787,11 @@ async function main() {
           // Both files see the same language, position and input. Only the
           // first one exercises the renderer before any earlier gesture.
           for (const visit of [1, 2])
-            await exercise(client, home, rows, firstInput, typed, true, visit, values.presentation);
+            await exercise(client, home, rows, firstInput, options, visit);
           continue;
         }
         for (const extension of extensions) {
-          await exercise(client, home, rows, extension, typed, values["typing-only"]);
+          await exercise(client, home, rows, extension, options);
         }
       }
     } finally {
