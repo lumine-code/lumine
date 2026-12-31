@@ -79,6 +79,7 @@ module.exports = class GrammarRegistry {
     this.windowUnloading = false;
     this.grammarSelectionRevision = (this.grammarSelectionRevision ?? 0) + 1;
     this.treeSitterGrammarsById = {};
+    this.registeredGrammars = null;
     this.treeSitterGrammarsByInjectionName = new Map();
     this.grammarRegistrations = new WeakMap();
 
@@ -960,7 +961,11 @@ module.exports = class GrammarRegistry {
       if (replacedGrammar && replacedGrammar !== grammar) {
         this.unregisterTreeSitterInjectionNames(replacedGrammar);
       }
-      if (grammar.scopeName) grammarsById[grammar.scopeName] = grammar;
+      if (grammar.scopeName) {
+        grammarsById[grammar.scopeName] = grammar;
+        // Transferring an injection point can already notify a consumer.
+        this.registeredGrammars = null;
+      }
       this.registerTreeSitterInjectionNames(grammar);
       if (existingParams.injectionPoints) {
         for (const injectionPoint of existingParams.injectionPoints) {
@@ -997,6 +1002,7 @@ module.exports = class GrammarRegistry {
           if (hadPreviousGrammar && restorePreviousGrammar)
             grammarsById[grammar.scopeName] = previousGrammar;
           else delete grammarsById[grammar.scopeName];
+          this.registeredGrammars = null;
         }
         for (const [name, previousGrammar] of previousInjectionNames) {
           const currentGrammar = grammarsByInjectionName.get(name);
@@ -1031,6 +1037,7 @@ module.exports = class GrammarRegistry {
     if (this.treeSitterGrammarsById[grammar.scopeName] === grammar) {
       this.grammarSelectionRevision++;
       delete this.treeSitterGrammarsById[grammar.scopeName];
+      this.registeredGrammars = null;
     }
     const failures = [];
     this.updateBuffersAfterGrammarRemoval(grammar, failures);
@@ -1164,9 +1171,12 @@ module.exports = class GrammarRegistry {
    * @returns {Array<TreeSitterGrammar>} Registered grammar instances; excludes the null sentinel and unloaded stubs.
    */
   getGrammars() {
-    return Object.values(this.treeSitterGrammarsById).filter(
+    // Settings can ask once per package card. Keep table order and omit
+    // pending injection stubs, but give each caller its own editable array.
+    this.registeredGrammars ??= Object.values(this.treeSitterGrammarsById).filter(
       (grammar) => grammar instanceof TreeSitterGrammar,
     );
+    return this.registeredGrammars.slice();
   }
 
   validateTreeSitterInjectionNames(grammar, replacedGrammar = null) {

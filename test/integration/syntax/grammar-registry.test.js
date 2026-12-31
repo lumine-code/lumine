@@ -1311,7 +1311,7 @@ describe("GrammarRegistry", () => {
     });
   });
 
-  describe("grammar registration failures", () => {
+  describe("grammar registration and rollback", () => {
     const grammarPath = require.resolve("language-javascript/grammars/javascript.json");
 
     function makeGrammar(scopeName, injectionNames = []) {
@@ -1330,6 +1330,57 @@ describe("GrammarRegistry", () => {
       }
       throw new Error("Expected grammar activation to fail");
     }
+
+    it("lists grammars once for many cards without sharing a mutable array with callers", (t) => {
+      const first = makeGrammar("source.first-list");
+      const second = makeGrammar("source.second-list");
+      let scans = 0;
+      grammarRegistry.treeSitterGrammarsById = new Proxy(grammarRegistry.treeSitterGrammarsById, {
+        ownKeys(table) {
+          scans++;
+          return Reflect.ownKeys(table);
+        },
+      });
+      first.activate();
+      second.activate();
+      t.after(() => {
+        first.deactivate();
+        second.deactivate();
+      });
+      scans = 0;
+      for (let i = 0; i < 300; i++) {
+        const list = grammarRegistry.getGrammars();
+        assert.ok(list.length === 2 && list[0] === first && list[1] === second, "ordered list");
+        list.pop();
+      }
+      assert.ok(scans <= 1, "the table is stable across the entire inventory");
+      first.deactivate();
+      assert.ok(grammarRegistry.getGrammars()[0] === second, "removal took effect");
+      grammarRegistry.clear();
+      assert.equal(grammarRegistry.getGrammars().length, 0);
+    });
+
+    it("exposes the new grammar inside an injection transfer and removes it on rollback", (t) => {
+      const scopeName = "source.list-transfer";
+      const pending = grammarRegistry.addInjectionPoint(scopeName, {
+        type: "identifier",
+        language: () => null,
+        content: (node) => node,
+      });
+      t.after(() => pending.dispose());
+      assert.equal(grammarRegistry.getGrammars().length, 0);
+      const incoming = makeGrammar(scopeName);
+      const error = new Error("Reject the incoming grammar");
+      let transferred;
+      const observer = incoming.onDidAddInjectionPoint(() => {
+        transferred = grammarRegistry.getGrammars()[0];
+        throw error;
+      });
+      t.after(() => observer.dispose());
+      assert.ok(activateFailure(incoming) === error, "original transfer failure");
+      assert.ok(transferred === incoming, "the transfer sees its current grammar");
+      assert.equal(grammarRegistry.getGrammars().length, 0);
+    });
 
     it("withdraws the second grammar when its did-add observer throws", () => {
       const first = makeGrammar("source.test-first", ["first"]);
@@ -1358,12 +1409,17 @@ describe("GrammarRegistry", () => {
       const previous = makeGrammar("source.test-replaced", ["previous", "shared"]);
       const failed = makeGrammar(previous.scopeName, ["failed", "shared"]);
       previous.activate();
+      assert.ok(grammarRegistry.getGrammars()[0] === previous, "initial registration");
       const primary = new Error("Replacement observer failed");
       const observer = grammarRegistry.onDidAddGrammar((grammar) => {
-        if (grammar === failed) throw primary;
+        if (grammar === failed) {
+          assert.ok(grammarRegistry.getGrammars()[0] === failed, "observer sees the replacement");
+          throw primary;
+        }
       });
 
       assert.equal(activateFailure(failed), primary);
+      assert.ok(grammarRegistry.getGrammars()[0] === previous, "rollback restored the original");
       assert.equal(grammarRegistry.grammarForId(previous.scopeName), previous);
       assert.equal(grammarRegistry.treeSitterGrammarForLanguageString("previous"), previous);
       assert.equal(grammarRegistry.treeSitterGrammarForLanguageString("shared"), previous);
