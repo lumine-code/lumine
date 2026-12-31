@@ -328,6 +328,9 @@ describe("Tree-sitter update budgets", () => {
 
   it("prepares both visible sides of a large fold without querying its hidden middle", async (t) => {
     const mode = await start('value = "text"\n'.repeat(3000));
+    // Measure the work by its actual query ranges. A scheduler pause inside
+    // one visible tile can otherwise trigger the separate plain-text fallback.
+    mode.queryBudget = { now: () => 0 };
     editor.displayLayer.foldBufferRange([
       [2, 0],
       [2990, 0],
@@ -335,12 +338,11 @@ describe("Tree-sitter update budgets", () => {
     const boundaries = t.mock.method(mode.rootLanguageLayer, "getSyntaxBoundaries");
     const read = () => editor.displayLayer.getScreenLines(0, 10);
     const first = read();
+    assert.ok(first[0].tags.filter((tag) => tag < 0).length > 2);
     assert.ok(first.at(-1).tags.filter((tag) => tag < 0).length > 2);
     assert.ok(boundaries.mock.callCount() > 0);
-    assert.equal(
-      globalThis.callArgs(boundaries).every(([start]) => start.row < 64 || start.row >= 2944),
-      true,
-    );
+    for (const [start, end] of globalThis.callArgs(boundaries))
+      assert.ok(end.row <= 64 || start.row >= 2944, `unexpected fold query ${start} to ${end}`);
     boundaries.mock.resetCalls();
     const lines = read();
     assert.equal(boundaries.mock.callCount(), 0);
