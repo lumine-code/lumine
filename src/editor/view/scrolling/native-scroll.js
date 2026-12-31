@@ -280,7 +280,6 @@ class NativeScroll {
       const { keyboardScroll, scrollAnimator } = this.view;
       if (!keyboardScroll.active && !keyboardScroll.trackingCursor) scrollAnimator.finish();
       if (this.wheelTimer !== timer || this.view.nativeScroll !== this) return;
-      this.flushWheelPosition();
       this.wheelTimer = null;
       this.port.style.overflow = "auto";
       this.bindWheel();
@@ -930,41 +929,8 @@ class NativeScroll {
       motion.deferredLeft ||= x && motion.horizontal;
       if (motion.horizontal || !x) return;
     }
-    // During a wheel takeover the port is locked. The linked editor has
-    // already updated its rows, so scrollTo here would force their layout
-    // just before this editor updates its own rows. Keep publishing the
-    // transform, and rebase the physical port once when the glide ends.
-    if (
-      this.wheelTimer != null &&
-      view.scrollAnimator.isAnimating() &&
-      !view.keyboardScroll.active &&
-      view.element.scrollLink &&
-      !this.active &&
-      !motion
-    ) {
-      this.deferredWheelTop ||= y;
-      this.deferredWheelLeft ||= x;
-      return;
-    }
-    if (y) this.deferredWheelTop = false;
-    if (x) this.deferredWheelLeft = false;
     this.writePosition(!following && y, x);
     if (this.active && (y || this.horizontalMotion)) this.onEnd();
-  }
-
-  flushWheelPosition() {
-    const y = this.deferredWheelTop;
-    const x = this.deferredWheelLeft;
-    if (!y && !x) return;
-    this.deferredWheelTop = this.deferredWheelLeft = false;
-    const { view } = this;
-    if (
-      view.nativeScroll === this &&
-      view.visible &&
-      view.attached &&
-      !view.props.model.isDestroyed()
-    )
-      this.writePosition(y, x);
   }
 
   // Committing a deferred position must not invalidate the last sampled
