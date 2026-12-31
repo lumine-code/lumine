@@ -243,4 +243,20 @@ function permits(context, registry, before, oldText, newText, nextLine) {
   );
 }
 
-module.exports = { capture, covers, coversBatch, permits, keepsWordRow };
+// Joining lines after an intact first word is safe only when the worker
+// proved the entire document free of the grammar's excluded delimiter.
+// Deletion preserves that proof. A local context or a template on another
+// row cannot establish it. Check the surviving prefix and the inserted word
+// without materializing the removed lines.
+function permitsLineJoin(context, registry, before, text, nextLine) {
+  const { words, wordRow, excludedRows } = context;
+  if (words?.allowAfterWord !== true || wordRow != null || excludedRows) return false;
+  const { word, followedBySpace } = patterns(words);
+  return (
+    followedBySpace.test(before) &&
+    word.test(text) &&
+    permits(context, registry, before, "", text, nextLine)
+  );
+}
+
+module.exports = { capture, covers, coversBatch, permits, permitsLineJoin, keepsWordRow };

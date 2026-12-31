@@ -234,6 +234,121 @@ describe("Atomic input indentation", () => {
     });
   }
 
+  for (const scope of ["source.js", "source.ts", "source.tsx"]) {
+    it(`compares a multiline replacement with a full indentation draft in ${scope}`, async (t) => {
+      if (scope !== "source.js") await lumine.packages.activatePackage("language-typescript");
+      const lines = [
+        "function render() {",
+        "    const first = 41;",
+        "    const second = 42;",
+        "    const third = 43;",
+        "    return third;",
+        "}",
+      ];
+      const mode = await start(lines.join("\n"), scope);
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      const selection = [
+        [1, 12],
+        [3, 12],
+      ];
+      for (const eol of ["\n", "\r\n"]) {
+        for (const reversed of [true, false]) {
+          const source = lines.join(eol);
+          editor.setText(source);
+          await editor.whenGrammarSettled();
+          editor.getBuffer().clearUndoStack();
+          editor.setSelectedBufferRange(selection, { reversed });
+          const text = reversed ? "x" : "Ł";
+          const force = t.mock.method(mode, "mayIndentEditedText", () => true);
+          await editor.insertText(text);
+          force.mock.restore();
+          const expected = editor.getText();
+          const cursor = editor.getCursorBufferPosition().serialize();
+          editor.undo();
+          await editor.whenGrammarSettled();
+          assert.equal(editor.getText(), source);
+          assert.deepEqual(editor.getSelectedBufferRange().serialize(), selection);
+          assert.equal(editor.getLastSelection().isReversed(), reversed);
+          prepare.mock.resetCalls();
+          assert.equal(mode.mayIndentEditedText(editor.getSelectedBufferRange(), text), false);
+          assert.equal(Boolean(editor.insertText(text)?.then), false);
+          assert.equal(prepare.mock.callCount(), 0);
+          assert.equal(editor.getText(), expected);
+          assert.deepEqual(editor.getCursorBufferPosition().serialize(), cursor);
+          editor.undo();
+          assert.equal(editor.getText(), source);
+          assert.equal(editor.getLastSelection().isReversed(), reversed);
+          editor.redo();
+          assert.equal(editor.getText(), expected);
+          await editor.whenGrammarSettled();
+        }
+      }
+    });
+  }
+
+  it("keeps joins with uncertain indentation or template ownership on the worker", async () => {
+    const source = ["function render() {", "    const a = 1;", "    const b = 2;", "}"].join("\n");
+    const mode = await start(source, "source.js");
+    const range = new Range([1, 11], [2, 11]);
+    const needsDraft = (text = "x") => mode.mayIndentEditedText(range, text);
+    assert.equal(needsDraft(), false);
+    assert.equal(needsDraft("`"), true);
+    assert.equal(needsDraft("}"), true);
+    assert.equal(needsDraft("a\nb"), true);
+    assert.equal(mode.mayIndentEditedText(new Range([1, 6], [2, 11]), "x"), true);
+    const option = "language-javascript.indentation.indentAfterBracelessIf";
+    try {
+      lumine.config.set(option, true);
+      assert.equal(needsDraft(), true);
+    } finally {
+      lumine.config.unset(option);
+    }
+    for (const input of [
+      "switch (x) {\n    case x: value();\n    case y: other();\n}",
+      "switch (x) {\n    default: value();\n    default: other();\n}",
+      "switch (x) {\n    default : value();\n    case y: other();\n}",
+      source + "\nconst template = `first\nsecond`;",
+      "const s = `\n    const a = 1;\n    const b = 2;\n`;",
+    ]) {
+      editor.setText(input);
+      await editor.whenGrammarSettled();
+      assert.equal(needsDraft(), true, input);
+    }
+  });
+
+  it("rechecks a redirected join before publishing a single insertion", async (t) => {
+    const source = "switch (value) {\n    const a = 1;\n    const b = 2;\n        cas\n}";
+    const mode = await start(source, "source.js");
+    editor.setCursorBufferPosition([3, 11]);
+    assert.equal(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "e"), true);
+    await editor.insertText("e");
+    const expected = editor.getText();
+    editor.undo();
+    await editor.whenGrammarSettled();
+    assert.equal(editor.getText(), source);
+    editor.setSelectedBufferRange([
+      [1, 11],
+      [2, 11],
+    ]);
+    assert.equal(mode.mayIndentEditedText(editor.getSelectedBufferRange(), "e"), false);
+    let count = 0;
+    const sub = editor.onWillInsertText(() => {
+      count++;
+      editor.setCursorBufferPosition([3, 11]);
+    });
+    try {
+      const prep = t.mock.method(editor, "createIndentationDraft");
+      await editor.insertText("e");
+      assert.equal(count, 1);
+      assert.equal(editor.getText(), expected);
+      assert.equal(prep.mock.callCount(), 1);
+      editor.undo();
+      assert.equal(editor.getText(), source);
+    } finally {
+      sub.dispose();
+    }
+  });
+
   for (const scope of ["source.ts", "source.tsx"]) {
     it(`types ordinary ${scope} names synchronously and preserves indentation triggers`, async (t) => {
       await lumine.packages.activatePackage("language-typescript");

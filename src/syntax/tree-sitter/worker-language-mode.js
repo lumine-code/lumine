@@ -555,23 +555,35 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       (sameRow ? first : source.lineStart(range.end.row)) +
       this.buffer.lineLengthForRow(range.end.row);
     if (start - first + text.length + last - end > 4096) return true;
-    const candidate = source.slice(first, start) + text + source.slice(end, last);
+    const before = source.slice(first, start);
+    const candidate = before + text + source.slice(end, last);
     if (!/^[\t ]/.test(candidate)) return false;
     if (this.typingIndentationEpoch !== this.getSyntaxRequestEpoch()) return true;
-    if (
-      this.typingContext &&
-      sameRow &&
-      last - first <= 4096 &&
-      this.typingContextRevision === this.buffer.getTextRevision() &&
-      require("../analysis/typing-context").permits(
-        this.typingContext,
-        this.service.grammars,
-        range,
-        text,
-        source.slice(first, last),
+    if (this.typingContext && this.typingContextRevision === this.buffer.getTextRevision()) {
+      if (
+        !sameRow &&
+        require("../analysis/word-indentation").permitsLineJoin(
+          this.typingContext,
+          this.service.grammars,
+          before,
+          text,
+          candidate,
+        )
       )
-    )
-      return false;
+        return false;
+      if (
+        sameRow &&
+        last - first <= 4096 &&
+        require("../analysis/typing-context").permits(
+          this.typingContext,
+          this.service.grammars,
+          range,
+          text,
+          source.slice(first, last),
+        )
+      )
+        return false;
+    }
     return mayMatch(this.typingIndentationRules, candidate);
   }
 
