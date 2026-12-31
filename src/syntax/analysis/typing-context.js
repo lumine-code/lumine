@@ -293,13 +293,29 @@ function interiorOwner(snapshot, row, followingRows = 0) {
   let owner;
   for (const context of snapshot.contexts) {
     for (const part of context.ranges) {
-      if (part.end.row < row || part.start.row > row) continue;
+      if (part.end.row < row || part.start.row > row + followingRows) continue;
       if (owner || part.start.row >= row || part.end.row <= row + followingRows) return null;
       owner = context;
     }
   }
   if (!owner?.controlsIndentation || !owner.rules || !owner.policy) return null;
   return owner;
+}
+
+// A single replacement can remove a large block. Ask about the indentation
+// of the resulting row without copying the deleted source or projecting old
+// injection ranges past the edit. advance() drops them on a multiline change.
+function permitsLineJoin(snapshot, registry, range, before, newText, nextLine) {
+  const rows = range.end.row - range.start.row;
+  if (!snapshot || rows <= 0 || !newText || nextLine.length > 4096 || /[\r\n]/.test(newText))
+    return false;
+  if (snapshot.words)
+    return wordIndentation.permitsLineJoin(snapshot, registry, before, newText, nextLine);
+  const owner = interiorOwner(snapshot, range.start.row, rows);
+  if (!owner || filters.mayMatch(owner.rules, nextLine)) return false;
+  const after = nextLine.slice(before.length + newText.length);
+  const edit = Object.freeze({ scopeName: owner.scopeName, before, newText, after });
+  return policyAccepts(registry, owner.owner, owner.policy, edit, "canJoinWordLine");
 }
 
 function oneRow({ scopeName, rules, owner, policy }, row) {
@@ -455,4 +471,4 @@ function advanceBatch(snapshot, registry, changes, buffer, previousRevision) {
   return snapshot;
 }
 
-module.exports = { capture, permits, permitsBatch, advance, advanceBatch };
+module.exports = { capture, permits, permitsBatch, permitsLineJoin, advance, advanceBatch };

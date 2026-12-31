@@ -187,6 +187,8 @@ An optional synchronous `canAppendToWordLine({ scopeName, before, newText })` ho
 
 On a new row already certified by `canStartWordOnNewLine`, the suffix hook may see a blank prefix. IPython uses it to accept the first Unicode identifier after Enter. Its full range policy accepts Python identifier characters inside a statement and still checks the scanner's ASCII string prefixes separately. Test accented letters, combining marks and non-BMP identifiers alongside quote and interpolation boundaries.
 
+An optional synchronous `canJoinWordLine({ scopeName, before, newText, after })` hook can certify the indentation owner of the surviving line after one multiline selection is replaced. Core checks that a single controlling injection covers the complete edit strictly inside its row bounds. It also checks the child's indentation triggers. The hook receives the retained prefix and suffix plus the inserted text. It never needs a copy of the deleted block. Return `true` only if the new leading word still belongs to the same language. The IPython policy accepts a nonempty identifier fragment in a simple Python assignment. Core discards the old injection ranges after the edit, and prepares ambiguous joins, multiple selections and edits across cell boundaries normally.
+
 ## Conservative indentation
 
 An `indentsQuery` should change indentation only when syntax provides a clear reason. Start with paired block delimiters and explicit suite headers. Preserve the preceding indentation when a partial expression, optional block, layout-sensitive construct or parser error leaves the intended structure ambiguous. A missing query is a valid policy for a grammar without reliable structural hints; it keeps ordinary newline indentation without guessing an extra level.

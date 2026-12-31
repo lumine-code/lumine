@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   permits,
+  permitsLineJoin,
   permitsBatch,
   advance,
   advanceBatch,
@@ -21,6 +22,43 @@ const snapshot = () => ({
       ranges: [{ start: { row: 1, column: 0 }, end: { row: 4, column: 0 } }],
     },
   ],
+});
+
+test("a word join needs one controlling range over both rows and a current policy", () => {
+  const context = snapshot();
+  const child = context.contexts[0];
+  child.scopeName = "source.child";
+  child.controlsIndentation = true;
+  const range = new Range([2, 6], [3, 10]);
+  function accepted(which = range, text = "m", settings = registry) {
+    return permitsLineJoin(context, settings, which, "    na", text, "    na" + text + "e = 1");
+  }
+  assert.equal(accepted(), true);
+  assert.equal(accepted(undefined, "μ"), false);
+  assert.equal(accepted(new Range([1, 6], [3, 10])), false);
+  assert.equal(accepted(new Range([2, 6], [4, 10])), false);
+  assert.equal(accepted(new Range([2, 6], [2, 10])), false);
+  assert.equal(accepted(undefined, undefined, { grammarForScopeName: () => null }), false);
+  context.contextRows = [2, 2];
+  assert.equal(accepted(), false);
+  context.contextRows = [2, 3];
+  assert.equal(accepted(), true);
+  context.rootPolicies = ["unknown"];
+  assert.equal(accepted(), false);
+  context.rootPolicies = [];
+  context.contexts.push({
+    ...child,
+    ranges: [{ start: { row: 3, column: 0 }, end: { row: 3, column: 4 } }],
+  });
+  assert.equal(accepted(), false);
+  context.contexts.pop();
+  child.controlsIndentation = false;
+  assert.equal(accepted(), false);
+  child.controlsIndentation = true;
+  child.rules = [{ value: "name", start: true, end: false }];
+  assert.equal(accepted(), false);
+  child.rules = null;
+  assert.equal(accepted(), false);
 });
 
 test("stable content uses child indentation rules and fails closed without a policy", () => {

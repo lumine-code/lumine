@@ -767,11 +767,11 @@ describe("Atomic input indentation", () => {
     );
   });
 
-  it("uses a grammar-owned content policy for synchronous injected typing across unsettled edits", async (testContext) => {
+  function createTypingGrammar() {
     const path = require("node:path");
     const file = require.resolve("language-python/grammars/python.json");
     const definition = require("@lumine-code/season").readFileSync(file);
-    const root = new (require("../../../src/syntax/tree-sitter/grammar"))(lumine.grammars, file, {
+    return new (require("../../../src/syntax/tree-sitter/grammar"))(lumine.grammars, file, {
       ...definition,
       scopeName: "source.typing-context-test",
       injectionNames: [],
@@ -786,6 +786,45 @@ describe("Atomic input indentation", () => {
         },
       },
     });
+  }
+
+  it("compares a certified injected join to a prepared edit and discards its old ranges", async (t) => {
+    const root = createTypingGrammar();
+    const registration = lumine.grammars.addGrammar(root);
+    try {
+      const source = "def run():\n    name = 0\n    temp = 2\n    value = 1\n    return name\n";
+      const mode = await start(source, root.scopeName);
+      const range = new Range([1, 6], [3, 8]);
+      editor.setSelectedBufferRange(range, { reversed: true });
+      assert.equal(mode.mayIndentEditedText(range, "x"), true);
+      const force = t.mock.method(mode, "mayIndentEditedText", () => true);
+      await editor.insertText("m");
+      force.mock.restore();
+      const expected = editor.getText();
+      assert.equal(expected, "def run():\n    name = 1\n    return name\n");
+      editor.undo();
+      await editor.whenGrammarSettled();
+      assert.equal(mode.mayIndentEditedText(range, "m"), false);
+      const prepare = t.mock.method(editor, "createIndentationDraft");
+      assert.equal(Boolean(editor.insertText("m")?.then), false);
+      assert.equal(prepare.mock.callCount(), 0);
+      assert.equal(editor.getText(), expected);
+      assert.ok(!mode.typingContext?.contexts, "a join cannot carry the old injection ranges");
+      editor.undo();
+      assert.equal(editor.getText(), source);
+      assert.equal(editor.getLastSelection().isReversed(), true);
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), range.serialize());
+      editor.redo();
+      assert.equal(editor.getText(), expected);
+    } finally {
+      editor.destroy();
+      registration.dispose();
+      root.deactivate();
+    }
+  });
+
+  it("uses a grammar-owned content policy for synchronous injected typing across unsettled edits", async (testContext) => {
+    const root = createTypingGrammar();
     const registration = lumine.grammars.addGrammar(root);
     try {
       const source = "result = fn(\n    value = 'text',\n)\n";

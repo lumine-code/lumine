@@ -562,9 +562,10 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (this.typingContext && this.typingContextRevision === this.buffer.getTextRevision()) {
       if (
         !sameRow &&
-        require("../analysis/word-indentation").permitsLineJoin(
+        require("../analysis/typing-context").permitsLineJoin(
           this.typingContext,
           this.service.grammars,
+          range,
           before,
           text,
           candidate,
