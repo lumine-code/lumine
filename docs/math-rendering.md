@@ -4,6 +4,8 @@ The core `lumine.tools.math` API renders TeX to SVG in a worker shared by a rend
 
 ## Building the worker
 
+See the [first-render measurements](first-response-2026-12-31.md) for cold loading, repeated expressions and different equations.
+
 `npm run build` prepares the TeX engine and the base SVG font in `dist/mathjax/` before rebuilding native dependencies. For changes to the engine imports or MathJax dependencies, run `node script/build-math.js` and reload the editor. A checkout without the generated entry uses the installed source modules. Packaging rebuilds the same graph and includes its generated files and the original dependency notices.
 
 The worker loads extra glyphs on demand. The engine and the glyph modules must share the same font classes. The packaged application smoke test renders `\mathbb{R}` to check this path, since an ordinary ASCII expression uses only the base font.
