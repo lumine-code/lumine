@@ -53,6 +53,7 @@ const HALF_WIDTH_CHARACTER = "ﾊ";
 const KOREAN_CHARACTER = "세";
 const CURSOR_BLINK_RESUME_DELAY = 500;
 const CURSOR_BLINK_PERIOD = 800;
+const activeInputs = new WeakMap();
 
 module.exports = class TextEditorComponent {
   get document() {
@@ -1559,7 +1560,10 @@ module.exports = class TextEditorComponent {
       }
       this.preparingOffscreenLines = false;
       this.visible = true;
-      if (this.focused) this.debouncedResumeCursorBlinking();
+      if (this.focused) {
+        this.setInputActivity(true);
+        this.debouncedResumeCursorBlinking();
+      }
       this.props.model.setVisible(true);
       // Dispatched marker changes can add a widget while the model wakes.
       // Its dimensions and font probes are needed before the first render.
@@ -1598,6 +1602,7 @@ module.exports = class TextEditorComponent {
     // It must see the hidden state before the old controller is released.
     const wasVisible = this.visible;
     this.visible = false;
+    this.setInputActivity(false);
     this.stopCursorBlinking();
     this.debouncedResumeCursorBlinking.cancel();
     if (wasVisible || detaching || retainFrame) updateCycle.cancelScheduledRender(this);
@@ -1682,6 +1687,7 @@ module.exports = class TextEditorComponent {
   }
 
   didBlurHiddenInput(event) {
+    this.setInputActivity(false);
     this.keyboardScroll.blur();
     if (this.element !== event.relatedTarget && !this.element.contains(event.relatedTarget)) {
       this.focused = false;
@@ -1702,6 +1708,27 @@ module.exports = class TextEditorComponent {
       this.focused = true;
       this.debouncedResumeCursorBlinking();
       this.scheduleUpdate();
+    }
+    this.setInputActivity(!this.cursorsBlinking);
+  }
+
+  // Status icons pause while the focused editor holds a steady caret.
+  // A body:has() query for the focused input walks the editor's token DOM
+  // on unrelated insertions. Publish only the two transitions instead.
+  setInputActivity(active) {
+    const input = active && this.visible && this.getHiddenInput();
+    const body =
+      input && input.ownerDocument.activeElement === input ? input.ownerDocument.body : null;
+    const previous = this.activeInputBody;
+    if (previous === body && (!body || activeInputs.get(body) === this)) return;
+    if (previous && activeInputs.get(previous) === this) {
+      activeInputs.delete(previous);
+      previous.removeAttribute("data-lumine-input-active");
+    }
+    this.activeInputBody = body;
+    if (body) {
+      activeInputs.set(body, this);
+      body.toggleAttribute("data-lumine-input-active", true);
     }
   }
 
@@ -2208,6 +2235,7 @@ module.exports = class TextEditorComponent {
   }
 
   pauseCursorBlinking() {
+    if (this.cursorsBlinking) this.setInputActivity(true);
     this.stopCursorBlinking();
     if (this.focused && this.visible) this.debouncedResumeCursorBlinking();
   }
@@ -2235,6 +2263,7 @@ module.exports = class TextEditorComponent {
 
   startCursorBlinking() {
     if (!this.cursorsBlinking) {
+      this.setInputActivity(false);
       this.cursorBlinkWindow = this.window;
       this.cursorBlinkIntervalHandle = this.cursorBlinkWindow.setInterval(
         () => {

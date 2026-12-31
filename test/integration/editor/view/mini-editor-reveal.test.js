@@ -107,4 +107,48 @@ describe("Mini editors in a newly opened panel", () => {
     component.didShow();
     assert.ok(!layer.matches(".is-blinking, .blink-off"));
   });
+
+  it("publishes the focused input state once per typing burst and releases it on hide or detach", (t) => {
+    const first = field({ text: "term", cursorBlinkResumeDelay: 10000 });
+    const second = buildComponent({ text: "line", cursorBlinkResumeDelay: 10000 });
+    const body = first.element.ownerDocument.body;
+    const name = "data-lumine-input-active";
+    const active = () => body.hasAttribute(name);
+    first.element.focus();
+    assert.ok(active());
+    const observer = new MutationObserver(() => {});
+    observer.observe(body, { attributeFilter: [name] });
+    t.after(() => observer.disconnect());
+    first.editor.insertText("a");
+    first.editor.insertText("b");
+    assert.equal(observer.takeRecords().length, 0);
+    first.component.resumeCursorBlinking();
+    assert.ok(!active());
+    first.editor.insertText("c");
+    assert.ok(active());
+    assert.equal(observer.takeRecords().length, 2);
+    second.element.focus();
+    assert.ok(active());
+    first.component.didHide();
+    assert.ok(active(), "the old field must not clear the new editor's state");
+    second.component.didHide();
+    assert.ok(!active());
+    second.component.didShow();
+    assert.ok(active());
+    second.element.remove();
+    assert.ok(!active());
+  });
+
+  it("releases the input state when focus moves to another control inside the editor", (t) => {
+    const { component, element } = field({ text: "term", cursorBlinkResumeDelay: 10000 });
+    const button = element.appendChild(document.createElement("button"));
+    t.after(() => button.remove());
+    const active = () => element.ownerDocument.body.hasAttribute("data-lumine-input-active");
+    element.focus();
+    assert.ok(active());
+    button.focus();
+    assert.ok(!active());
+    component.getHiddenInput().focus();
+    assert.ok(active());
+  });
 });

@@ -16,6 +16,10 @@ The [editing workflow comparison](editing-workflows-performance-2026-12-27.md) c
 
 ### Measuring stylesheet invalidation
 
+For an indicator that should pause while the focused editor holds a steady caret, match `body:is(.is-blurred, [data-lumine-input-active])` followed by the indicator's own class. The editor updates this state on focus, input, idle blinking and release. It is local to the document. Repeated changes to the selection within one typing burst leave the attribute untouched.
+
+Compare fresh windows as well as toggling rules in one document. With three status animations listening for focus through `body:has()`, replacing a child of a neighboring line in a dense JavaScript editor could take over a millisecond even when the indicators were idle. Removing one rule after startup left much of that cost in place. Start a new window with the proposed styles and verify the actual input path, including a job in progress, tab changes and reduced motion.
+
 Use the [isolated development window](editor-interactions.md) with all package styles active. In a Chromium trace with `devtools.timeline` and `blink.user_timing`, bracket each group of changes with `performance.mark()`. Count `UpdateLayoutTree` elements and `Layout` events separately. Force the same computed color read on a mounted token after each change. Keep those reads out of the input benchmark.
 
 On Windows with Electron 45.8.2, Node 24.24.0, One Day and 253 active packages, the 724 × 1276 editor mounted 168 unwrapped rows. Each of the 610 JavaScript rows declared a numbered constant with an array containing six repetitions of `8,12,23,54,` followed by `3`. The caret was on buffer row 310. The comparison swapped the original and updated stylesheets in the same window in A B B A order. Each pass warmed up four times and measured 24 changes per case. The counts below are mean elements per change. The times are the range of the two runs' medians through the computed style read, including any synchronous layout.
