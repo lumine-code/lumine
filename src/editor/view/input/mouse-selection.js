@@ -99,6 +99,14 @@ function allowMiddleClickScroll(view, event) {
   window.setTimeout(() => element.removeEventListener("focus", restore, true), 0);
 }
 
+// Hit testing can consume a pending edit. Its layout listeners may close
+// the tab or install another model before we get the pointer position.
+function ownsSelection(view, model, dragWindow) {
+  return (
+    view.visible && view.props.model === model && view.window === dragWindow && !model.isDestroyed()
+  );
+}
+
 function didMouseDownOnContent(view, event) {
   if (event.button === 1 && event.defaultPrevented) return;
   if (!view.interruptScrollForInput("keyboard")) return;
@@ -130,7 +138,9 @@ function didMouseDownOnContent(view, event) {
 
     // Only PRIMARY paste needs a position. A package can claim the press in capture.
     event.preventDefault?.();
-    model.setCursorScreenPosition(view.screenPositionForMouseEvent(event), { autoscroll: false });
+    const position = view.screenPositionForMouseEvent(event);
+    if (!ownsSelection(view, model, dragWindow)) return;
+    model.setCursorScreenPosition(position, { autoscroll: false });
     if (
       view.props.model === model &&
       view.window === dragWindow &&
@@ -149,6 +159,7 @@ function didMouseDownOnContent(view, event) {
   if (platform === "darwin" && ctrlKey) return;
 
   const screenPosition = view.screenPositionForMouseEvent(event);
+  if (!ownsSelection(view, model, dragWindow)) return;
   if (target && target.matches(".fold-marker")) {
     const bufferPosition = model.bufferPositionForScreenPosition(screenPosition);
     model.destroyFoldsContainingBufferPositions([bufferPosition], false);
@@ -196,7 +207,9 @@ function didMouseDownOnContent(view, event) {
   }
 
   const extend = (event) => {
-    model.selectToScreenPosition(view.screenPositionForMouseEvent(event), {
+    const position = view.screenPositionForMouseEvent(event);
+    if (!ownsSelection(view, model, dragWindow)) return;
+    model.selectToScreenPosition(position, {
       suppressSelectionMerge: true,
       autoscroll: false,
     });
@@ -210,6 +223,7 @@ function didMouseDownOnContent(view, event) {
       dragSelection(view, event, moved, extend, false, elapsed),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
+      if (!ownsSelection(view, model, dragWindow)) return;
       model.finalizeSelections();
       model.mergeIntersectingSelections();
       view.updateSync();
@@ -232,6 +246,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
   const rowAt = (event) =>
     screenRowForPixelPosition(view, view.pixelPositionForMouseEvent(event).top);
   const clickedScreenRow = rowAt(event);
+  if (!ownsSelection(view, model, dragWindow)) return;
   const startBufferRow = model.bufferPositionForScreenPosition([clickedScreenRow, 0]).row;
 
   if (
@@ -275,6 +290,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
   const initialScreenRange = model.screenRangeForBufferRange(initialBufferRange);
   const extend = (event) => {
     const dragRow = rowAt(event);
+    if (!ownsSelection(view, model, dragWindow)) return;
     const draggedLineScreenRange = Range(Point(dragRow, 0), Point(dragRow + 1, 0));
     model.getLastSelection().setScreenRange(draggedLineScreenRange.union(initialScreenRange), {
       reversed: dragRow < initialScreenRange.start.row,
@@ -291,6 +307,7 @@ function didMouseDownOnLineNumberGutter(view, event) {
       dragSelection(view, event, moved, extend, true, elapsed),
     didStopDragging: (pending) => {
       if (pending) extend(pending);
+      if (!ownsSelection(view, model, dragWindow)) return;
       model.mergeIntersectingSelections();
       view.updateSync();
     },
@@ -310,11 +327,7 @@ function handleMouseDragUntilMouseUp(
 ) {
   // A click can synchronously switch documents or move an editor to another
   // window. Its old listeners must never take over the replacement surface.
-  const current = () =>
-    view.visible &&
-    view.props.model === model &&
-    view.window === dragWindow &&
-    !model.isDestroyed();
+  const current = () => ownsSelection(view, model, dragWindow);
   if (!current()) return;
   view.stopDragging?.();
   if (!current() || view.stopDragging) return;

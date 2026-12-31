@@ -26,6 +26,26 @@ describe("TextEditorComponent", () => {
   const { buildComponent } = useEditorComponents();
 
   describe("pixelPositionForScreenPosition(point)", () => {
+    it("retires a cached pixel position when an edit replaces glyphs before paint", (t) => {
+      const { component, editor } = buildComponent({ text: "abcdefghijk" });
+      component.updateSync();
+      const point = { row: 0, column: 8 };
+      component.pixelPositionForScreenPosition(point);
+      editor.setTextInBufferRange(
+        [
+          [0, 0],
+          [0, 6],
+        ],
+        "漢字漢字漢字",
+      );
+      const update = t.mock.method(component, "updateSync");
+      const pending = component.pixelPositionForScreenPosition(point);
+      assert.deepEqual(component.pixelPositionForScreenPosition(point), pending);
+      assert.equal(update.mock.callCount(), 1, "one measurement consumes the edit");
+      component.updateSync();
+      assert.deepEqual(pending, component.pixelPositionForScreenPosition(point));
+    });
+
     it("does not read text nodes for cached columns and measures only missing positions", (t) => {
       const { component } = buildComponent({ text: "plain text" });
       component.updateSync();
@@ -242,6 +262,67 @@ describe("TextEditorComponent", () => {
   });
 
   describe("screenPositionForPixelPosition", () => {
+    for (const softWrapped of [true, false]) {
+      it(`hit-tests the latest text after undo before the next paint (wrap ${softWrapped})`, (t) => {
+        const { component, editor } = buildComponent({
+          text: "0123456789abcdefghijk",
+          softWrapped,
+        });
+        component.updateSync();
+        const pixel = {
+          left: component.pixelPositionForScreenPosition({ row: 0, column: 15 }).left,
+          top: component.getLineHeight() / 2,
+        };
+        const target = () => component.screenPositionForPixelPosition(pixel).toArray();
+        assert.deepEqual(target(), [0, 15]);
+        editor.setTextInBufferRange(
+          [
+            [0, 2],
+            [0, 20],
+          ],
+          "x",
+        );
+        component.updateSync();
+        assert.deepEqual(target(), [0, 4]);
+        const read = t.mock.method(editor.displayLayer, "screenColumnForPixelColumn");
+        editor.undo();
+        assert.ok(component.updateScheduled, "the longer line is waiting for its paint");
+        assert.deepEqual(target(), [0, 15]);
+        assert.equal(read.mock.callCount(), 0, "ordinary rows use the current text nodes");
+        editor.redo();
+        assert.deepEqual(target(), [0, 4]);
+      });
+    }
+
+    it("uses changed glyph widths at unchanged length without repainting selection-only changes", (t) => {
+      const { component, editor } = buildComponent({ text: "abcdefghijk", softWrapped: true });
+      component.updateSync();
+      const pixel = {
+        left: component.pixelPositionForScreenPosition({ row: 0, column: 9 }).left,
+        top: component.getLineHeight() / 2,
+      };
+      editor.setTextInBufferRange(
+        [
+          [0, 0],
+          [0, 6],
+        ],
+        "漢字漢字漢字",
+      );
+      const hit = component.screenPositionForPixelPosition(pixel);
+      component.updateSync();
+      assert.deepEqual(hit.toArray(), component.screenPositionForPixelPosition(pixel).toArray());
+      const update = t.mock.method(component, "updateSync");
+      editor.setSelectedBufferRange(
+        [
+          [0, 2],
+          [0, 5],
+        ],
+        { autoscroll: false },
+      );
+      for (let i = 0; i < 10; i++) component.screenPositionForPixelPosition(pixel);
+      assert.equal(update.mock.callCount(), 0);
+    });
+
     it("returns the screen position for the given pixel position, regardless of whether or not it is currently on screen", async () => {
       const { component, editor } = buildComponent({
         rowsPerTile: 2,

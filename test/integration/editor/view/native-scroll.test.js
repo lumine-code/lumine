@@ -1048,6 +1048,32 @@ describe("Native document scrolling", () => {
   });
 
   for (const surface of ["Content", "LineNumberGutter"]) {
+    it(`allows a pending edit to close its editor during a ${surface} press`, (t) => {
+      const { view, editor, element } = mount(t);
+      element.setUpdatedSynchronously(false);
+      editor.setTextInBufferRange(
+        [
+          [0, 0],
+          [0, 3],
+        ],
+        "updated",
+      );
+      const rect = view.refs.scrollContainer.getBoundingClientRect();
+      const subscription = element.onDidLayoutVisibleLines(() => {
+        subscription.dispose();
+        editor.destroy();
+      });
+      t.after(() => subscription.dispose());
+      view[`didMouseDownOn${surface}`]({
+        button: 0,
+        detail: 1,
+        clientX: rect.left + 54,
+        clientY: rect.top + 90,
+      });
+      assert.ok(editor.isDestroyed());
+      assert.ok(!view.stopDragging);
+    });
+
     it(`does not start a ${surface} drag after a click observer replaces the editor`, (t) => {
       const { view, editor, element } = mount(t);
       const next = replacementEditor(t);
@@ -1117,6 +1143,41 @@ describe("Native document scrolling", () => {
   }
 
   for (const surface of ["Content", "LineNumberGutter"]) {
+    it(`abandons a ${surface} press if measuring the pending edit replaces its editor`, (t) => {
+      const { view, editor, element } = mount(t);
+      const next = replacementEditor(t);
+      element.setUpdatedSynchronously(false);
+      editor.setTextInBufferRange(
+        [
+          [0, 0],
+          [0, 3],
+        ],
+        "updated",
+      );
+      const selection = editor.getSelectedBufferRange().serialize();
+      const replacementSelection = next.getSelectedBufferRange().serialize();
+      const rect = view.refs.scrollContainer.getBoundingClientRect();
+      const subscription = element.onDidLayoutVisibleLines(() => {
+        subscription.dispose();
+        element.setModel(next);
+      });
+      t.after(() => subscription.dispose());
+      view[`didMouseDownOn${surface}`]({
+        button: 0,
+        detail: 1,
+        clientX: rect.left + 54,
+        clientY: rect.top + 90,
+      });
+      assert.ok(element.getModel() === next, "the pending layout replaced the model");
+      assert.deepEqual(editor.getSelectedBufferRange().serialize(), selection, "old selection");
+      assert.deepEqual(
+        next.getSelectedBufferRange().serialize(),
+        replacementSelection,
+        "new selection",
+      );
+      assert.ok(!view.stopDragging, "no retired drag remains");
+    });
+
     it(`stops a ${surface} drag if edge scrolling replaces the document`, async (t) => {
       const { view, editor, element } = mount(t);
       const next = replacementEditor(t);

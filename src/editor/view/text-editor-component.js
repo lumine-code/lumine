@@ -393,14 +393,15 @@ module.exports = class TextEditorComponent {
     )
       this.updateShapingBoundaries();
     this.flushBlockProjection();
-    const top = this.pixelPositionAfterBlocksForRow(row);
-    let left = this.pixelLeftForRowAndColumn(row, column);
+    const pending = this.hasPendingRowChanges();
+    let left = pending ? undefined : this.pixelLeftForRowAndColumn(row, column);
     if (left == null) {
-      this.requestHorizontalMeasurement(row, column);
+      // Measure the requested column in the same pass that consumes the edit.
+      this.requestHorizontalMeasurement(row, column, pending);
       this.updateSync();
       left = this.pixelLeftForRowAndColumn(row, column);
     }
-    return { top, left };
+    return { top: this.pixelPositionAfterBlocksForRow(row), left };
   }
 
   scheduleUpdate(nextUpdateOnlyBlinksCursors) {
@@ -2194,7 +2195,21 @@ module.exports = class TextEditorComponent {
     return this.screenPositionForPixelPosition(this.pixelPositionForMouseEvent(event));
   }
 
+  // An edit or undo can replace the rows between input and the next paint.
+  // Finish that queued write before reading offsets or hit-testing shaped
+  // text. Selection changes leave row geometry intact, and a render already
+  // measuring its own horizontal window has consumed its write.
+  hasPendingRowChanges() {
+    return (
+      !!this.queuedEditorWrite &&
+      this.renderedRowGeometryVersion !== this.rowGeometryVersion &&
+      this.visible &&
+      !this.suppressUpdates
+    );
+  }
+
   pixelPositionForMouseEvent({ clientX, clientY }) {
+    if (this.hasPendingRowChanges()) this.updateSync();
     const nativeMotion =
       this.nativeScroll && (this.nativeScroll.active || this.extendSelectionOnScroll);
     const viewport = nativeMotion ? this.refs.contentViewport : this.refs.scrollContainer;
@@ -2484,8 +2499,10 @@ module.exports = class TextEditorComponent {
     this.linesToMeasure.set(row, screenLine);
   }
 
-  requestHorizontalMeasurement(row, column) {
-    const screenLine = this.renderedScreenLineForRow(row) || this.screenLineForRendering(row);
+  requestHorizontalMeasurement(row, column, refresh = false) {
+    const screenLine = refresh
+      ? this.screenLineForRendering(row, column)
+      : this.renderedScreenLineForRow(row) || this.screenLineForRendering(row);
     if (screenLine) {
       this.requestLineToMeasure(row, screenLine);
 
@@ -2606,7 +2623,8 @@ module.exports = class TextEditorComponent {
       if (
         screenLine.startScreenColumn != null &&
         (column < screenLine.startScreenColumn ||
-          column > screenLine.startScreenColumn + screenLine.lineText.length)
+          column > screenLine.startScreenColumn + screenLine.lineText.length) &&
+        this.props.model.displayLayer.requiresScreenLineWindow(row)
       )
         return (
           this.props.model.displayLayer.pixelColumnForScreenColumn(row, column) *
@@ -2616,6 +2634,7 @@ module.exports = class TextEditorComponent {
   }
 
   screenPositionForPixelPosition(position, options) {
+    if (this.hasPendingRowChanges()) this.updateSync();
     if (
       this.preparingOffscreenLines ||
       this.nativeScroll?.direct ||

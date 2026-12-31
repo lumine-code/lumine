@@ -124,6 +124,25 @@ describe("TextEditor horizontal windows", () => {
     },
   );
 
+  it("retires the previous horizontal window on an immediate wrap or replacement", () => {
+    const { element, component } = attach("a".repeat(30000));
+    element.setUpdatedSynchronously(false);
+    editor.setCursorBufferPosition([0, 22000]);
+    component.updateSync();
+    assert.ok(component.renderedScreenLineForRow(0).startScreenColumn > 0);
+    editor.setSoftWrapped(true);
+    const point = { row: 0, column: 15 };
+    const afterWrap = component.pixelPositionForScreenPosition(point);
+    component.updateSync();
+    assert.deepEqual(afterWrap, component.pixelPositionForScreenPosition(point));
+    editor.setText("abc");
+    const hit = component.screenPositionForMouseEvent({
+      clientX: component.refs.scrollContainer.getBoundingClientRect().right - 10,
+      clientY: component.refs.scrollContainer.getBoundingClientRect().top + 8,
+    });
+    assert.deepEqual(hit.toArray(), [0, 3]);
+  });
+
   it("refreshes the scroll extent when a same-length edit changes offscreen glyph widths", () => {
     const { component } = attach("a".repeat(80000));
     const original = component.getScrollWidth();

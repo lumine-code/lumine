@@ -37,6 +37,7 @@ function measureHorizontalPositionsOnLine(
       (nextColumnToMeasure < startColumn ||
         nextColumnToMeasure > startColumn + screenLine.lineText.length)
     ) {
+      if (!view.props.model.displayLayer.requiresScreenLineWindow(screenRow)) continue;
       positions.set(
         nextColumnToMeasure,
         view.props.model.displayLayer.pixelColumnForScreenColumn(screenRow, nextColumnToMeasure) *
@@ -193,7 +194,10 @@ function screenPositionForPixelPosition(view, { top, left }, options) {
   const afterText = targetClientLeft > bounds.right;
   // A windowed row only contains a slice of the text. Keep the display
   // layer's estimate for points toward parts of the row absent from the DOM.
-  if ((beforeText && startColumn > 0) || (afterText && endColumn < rowLength)) {
+  if (
+    ((beforeText && startColumn > 0) || (afterText && endColumn < rowLength)) &&
+    model.displayLayer.requiresScreenLineWindow(row, rowLength)
+  ) {
     return estimatedPosition();
   }
 
