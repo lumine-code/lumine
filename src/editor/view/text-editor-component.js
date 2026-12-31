@@ -1792,6 +1792,12 @@ module.exports = class TextEditorComponent {
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
   applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1, jump = false) {
+    // A linked glide already has a frame queued. A second animator would
+    // lose its first delta when that earlier frame synchronizes the pair.
+    if (!jump && !x && y && this.nativeScroll && !this.scrollAnimator.isAnimating()) {
+      const leader = this.element.scrollLink?.continuingWheel(this);
+      if (leader) return leader.applyWheelScroll(x, y, timestamp, direct, distanceScale);
+    }
     if ((x || y) && !this.interruptScrollForInput("keyboard")) return true;
     const model = this.props.model;
     const wheelScrollMultiplier = model.getWheelScrollMultiplier();

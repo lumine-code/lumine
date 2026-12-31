@@ -199,6 +199,72 @@ describe("linked Chromium scroll timelines", () => {
     assert.equal(b.native.bands[0].getAnimations().length, 0);
   });
 
+  for (const delta of [80, -80]) {
+    it(`keeps a wheel delta of ${delta} when crossing an unfinished linked glide`, (t) => {
+      const a = mount(t),
+        b = mount(t);
+      const link = a.element.linkScroll(b.element);
+      for (const { component } of [a, b]) {
+        component.scrollAnimator.raf = () => 1;
+        component.scrollAnimator.caf = () => {};
+      }
+      a.element.setScrollTop(500);
+      a.component.updateSync();
+      a.component.applyWheelScroll(0, 300, 0);
+      a.component.scrollAnimator.advance(16);
+      const turn = a.element.getScrollTop();
+      assert.ok(turn > 500 && turn < 800);
+      b.component.applyWheelScroll(0, delta, 16);
+      // The old side has the earlier queued callback.
+      a.component.scrollAnimator.advance(8);
+      a.component.scrollAnimator.finish();
+      b.component.scrollAnimator.finish();
+      const expected = (delta > 0 ? 800 : turn) + delta;
+      assert.equal(a.element.getScrollTop(), expected);
+      assert.equal(b.element.getScrollTop(), expected);
+      link.dispose();
+    });
+  }
+
+  for (const end of ["finish", "cancel"]) {
+    it(`rebases a linked wheel takeover once before ${end} listeners run`, (t) => {
+      const a = mount(t, 0.5),
+        b = mount(t);
+      const link = a.element.linkScroll(b.element);
+      const animator = a.component.scrollAnimator;
+      animator.raf = () => 1;
+      animator.caf = () => {};
+      const write = t.mock.method(a.port, "scrollTo");
+      let atEnd;
+      const sub = a.element.onDidEndScrollAnimation(() => {
+        atEnd = [a.port.scrollTop, a.port.scrollLeft];
+      });
+      t.after(() => sub.dispose());
+      assert.ok(a.component.applyWheelScroll(120, 600, 0));
+      for (let i = 0; i < 3; i++) {
+        animator.advance(8);
+        assert.ok(a.element.getScrollTop() > 0);
+        assert.equal(a.component.renderedScrollTop, b.component.renderedScrollTop);
+        assert.equal(a.component.renderedScrollLeft, b.component.renderedScrollLeft);
+        assert.equal(write.mock.callCount(), 0);
+      }
+      assert.ok(a.component.applyWheelScroll(-10, -20, 24));
+      animator.advance(8);
+      assert.equal(write.mock.callCount(), 0);
+      animator[end]();
+      const top = a.element.getScrollTop(),
+        left = a.element.getScrollLeft();
+      assert.equal(write.mock.callCount(), 1);
+      assert.ok(Math.abs(atEnd[0] - top * 2) <= 0.5);
+      assert.ok(Math.abs(atEnd[1] - left * 2) <= 0.5);
+      a.port.dispatchEvent(new Event("scroll"));
+      a.port.dispatchEvent(new Event("scrollend"));
+      assert.equal(b.element.getScrollTop(), top);
+      assert.equal(b.element.getScrollLeft(), left);
+      link.dispose();
+    });
+  }
+
   it("settles a completed precision pulse without promoting stationary text", async (t) => {
     const a = mount(t),
       b = mount(t);

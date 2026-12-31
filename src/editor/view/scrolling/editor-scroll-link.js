@@ -55,6 +55,21 @@ module.exports = class EditorScrollLink {
     return view;
   }
 
+  continuingWheel(view) {
+    const peer = this.other(view.element).component;
+    if (
+      peer?.nativeScroll?.wheelTimer != null &&
+      peer.scrollAnimator.isAnimating() &&
+      !peer.keyboardScroll.active &&
+      peer.window === view.window &&
+      !view.nativeScroll.hasNativeInput() &&
+      this.isActive() &&
+      peer.props.model.getWheelScrollMultiplier() === view.props.model.getWheelScrollMultiplier() &&
+      peer.getMaxScrollTop() === view.getMaxScrollTop()
+    )
+      return peer;
+  }
+
   changed(view, axes) {
     if (view.scrollSync?.source === this.other(view)) return;
     if (!this.isActive()) return this.release();

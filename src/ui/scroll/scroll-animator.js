@@ -208,6 +208,7 @@ class ScrollAnimator {
     this.lastUpdateTime = null;
     this.syncToComponent();
     if (!animation) return;
+    this.component.nativeScroll?.flushWheelPosition();
     // An end observer can start a new gesture synchronously.
     animation.release?.();
     this.onEnd();
