@@ -8,6 +8,7 @@ const { compileFunction, Script } = require("node:vm");
 
 const parameters = ["exports", "require", "module", "__filename", "__dirname"];
 const MAX_ENTRIES = 4096;
+const staticModuleStart = /^\s*(?:export(?=[\s{*])|import(?:\s+[\w$]|\s*['"{*]))/;
 
 // Keep positive wrapper checks together. Loading hundreds of small analysis
 // files can cost more than repeating V8's syntax check. This contains no
@@ -33,6 +34,10 @@ module.exports = class CommonJSChecks {
   }
 
   accepts(source) {
+    // Let the regular parser classify a leading static import or export.
+    // Trying a CommonJS wrapper first would synchronously format a mapped
+    // syntax error. A dynamic import remains eligible for the wrapper.
+    if (staticModuleStart.test(source)) return false;
     const key = createHash("sha256").update(source, "utf16le").digest("hex");
     if (this.verified.has(key)) return true;
     try {

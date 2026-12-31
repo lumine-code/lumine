@@ -13,6 +13,48 @@ function directory(t) {
   return dir;
 }
 
+test("avoids formatting CommonJS syntax errors for leading static module declarations", () => {
+  const checks = new CommonJSChecks();
+  const original = Object.getOwnPropertyDescriptor(Error, "prepareStackTrace");
+  let formatted = 0;
+  const results = [];
+  try {
+    Object.defineProperty(Error, "prepareStackTrace", {
+      configurable: true,
+      value(error) {
+        formatted++;
+        return error.message;
+      },
+    });
+    for (const source of [
+      'import first from "first"',
+      '  import{first} from "first"',
+      'import * as first from "first"',
+      'import "first"; // using the module',
+      'import\n{first} from "first"',
+      "export * from 'second'",
+      "export{}",
+      "\uFEFF\nexport default 1",
+    ])
+      results.push(checks.accepts(source));
+  } finally {
+    if (original) Object.defineProperty(Error, "prepareStackTrace", original);
+    else delete Error.prepareStackTrace;
+  }
+  assert.ok(results.every((value) => !value));
+  assert.equal(formatted, 0);
+  for (const source of [
+    'import("one")',
+    'import \n ("two")',
+    'import /* explanation */ ("three")',
+    "exported = true",
+    "exports.project = 2",
+    "important();",
+    '/* import value */ return "export";',
+  ])
+    assert.equal(checks.accepts(source), true, source);
+});
+
 test("warm checks recognize only the exact accepted source without running the module", (t) => {
   const dir = directory(t);
   const cold = new CommonJSChecks(dir);
