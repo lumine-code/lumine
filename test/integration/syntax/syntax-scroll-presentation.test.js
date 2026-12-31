@@ -231,6 +231,30 @@ describe("Scrolling while syntax is unavailable", () => {
     expectVisible(200);
   });
 
+  it("keeps new text out of old tiles when a worker reply overtakes the edit frame", async (t) => {
+    element.setUpdatedSynchronously(false);
+    const previous = component.lineComponentForRow(0).element.textContent;
+    const pending = component.getNextUpdatePromise();
+    editor.setCursorBufferPosition([0, 6]);
+    editor.insertText("abc");
+    const build = t.mock.method(component, "screenLinesForRendering");
+    for (let i = 0; i < 3; i++)
+      mode.emitter.emit("did-change-highlighting", new Range([0, 0], [3, 0]));
+    assert.equal(component.lineComponentForRow(0).element.textContent, previous);
+    assert.equal(build.mock.callCount(), 0);
+    component.constructor.getScheduler().performDocumentUpdate();
+    await pending;
+    assert.equal(build.mock.callCount(), 1);
+    assert.equal(
+      component.lineComponentForRow(0).element.textContent,
+      editor.lineTextForBufferRow(0),
+    );
+    assert.deepEqual(editor.getCursorBufferPosition().toArray(), [0, 9]);
+    build.mock.resetCalls();
+    mode.emitter.emit("did-change-highlighting", new Range([0, 0], [3, 0]));
+    assert.ok(build.mock.callCount() > 0, "settled rows still receive immediate colors");
+  });
+
   it("paints visible tokens immediately and reads their styles once during scheduled measurement", async (t) => {
     element.setUpdatedSynchronously(false);
     const shape = t.mock.method(component, "updateShapingBoundaries");

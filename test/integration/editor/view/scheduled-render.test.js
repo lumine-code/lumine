@@ -32,6 +32,110 @@ describe("Scheduled editor rendering", () => {
     return { editor, component, element, readers, writers, measure, publish, pending };
   }
 
+  it("retires the first writer when an immediate measurement overtakes typing", async (t) => {
+    const { editor, component, readers, writers, pending } = fixture(t);
+    readers.shift()();
+    writers.shift()();
+    await pending;
+    const scheduler = TextEditorComponent.getScheduler();
+    const dispose = t.mock.fn();
+    scheduler.updateDocument.mock.mockImplementation((fn) => {
+      writers.push(fn);
+      return { dispose };
+    });
+    const write = t.mock.method(component, "updateSyncBeforeMeasuringContent");
+    editor.insertText("a");
+    const stale = writers.shift();
+    component.updateSync();
+    assert.equal(dispose.mock.callCount(), 1);
+    const next = component.getNextUpdatePromise();
+    editor.insertText("b");
+    editor.insertText("c");
+    stale();
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(readers.length, 0);
+    assert.ok(component.nextUpdatePromise === next, "latest input still owns the frame");
+    assert.equal(writers.length, 1);
+    writers.shift()();
+    readers.shift()();
+    writers.shift()();
+    await next;
+    assert.equal(write.mock.callCount(), 2);
+    assert.equal(component.lineComponentForRow(0).element.textContent, editor.getText());
+  });
+
+  it("accepts new work after the scheduler rejects a write", async (t) => {
+    const { component, readers, writers, pending } = fixture(t);
+    readers.shift()();
+    writers.shift()();
+    await pending;
+    const scheduler = TextEditorComponent.getScheduler();
+    scheduler.updateDocument.mock.mockImplementationOnce(() => {
+      throw new Error("Cannot enqueue");
+    });
+    const failed = component.getNextUpdatePromise();
+    assert.throws(() => component.scheduleUpdate(), /Cannot enqueue/);
+    await failed;
+    component.scheduleUpdate();
+    assert.equal(writers.length, 1);
+    writers.shift()();
+    readers.shift()();
+    writers.shift()();
+    assert.equal(component.pendingScheduledUpdates, 0);
+  });
+
+  it("keeps a queued height update when an embedded editor scrolls offscreen", async (t) => {
+    const { editor, component, element } = buildComponent({ text: "one", autoHeight: true });
+    component.updateSync();
+    const before = element.offsetHeight;
+    assert.ok(before > 0);
+    const scheduler = TextEditorComponent.getScheduler();
+    const writers = [];
+    t.mock.method(scheduler, "updateDocument", (write) => writers.push(write));
+    const readers = [];
+    t.mock.method(scheduler, "readDocument", (read) => readers.push(read));
+    const pending = component.getNextUpdatePromise();
+    editor.setText("one\ntwo\nthree");
+    component.didHide();
+    assert.ok(component.updateScheduled, "the parent still needs the new height");
+    while (writers.length) writers.shift()();
+    while (readers.length) readers.shift()();
+    while (writers.length) writers.shift()();
+    await pending;
+    assert.ok(element.offsetHeight > before);
+  });
+
+  it("publishes the caret once and only repositions a retained popup when its anchor moves", async (t) => {
+    const { editor, component } = buildComponent({ text: "key", height: 200 });
+    editor.moveToEndOfLine();
+    const item = document.createElement("div");
+    item.style.cssText = "width:80px;height:24px";
+    const marker = editor.markBufferPosition([0, 0]);
+    editor.decorateMarker(marker, { type: "overlay", item });
+    component.updateSync();
+    const overlay = component.overlayComponentsByElement.get(item);
+    const left = overlay.props.pixelLeft;
+    const update = t.mock.method(overlay, "update");
+    const cursor = t.mock.method(component, "buildCursorsAndInputProps");
+    editor.insertText("w");
+    editor.insertText("o");
+    component.updateSync();
+    assert.equal(cursor.mock.callCount(), 1);
+    assert.equal(update.mock.callCount(), 1);
+    assert.equal(overlay.props.pixelLeft, left);
+    assert.equal(component.lineComponentForRow(0).element.textContent, "keywo");
+    assert.deepEqual(editor.getCursorBufferPosition().toArray(), [0, 5]);
+    marker.setBufferRange([
+      [0, 3],
+      [0, 3],
+    ]);
+    const moved = overlay.getNextUpdatePromise();
+    component.updateSync();
+    await moved;
+    assert.ok(overlay.props.pixelLeft > left, "placed the popup at the new column");
+    assert.ok(item.parentElement === overlay.element, "the original wrapper is still mounted");
+  });
+
   it("skips geometry reads for an evicted tab on late resize deliveries", (t) => {
     const { component, element, readers } = fixture(t);
     element.style.display = "none";

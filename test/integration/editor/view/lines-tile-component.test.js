@@ -140,6 +140,20 @@ describe("LinesTileComponent row replacement", () => {
     }
   });
 
+  it("checks geometry without rescanning the rows in the measured pass", () => {
+    tile = new LinesTileComponent(props([line("let value")]));
+    const measured = { ...tile.props, measuredContent: true };
+    const lines = {
+      get length() {
+        throw new Error("measured pass inspected row contents");
+      },
+    };
+    assert.ok(tile.canReuseRows(measured, lines, {}, 0, 1));
+    assert.ok(!tile.canReuseRows({ ...measured, width: 400 }, lines, {}, 0, 1));
+    assert.ok(!tile.canReuseRows({ ...measured, height: 100 }, lines, {}, 0, 1));
+    assert.ok(!tile.canReuseRows(tile.props, [line("new value")], {}, 0, 1));
+  });
+
   it("retains unchanged wrapped fragments when an edit replaces every screen-line ID", () => {
     const old = [wrapped("first"), wrapped("second"), wrapped("tail")];
     tile = new LinesTileComponent(props(old));

@@ -5,6 +5,20 @@ const { roundToPhysicalPixelBoundary, UPDATE_MODE_SCROLL_TILES } = require("../c
 const { updateOverlaysToRender } = require("./overlay-layout");
 const OverlayComponent = require("./overlay-component");
 
+function needsPlacement(component, next) {
+  const { props } = component;
+  return (
+    component.resolveNextUpdatePromise ||
+    props.pixelTop !== next.pixelTop ||
+    props.pixelLeft !== next.pixelLeft ||
+    props.flipped !== next.flipped ||
+    props.displaced !== next.displaced ||
+    props.anchorOffset !== next.anchorOffset ||
+    props.marginLeft !== next.marginLeft ||
+    props.lockedSide !== next.lockedSide
+  );
+}
+
 module.exports = {
   // A fixed overlay is a sibling of the native scrollport. Chromium cannot
   // chain a wheel into that sibling. The original path survives a tooltip
@@ -236,16 +250,7 @@ module.exports = {
         // awaiting this update (fractional motion may round to the same pixel) —
         // their own observers are still connected, and writing to them for no
         // reason is how a resize in one becomes a resize in another.
-        if (
-          component === resizedComponent ||
-          component.resolveNextUpdatePromise ||
-          component.props.pixelTop !== overlayProps.pixelTop ||
-          component.props.pixelLeft !== overlayProps.pixelLeft ||
-          component.props.flipped !== overlayProps.flipped ||
-          component.props.displaced !== overlayProps.displaced ||
-          component.props.anchorOffset !== overlayProps.anchorOffset ||
-          component.props.marginLeft !== overlayProps.marginLeft
-        ) {
+        if (component === resizedComponent || needsPlacement(component, overlayProps)) {
           component.update(overlayProps);
         }
       }
@@ -266,6 +271,20 @@ module.exports = {
       for (const overlay of stale) overlay.destroy();
       for (const overlay of stale) overlay.element.remove();
       return;
+    }
+    // Typing often keeps a single completion popup mounted. The first
+    // write publishes its current marker and class. After measurement only
+    // the placement can change, and the wrapper is already in DOM order.
+    if (
+      view.decorationsToRender.overlays.length === 1 &&
+      view.overlayComponentsByElement.size === 1
+    ) {
+      const next = view.decorationsToRender.overlays[0];
+      const current = view.overlayComponentsByElement.get(next.element);
+      if (current && current.element === view.element.lastChild) {
+        if (!view.measuredContent || needsPlacement(current, next)) current.update(next);
+        return;
+      }
     }
     const seenOverlayElements = new Set();
     const orderedElements = [];

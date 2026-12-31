@@ -724,9 +724,10 @@ module.exports = class TextEditorComponent {
       const row = this.props.model.getLastCursor().getScreenRow();
       this.refs.cursorsAndInput.movePinToLine(this.lineComponentForRow(row));
     }
-    this.refs.cursorsAndInput.update(this.buildCursorsAndInputProps());
-    if (this.keyboardScroll.pin && this.measuredContent)
-      this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
+    if (this.measuredContent) {
+      this.refs.cursorsAndInput.update(this.buildCursorsAndInputProps());
+      if (this.keyboardScroll.pin) this.refs.cursorsAndInput.positionPin(this.renderedScrollTop);
+    }
     this.updateBlockDecorationMeasurementArea();
     this.syncScrollbars();
     this.nativeScroll?.sync();
@@ -2632,9 +2633,16 @@ module.exports = class TextEditorComponent {
   refreshMountedHighlighting(changes) {
     // Scrolling can expose rows before their colors arrive. Repaint their
     // scopes without changing the current viewport or its decorations.
+    // After an edit the mounted rows still belong to the previous text.
+    // Let the pending write pick up the colors along with the new caret,
+    // gutters and decorations instead of patching the old tiles in between.
     if (
       !this.attached ||
       (!this.visible && !this.preparingOffscreenLines) ||
+      (this.updateScheduled &&
+        !this.updatedSynchronously &&
+        !this.suppressUpdates &&
+        this.renderedRowGeometryVersion !== this.rowGeometryVersion) ||
       !this.hasInitialMeasurements
     )
       return;

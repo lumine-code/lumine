@@ -91,8 +91,19 @@ function retireHiddenPane(view) {
   view.didHide();
 }
 
+function cancelQueuedWrite(view) {
+  const request = view.queuedEditorWrite;
+  if (!request) return;
+  view.queuedEditorWrite = null;
+  request.registration?.dispose?.();
+}
+
 function cancelScheduledRender(view) {
+  // A queued first write still settles callers that start waiting after
+  // hide, and can size an offscreen auto-height editor. Retire only a
+  // render that has already started measuring or publishing its rows.
   if (!view.scheduledRender) return;
+  cancelQueuedWrite(view);
   view.scheduledRender = null;
   view.updateScheduled = false;
   view.resolveNextUpdatePromise?.();
@@ -142,13 +153,28 @@ module.exports = {
       view.updateSync();
     } else if (!view.updateScheduled) {
       view.updateScheduled = true;
-      getScheduler().updateDocument(() => {
-        if (view.updateScheduled) view.updateSync({ useScheduler: true });
-      });
+      const request = (view.queuedEditorWrite = {});
+      try {
+        request.registration = getScheduler().updateDocument(() => {
+          // A synchronous measurement may already have consumed this edit.
+          // A copied callback must not take the next edit's place in the queue.
+          if (view.queuedEditorWrite !== request) return;
+          view.queuedEditorWrite = null;
+          view.updateSync({ useScheduler: true });
+        });
+      } catch (error) {
+        if (view.queuedEditorWrite === request) {
+          view.queuedEditorWrite = null;
+          view.updateScheduled = false;
+          if (!view.scheduledRender) view.resolveNextUpdatePromise?.();
+        }
+        throw error;
+      }
     }
   },
 
   updateSync(view, { useScheduler = false, updateMode = UPDATE_MODE_NORMAL } = {}) {
+    cancelQueuedWrite(view);
     cancelOffscreenSyntax(view);
     // The pane can hide a tab between blur and its queued write. Retire
     // it before measuring the hidden token tree. A later intersection

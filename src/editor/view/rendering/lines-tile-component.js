@@ -575,9 +575,12 @@ module.exports = class LinesTileComponent {
       !this.props.blockDecorations &&
       !newProps.blockDecorations &&
       !this.geometryChanged(newProps) &&
-      matchesSlice(this.props.screenLines, lines, start, end) &&
-      matchesSlice(this.props.lineDecorations, decorations.lines, start, end) &&
-      matchesSlice(this.props.textDecorations, decorations.text, start, end)
+      // Only the first write reconciles rows. The measured pass can still
+      // resize or reposition a tile, but never changes its line contents.
+      (newProps.measuredContent ||
+        (matchesSlice(this.props.screenLines, lines, start, end) &&
+          matchesSlice(this.props.lineDecorations, decorations.lines, start, end) &&
+          matchesSlice(this.props.textDecorations, decorations.text, start, end)))
     );
   }
 

@@ -27,6 +27,7 @@ module.exports = {
       windows = undefined;
     view.renderedScreenLines = view.screenLinesForRendering(startRow, endRow, windows);
     view.renderedScreenLinesStartRow = startRow;
+    view.renderedRowGeometryVersion = view.rowGeometryVersion;
     if (layer.softWrapColumn === Infinity) {
       // A batch can retire the cached width of an unchanged visible line.
       // Use the rendered text to pick one candidate without measuring the
