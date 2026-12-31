@@ -93,6 +93,209 @@ describe("SelectBox choice state", () => {
     target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   }
 
+  it("keeps a medium picker bounded and sized for an initially unmounted label", async () => {
+    const items = Array.from({ length: 400 }, (_, value) => ({ value, label: String(value) }));
+    items[120].label = "Unusually wide choice ".repeat(2);
+    const box = createSelectBox({ items, value: 380 });
+    await box.open();
+    const list = box.listElement;
+    const width = list.clientWidth;
+    assert.ok(list.querySelectorAll('[role="option"]').length < items.length / 2);
+    assert.ok(!box.optionElements[120]);
+    assert.ok(box.optionElements[380].classList.contains("active"));
+    keydown(list, "Home");
+    assert.equal(list.getAttribute("aria-activedescendant"), box.optionElements[0].id);
+    keydown(list, "End");
+    assert.equal(list.getAttribute("aria-activedescendant"), box.optionElements[399].id);
+    box.setValue(120);
+    const label = box.optionElements[120].querySelector(".select-box-option-label");
+    assert.equal(list.clientWidth, width);
+    assert.ok(label.clientWidth > 0 && label.scrollWidth <= label.clientWidth + 1);
+    assert.ok(
+      box.optionElements[120].getBoundingClientRect().bottom <=
+        list.getBoundingClientRect().bottom + 1,
+    );
+    box.setItems(["short", "menu"]);
+    assert.equal(box.viewport, null);
+    assert.equal(list.querySelectorAll('[role="option"]').length, 2);
+  });
+
+  it("retires a pending open without clearing the next request's busy state", async (t) => {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const pending = [first, second];
+    const onWillOpen = t.mock.fn(() => pending.shift().promise);
+    const box = createSelectBox({ onWillOpen });
+    const shown = t.mock.fn();
+    box.onDidOpen(shown);
+    const old = box.open();
+    const duplicate = box.open();
+    assert.equal(onWillOpen.mock.callCount(), 1);
+    assert.equal(box.element.getAttribute("aria-busy"), "true");
+    assert.equal(box.close(), true);
+    assert.equal(box.element.hasAttribute("aria-busy"), false);
+    const next = box.open();
+    assert.equal(onWillOpen.mock.callCount(), 2);
+    first.resolve();
+    assert.ok((await old) === null && (await duplicate) === null);
+    assert.equal(box.element.getAttribute("aria-busy"), "true");
+    assert.equal(shown.mock.callCount(), 0);
+    second.resolve();
+    const popup = await next;
+    assert.ok(popup && popup === box.popup);
+    assert.equal(box.element.hasAttribute("aria-busy"), false);
+    assert.equal(shown.mock.callCount(), 1);
+  });
+
+  for (const action of [
+    "another click",
+    "Escape",
+    "disabling",
+    "an outside press",
+    "focus moving",
+    "replacement",
+    "destruction",
+  ]) {
+    it(`does not reopen a delayed picker after ${action}`, async (t) => {
+      const request = Promise.withResolvers();
+      const box = createSelectBox({ onWillOpen: () => request.promise });
+      const other = createSelectBox();
+      const opened = t.mock.fn();
+      box.onDidOpen(opened);
+      box.focus();
+      const opening = box.open();
+      if (action === "another click") box.element.click();
+      if (action === "Escape") keydown(box.element, "Escape");
+      if (action === "disabling") {
+        box.setEnabled(false);
+        box.setEnabled(true);
+      }
+      if (action === "an outside press")
+        document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      if (action === "focus moving") other.focus();
+      if (action === "replacement") await other.open();
+      if (action === "destruction") box.destroy();
+      const focus = document.activeElement;
+      request.resolve();
+      assert.ok((await opening) === null, "an abandoned open must not publish a popup");
+      assert.equal(opened.mock.callCount(), 0);
+      assert.equal(box.element.hasAttribute("aria-busy"), false);
+      assert.equal(box.element.getAttribute("aria-expanded"), "false");
+      assert.ok(document.activeElement === focus, "the newer focus must survive the reply");
+      if (action === "replacement") assert.ok(other.popup && other.listElement.isConnected);
+    });
+  }
+
+  it("does not publish an open that was closed during context view activation", async (t) => {
+    const box = createSelectBox();
+    const opened = t.mock.fn();
+    box.onDidOpen(opened);
+    const sub = contextViews.onDidChangeActive((active) => {
+      if (active) contextViews.hide({ cancelled: true });
+    });
+    t.after(() => sub.dispose());
+    const handle = await box.open();
+    assert.ok(!handle && !box.popup);
+    assert.equal(opened.mock.callCount(), 0);
+    assert.equal(box.element.getAttribute("aria-expanded"), "false");
+    sub.dispose();
+    assert.ok(await box.open(), "the next attempt can open normally");
+  });
+
+  it("discards a delayed result if the owning pane was hidden while loading", async () => {
+    const request = Promise.withResolvers();
+    const box = createSelectBox({ onWillOpen: () => request.promise });
+    const container = document.body.appendChild(document.createElement("div"));
+    container.appendChild(box.element);
+    try {
+      const current = box.open();
+      container.style.display = "none";
+      request.resolve();
+      assert.ok((await current) === null);
+      assert.equal(box.element.hasAttribute("aria-busy"), false);
+      assert.equal(box.element.getAttribute("aria-expanded"), "false");
+    } finally {
+      container.remove();
+    }
+  });
+
+  it("leaves a replacement field focused when a close callback opens it", async () => {
+    const box = createSelectBox();
+    const other = createSelectBox();
+    box.onDidClose(() => other.focus());
+    for (const key of ["Escape", "Enter", "Tab"]) {
+      box.focus();
+      await box.open();
+      keydown(box.listElement, key);
+      assert.ok(document.activeElement === other.element, `focus after ${key}`);
+      assert.ok(!box.popup);
+    }
+  });
+
+  for (const count of [12, 5000]) {
+    it(`keeps navigation and scroll while refreshing the same ${count} choices`, async (t) => {
+      const items = Array.from({ length: count }, (_, i) => ({ label: "Item " + i, value: i }));
+      const box = createSelectBox({ items, value: 2 });
+      await box.open();
+      const list = box.listElement;
+      keydown(list, "End");
+      const active = box.optionElements[count - 1];
+      const label = box.labelElement.firstChild;
+      const previous = list.scrollTop;
+      const render = t.mock.method(box, "renderList");
+      box.setItems(
+        items.map((item) => ({ ...item })),
+        { value: 2 },
+      );
+      box.setValue(2);
+      assert.equal(render.mock.callCount(), 0);
+      assert.ok(box.labelElement.firstChild === label, "preserve the trigger's text node");
+      assert.equal(list.scrollTop, previous);
+      assert.ok(active.isConnected && active.classList.contains("active"));
+      assert.equal(list.getAttribute("aria-activedescendant"), active.id);
+      keydown(list, "Enter");
+      assert.equal(box.value, count - 1);
+    });
+  }
+
+  it("honors refreshed metadata and disabled rows even if every label is unchanged", async () => {
+    const items = [{ value: 1 }, { value: 2, revision: 1 }, { value: 3 }];
+    const box = createSelectBox({ items, value: 1 });
+    const changes = [];
+    box.onDidChange(({ item }) => changes.push(item.revision));
+    await box.open();
+    items[1].revision = 2;
+    items[2].disabled = true;
+    box.setItems(items);
+    keydown(box.listElement, "End");
+    keydown(box.listElement, "Enter");
+    assert.deepEqual(changes, [2]);
+  });
+
+  it("starts a fresh typeahead search when the list is reopened immediately", async () => {
+    const box = createSelectBox();
+    await box.open();
+    keydown(box.listElement, "d");
+    assert.ok(box.optionElements[3].classList.contains("active"));
+    keydown(box.listElement, "Escape");
+    await box.open();
+    keydown(box.listElement, "g");
+    assert.ok(box.optionElements[2].classList.contains("active"));
+    keydown(box.listElement, "Enter");
+    assert.equal(box.value, "gamma");
+  });
+
+  it("keeps an unavailable list keyboard dismissible without an active descendant", async () => {
+    const box = createSelectBox({ items: [{ value: 1, disabled: true }], value: 1 });
+    await box.open();
+    assert.ok(document.activeElement === box.listElement, "the menu owns the keyboard");
+    assert.equal(box.listElement.hasAttribute("aria-activedescendant"), false);
+    keydown(box.listElement, "Enter");
+    assert.ok(box.popup);
+    keydown(box.listElement, "Escape");
+    assert.ok(!box.popup && document.activeElement === box.element);
+  });
+
   function movePointer(target, clientY, pointerType = "mouse") {
     target.dispatchEvent(
       new PointerEvent("pointermove", { bubbles: true, pointerType, clientX: 20, clientY }),

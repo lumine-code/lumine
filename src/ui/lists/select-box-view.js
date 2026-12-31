@@ -1,6 +1,9 @@
 const { Emitter } = require("@lumine-code/event-kit");
 const ListViewport = require("./list-viewport");
 
+// Keep short menus cheap to navigate. Building several hundred radio
+// indicators up front can already cost more than a frame.
+const VIRTUALIZE_ABOVE = 200;
 let nextSelectBoxId = 0;
 
 function normalizeItem(item) {
@@ -12,6 +15,16 @@ function normalizeItem(item) {
     };
   }
   return { value: item, label: String(item ?? ""), disabled: false };
+}
+
+// A provider may recreate the same options on each status update. Compare
+// all normalized fields, including metadata handed back on confirmation.
+function sameItem(item, previous) {
+  const keys = Reflect.ownKeys(item);
+  return (
+    keys.length === Reflect.ownKeys(previous).length &&
+    keys.every((key) => Object.hasOwn(previous, key) && Object.is(item[key], previous[key]))
+  );
 }
 
 module.exports = class SelectBoxView {
@@ -51,7 +64,7 @@ module.exports = class SelectBoxView {
     this.element.append(this.labelElement, this.arrowElement);
     this.element.addEventListener("click", (event) => {
       event.preventDefault();
-      if (this.popup) this.close();
+      if (this.popup || this.opening) this.close();
       else this.requestOpen();
     });
     this.element.addEventListener("keydown", (event) => this.onKeyDown(event));
@@ -83,7 +96,15 @@ module.exports = class SelectBoxView {
   }
 
   setItems(items, { value = this.selectedValue } = {}) {
-    this.items = (items ?? []).map(normalizeItem);
+    const next = (items ?? []).map(normalizeItem);
+    if (
+      this.popup &&
+      Object.is(value, this.selectedValue) &&
+      next.length === this.items.length &&
+      next.every((item, index) => sameItem(item, this.items[index]))
+    )
+      return;
+    this.items = next;
     if (this.items.some((item) => Object.is(item.value, value))) {
       this.selectedValue = value;
     } else {
@@ -99,17 +120,15 @@ module.exports = class SelectBoxView {
     const changed = !Object.is(this.selectedValue, value);
     this.selectedValue = value;
     this.renderValue();
-    if (this.popup) {
+    if (this.popup && changed) {
       // Only a committed change updates radio indicators. Several options
       // can represent the same value, so update every matching occurrence.
-      if (changed) {
-        this.optionElements.forEach((option, i) => {
-          const selected = String(Object.is(this.items[i].value, value));
-          if (option.getAttribute("aria-selected") === selected) return;
-          option.setAttribute("aria-selected", selected);
-          option.firstElementChild.dataset.checked = selected;
-        });
-      }
+      this.optionElements.forEach((option, i) => {
+        const selected = String(Object.is(this.items[i].value, value));
+        if (option.getAttribute("aria-selected") === selected) return;
+        option.setAttribute("aria-selected", selected);
+        option.firstElementChild.dataset.checked = selected;
+      });
       this.updateActiveDescendant(index);
     }
     if (changed && emit) {
@@ -132,25 +151,59 @@ module.exports = class SelectBoxView {
 
   renderValue() {
     const item = this.items.find((candidate) => Object.is(candidate.value, this.selectedValue));
-    this.labelElement.textContent = item?.label ?? this.options.placeholder ?? "";
-    this.element.title = item?.title ?? item?.label ?? "";
+    const label = item?.label ?? this.options.placeholder ?? "";
+    const title = item?.title ?? item?.label ?? "";
+    if (this.labelElement.textContent !== label) this.labelElement.textContent = label;
+    if (this.element.title !== title) this.element.title = title;
   }
 
-  async open() {
-    if (!this.enabled || this.destroyed || this.popup) return this.popup;
-    if (this.openingPromise) return this.openingPromise;
-    this.openingPromise = (async () => {
-      this.element.setAttribute("aria-busy", "true");
-      try {
-        await this.options.onWillOpen?.(this);
-      } finally {
-        this.element.removeAttribute("aria-busy");
-      }
-      if (!this.enabled || this.destroyed || this.popup || !this.element.isConnected) return null;
+  open() {
+    if (!this.enabled || this.destroyed || this.popup) return Promise.resolve(this.popup);
+    if (this.opening) return this.opening.promise;
+    // Reserve ownership before calling the provider, which can itself
+    // disable, close or reopen the control.
+    const request = (this.opening = Promise.withResolvers());
+    this.preparePopup(request).then(request.resolve, request.reject);
+    return request.promise;
+  }
+
+  async preparePopup(request) {
+    const document = this.element.ownerDocument;
+    this.element.setAttribute("aria-busy", "true");
+    try {
+      const ready = this.options.onWillOpen?.(this);
+      if (ready?.then && this.opening === request) {
+        const owner = document.defaultView;
+        const listeners = (request.listeners = new owner.AbortController());
+        const { signal } = listeners;
+        const cancel = () => {
+          if (this.opening === request) this.close();
+        };
+        const outside = (event) => {
+          if (!event.composedPath().includes(this.element)) cancel();
+        };
+        document.addEventListener("mousedown", outside, { capture: true, signal });
+        document.addEventListener("focusin", outside, { capture: true, signal });
+        owner.addEventListener("blur", cancel, { signal });
+        // A dismissed list can finish immediately even if the package is
+        // still fetching its data. Stop observing focus before showing it.
+        await Promise.race([ready, request.promise]);
+        listeners.abort();
+      } else await ready;
+      if (
+        this.opening !== request ||
+        !this.element.isConnected ||
+        this.element.ownerDocument !== document ||
+        this.element.closest("[data-pane-layout-inactive]") ||
+        (request.listeners &&
+          !this.options.popupAnchor &&
+          !this.element.checkVisibility({ visibilityProperty: true }))
+      )
+        return null;
       const contextViews =
-        this.menuManager.ensureContextViewManager?.(this.element.ownerDocument) ??
+        this.menuManager.ensureContextViewManager?.(document) ??
         this.menuManager.contextViewManager;
-      this.popup = contextViews.show({
+      const popup = contextViews.show({
         ownerElement: this.element,
         anchor: this.options.popupAnchor ?? this.element,
         minAnchorWidth: true,
@@ -179,6 +232,7 @@ module.exports = class SelectBoxView {
           };
         },
         focus: () => {
+          if (this.opening !== request) return;
           this.activeIndex = this.indexForValue(this.selectedValue);
           if (this.activeIndex < 0 || this.items[this.activeIndex]?.disabled) {
             this.activeIndex = this.nextEnabledIndex(this.activeIndex, 1);
@@ -193,15 +247,24 @@ module.exports = class SelectBoxView {
           this.emitter.emit("did-close", { cancelled });
         },
       });
-      this.element.setAttribute("aria-expanded", "true");
-      this.emitter.emit("did-open");
-      return this.popup;
-    })();
-    try {
-      return await this.openingPromise;
+      if (popup.closed) return null;
+      if (this.opening !== request) {
+        popup.close({ cancelled: true, restoreFocus: false });
+        return null;
+      }
+      this.popup = popup;
     } finally {
-      this.openingPromise = null;
+      if (this.opening === request) this.releaseOpening();
     }
+    this.element.setAttribute("aria-expanded", "true");
+    this.emitter.emit("did-open");
+    return this.popup;
+  }
+
+  releaseOpening() {
+    this.opening.listeners?.abort();
+    this.opening = null;
+    this.element.removeAttribute("aria-busy");
   }
 
   disposeViewport() {
@@ -215,7 +278,8 @@ module.exports = class SelectBoxView {
     this.disposeViewport();
     const document = this.listElement.ownerDocument;
     this.listElement.classList.add("select-box-list");
-    this.listElement.toggleAttribute("data-scroll-wheel", this.items.length <= 512);
+    const virtual = this.items.length > VIRTUALIZE_ABOVE;
+    this.listElement.toggleAttribute("data-scroll-wheel", !virtual);
     this.listElement.id = `${this.id}-listbox`;
     this.listElement.setAttribute("role", "listbox");
     this.listElement.tabIndex = -1;
@@ -267,7 +331,7 @@ module.exports = class SelectBoxView {
       }
       return option;
     };
-    if (this.items.length > 512) {
+    if (virtual) {
       this.optionElements = [];
       // Include every label in intrinsic width without building every option.
       const widths = document.createElement("div");
@@ -281,6 +345,7 @@ module.exports = class SelectBoxView {
       this.listElement.replaceChildren(widths, body);
       this.viewport = new ListViewport(this.listElement, body, {
         estimate: 28,
+        threshold: VIRTUALIZE_ABOVE,
         pinned: () => [this.items[this.activeIndex]],
         mount: (item, index) => {
           const element = createOption(item, index);
@@ -353,8 +418,7 @@ module.exports = class SelectBoxView {
     const item = this.items[index];
     if (!item || item.disabled) return false;
     const changed = this.setValue(item.value);
-    this.close({ cancelled: false });
-    this.element.focus({ preventScroll: true });
+    this.closeFromList(false);
     if (changed) this.emitter.emit("did-change", { value: item.value, index, item });
     return changed;
   }
@@ -378,7 +442,27 @@ module.exports = class SelectBoxView {
   }
 
   close({ cancelled = true } = {}) {
+    if (this.opening) {
+      const request = this.opening;
+      this.releaseOpening();
+      request.resolve(null);
+      return true;
+    }
     return this.popup?.close({ cancelled }) ?? false;
+  }
+
+  closeFromList(cancelled) {
+    const document = this.element.ownerDocument;
+    this.popup?.close({ cancelled, restoreFocus: false });
+    // A close listener may have opened a dialog, moved the control to
+    // another window or explicitly focused a different field.
+    if (
+      !this.destroyed &&
+      !this.opening &&
+      this.element.ownerDocument === document &&
+      document.activeElement === document.body
+    )
+      this.element.focus({ preventScroll: true });
   }
 
   focus() {
@@ -387,6 +471,14 @@ module.exports = class SelectBoxView {
 
   onKeyDown(event) {
     if (!this.enabled) return;
+    if (this.opening && (event.key === "Escape" || event.key === "Tab")) {
+      this.close();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (event.ctrlKey || event.metaKey || (event.altKey && !/^Arrow(?:Down|Up)$/.test(event.key))) {
       return;
     }
@@ -452,12 +544,11 @@ module.exports = class SelectBoxView {
         this.commitIndex(this.activeIndex);
         return true;
       case "Escape":
-        this.close({ cancelled: true });
-        this.element.focus({ preventScroll: true });
+        this.closeFromList(true);
         return true;
       case "Tab":
-        this.close({ cancelled: true });
-        this.element.focus({ preventScroll: true });
+        this.closeFromList(true);
+        if (this.element.ownerDocument.activeElement !== this.element) return true;
         if (!this.element.contains(event.target)) {
           const KeyboardEvent = this.element.ownerDocument.defaultView.KeyboardEvent;
           const forwarded = new KeyboardEvent("keydown", {
