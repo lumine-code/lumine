@@ -2,6 +2,12 @@
 
 [editor-interactions.js](../benchmark/editor-interactions.js) sends mouse and keyboard events through the Chrome DevTools Protocol to an isolated Lumine window. Use it alongside [editor performance diagnostics](editor-performance.md) to compare the bundled editor with an active development fleet.
 
+## Dense JavaScript
+
+Use `--dense --samples` in the same isolated window for a stress case with 3000 JavaScript lines and 120 numeric literals per line. The benchmark disables soft wrapping for this fixture and edits the beginning of a long declaration. The display layer can still split a long buffer row into multiple screen lines. The ordinary gestures check the selection endpoints, undo, visible lines and gutter alignment on these rows.
+
+Use `--dense --typing-only` for repeated input or `--dense --first-input js --presentation` to capture a cold and a warm insertion. The JSON rows include `"fixture": "dense"`. Compare equivalent views in fresh renderer processes with the full package fleet active. A window that has already evaluated a broad CSS selector can behave differently even after replacing the stylesheet.
+
 ## Run
 
 From the editor repository with dependencies installed, use a fresh scratch profile and an unused local port. Keep the window visible and focused. Leave the mouse and keyboard idle, and run other benchmarks separately.

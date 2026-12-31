@@ -24,7 +24,14 @@ const scopes = {
   dat: "source.sofistik",
 };
 
-function fixture(extension, rows) {
+function fixture(extension, rows, dense) {
+  if (dense) {
+    const values = Array.from({ length: 120 }, (_, i) => i).join(", ");
+    return Array.from(
+      { length: rows },
+      (_, i) => `const data${i} = { row: ${i}, values: [${values}] };`,
+    ).join("\n");
+  }
   if (extension === "dat") {
     const points = Array.from(
       { length: rows - 4 },
@@ -93,7 +100,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     );
   };
 
-  async function open(file, scope, rows, expressions) {
+  async function open(file, scope, rows, expressions, dense) {
     check(blank(), "unexpected editor");
     const item = await lumine.workspace.open(file, {
       opener: "text-editor",
@@ -108,10 +115,15 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     check(await editor.whenGrammarSettled(), "grammar did not settle");
     check(editor.getGrammar().scopeName === scope, `expected ${scope}`);
     check(editor.getLineCount() === rows, "fixture size");
+    if (dense) editor.setSoftWrapped(false);
     source = editor.getText();
-    row = (rows % 4) + 4 * Math.floor(rows / 8) + 1;
+    row = dense ? Math.floor(rows / 2) : (rows % 4) + 4 * Math.floor(rows / 8) + 1;
     const target = editor.lineTextForBufferRow(row);
-    column = expressions ? target.replace(/;$/, "").length : target.indexOf("scale") + 5;
+    column = dense
+      ? "const".length
+      : expressions
+        ? target.replace(/;$/, "").length
+        : target.indexOf("scale") + 5;
     check(column >= 5, "typing position");
     await wait(800);
     check(focused(), "window lost focus");
@@ -127,6 +139,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     return {
       scope,
       rows,
+      fixture: dense ? "dense" : undefined,
       cadenceMs: cadence,
       electron: process.versions.electron,
       dev: lumine.window.isDevMode(),
@@ -673,9 +686,16 @@ async function exercise(client, home, rows, extension, options, visit) {
   // editor closes. Use the existing isolated directory for each fixture.
   const file = path.join(home, `score-${randomUUID()}.${extension}`);
   let workload = "open";
-  fs.writeFileSync(file, fixture(extension, rows), { flag: "wx" });
+  fs.writeFileSync(file, fixture(extension, rows, options.dense), { flag: "wx" });
   try {
-    const metadata = await call("open", file, scopes[extension], rows, typed === expression);
+    const metadata = await call(
+      "open",
+      file,
+      scopes[extension],
+      rows,
+      typed === expression,
+      options.dense,
+    );
     const run = async (op, name = op, cursors, replace) => {
       workload = name;
       const point = await call("begin", op, cursors, replace, visit);
@@ -748,6 +768,7 @@ async function main() {
       home: { type: "string" },
       rows: { type: "string" },
       sofistik: { type: "boolean" },
+      dense: { type: "boolean", default: false },
       samples: { type: "boolean", default: false },
       "typing-only": { type: "boolean" },
       "typing-interval": { type: "string" },
@@ -765,11 +786,13 @@ async function main() {
   const port = Number(values.port),
     sizes =
       values.rows === undefined
-        ? firstInput
-          ? [480]
-          : values.multicursor
-            ? [2400]
-            : [480, 12000]
+        ? values.dense
+          ? [3000]
+          : firstInput
+            ? [480]
+            : values.multicursor
+              ? [2400]
+              : [480, 12000]
         : [Number(values.rows)];
   const inputs = {
     "typing-only": word,
@@ -784,6 +807,10 @@ async function main() {
     !Number.isInteger(typingIntervalMs) ||
     typingIntervalMs < 1 ||
     typingIntervalMs > 1000 ||
+    (values.dense &&
+      (values.sofistik ||
+        (firstInput && firstInput !== "js") ||
+        modes.some((mode) => mode !== "typing-only"))) ||
     (firstInput !== undefined &&
       (!Object.hasOwn(scopes, firstInput) ||
         values.sofistik ||
@@ -797,12 +824,13 @@ async function main() {
     sizes.some((n) => !Number.isInteger(n) || n < (values.multicursor ? 512 : 480) || n > 200000)
   ) {
     throw new Error(
-      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--typing-interval MS] [--rows N] [--samples]",
+      "Usage: node benchmark/editor-interactions.js --port N --home DIR [--dense] [--sofistik | --first-input js|py|ipy|dat [--presentation]] [--typing-only | --expressions | --identifiers | --multicursor | --suggestions [--without-popup]] [--typing-interval MS] [--rows N] [--samples]",
     );
   }
   const home = path.resolve(values.home);
   const typed = inputs[modes[0]] ?? word;
   const options = {
+    dense: values.dense,
     typed,
     typingIntervalMs,
     typingOnly: Boolean(firstInput || values["typing-only"]),
@@ -810,7 +838,7 @@ async function main() {
   };
   const popup = values.suggestions ? (values["without-popup"] ? "closed" : "open") : undefined;
   const includeSamples = values.samples || Boolean(firstInput);
-  const extensions = typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
+  const extensions = values.dense ? ["js"] : typed !== word ? ["js", "py", "ipy"] : ["js", "py"];
   if (values.sofistik) extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
