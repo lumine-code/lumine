@@ -165,69 +165,80 @@ const CORE_NONE = Object.freeze({ descriptor: NONE, core: true });
 // `className` is what keeps `status-modified`, `squashed-dir` and `selected`
 // alive across an icon change.
 class Application {
-  constructor(registry, element, input, options) {
+  constructor(registry, element, target, options) {
     this.registry = registry;
     this.element = element;
-    this.input = snapshotTarget(input);
-    this.target = normalizeTarget(this.input);
+    this.target = target;
     this.options = options;
     this.key = cacheKeyFor(this.target, { context: registry.contextSensitive });
     this.descriptor = null;
     this.addedClasses = [];
-    this.previousAttributes = new Map();
-    this.styleProperties = [];
+    this.previousAttributes = null;
+    this.styleProperties = null;
     this.child = null;
     this.disposed = false;
     // Held by the registry's bindings, so it must not close over anything the
     // application does not already own.
-    this.ref = new WeakRef(this);
-    this.targetSubscriptions = new CompositeDisposable();
-    this.hasTargetSubscriptions = false;
+    this.ref = options.live ? new WeakRef(this) : null;
+    this.targetSubscriptions = null;
     this.boundPath = null;
+    this.resolving = null;
+  }
 
-    if (this.options.live && this.input.item) {
-      this.subscribeToTarget(this.input.item, "onDidChangeIcon");
-      this.subscribeToTarget(this.input.item, "onDidChangePath");
-      if (this.hasTargetSubscriptions) this.registry.trackTargetSubscriptions(this);
-    }
+  observeItem(input) {
+    this.input = input;
+    this.subscribeToTarget(input.item, "onDidChangeIcon");
+    this.subscribeToTarget(input.item, "onDidChangePath");
+    if (this.targetSubscriptions && !this.disposed) this.registry.trackTargetSubscriptions(this);
   }
 
   subscribeToTarget(item, method) {
-    if (typeof item[method] !== "function") return;
+    if (this.disposed || typeof item[method] !== "function") return;
     const applicationRef = this.ref;
     const subscription = item[method](() => {
       const application = applicationRef.deref();
-      if (!application) return;
+      if (!application || application.disposed) return;
       application.target = normalizeTarget(application.input);
       application.apply();
     });
     if (subscription && typeof subscription.dispose === "function") {
-      this.targetSubscriptions.add(subscription);
-      this.hasTargetSubscriptions = true;
+      if (this.disposed) subscription.dispose();
+      else (this.targetSubscriptions ??= new CompositeDisposable()).add(subscription);
     } else {
       console.warn(`Icon target ${method} must return a Disposable`, item);
     }
   }
 
-  apply() {
-    if (this.disposed) return;
+  updateKey(key) {
+    if (key === this.key) return false;
+    if (this.options.live) this.registry.unbind(this);
+    this.key = key;
+    if (this.options.live) this.registry.bind(this);
+    return true;
+  }
 
-    // The cache key folds in whether any provider varies by context, which can
-    // change when a provider is added or removed.
-    const key = cacheKeyFor(this.target, { context: this.registry.contextSensitive });
-    const targetChanged = key !== this.key;
-    if (targetChanged) {
-      this.registry.unbind(this);
-      this.key = key;
-      if (this.options.live) this.registry.bind(this);
+  apply(key = cacheKeyFor(this.target, { context: this.registry.contextSensitive })) {
+    const target = this.target;
+    if (this.disposed || this.resolving === target) return;
+    const targetChanged = this.updateKey(key);
+    const context = this.registry.contextSensitive;
+    const previous = this.resolving;
+    this.resolving = target;
+    let descriptor;
+    try {
+      descriptor = this.registry.descriptorFor(target, this.options, key);
+    } finally {
+      this.resolving = previous;
     }
-
-    const descriptor = this.registry.descriptorFor(this.target, this.options);
+    // A provider can replace this binding or publish a newer item path.
+    if (this.disposed || this.target !== target) return;
+    if (this.registry.contextSensitive !== context)
+      this.updateKey(cacheKeyFor(target, { context: this.registry.contextSensitive }));
     if (Icon.equal(descriptor, this.descriptor)) {
       if (targetChanged) this.renderData();
       return;
     }
-    this.undo();
+    if (this.descriptor) this.undo();
     this.descriptor = descriptor;
     this.render(descriptor);
   }
@@ -291,6 +302,7 @@ class Application {
   }
 
   setAttribute(name, value) {
+    this.previousAttributes ??= new Map();
     if (!this.previousAttributes.has(name)) {
       this.previousAttributes.set(name, this.element.getAttribute(name));
     }
@@ -299,8 +311,13 @@ class Application {
   }
 
   setStyleProperty(name, value) {
-    this.element.style.setProperty(name, value);
-    this.styleProperties.push(name);
+    const { style } = this.element;
+    (this.styleProperties ??= []).push([
+      name,
+      style.getPropertyValue(name),
+      style.getPropertyPriority(name),
+    ]);
+    style.setProperty(name, value);
   }
 
   appendChild(node) {
@@ -309,17 +326,24 @@ class Application {
   }
 
   undo() {
-    for (const name of this.addedClasses) this.element.classList.remove(name);
-    this.addedClasses = [];
-
-    for (const [name, previous] of this.previousAttributes) {
-      if (previous == null) this.element.removeAttribute(name);
-      else this.element.setAttribute(name, previous);
+    if (this.addedClasses.length) {
+      this.element.classList.remove(...this.addedClasses);
+      this.addedClasses.length = 0;
     }
-    this.previousAttributes.clear();
 
-    for (const name of this.styleProperties) this.element.style.removeProperty(name);
-    this.styleProperties = [];
+    if (this.previousAttributes) {
+      for (const [name, previous] of this.previousAttributes) {
+        if (previous == null) this.element.removeAttribute(name);
+        else this.element.setAttribute(name, previous);
+      }
+      this.previousAttributes.clear();
+    }
+
+    if (this.styleProperties) {
+      for (const [name, value, priority] of this.styleProperties)
+        this.element.style.setProperty(name, value, priority);
+      this.styleProperties.length = 0;
+    }
 
     if (this.child) {
       this.child.remove();
@@ -332,9 +356,11 @@ class Application {
     if (this.disposed) return;
     this.disposed = true;
     this.undo();
-    this.registry.unbind(this);
-    this.registry.untrackTargetSubscriptions(this);
-    this.targetSubscriptions.dispose();
+    if (this.options.live) this.registry.unbind(this);
+    if (this.targetSubscriptions) {
+      this.registry.untrackTargetSubscriptions(this);
+      this.targetSubscriptions.dispose();
+    }
     if (APPLICATIONS.get(this.element) === this) APPLICATIONS.delete(this.element);
   }
 }
@@ -398,6 +424,7 @@ module.exports = class IconRegistry {
     this.warnedProviders = new Set();
     this.destroyed = false;
     this.bindingGeneration = 0;
+    this.invalidationVersion = 0;
     this.cacheSizes = { ...DEFAULT_CACHE_SIZES, ...cacheSizes };
     this.repositoryInvalidationPrefixes = new Set();
     this.repositoryInvalidationTimer = null;
@@ -636,8 +663,8 @@ module.exports = class IconRegistry {
     return this.descriptorFor(normalizeTarget(target), options);
   }
 
-  descriptorFor(normalized, { skipFallback = false } = {}) {
-    const entry = this.resolveEntry(normalized);
+  descriptorFor(normalized, { skipFallback = false } = {}, key) {
+    const entry = this.resolveEntry(normalized, key);
     // "Only show an icon if something other than the built-in mapping had an
     // opinion" — what keeps a plain tab's title unadorned.
     if (skipFallback && entry.core) return NONE;
@@ -768,8 +795,11 @@ module.exports = class IconRegistry {
     return metadata;
   }
 
-  resolveEntry(normalized) {
-    const key = cacheKeyFor(normalized, { context: this.contextSensitive });
+  resolveEntry(
+    normalized,
+    key = cacheKeyFor(normalized, { context: this.contextSensitive }),
+    retry = true,
+  ) {
     if (key == null) return CORE_NONE;
 
     const cache = this.caches[normalized.type];
@@ -779,7 +809,13 @@ module.exports = class IconRegistry {
     // Explicit and unknown hints have distinct keys. Enrichment is therefore
     // needed only on a miss; a warm lookup can return the descriptor without a
     // repository lookup, filesystem-cache touch, or fresh frozen target.
+    const version = this.invalidationVersion;
     const entry = this.resolveUncached(this.enrichTarget(normalized));
+    if (version !== this.invalidationVersion) {
+      // The provider may have retired itself. Recheck the current chain once.
+      // A provider invalidating on every read must not recurse or fill the cache.
+      return retry ? this.resolveEntry(normalized, undefined, false) : entry;
+    }
     cache.set(key, entry);
     if (normalized.type === "path") this.indexPathKey(normalized.path, key);
     return entry;
@@ -849,7 +885,10 @@ module.exports = class IconRegistry {
   applyTo(element, target, options = {}) {
     if (!element) throw new TypeError("applyTo needs an element to render into");
 
-    normalizeTarget(target);
+    // Validate before disposing the previous icon. Only a live item will
+    // need the original fields again when its name or path changes.
+    const input = target?.item && options.live !== false ? snapshotTarget(target) : null;
+    const normalized = normalizeTarget(input ?? target);
     const resolved = {
       classes: options.classes ?? [],
       name: options.name,
@@ -861,11 +900,17 @@ module.exports = class IconRegistry {
 
     APPLICATIONS.get(element)?.dispose();
 
-    const application = new Application(this, element, target, resolved);
+    const application = new Application(this, element, normalized, resolved);
     APPLICATIONS.set(element, application);
-    if (resolved.live) this.bind(application);
-    application.apply();
-    return application;
+    try {
+      if (resolved.live) this.bind(application);
+      if (input) application.observeItem(input);
+      application.apply(application.key);
+      return application;
+    } catch (error) {
+      application.dispose();
+      throw error;
+    }
   }
 
   bind(application) {
@@ -1007,6 +1052,7 @@ module.exports = class IconRegistry {
    * @returns {void}
    */
   invalidate(scope) {
+    this.invalidationVersion++;
     const affected = new Set();
     const resolvedScope =
       scope != null && typeof scope === "object" && Object.keys(scope).length === 0 ? null : scope;

@@ -584,6 +584,43 @@ describe("IconRegistry", () => {
     });
 
     describe("cleanup", () => {
+      it("restores the original inline icon variables and priorities across replacements", () => {
+        const node = element();
+        node.style.setProperty("--icon-color", "teal", "important");
+        node.style.setProperty("--icon-image", "var(--original)");
+        let icon = Icon.classes(["custom"], { color: "red" });
+        registry.addProvider(provider(() => icon));
+        const application = registry.applyTo(node, { name: "badge" });
+        assert.equal(node.style.getPropertyValue("--icon-color"), "red");
+
+        icon = Icon.image("data:image/png;base64,AAAA");
+        registry.invalidateAll();
+        assert.equal(node.style.getPropertyValue("--icon-color"), "teal");
+        assert.equal(node.style.getPropertyPriority("--icon-color"), "important");
+        assert.match(node.style.getPropertyValue("--icon-image"), /image\/png/);
+        application.dispose();
+        assert.equal(node.style.getPropertyValue("--icon-image"), "var(--original)");
+      });
+
+      it("keeps a replacement installed while the old provider was resolving", () => {
+        const node = element();
+        let replacement;
+        registry.addProvider(
+          provider(({ name }) => {
+            if (name === "older")
+              replacement = registry.applyTo(node, { name: "newer" }, { name: "newer" });
+            return Icon.classes([name]);
+          }),
+        );
+        const retired = registry.applyTo(node, { name: "older" });
+        assert.ok(retired.disposed);
+        assert.ok(node.classList.contains("newer"));
+        assert.ok(!node.classList.contains("older"));
+        assert.equal(node.dataset.name, "newer");
+        replacement.dispose();
+        assert.equal(node.className, "");
+      });
+
       it("removes only what it added", () => {
         const node = element();
         node.classList.add("name", "status-modified", "icon");
@@ -696,6 +733,73 @@ describe("IconRegistry", () => {
     });
 
     describe("live re-application", () => {
+      it("reads a pane item's current icon exactly once for each change", (t) => {
+        const changes = new Emitter();
+        const item = {
+          getIconName: t.mock.fn(() => "tools"),
+          onDidChangeIcon: (callback) => changes.on("icon", callback),
+        };
+        const node = element();
+        const application = registry.applyTo(node, { item });
+        assert.equal(item.getIconName.mock.callCount(), 1);
+        changes.emit("icon");
+        assert.equal(item.getIconName.mock.callCount(), 2);
+        application.dispose();
+        changes.emit("icon");
+        assert.equal(item.getIconName.mock.callCount(), 2);
+      });
+
+      it("keeps the newer answer when a provider unregisters during a lookup", () => {
+        const node = element();
+        const retired = registry.addProvider(
+          provider(() => {
+            retired.dispose();
+            return Icon.classes(["retired"]);
+          }),
+        );
+        registry.applyTo(node, { name: "tools" });
+        assert.ok(node.classList.contains("icon-tools"));
+        assert.ok(!node.classList.contains("retired"));
+        assert.deepEqual(registry.iconFor({ name: "tools" }).classes, ["icon-tools"]);
+      });
+
+      it("does not reenter a provider while refreshing the same target", () => {
+        let depth = 0;
+        let maxDepth = 0;
+        let first = true;
+        registry.addProvider(
+          provider(() => {
+            maxDepth = Math.max(maxDepth, ++depth);
+            const initial = first;
+            first = false;
+            if (initial) registry.invalidateAll();
+            depth--;
+            return Icon.classes([initial ? "old" : "new"]);
+          }),
+        );
+        const node = element();
+        registry.applyTo(node, { name: "tools" });
+        assert.ok(node.classList.contains("new"));
+        assert.equal(maxDepth, 1);
+      });
+
+      it("releases a partially subscribed item when the second observation fails", () => {
+        const node = element();
+        let disposed = 0;
+        const item = {
+          getIconName: () => "gear",
+          onDidChangeIcon: () => ({ dispose: () => disposed++ }),
+          onDidChangePath() {
+            throw new Error("Cannot observe paths");
+          },
+        };
+        assert.throws(() => registry.applyTo(node, { item }), /Cannot observe paths/);
+        assert.equal(disposed, 1);
+        assert.equal(registry.applications.size, 0);
+        registry.invalidateAll();
+        assert.equal(node.className, "");
+      });
+
       it("re-reads a pane item when its icon name or path changes", () => {
         const changes = new Emitter();
         let iconName = "tools";
