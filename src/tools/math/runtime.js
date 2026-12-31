@@ -8,35 +8,13 @@ const {
   MAX_MARKUP_TOKENS,
 } = require("./limits");
 
-// Explicitly register supported extensions. No autoload, \require or HTML package.
-const configurations = [
-  "base/BaseConfiguration",
-  "ams/AmsConfiguration",
-  "newcommand/NewcommandConfiguration",
-  "configmacros/ConfigMacrosConfiguration",
-  "noundefined/NoUndefinedConfiguration",
-  "action/ActionConfiguration",
-  "color/ColorConfiguration",
-  "boldsymbol/BoldsymbolConfiguration",
-  "braket/BraketConfiguration",
-  "cancel/CancelConfiguration",
-  "mathtools/MathtoolsConfiguration",
-  "mhchem/MhchemConfiguration",
-  "textcomp/TextcompConfiguration",
-  "textmacros/TextMacrosConfiguration",
-  "unicode/UnicodeConfiguration",
-  "upgreek/UpgreekConfiguration",
-];
-
 let engine;
 
 // MathJax 4.1's \unicode stores an explicit font for each code point in a
 // module-global cache. Keep that state with the input jax, so a custom font
 // in one document cannot change the rendering of a later document. The
 // optional [height,depth] preceding a font is unused for SVG output.
-function registerUnicode(Configuration) {
-  const { CommandMap } = require("@mathjax/src/mjs/input/tex/TokenMap.js");
-  const { default: TexError } = require("@mathjax/src/mjs/input/tex/TexError.js");
+function registerUnicode({ Configuration, CommandMap, TexError }) {
   new CommandMap("lumine-unicode", {
     unicode(parser, name) {
       let family = parser.GetBrackets(name, "");
@@ -67,42 +45,29 @@ function registerUnicode(Configuration) {
   Configuration.create("lumine-unicode", { handler: { macro: ["unicode", "lumine-unicode"] } });
 }
 
-function loadEngine() {
+function loadEngine(loadModules) {
   if (engine) return engine;
-  const { mathjax } = require("@mathjax/src/mjs/mathjax.js");
-  const { TeX } = require("@mathjax/src/mjs/input/tex.js");
-  const { SVG } = require("@mathjax/src/mjs/output/svg.js");
-  const { liteAdaptor } = require("@mathjax/src/mjs/adaptors/liteAdaptor.js");
-  const { HTMLHandler } = require("@mathjax/src/mjs/handlers/html/HTMLHandler.js");
-  const { FindTeX } = require("@mathjax/src/mjs/input/tex/FindTeX.js");
-  const { Configuration } = require("@mathjax/src/mjs/input/tex/Configuration.js");
+  const modules = loadModules();
+  const { mathjax, TeX, SVG, liteAdaptor, HTMLHandler, FindTeX, Configuration, configurations } =
+    modules;
 
-  // Dynamic glyphs must register against the same ESM font classes as the
-  // base font. Electron's browser import() and Node's require(esm) use
-  // separate loaders. Resolve only MathJax's bundled SVG font chunks.
-  const { createRequire } = require("node:module");
-  const load = createRequire(require.resolve("@mathjax/src/mjs/mathjax.js"));
+  // Glyphs must register against the same font classes as the base font.
   mathjax.asyncLoad = async (name) => {
-    if (!/^@mathjax\/mathjax-newcm-font\/js\/svg\/dynamic\/[\w-]+\.js$/.test(name))
-      throw new Error("Unsupported dynamic MathJax module");
-    return load(name.replace("/js/", "/mjs/"));
+    const match = /^@mathjax\/mathjax-newcm-font\/js\/svg\/dynamic\/([\w-]+)\.js$/.exec(name);
+    if (!match) throw new Error("Unsupported dynamic MathJax module");
+    return modules.loadFont(match[1]);
   };
 
-  const packages = configurations.map((path) => {
-    require("@mathjax/src/mjs/input/tex/" + path + ".js");
-    return path.split("/")[0];
-  });
+  const packages = configurations.map((configuration) => configuration.name);
   // MathJax 4.1 mathtools installs a new permanent tag formatter closing
   // over the input jax on every construction. Register the formatter once,
   // then reuse its class with fresh tag state for each document. We already
   // load newcommand and use no legacy colon symbols or preset delimiters.
-  const {
-    MathtoolsConfiguration,
-  } = require("@mathjax/src/mjs/input/tex/mathtools/MathtoolsConfiguration.js");
+  const MathtoolsConfiguration = configurations[packages.indexOf("mathtools")];
   const tags = new TeX({ packages }).parseOptions.options.tags;
   Configuration.create("lumine-mathtools", { ...MathtoolsConfiguration, config: null });
   packages[packages.indexOf("mathtools")] = "lumine-mathtools";
-  registerUnicode(Configuration);
+  registerUnicode(modules);
   packages[packages.indexOf("unicode")] = "lumine-unicode";
 
   const adaptor = liteAdaptor();
@@ -228,7 +193,7 @@ function outputLimitError() {
 
 // The worker dispatches one request at a time, including when convertPromise
 // yields to load glyphs. A session owns its macro definitions until disposal.
-function createMathJaxRuntime(idPrefix) {
+function createMathJaxRuntime(idPrefix, loadModules = require("./load-modules").fromSource) {
   const sessions = new Map();
   let nextId = 0;
 
@@ -285,18 +250,18 @@ function createMathJaxRuntime(idPrefix) {
 
   return {
     async warm() {
-      loadEngine();
+      loadEngine(loadModules);
     },
     async renderBatch(expressions, options = {}) {
       options.signal?.throwIfAborted();
       if (expressions.length > MAX_EXPRESSIONS) throw inputLimitError();
-      loadEngine();
+      loadEngine(loadModules);
       return render(expressions, options);
     },
     async renderLatexRuns(source, options = {}) {
       options.signal?.throwIfAborted();
       if (source.length > MAX_INPUT_UNITS) throw inputLimitError();
-      const { findTeX } = loadEngine();
+      const { findTeX } = loadEngine(loadModules);
       return render(splitRuns(findTeX, source), options);
     },
     disposeSession(sessionId) {

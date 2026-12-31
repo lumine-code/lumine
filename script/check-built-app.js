@@ -39,6 +39,7 @@ const RUNTIME_ASSETS = [
   "src/tools/fuzzy-search-worker.js",
   "src/tools/math/worker.js",
   "src/tools/math/runtime.js",
+  "src/tools/math/load-modules.js",
   "src/platform/electron-rm-sync-compatibility.js",
   "src/app/cli/options.js",
   "static/index.html",
@@ -342,13 +343,16 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
   }
   if (sourceManifest.dependencies?.["@mathjax/src"]) {
     const math = "node_modules/@mathjax/src";
-    requireFile(`${math}/mjs/mathjax.js`);
+    requireFile("dist/mathjax/engine.mjs");
+    requireFile("dist/mathjax/shared.mjs");
     const font = "node_modules/@mathjax/mathjax-newcm-font";
     const root = entries.includes(`${math}/${font}/package.json`) ? `${math}/${font}` : font;
-    requireFile(`${root}/mjs/package.json`);
-    requireFile(`${root}/mjs/svg.js`);
-    // The base font works even if a filter drops glyphs loaded on demand.
-    requireFile(`${root}/mjs/svg/dynamic/double-struck.js`);
+    requireFile(`${root}/package.json`);
+    // The engine alone can typeset ASCII even if a filter drops the glyphs.
+    const installed = fs.existsSync(path.join(repoRoot, math, font)) ? path.join(math, font) : font;
+    for (const name of fs.readdirSync(path.join(repoRoot, installed, "mjs/svg/dynamic"))) {
+      if (name.endsWith(".js")) requireFile("dist/mathjax/fonts/" + name.slice(0, -3) + ".mjs");
+    }
   }
   // Validate legal files for every shipped dependency, including libraries and
   // nested dependencies rather than only packages bundled with the editor.
@@ -481,6 +485,7 @@ function checkBuiltApp(file, { repoRoot = ROOT, platform = platformForArchive(fi
   for (const name of [
     "electron",
     "electron-builder",
+    "esbuild",
     "app-builder-lib",
     "@lumine-code/superstring",
   ]) {

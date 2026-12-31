@@ -8,7 +8,7 @@ function connect(port) {
   async function receive({ type, id, payload, sessionId, inlineBreaks, prefix }) {
     try {
       if (type === "init") {
-        runtime = createMathJaxRuntime(prefix);
+        runtime = createMathJaxRuntime(prefix, require("./load-modules").forWorker);
         await runtime.warm();
         port.postMessage({ type: "ready" });
       } else if (type === "cancel") {

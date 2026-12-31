@@ -19,7 +19,7 @@ function parseFrontMatter(content) {
 
 // Nested objects render as tables in the containing cell. A repeated alias
 // is valid unless it points at a table still being expanded.
-function renderTable(md, variables, ancestors) {
+function renderTable(md, variables, ancestors, env) {
   if (variables == null || typeof variables !== "object") {
     return "";
   }
@@ -39,7 +39,9 @@ function renderTable(md, variables, ancestors) {
     entries.map((entry) => {
       if (entry[1] !== null && typeof entry[1] === "object" && !Array.isArray(entry[1])) {
         // Remove all newlines, or they ruin formatting of parent table
-        return md.render(renderTable(md, entry[1], ancestors)).replace(/\n/g, "");
+        return md
+          .render(renderTable(md, entry[1], ancestors, env), env && { ...env })
+          .replace(/\n/g, "");
       } else {
         return entry[1];
       }
@@ -50,7 +52,7 @@ function renderTable(md, variables, ancestors) {
   return markdownRows.map((row) => "| " + row.join(" | ") + " |").join("\n") + "\n";
 }
 
-module.exports = function withFrontMatter(md, content) {
+module.exports = function withFrontMatter(md, content, env) {
   const { content: body, data } = parseFrontMatter(content);
-  return renderTable(md, data?.vars, new Set()) + "\n" + body;
+  return renderTable(md, data?.vars, new Set(), env) + "\n" + body;
 };

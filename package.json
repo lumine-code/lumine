@@ -142,7 +142,7 @@
     "symbol-tree-sitter"
   ],
   "scripts": {
-    "build": "electron-rebuild",
+    "build": "node script/build-math.js && electron-rebuild",
     "benchmark:display": "node script/benchmark-display.js",
     "benchmark:startup": "node script/drive.js benchmark",
     "benchmark:multicursor-input": "node script/benchmark-multicursor-input.js",
@@ -202,6 +202,7 @@
     "dedent": "^1.7.2",
     "electron": "45.8.2",
     "electron-builder": "27.0.0-alpha.18",
+    "esbuild": "0.28.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-n": "^18.6.0",

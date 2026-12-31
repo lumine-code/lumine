@@ -5,6 +5,57 @@ const path = require("path");
 const TextEditor = require("../../../src/editor/text-editor");
 
 describe("Renders Markdown", () => {
+  it("reuses ordinary parsers without retaining document state or relaxing sanitization", (t) => {
+    const render = t.mock.method(require("markdown-it").prototype, "render");
+    const md = lumine.tools.markdown;
+    const source = "- [ ] task\n\n<img src=x onerror=bad()>";
+    const first = md.render(source, { sanitize: false });
+    assert.ok(first.includes("onerror"));
+    const second = md.render(source);
+    assert.ok(!second.includes("onerror"));
+    assert.match(first, /id="cbx_0"/);
+    assert.match(second, /id="cbx_0"/);
+    assert.ok(
+      render.mock.calls[0].this === render.mock.calls[1].this,
+      "Reuse the parser for different sanitizer options",
+    );
+    assert.ok(md.render(source, { html: false }).includes("&lt;img"));
+    assert.ok(!md.render(source, { useTaskCheckbox: false }).includes("cbx_"));
+    assert.ok(md.render("a\nb", { breaks: true }).includes("<br>"));
+    assert.ok(!md.render("a\nb").includes("<br>"));
+    assert.ok(!md.render(source).includes("onerror"));
+  });
+
+  it("keeps overlapping math parses, custom plugins and literal code independent", async (t) => {
+    const md = lumine.tools.markdown;
+    const render = t.mock.method(require("markdown-it").prototype, "render");
+    const first = md.renderAsync("First $x$ and `$literal$`", { math: true });
+    const second = md.renderAsync("Second $y$\n\n```math\nz\n```", { math: true });
+    assert.ok(
+      render.mock.calls[0].this === render.mock.calls[1].this,
+      "Reuse math rules across calls",
+    );
+    const third = md.renderAsync("$a$\n\n`literal`", {
+      math: true,
+      plugins: [
+        (parser) => {
+          parser.renderer.rules.code_inline = () => "<em>plugin</em>";
+        },
+      ],
+    });
+    const [a, b, c] = await Promise.all([first, second, third]);
+    const formulas = (html) =>
+      Array.from(md.convertToDOM(html).querySelectorAll("[data-tex]"), (el) => el.dataset.tex);
+    assert.deepEqual(formulas(a), ["x"]);
+    assert.ok(a.includes("<code>$literal$</code>"));
+    assert.deepEqual(formulas(b), ["y", "z"]);
+    assert.deepEqual(formulas(c), ["a"]);
+    assert.ok(c.includes("<em>plugin</em>"));
+    assert.equal(md.render("$x$"), "<p>$x$</p>\n");
+    assert.ok(
+      (await md.renderAsync("$z$ and `literal`", { math: true })).includes("<code>literal</code>"),
+    );
+  });
   for (const block of [
     "> quote\n>\n> > nested",
     "- first\n  - nested\n- last",

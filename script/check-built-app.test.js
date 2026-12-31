@@ -187,6 +187,8 @@ async function fixture(
   write(repoRoot, `${font}/package.json`, { type: "module" });
   write(repoRoot, `${font}/svg.js`, "export const font = {};");
   write(repoRoot, `${font}/svg/dynamic/double-struck.js`, "export {};");
+  for (const file of ["engine", "shared", "fonts/double-struck"])
+    write(source, `dist/mathjax/${file}.mjs`, "export {};");
   const ripgrepPackage = `@vscode/ripgrep-${platform}-${arch}`;
   const rgFile = `node_modules/${ripgrepPackage}/bin/${platform === "win32" ? "rg.exe" : "rg"}`;
   write(repoRoot, "node_modules/@vscode/ripgrep/package.json", {
@@ -366,7 +368,7 @@ test("adds the portable marker only to the Windows ZIP artifact", async () => {
   assert.equal(fs.existsSync(temporaryDirectory), false);
 });
 
-test("keeps MathJax ESM and dynamic SVG fonts and drops alternate builds", () => {
+test("keeps MathJax licensing and excludes the unbundled source and alternate builds", () => {
   const root = path.resolve(__dirname, "..");
   const config = whatToBuild();
   const include = getNodeModuleFileMatcher(
@@ -388,18 +390,19 @@ test("keeps MathJax ESM and dynamic SVG fonts and drops alternate builds", () =>
     for (const file of [
       "src/package.json",
       "src/LICENSE",
-      "src/mjs/mathjax.js",
-      "src/mjs/components/version.js",
-      "src/mjs/input/tex/mhchem/MhchemConfiguration.js",
-      "src/mjs/output/svg.js",
       "mathjax-newcm-font/package.json",
-      "mathjax-newcm-font/mjs/package.json",
-      "mathjax-newcm-font/mjs/svg.js",
-      "mathjax-newcm-font/mjs/svg/dynamic/double-struck.js",
+      "mathjax-newcm-font/LICENSE",
     ]) {
       assert.equal(include(path.join(directory, file), stat), true, file);
     }
     for (const file of [
+      "src/mjs/mathjax.js",
+      "src/mjs/components/version.js",
+      "src/mjs/input/tex/mhchem/MhchemConfiguration.js",
+      "src/mjs/output/svg.js",
+      "mathjax-newcm-font/mjs/package.json",
+      "mathjax-newcm-font/mjs/svg.js",
+      "mathjax-newcm-font/mjs/svg/dynamic/double-struck.js",
       "src/bundle/tex-svg.js",
       "src/cjs/mathjax.js",
       "src/components/mjs/node-main/node-main.js",
@@ -737,7 +740,9 @@ test("rejects missing parser, query, snippets, and package main files", async (t
     "src/app/renderer/initialize-window.js",
     "src/syntax/worker/bootstrap.js",
     "src/tools/math/worker.js",
-    "node_modules/@mathjax/mathjax-newcm-font/mjs/svg/dynamic/double-struck.js",
+    "dist/mathjax/engine.mjs",
+    "dist/mathjax/shared.mjs",
+    "dist/mathjax/fonts/double-struck.mjs",
     "src/app/cli/options.js",
     "src/platform/electron-rm-sync-compatibility.js",
     "node_modules/sample/grammars/sample.wasm",

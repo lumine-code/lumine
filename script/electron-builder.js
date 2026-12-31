@@ -156,13 +156,11 @@ let options = {
       "!**/node_modules/*/spec",
       "!**/node_modules/@*/*/spec",
 
-      // The math worker imports the ESM TeX and SVG modules directly. Keep
-      // their package manifests and the complete mjs/svg/dynamic font tree
-      // for glyphs requested after startup. Omit alternate builds and fonts.
-      "!**/node_modules/@mathjax/src/{bundle,cjs,components,ts,tsconfig}/**",
-      "!**/node_modules/@mathjax/src/mjs/{input/asciimath,input/mathml,output/chtml}{.js,/**}",
+      // The worker and its on-demand fonts share a generated ESM graph.
+      // Retain the original manifests and licenses without shipping two copies.
+      "!**/node_modules/@mathjax/src/{bundle,cjs,components,mjs,ts,tsconfig}/**",
       "!**/node_modules/@mathjax/{src,mathjax-newcm-font}/tsconfig.json",
-      "!**/node_modules/@mathjax/mathjax-newcm-font/{cjs,def,examples,tsconfig,chtml,svg,mjs/chtml}/**",
+      "!**/node_modules/@mathjax/mathjax-newcm-font/{cjs,def,examples,tsconfig,chtml,svg,mjs}/**",
       "!**/node_modules/@mathjax/mathjax-newcm-font/{chtml.js,svg.js,tex-mml-*.js,mjs/chtml.js}",
       // Only the optional MathJax browser UI and speech extensions import
       // these dependencies. The worker uses neither extension.
@@ -519,6 +517,8 @@ async function main() {
       nsisDirectory = await FS.mkdtemp(Path.join(tmpdir(), "lumine-nsis-"));
       options.toolsets = { ...options.toolsets, nsis: await prepareWindowsNsis(nsisDirectory) };
     }
+    const mathFiles = await require("./build-math")();
+    options.fileOptions.files.push({ from: "dist/mathjax", to: "dist/mathjax", filter: mathFiles });
     let result = await builder.build({ config: options });
     if (!existsSync("binaries")) {
       await FS.mkdir("binaries");

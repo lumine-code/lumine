@@ -234,6 +234,16 @@ async function smokeBuiltApp(archive, scratchRoot) {
         console.log(`  Activated ${viewport.activePackages} bundled packages with entry points`);
         console.log(`  JSON parsed and viewport moved to rows ${viewport.first}–${viewport.last}`);
 
+        stage = "loading the math worker and a dynamic SVG font";
+        const equation = await evaluate(String.raw`
+          (async () => {
+            const {svg} = await lumine.tools.math.render("\\mathbb{R} + x^2");
+            return svg.includes('data-c="211D"') && !svg.includes("data-mjx-error");
+          })()
+        `);
+        assert.ok(equation, "The packaged math worker must render a double-struck R");
+        console.log("  MathJax loaded the double-struck SVG font");
+
         stage = "searching the project with ripgrep";
         await evaluate(
           `(${checkSearch})(${JSON.stringify({ file: searchFile, marker: SEARCH_TEXT })})`,

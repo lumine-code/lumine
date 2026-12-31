@@ -9,6 +9,7 @@ const useStrictMode = require("./markdown/strict");
 function createRenderer(opts) {
   const MarkdownIt = require("markdown-it");
   const md = new MarkdownIt({ html: opts.html, breaks: opts.breaks });
+  const { allowFileProtocol } = opts;
   // Support more image/link formats by default
   const defaultValidateLink = md.validateLink;
   md.validateLink = (url) => {
@@ -16,7 +17,7 @@ function createRenderer(opts) {
       return true;
     }
 
-    if (opts.allowFileProtocol && /^file:/i.test(url)) {
+    if (allowFileProtocol && /^file:/i.test(url)) {
       return true;
     }
 
@@ -35,6 +36,52 @@ function createRenderer(opts) {
   };
   if (opts.disableMode === "strict") useStrictMode(md);
   return md;
+}
+
+// Keep only a few parser configurations. Third-party plugins can retain the
+// parser or mutate its rules. Heading IDs and path rewrites are document-local.
+const parsers = new Map();
+const parserFlags = [
+  "html",
+  "breaks",
+  "allowFileProtocol",
+  "useTaskCheckbox",
+  "taskCheckboxDisabled",
+  "taskCheckboxDivWrap",
+];
+
+function parserKey(opts, math) {
+  if (
+    !Array.isArray(opts.plugins) ||
+    opts.plugins.length ||
+    opts.useGitHubHeadings ||
+    opts.useDefaultEmoji ||
+    opts.filePath ||
+    opts.rootDomain ||
+    opts.disableMode !== "none" ||
+    parserFlags.some((flag) => typeof opts[flag] !== "boolean")
+  ) {
+    return null;
+  }
+  let key = math ? 1 : 0;
+  for (const flag of parserFlags) key = key * 2 + Number(opts[flag]);
+  return key;
+}
+
+function parserFor(key, opts, math) {
+  const cached = parsers.get(key);
+  if (cached) return cached;
+  if (math) {
+    const { createMathSyntax } = require("./markdown/math-syntax");
+    const syntax = createMathSyntax(key === null ? math.placeholder : undefined);
+    opts.plugins = [...(opts.plugins ?? []), syntax.markdownIt];
+  }
+  const parser = createRenderer(opts);
+  if (key !== null) {
+    if (parsers.size >= 8) parsers.delete(parsers.keys().next().value);
+    parsers.set(key, parser);
+  }
+  return parser;
 }
 
 /**
@@ -82,6 +129,10 @@ function createRenderer(opts) {
  * @returns {String} Parsed HTML content.
  */
 function renderMarkdown(content, givenOpts = {}) {
+  return renderSource(content, givenOpts);
+}
+
+function renderSource(content, givenOpts, math) {
   const defaultOpts = {
     renderMode: "full", // Determines if we are rendering a fragment or full page.
     // Valid values: 'full', 'fragment'
@@ -108,9 +159,11 @@ function renderMarkdown(content, givenOpts = {}) {
     // - strict: Everything possible is disabled, except what is otherwise needed
   };
   const opts = { ...defaultOpts, ...givenOpts };
-  const md = createRenderer(opts);
-  const text = opts.handleFrontMatter ? withFrontMatter(md, content) : content;
-  const rendered = md.render(text);
+  const key = parserKey(opts, math);
+  const md = parserFor(key, opts, math);
+  const env = math && key !== null ? { math: math.placeholder } : undefined;
+  const text = opts.handleFrontMatter ? withFrontMatter(md, content, env) : content;
+  const rendered = md.render(text, env);
   if (!opts.sanitize) return rendered;
   return require("dompurify").sanitize(rendered, {
     ALLOW_UNKNOWN_PROTOCOLS: opts.sanitizeAllowUnknownProtocols,
@@ -160,11 +213,8 @@ async function renderMarkdownAsync(content, options = {}) {
   const { signal } = options;
   signal?.throwIfAborted();
   if (!options.math || !mayContainMath(content)) return renderMarkdown(content, options);
-  const math = createMathRenderer();
-  const html = renderMarkdown(content, {
-    ...options,
-    plugins: [...(options.plugins ?? []), math.markdownIt],
-  });
+  const math = require("./markdown/math").createDocument();
+  const html = renderSource(content, options, math);
   signal?.throwIfAborted();
   if (!math.hasMath) return html;
   const template = document.createElement("template");

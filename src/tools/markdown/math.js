@@ -15,18 +15,18 @@ function escape(text) {
     .replaceAll(":", "&#58;");
 }
 
-function createRenderer() {
+function createDocument() {
   // The text keeps heading slugs stable and remains readable on failure.
   // Never treat attributes supplied by the document as TeX requests.
   const key = "data-lumine-math-" + randomUUID();
   const tokens = [];
-  const syntax = createMathSyntax((tex, display, source) => {
+  function placeholder(tex, display, source) {
     const tag = display ? "div" : "span";
     // Allow a second render of each inline token during heading slugging.
     if (tokens.length >= MAX_EXPRESSIONS * 2 || tex.length > MAX_TEX_UNITS) return escape(source);
     const index = tokens.push({ tex, display, source }) - 1;
     return "<" + tag + " " + key + '="' + index + '">' + escape(source) + "</" + tag + ">";
-  });
+  }
 
   async function apply(fragment, { signal, checkHTML, deferSVG, onPending } = {}) {
     signal?.throwIfAborted();
@@ -131,7 +131,7 @@ function createRenderer() {
   }
 
   return {
-    ...syntax,
+    placeholder,
     get hasMath() {
       return tokens.length > 0;
     },
@@ -139,4 +139,15 @@ function createRenderer() {
   };
 }
 
-module.exports = { createRenderer };
+function createRenderer() {
+  const document = createDocument();
+  return {
+    ...createMathSyntax(document.placeholder),
+    get hasMath() {
+      return document.hasMath;
+    },
+    apply: document.apply,
+  };
+}
+
+module.exports = { createRenderer, createDocument };

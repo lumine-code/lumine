@@ -2,6 +2,12 @@
 
 The core `lumine.tools.math` API renders TeX to SVG in a worker shared by a renderer environment. The first request loads MathJax and its fonts locally. Packages that expect a result soon can call `await lumine.tools.math.warm()` to start that work early. Ordinary Markdown, including code samples with literal dollar signs, needs no worker.
 
+## Building the worker
+
+`npm run build` prepares the TeX engine and the base SVG font in `dist/mathjax/` before rebuilding native dependencies. For changes to the engine imports or MathJax dependencies, run `node script/build-math.js` and reload the editor. A checkout without the generated entry uses the installed source modules. Packaging rebuilds the same graph and includes its generated files and the original dependency notices.
+
+The worker loads extra glyphs on demand. The engine and the glyph modules must share the same font classes. The packaged application smoke test renders `\mathbb{R}` to check this path, since an ordinary ASCII expression uses only the base font.
+
 ## Choose an input format
 
 Use `render` for one expression without delimiters. The returned math run has `kind: "math"`, the original `tex`, a boolean `display` and a sanitized `svg` fragment. The default output uses paths that travel with the expression, so the HTML works offline and can be copied into a document for printing.
@@ -36,6 +42,8 @@ The first expression that might change TeX state starts an ordered group contain
 Each environment keeps up to 4,096 cached expressions and 4 Mi UTF-16 units of serialized keys, sources and sanitized SVG. The least recently used results are evicted first. Every occurrence counts toward the output limits, including repetitions, even on a cache hit.
 
 ## Markdown
+
+The built-in renderer reuses up to eight Markdown parser configurations. Each parse has its own equation placeholders and each output goes through its requested sanitizer settings. Custom plugins, GitHub heading IDs, emoji, link roots, file paths and strict mode get a fresh parser.
 
 The synchronous `lumine.tools.markdown.render` keeps its existing behavior. Use `renderAsync` with `math: true` to recognize inline `$x$`, ``$`x`$`` and `\(x\)`, standalone `$$` and `\[...\]` blocks, and fences labelled `math`. Inline expressions stay on one line. Display delimiters enclose a block without blank lines. Escaped dollars, ordinary code and link destinations remain literal. Use `mayContainMath(source)` to take the synchronous path immediately when no supported delimiter is present.
 

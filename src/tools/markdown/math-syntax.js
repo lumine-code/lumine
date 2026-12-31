@@ -251,15 +251,26 @@ function createMathSyntax(placeholder) {
       const rules = md.renderer.rules;
       const code = rules.code_inline;
       const fence = rules.fence;
-      rules.code_inline = (tokens, index, ...args) => {
+      // The shared Markdown parser receives the document's placeholder
+      // writer through markdown-it's per-render environment. Standalone
+      // plugins keep their own writer, including when a host passes an env.
+      rules.code_inline = (tokens, index, options, env, renderer) => {
         const { meta, content } = tokens[index];
-        return meta?.math ? placeholder(meta.math, false, content) : code(tokens, index, ...args);
+        return meta?.math
+          ? (placeholder ?? env.math)(meta.math, false, content)
+          : code(tokens, index, options, env, renderer);
       };
-      rules.math_block = (tokens, index) => block(tokens[index].meta);
-      rules.fence = (tokens, index, ...args) => {
+      rules.math_block = (tokens, index, _options, env) => {
+        const { tex, source } = tokens[index].meta;
+        return (placeholder ?? env.math)(tex, true, source) + "\n";
+      };
+      rules.fence = (tokens, index, options, env, renderer) => {
         const { info, content, markup } = tokens[index];
-        if (!isMath(info) || !content.trim()) return fence(tokens, index, ...args);
-        return block({ tex: content.trim(), source: markup + info + "\n" + content + markup });
+        if (!isMath(info) || !content.trim()) return fence(tokens, index, options, env, renderer);
+        return (
+          (placeholder ?? env.math)(content.trim(), true, markup + info + "\n" + content + markup) +
+          "\n"
+        );
       };
     },
     marked: {
