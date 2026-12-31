@@ -234,7 +234,8 @@ async function connect({ port, window = 0, timeout = 20000, signal, requireLoade
       const promise = pending.get(message.id);
       if (!promise) return;
       pending.delete(message.id);
-      if (message.error) promise.reject(new Error(JSON.stringify(message.error)));
+      if (message.error)
+        promise.reject(new Error(JSON.stringify(message.error), { cause: message.error }));
       else promise.resolve(message.result);
     } else if (listeners.has(message.method)) {
       listeners.get(message.method)(message.params);

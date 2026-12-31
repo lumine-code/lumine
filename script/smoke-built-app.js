@@ -16,6 +16,21 @@ const { connect, prepareIsolatedHome } = require("./drive");
 const SCROLL_ROW = 250;
 const SEARCH_TEXT = "LumineReleaseSmokeMarker";
 
+// CDP can list the page before its main world exists. Only the read-only
+// startup probe can be repeated, under the application's original deadline.
+async function editorReady(evaluate) {
+  try {
+    return await evaluate("Boolean(window.lumine?.window && lumine.workspace)");
+  } catch (error) {
+    if (
+      error.cause?.code === -32000 &&
+      error.cause.message === "Cannot find default execution context"
+    )
+      return false;
+    throw error;
+  }
+}
+
 async function checkEditor({ archive, home, document, row }) {
   const assert = require("node:assert/strict");
   const path = require("node:path");
@@ -224,7 +239,7 @@ async function smokeBuiltApp(archive, scratchRoot) {
       });
       const evaluate = (expression) => Promise.race([client.evaluate(expression), aborted]);
       try {
-        while (!(await evaluate("Boolean(window.lumine?.window && lumine.workspace)"))) {
+        while (!(await editorReady(evaluate))) {
           await delay(100, undefined, { signal: run.signal });
         }
         stage = "checking package activation and opening, parsing and scrolling the JSON fixture";
@@ -296,7 +311,10 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`Packaged application smoke test failed: ${error.message}`);
-  process.exitCode = 1;
-});
+if (require.main === module)
+  main().catch((error) => {
+    console.error(`Packaged application smoke test failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+
+module.exports = { editorReady };

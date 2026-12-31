@@ -1462,10 +1462,17 @@ describe("WorkspaceElement", () => {
       assert.equal(component.scrollAnimator.isAnimating(), false);
     }
 
-    beforeEach(async () => {
+    beforeEach(async (t) => {
       // conditionPromise below polls with real setTimeout ticks, which never
       // fire under the fake clock the harness installs by default.
       specClock.useRealClock();
+      // The wheel controllers subscribe when the editors mount. A Windows
+      // runner can request reduced motion and finish a glide on the first input.
+      const motion = Object.assign(new EventTarget(), { matches: false });
+      const matchMedia = window.matchMedia.bind(window);
+      t.mock.method(window, "matchMedia", (query) =>
+        query === "(prefers-reduced-motion: reduce)" ? motion : matchMedia(query),
+      );
       workspaceElement = lumine.workspace.getElement();
       workspaceElement.style.height = "200px";
       workspaceElement.style.width = "600px";
