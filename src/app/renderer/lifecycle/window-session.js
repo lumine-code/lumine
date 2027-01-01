@@ -241,6 +241,7 @@ class WindowSession {
           state,
           flushPackages: () => env.packages.storage.flush(),
           beforeCommit: assertCurrent,
+          background: options?.isUnloading === false && !snapshot && !final,
           verifySnapshot: final
             ? () => this.#verifyCloseSnapshot(state, captureOptions)
             : undefined,

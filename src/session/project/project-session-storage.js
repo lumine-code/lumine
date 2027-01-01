@@ -9,6 +9,7 @@ async function saveProjectSession({
   flushPackages,
   beforeCommit,
   verifySnapshot,
+  background,
 }) {
   const projectKey = getProjectStateKey(projectPaths);
   const windowProjectKey = getWindowProjectStateKey(windowStateId, projectPaths);
@@ -16,6 +17,7 @@ async function saveProjectSession({
   beforeCommit();
   const commitOptions = {
     promoteRepeatedStrings: true,
+    background,
     beforeCommit() {
       beforeCommit();
       if (verifySnapshot) {

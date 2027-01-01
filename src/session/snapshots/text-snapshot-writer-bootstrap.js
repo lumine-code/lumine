@@ -3,15 +3,22 @@
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
 
+const commitRecord = require("../storage/record-transaction");
+
 function writer(reply) {
-  let database, insert;
+  let database, insert, recordPath;
   function close() {
     database?.close();
-    database = insert = null;
+    database = insert = recordPath = null;
   }
   function handle(message) {
     try {
-      if (message.type === "open") {
+      if (message.type === "records") recordPath = message.databasePath;
+      else if (message.type === "record" && recordPath) {
+        const result = commitRecord(recordPath, message);
+        reply({ id: message.id, result });
+        return;
+      } else if (message.type === "open") {
         database = new DatabaseSync(message.databasePath);
         database.exec("PRAGMA busy_timeout = 5000");
         insert = database.prepare("INSERT OR IGNORE INTO TextSnapshotNodes1 VALUES (?, ?, ?, ?)");
@@ -28,7 +35,13 @@ function writer(reply) {
       else throw new Error("Unknown text snapshot request");
       reply({ id: message.id }, message.type === "close");
     } catch (error) {
-      reply({ id: message.id, error: error.message });
+      reply({
+        id: message.id,
+        error: error.message,
+        code: error.code,
+        errcode: error.errcode,
+        errstr: error.errstr,
+      });
     }
   }
   return { handle, close };

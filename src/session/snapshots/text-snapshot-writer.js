@@ -25,10 +25,15 @@ function startThread() {
   }
 }
 
-// The renderer hashes immutable nodes in bounded slices. File transactions
-// run on a dedicated connection with one acknowledged batch at a time.
+// Node batches keep a dedicated connection until the snapshot is complete.
+// Small, independent JSON transactions share this transport and release
+// their connection before acknowledging each request.
 module.exports = class TextSnapshotWriter {
-  constructor(databasePath, thread = startThread()) {
+  static forRecords(databasePath) {
+    return new this(databasePath, startThread(), "records");
+  }
+
+  constructor(databasePath, thread = startThread(), operation = "open") {
     this.sequence = 0;
     this.requests = new Map();
     if (thread) {
@@ -46,7 +51,7 @@ module.exports = class TextSnapshotWriter {
           this.abort(new Error("Cannot read the text snapshot worker reply"));
       };
     } else this.startProcess();
-    this.ready = this.request({ type: "open", databasePath });
+    this.ready = this.request({ type: operation, databasePath });
   }
 
   startProcess() {
@@ -72,9 +77,15 @@ module.exports = class TextSnapshotWriter {
     this.child.stderr?.resume();
   }
 
-  receive({ id, error }) {
+  receive({ id, error, result, code, errcode, errstr }) {
     if (!this.requests.has(id)) return;
-    if (error && this.thread) return this.abort(new Error(error));
+    const failure = error ? new Error(error) : null;
+    if (failure) {
+      if (code != null) failure.code = code;
+      if (errcode != null) failure.errcode = errcode;
+      if (errstr != null) failure.errstr = errstr;
+      if (this.thread) return this.abort(failure);
+    }
     if (id === this.closeId && !error) {
       this.closeAcknowledged = true;
       // The reply follows database.close(). The process transport must
@@ -82,7 +93,7 @@ module.exports = class TextSnapshotWriter {
       if (this.thread) this.stopThread();
       else if (!this.exited) return;
     }
-    this.complete(id, error ? new Error(error) : null);
+    this.complete(id, failure, result);
   }
 
   stopThread() {
@@ -98,13 +109,13 @@ module.exports = class TextSnapshotWriter {
     }
   }
 
-  complete(id, error) {
+  complete(id, error, result) {
     const request = this.requests.get(id);
     if (!request) return;
     this.requests.delete(id);
     clearTimeout(request.timer);
     if (error) request.reject(error);
-    else request.resolve();
+    else request.resolve(result);
   }
 
   fail(error) {
@@ -120,7 +131,7 @@ module.exports = class TextSnapshotWriter {
     const id = ++this.sequence;
     if (message.type === "close") this.closeId = id;
     return new Promise((resolve, reject) => {
-      const startup = message.type === "open";
+      const startup = message.type === "open" || message.type === "records";
       const timer = setTimeout(
         () =>
           this.abort(

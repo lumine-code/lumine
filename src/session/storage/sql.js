@@ -50,6 +50,7 @@ module.exports = class SQLStateStore {
       return;
     }
 
+    this.dbPath = dbPath;
     this.db = db;
     this.textSnapshots = textSnapshots;
     this.connected = true;
@@ -69,6 +70,22 @@ module.exports = class SQLStateStore {
     return true;
   }
 
+  // Limit asynchronous writes to operations already ordered by their
+  // owners. Fallbacks and explicit close snapshots stay synchronous.
+  backgroundWriter() {
+    if (
+      process.type !== "renderer" ||
+      process.platform !== "win32" ||
+      typeof globalThis.window?.Worker !== "function"
+    )
+      return;
+    if (!this.writer) {
+      const RecordWriter = require("./record-writer");
+      this.writer = new RecordWriter(this);
+    }
+    return this.writer;
+  }
+
   prepareRecord(value, options) {
     if (!this.plainJSON) return this.textSnapshots.prepare(value, options);
     // Keep the JSON representation detached across the await in both save
@@ -86,6 +103,13 @@ module.exports = class SQLStateStore {
     const prepared = await this.prepareRecord(value, options);
     try {
       if (!this.db) throw new Error("State storage is unavailable");
+      const writer =
+        options.background && !prepared.lease && !prepared.roots.size && this.backgroundWriter();
+      if (writer) {
+        const result = await writer.save(key, prepared.value, () => options.beforeCommit?.());
+        prepared.committed();
+        return result;
+      }
       options.beforeCommit?.();
       this.db.exec("BEGIN IMMEDIATE");
       let result;
@@ -115,6 +139,22 @@ module.exports = class SQLStateStore {
     let transaction = false;
     try {
       if (!this.db) throw new Error("State storage is unavailable");
+      const writer =
+        options.background && !prepared.lease && !prepared.roots.size && this.backgroundWriter();
+      if (writer) {
+        await writer.save(
+          key,
+          prepared.value,
+          () => {
+            options.beforeCommit?.();
+            if (!indexStore.db) throw new Error("State storage is unavailable");
+          },
+          indexStore.tableName,
+          indexKey,
+        );
+        prepared.committed();
+        return true;
+      }
       options.beforeCommit?.();
       this.db.exec("BEGIN IMMEDIATE");
       transaction = true;
@@ -203,10 +243,13 @@ module.exports = class SQLStateStore {
     return parsed?.value;
   }
 
-  async update(key, updater, { yieldOnBusy = false, shouldWrite } = {}) {
+  async update(key, updater, { yieldOnBusy = false, shouldWrite, fixedReplacement = false } = {}) {
     if (typeof updater !== "function") throw new TypeError("State updater must be a function");
     const db = this.db;
     if (!db) throw new Error("State storage is unavailable");
+
+    const writer = this.plainJSON && fixedReplacement && shouldWrite && this.backgroundWriter();
+    if (writer) return writer.replace(key, updater, shouldWrite);
 
     // Callers with an ordered queue can yield while another window owns the
     // write lock. Once we acquire it, the read, updater and commit must stay
@@ -293,6 +336,7 @@ module.exports = class SQLStateStore {
   // shared session store are not held for the life of the process.
   close() {
     if (this.db) {
+      this.writer?.close();
       this.textSnapshots.close();
       try {
         this.db.close();

@@ -124,15 +124,38 @@ async function checkSnapshots({ archive, home }) {
   const path = require("node:path");
   const PieceTree = require(path.join(archive, "src/text/model/piece-tree.js"));
   const StateStore = require(path.join(archive, "src/session/storage/state-store.js"));
+  const PackageStorage = require(path.join(archive, "src/packages/package-storage.js"));
   const store = new StateStore("SmokeTest", 1);
-  store.initialize({ configDirPath: path.join(home, "smoke-test") });
+  const index = new StateStore("SmokeIndex", 1);
+  const packages = new PackageStorage();
+  const options = { configDirPath: path.join(home, "smoke-test") };
+  store.initialize(options);
+  index.initialize(options);
   try {
     const text = new PieceTree("item\r\n\u0000\ud800\u03bb".repeat(90000));
     await store.save("document", { text });
     const record = await store.load("document");
     assert.ok(record.text.equals(text), "packaged session text changed");
+    await store.saveWithIndex("document", { revision: 2 }, index, "project", { background: true });
+    assert.equal(await index.load("project"), "document");
+    assert.equal(store.loadSync("document").revision, 2);
+    await packages.initialize(options);
+    await packages
+      .forPackage("fixture")
+      .globalState.update("value", { type: "Buffer", data: [1, 2] });
+    if (process.platform === "win32") {
+      assert.ok(store.sql.writer?.client?.thread, "the periodic record worker did not run");
+      assert.ok(
+        packages.stateStore.sql.writer?.client?.thread,
+        "the package record worker did not run",
+      );
+    }
+    await packages.reset();
+    assert.deepEqual(packages.forPackage("fixture").globalState.get("value").data, [1, 2]);
   } finally {
     store.close();
+    index.close();
+    await packages.close();
   }
 }
 
@@ -297,9 +320,11 @@ async function smokeBuiltApp(archive, scratchRoot) {
         console.log("  Project search found the expected match on disk");
 
         if (process.platform === "win32") {
-          stage = "saving and restoring a large text snapshot";
+          stage = "saving and restoring text, indexed state and package records";
           await evaluate(`(${checkSnapshots})(${JSON.stringify({ archive, home })})`);
-          console.log("  Session storage restored a large text snapshot");
+          console.log(
+            "  Session storage restored a large text snapshot, indexed state and package records",
+          );
         }
 
         stage = "requesting application quit";

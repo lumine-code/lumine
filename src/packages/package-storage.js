@@ -218,12 +218,12 @@ module.exports = class PackageStorage {
     batch.release();
   }
 
-  write(scopeId, packageName, key, updater, coalesce = false) {
+  write(scopeId, packageName, key, operation, coalesce = false) {
     this.assertOpen();
     this.assertReadable();
-    if (!coalesce) return this.enqueue(() => this.#commit(scopeId, packageName, key, updater));
+    if (!coalesce) return this.enqueue(() => this.#commit(scopeId, packageName, key, operation));
     if (this.#batch && sameKey(this.#batch, scopeId, packageName, key)) {
-      this.#batch.updater = updater;
+      this.#batch.operation = operation;
       return this.#batch.result;
     }
 
@@ -232,14 +232,14 @@ module.exports = class PackageStorage {
       scopeId,
       packageName,
       key,
-      updater,
+      operation,
       expected: storedValue(this.record(scopeId), packageName, key),
       release: gate.resolve,
     };
     batch.result = this.enqueue(async () => {
       await gate.promise;
       this.#queuedBatches.delete(batch);
-      await this.#commit(scopeId, packageName, key, batch.updater, batch);
+      await this.#commit(scopeId, packageName, key, batch.operation, batch);
     });
     this.#queuedBatches.add(batch);
     this.#batch = batch;
@@ -247,10 +247,14 @@ module.exports = class PackageStorage {
     return batch.result;
   }
 
-  async #commit(scopeId, packageName, key, updater, batch) {
-    let changed = false;
-    let superseded = false;
+  async #commit(scopeId, packageName, key, operation, batch) {
+    // Only detached data can be merged again if another window updated
+    // a different key in the same record. A mutation owns a transaction.
+    const fixedReplacement = typeof operation !== "function";
+    let changed, superseded;
     const update = (stored) => {
+      changed = false;
+      superseded = false;
       const record = normalizeRecord(stored);
       const values = own(record.packages, packageName) ?? {};
       const oldValue = own(values, key);
@@ -260,7 +264,7 @@ module.exports = class PackageStorage {
         superseded = true;
         return record;
       }
-      const next = updater(copyOptional(oldValue));
+      const next = fixedReplacement ? operation.value : operation(copyOptional(oldValue));
       if (typeof next?.then === "function") {
         Promise.resolve(next).catch(() => {});
         throw new TypeError("A package storage updater must be synchronous");
@@ -280,6 +284,7 @@ module.exports = class PackageStorage {
     const record = this.stateStore
       ? await this.stateStore.update(scopeId, update, {
           yieldOnBusy: true,
+          fixedReplacement,
           shouldWrite: () => changed,
         })
       : update(this.record(scopeId));
@@ -417,7 +422,7 @@ class StorageScope {
       key,
       () => {
         const detached = value === undefined ? DELETE : copyJson(value);
-        return () => detached;
+        return { value: detached };
       },
       coalesce,
     );
@@ -447,12 +452,12 @@ class StorageScope {
     });
   }
 
-  write(key, prepareUpdater, coalesce = false) {
+  write(key, prepareOperation, coalesce = false) {
     try {
       assertKey(key);
       const scopeId = this.scopeId();
-      const updater = prepareUpdater();
-      return this.manager.write(scopeId, this.packageName, key, updater, coalesce);
+      const operation = prepareOperation();
+      return this.manager.write(scopeId, this.packageName, key, operation, coalesce);
     } catch (error) {
       return Promise.reject(error);
     }
