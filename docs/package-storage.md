@@ -54,6 +54,8 @@ The transaction checks whether another window changed the same key while the upd
 
 Use `mutate()` for read-modify-write operations such as an MRU list. Its updater receives the authoritative value inside the write transaction, so independent windows cannot silently lose each other's additions. Keep the updater synchronous and free of side effects. A separate `get()` followed by `update()` intentionally replaces a value and does not provide this concurrency guarantee.
 
+If another window holds the write lock, the package queue yields between attempts to acquire it. Once the lock is available, Core reads the current value and calls the updater once in the same transaction. An expired wait rejects the write without calling the updater. A later write still runs in queue order. Replacing a value with an equal one leaves the stored record and its revision unchanged.
+
 Core publishes committed changes to other windows, which refresh their caches and notify observers. Package code does not open the SQLite database, construct storage paths or publish cross-window messages itself.
 
 Both observation callbacks receive readonly `{scopeChanged}` metadata as their second argument. It is `false` for the initial `observe()` delivery and ordinary commits, and `true` when the workspace handle follows different project roots. `observe()` delivers a scope transition even when the stored values are equal; `onDidChange()` continues to report only value changes. A package that keeps optimistic edits while writes are pending must still apply a scope transition immediately, and must reconcile committed values when its current scope's pending writes finish.

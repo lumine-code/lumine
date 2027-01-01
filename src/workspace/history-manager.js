@@ -154,12 +154,16 @@ class HistoryManager {
   }
 
   saveState(mutation) {
-    return this.stateStore.update("history-manager", (history) => {
-      if (mutation?.type === "clear") return { projects: [] };
-      // Deserialization already detached the records from the stored state.
-      const projects = applyMutation(deserializeProjects(history), mutation);
-      return { projects: projects.map(({ paths, lastOpened }) => ({ paths, lastOpened })) };
-    });
+    return this.stateStore.update(
+      "history-manager",
+      (history) => {
+        if (mutation?.type === "clear") return { projects: [] };
+        // Deserialization already detached the records from the stored state.
+        const projects = applyMutation(deserializeProjects(history), mutation);
+        return { projects: projects.map(({ paths, lastOpened }) => ({ paths, lastOpened })) };
+      },
+      { yieldOnBusy: true },
+    );
   }
 
   mutateProjects(mutation) {

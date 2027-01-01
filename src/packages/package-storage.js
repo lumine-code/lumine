@@ -278,7 +278,10 @@ module.exports = class PackageStorage {
       };
     };
     const record = this.stateStore
-      ? await this.stateStore.update(scopeId, update)
+      ? await this.stateStore.update(scopeId, update, {
+          yieldOnBusy: true,
+          shouldWrite: () => changed,
+        })
       : update(this.record(scopeId));
     // A local write ahead of a queued batch legitimately advances its base.
     // An incoming change to another key has no bearing on the comparison.

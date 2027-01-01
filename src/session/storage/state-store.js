@@ -34,8 +34,8 @@ module.exports = class StateStore {
     );
   }
 
-  update(key, updater) {
-    return this._getOrCreateImplementation().update(key, updater);
+  update(key, updater, options) {
+    return this._getOrCreateImplementation().update(key, updater, options);
   }
 
   load(key) {

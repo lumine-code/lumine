@@ -184,15 +184,38 @@ module.exports = class SQLStateStore {
     return parsed?.value;
   }
 
-  async update(key, updater) {
+  async update(key, updater, { yieldOnBusy = false, shouldWrite } = {}) {
     if (typeof updater !== "function") throw new TypeError("State updater must be a function");
-    if (!this.db) throw new Error("State storage is unavailable");
+    const db = this.db;
+    if (!db) throw new Error("State storage is unavailable");
 
-    // Lock before reading: another renderer must not change this value between
-    // the read and write. Updaters run synchronously while the lock is held.
-    this.db.exec("BEGIN IMMEDIATE");
+    // Callers with an ordered queue can yield while another window owns the
+    // write lock. Once we acquire it, the read, updater and commit must stay
+    // in the same turn. Never retry a callback or a failed publication.
+    const policy = yieldOnBusy && db.prepare("PRAGMA busy_timeout");
+    let timeout = policy && policy.get().timeout;
+    if (timeout) {
+      const deadline = performance.now() + timeout;
+      let delay = 1;
+      for (;;) {
+        const busy = tryBeginUpdate(db, timeout);
+        if (!busy) break;
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw busy;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
+        if (this.db !== db) throw new Error("State storage is unavailable");
+        // Another operation can set a different policy while we wait.
+        // Respect it without extending the original deadline.
+        timeout = policy.get().timeout;
+        if (!timeout) {
+          db.exec("BEGIN IMMEDIATE");
+          break;
+        }
+        delay = Math.min(delay * 2, 16);
+      }
+    } else db.exec("BEGIN IMMEDIATE");
     try {
-      const row = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
+      const row = getOne(db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
       const current = row ? parseSessionRecord(row.value)?.value : null;
       const updated = updater(current);
       if (updated && typeof updated.then === "function") {
@@ -200,17 +223,18 @@ module.exports = class SQLStateStore {
         Promise.resolve(updated).catch(() => {});
         throw new TypeError("State updater must be synchronous");
       }
-      exec(
-        this.db,
-        `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
-        key,
-        JSON.stringify({ value: updated, storedAt: new Date().toString() }),
-      );
-      this.db.exec("COMMIT");
+      if (!shouldWrite || shouldWrite())
+        exec(
+          db,
+          `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
+          key,
+          JSON.stringify({ value: updated, storedAt: new Date().toString() }),
+        );
+      db.exec("COMMIT");
       return updated;
     } catch (error) {
       try {
-        this.db.exec("ROLLBACK");
+        db.exec("ROLLBACK");
       } catch {
         // Preserve the original failure if the connection also became unusable.
       }
@@ -269,6 +293,27 @@ module.exports = class SQLStateStore {
     return result.itemCount;
   }
 };
+
+// An ordinary SQLite busy handler sleeps on the calling thread. Probe once
+// without that sleep and restore this connection's policy before returning
+// to the event loop, including on failure.
+function tryBeginUpdate(db, timeout) {
+  const restore = "PRAGMA busy_timeout = " + timeout;
+  db.exec("PRAGMA busy_timeout = 0");
+  try {
+    db.exec("BEGIN IMMEDIATE");
+  } catch (error) {
+    db.exec(restore);
+    if ((error.errcode & 0xff) === 5) return error; // SQLITE_BUSY
+    throw error;
+  }
+  try {
+    db.exec(restore);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 
 function getOne(db, sql, ...params) {
   return db.prepare(sql).get(...params);
