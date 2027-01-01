@@ -188,7 +188,8 @@ function spliceMarker(marker, start, oldEnd, newEnd, insertion) {
 }
 
 class MarkerIndex {
-  #root = null;
+  #tree = null;
+  #pendingTail = null;
   #nodes = new Map();
   #seed;
   #readGeneration = 0;
@@ -202,6 +203,22 @@ class MarkerIndex {
   #priority() {
     this.#seed = xorshift32(this.#seed);
     return this.#seed;
+  }
+
+  // On an initial run of markers in document order only the right edge
+  // can still grow. Its finalized left subtrees already have exact bounds.
+  // Complete the remaining path before the first traversal or edit.
+  #finishOrderedRun() {
+    if (!this.#pendingTail) return;
+    // A splice can request the root just after advancing the read generation.
+    // Bounds are ready, but that generation's coordinates are not resolved yet.
+    for (let node = this.#pendingTail; node; node = node.parent) update(node);
+    this.#pendingTail = null;
+  }
+
+  get #root() {
+    this.#finishOrderedRun();
+    return this.#tree;
   }
 
   #node(id) {
@@ -318,6 +335,7 @@ class MarkerIndex {
   // neighbours. Ends only contribute to subtree bounds. On a new tie let
   // the normal insertion path apply the marker ID tie-break.
   moveWithinOrder(id, start, end) {
+    this.#finishOrderedRun();
     const node = this.#node(id);
     const direction = compare(start, node.start);
     if (direction > 0) {
@@ -369,8 +387,24 @@ class MarkerIndex {
       readGeneration: -1,
     });
     this.#nodes.set(id, node);
-    this.#root = insert(this.#root, node);
-    this.#root.parent = null;
+    if (!this.#tree || (this.#pendingTail && keyCompare(this.#pendingTail, node) < 0)) {
+      // Each position is added to the right edge once and leaves it at most
+      // once. Preserve priority order, including ties, just like insert().
+      let parent = this.#pendingTail;
+      while (parent && node.priority < parent.priority) {
+        update(parent);
+        parent = parent.parent;
+      }
+      node.parent = parent;
+      node.left = parent ? parent.right : this.#tree;
+      if (node.left) node.left.parent = node;
+      if (parent) parent.right = node;
+      else this.#tree = node;
+      this.#pendingTail = node;
+      return;
+    }
+    this.#tree = insert(this.#root, node);
+    this.#tree.parent = null;
   }
 
   remove(id) {
@@ -379,8 +413,8 @@ class MarkerIndex {
     // invalidating cached paths for the structural removal.
     const node = this.#node(id);
     this.#invalidateReadGeneration();
-    this.#root = remove(this.#root, node);
-    if (this.#root) this.#root.parent = null;
+    this.#tree = remove(this.#root, node);
+    if (this.#tree) this.#tree.parent = null;
     this.#nodes.delete(id);
   }
 
@@ -644,7 +678,7 @@ class MarkerIndex {
         newEnd.row - oldEnd.row,
         after.minStart.row === oldEnd.row ? newEnd.column - oldEnd.column : 0,
       );
-    this.#root = merge(updated, after);
+    this.#tree = merge(updated, after);
     if (!flags.length) return null;
     flags.sort((a, b) => a[0] - b[0]);
     return Uint32Array.from(flags.flat());

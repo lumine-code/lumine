@@ -391,3 +391,62 @@ test("batch point splices match independent edits after lazy shifts and reject p
   actual.insert(300, point(4, 4), point(4, 4));
   assert.equal(actual.hasDistinctPointRows, false);
 });
+
+test("initially ordered markers keep their bounds across ties, an earlier id and a suffix shift", () => {
+  for (const seed of [1, 23, 71]) {
+    const index = new MarkerIndex(seed);
+    const entries = [];
+    const add = (id, row, last) => {
+      entries.push({ id, start: point(row), end: point(last, 5) });
+      index.insert(id, point(row), point(last, 5));
+    };
+    for (let i = 0; i < 256; i++) {
+      const row = 10 + Math.floor(i / 2);
+      add(i + 100, row, row + (i % 7));
+      index.setExclusive(i + 100, i % 2 === 0);
+      if (i % 19 === 0) assert.deepEqual(index.getStart(i + 100), point(row));
+    }
+    index.splice(point(0), point(0), point(3, 5));
+    // Inspect the points before any traversal can resolve the full subtree.
+    for (const entry of entries.toReversed()) {
+      entry.start.row += 3;
+      entry.end.row += 3;
+      assert.deepEqual(index.getRange(entry.id), { start: entry.start, end: entry.end });
+    }
+    add(2, 20, 33);
+    add(1, 20, 33);
+    index.remove(115);
+    const expected = entries.filter(
+      ({ id, start, end }) => id !== 115 && start.row <= 33 && end.row >= 20,
+    );
+    const ids = (rows) => rows.map((row) => row.id);
+    assert.deepEqual(
+      [...index.findIntersecting(point(20), point(33))],
+      ids(expected).sort((a, b) => a - b),
+    );
+    assert.deepEqual(
+      index.findIntersectingInRangeOrder(point(20), point(33)),
+      ids(
+        expected.sort((a, b) => compare(a.start, b.start) || compare(b.end, a.end) || a.id - b.id),
+      ),
+    );
+    assert.equal(index.boundsIntersect(point(142), point(142)), true);
+    assert.equal(index.boundsIntersect(point(151), point(151)), false);
+  }
+});
+
+test("resolves the right edge before moving a marker or breaking the initial order", () => {
+  const index = new MarkerIndex();
+  for (let i = 0; i < 100; i++) index.insert(100 + i, point(i * 2), point(i * 2, 4));
+  assert.equal(index.moveWithinOrder(198, point(198), point(199)), false);
+  assert.equal(index.moveWithinOrder(198, point(197), point(199)), true);
+  assert.deepEqual([...index.findEndingAt(point(199))], [198]);
+  for (let i = 0; i < 100; i++) index.remove(100 + i);
+  for (let i = 0; i < 100; i++) index.insert(100 + i, point(i), point(i + 1));
+  assert.throws(() => index.insert(199, point(1), point(2)), /Duplicate/);
+  index.insert(7, point(99), point(140));
+  index.insert(4, point(30), point(188));
+  assert.deepEqual(index.findIntersectingInRangeOrder(point(99), point(99)), [4, 198, 7, 199]);
+  assert.deepEqual([...index.findContaining(point(140))], [4, 7]);
+  assert.equal(index.boundsIntersect(point(188), point(188)), true);
+});
