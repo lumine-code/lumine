@@ -32,11 +32,38 @@ function removeReferences(db, table, key) {
     db.prepare(`DELETE FROM ${ROOT_TABLE} WHERE owner = ? AND key = ?`).run(table, key);
 }
 
+// A small periodic checkpoint can publish the new nodes and the record
+// in a single transaction. Bound the speculative work if a first save
+// needs the streaming writer instead.
+const PACKET_BYTE_LIMIT = 256 * 1024;
+const PACKET_ROOT_LIMIT = 1024;
+const needsLease = Symbol("large text snapshot");
+
+function stageIdentities(known) {
+  // A concurrent save must never refer to a branch that is still in
+  // transit. Only the original generation's weak map can learn these ids.
+  const pending = new Map();
+  return {
+    has(key) {
+      return pending.has(key) || known.has(key);
+    },
+    get(key) {
+      return pending.get(key) ?? known.get(key);
+    },
+    set(key, hash) {
+      pending.set(key, hash);
+    },
+    commit() {
+      for (const [key, hash] of pending) known.set(key, hash);
+    },
+  };
+}
+
 // Immutable, content-addressed rope nodes keep every text allocation below
 // 64 KiB. A save reuses the identities of unchanged tree branches, so one edit
 // does not copy or hash the rest of a large document on the next autosave.
-// Nodes commit in bounded batches. The small session record and its root set
-// publish in one SQLite transaction, only after all referenced nodes are durable.
+// The session record and its root set publish in one SQLite transaction.
+// New nodes commit either with it or in bounded batches under a lease.
 class TextSnapshotStore {
   constructor(db, { databasePath } = {}) {
     this.db = db;
@@ -109,13 +136,22 @@ class TextSnapshotStore {
     this.repeatedStringSources.clear();
   }
 
-  prepare(state, { promoteRepeatedStrings = false, background = false } = {}) {
+  prepare(state, { promoteRepeatedStrings = false, background = false } = {}, allowPacket = false) {
     this.assertOpen();
-    const snapshot = cloneSessionSnapshot(state);
+    return this.#enqueueSnapshot(
+      cloneSessionSnapshot(state),
+      promoteRepeatedStrings,
+      background,
+      allowPacket,
+    );
+  }
+
+  #enqueueSnapshot(snapshot, promoteRepeatedStrings, background, allowPacket = false) {
+    this.assertOpen();
     // A second save must not observe identities queued by a first save whose
     // current batch has not committed yet.
     const operation = this.preparation.then(() =>
-      this.prepareSnapshot(snapshot, promoteRepeatedStrings, background),
+      this.prepareSnapshot(snapshot, promoteRepeatedStrings, background, allowPacket),
     );
     this.preparation = operation.then(
       () => {},
@@ -145,8 +181,10 @@ class TextSnapshotStore {
     );
   }
 
-  async prepareSnapshot(state, promoteRepeatedStrings, background) {
+  async prepareSnapshot(state, promoteRepeatedStrings, background, allowPacket = false) {
     this.assertOpen();
+    const generation = this.generation;
+    const staged = allowPacket ? stageIdentities(this.known) : null;
     let lease;
     const release = () => this.releaseLease(lease, background);
     const roots = new Set();
@@ -179,27 +217,31 @@ class TextSnapshotStore {
     };
     const writeText = async (tree) => {
       // Plain state and empty trees have no nodes for the collector.
-      // Take the lease before consulting any cached node identities.
-      if (tree.length && !lease) {
+      // Streamed writes need a lease before consulting cached identities.
+      // Small packets check the generation under the final write lock.
+      if (tree.length && !lease && !staged) {
         const result = this.acquireWriteLease(background);
         lease = typeof result === "string" ? result : await result;
         this.assertOpen();
       }
-      const iterator = tree.snapshotNodes(this.known);
+      const known = staged ?? this.known;
+      const iterator = tree.snapshotNodes(known);
       let next;
       while (!(next = iterator.next()).done) {
         const node = next.value;
         const text = node.text === undefined ? null : Buffer.from(node.text, "utf16le");
-        const left = text == null ? this.known.get(node.left) : null;
-        const right = text == null ? this.known.get(node.right) : null;
+        const left = text == null ? known.get(node.left) : null;
+        const right = text == null ? known.get(node.right) : null;
         const hash = digestNode(text, left, right);
         pending.push([hash, text, left, right]);
-        this.known.set(node.identity, hash);
+        known.set(node.identity, hash);
         bytes += (text?.length || 0) + 256;
+        if (staged && bytes >= PACKET_BYTE_LIMIT) throw needsLease;
         if (bytes >= 1024 * 1024) await flush();
       }
-      const hash = next.value ? this.known.get(next.value) : null;
+      const hash = next.value ? known.get(next.value) : null;
       if (hash) roots.add(hash);
+      if (staged && roots.size > PACKET_ROOT_LIMIT) throw needsLease;
       return {
         type: "LumineTextSnapshot",
         version: 1,
@@ -259,9 +301,17 @@ class TextSnapshotStore {
         return snapshot;
       }
       if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++)
-          if (needsVisit(value[i])) value[i] = await visit(value[i]);
-        return value;
+        // Preserve the detached original for a retry. Numeric cells and
+        // other arrays with no replacements can still pass through unchanged.
+        let output = value;
+        for (let i = 0; i < value.length; i++) {
+          if (!needsVisit(value[i])) continue;
+          const child = await visit(value[i]);
+          if (child === value[i]) continue;
+          if (staged && output === value) output = value.slice();
+          output[i] = child;
+        }
+        return output;
       }
       if (value && typeof value === "object" && !Buffer.isBuffer(value)) {
         const result = Object.create(null);
@@ -273,23 +323,33 @@ class TextSnapshotStore {
     };
     try {
       const value = await visit(state);
-      await flush();
+      if (!staged) await flush();
       await writer?.close();
       this.assertOpen();
       // Retain only this prepared generation, never every string seen over the
       // window's lifetime. Unchanged output strings reuse their rope identity.
       this.stringSources = retainedStrings;
+      const packet =
+        staged && roots.size ? { generation, nodes: pending, roots: [...roots] } : undefined;
       return {
+        packet,
+        retryWithLease:
+          packet && (() => this.#enqueueSnapshot(state, promoteRepeatedStrings, background)),
         value,
         roots,
         lease,
         release,
         committed: () => {
+          staged?.commit();
           this.leases.delete(lease);
           if (repeatedStrings) this.repeatedStringSources = repeatedStrings;
         },
       };
     } catch (error) {
+      // No speculative nodes have been written or shared. The enclosing
+      // preparation is still serialized, so switch to streaming in place.
+      if (error === needsLease)
+        return this.prepareSnapshot(state, promoteRepeatedStrings, background);
       // A failed batch must never leave cached identities claiming durability.
       this.known = new WeakMap();
       writer?.abort();

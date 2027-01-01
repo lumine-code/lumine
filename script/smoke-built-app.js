@@ -136,6 +136,18 @@ async function checkSnapshots({ archive, home }) {
     await store.save("document", { text });
     const record = await store.load("document");
     assert.ok(record.text.equals(text), "packaged session text changed");
+    const changed = text.replace(105, 117, "żółć\r\n\ud800");
+    const writes = store.sql.db.prepare("SELECT total_changes() AS n");
+    const before = writes.get().n;
+    await store.saveWithIndex("edited", { text: changed }, index, "project", { background: true });
+    if (process.platform === "win32") {
+      assert.equal(writes.get().n, before, "the periodic worker owns the small text update");
+    }
+    assert.equal(await index.load("project"), "edited");
+    assert.ok(
+      (await store.load("edited")).text.equals(changed),
+      "packaged incremental update changed",
+    );
     await store.saveWithIndex("document", { revision: 2 }, index, "project", { background: true });
     assert.equal(await index.load("project"), "document");
     assert.equal(store.loadSync("document").revision, 2);

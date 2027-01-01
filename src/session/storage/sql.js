@@ -87,8 +87,8 @@ module.exports = class SQLStateStore {
     return this.writer;
   }
 
-  prepareRecord(value, options) {
-    if (!this.plainJSON) return this.textSnapshots.prepare(value, options);
+  prepareRecord(value, options, allowPacket = false) {
+    if (!this.plainJSON) return this.textSnapshots.prepare(value, options, allowPacket);
     // Keep the JSON representation detached across the await in both save
     // paths. No part of a package value can become a session reference.
     return {
@@ -116,7 +116,8 @@ module.exports = class SQLStateStore {
         throw new Error("State storage is unavailable");
     };
     check();
-    const prepared = await this.prepareRecord(value, options);
+    const writer = options.background && this.backgroundWriter();
+    let prepared = await this.prepareRecord(value, options, Boolean(writer));
     try {
       const beforeCommit = () => {
         check();
@@ -124,18 +125,24 @@ module.exports = class SQLStateStore {
         check();
       };
       check();
-      const writer =
-        options.background && !prepared.lease && !prepared.roots.size && this.backgroundWriter();
-      if (writer) {
+      if (writer && !prepared.lease && (!prepared.roots.size || prepared.packet)) {
         const result = await writer.save(
           key,
           prepared.value,
           beforeCommit,
           indexStore?.tableName,
           indexKey,
+          prepared.packet,
         );
-        prepared.committed();
-        return indexStore ? true : result;
+        if (result !== false) {
+          prepared.committed();
+          return indexStore ? true : result;
+        }
+        // The worker confirmed a collection and rolled back before writing
+        // anything. Rebuild under a lease using the detached original.
+        if (!prepared.packet) throw new Error("Missing session record acknowledgement");
+        beforeCommit();
+        prepared = await prepared.retryWithLease();
       }
 
       beforeCommit();

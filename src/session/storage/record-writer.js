@@ -12,7 +12,9 @@ module.exports = class RecordWriter {
     this.active = 0;
   }
 
-  save(key, value, check, indexTable, indexKey) {
+  // False means no write occurred because the caller must reacquire the
+  // text snapshot generation. Failed or uncertain commits always reject.
+  save(key, value, check, indexTable, indexKey, snapshot) {
     const table = this.store.tableName;
     return this.submit(() => {
       const storedAt = new Date().toString();
@@ -20,7 +22,7 @@ module.exports = class RecordWriter {
       const index = indexTable
         ? { table: indexTable, key: indexKey, record: JSON.stringify({ value: key, storedAt }) }
         : undefined;
-      return { message: { type: "record", table, key, record, index } };
+      return { message: { type: "record", table, key, record, index, snapshot } };
     }, check);
   }
 
@@ -58,6 +60,7 @@ module.exports = class RecordWriter {
         // Retry only when the worker confirms there was no write. Errors,
         // including a lost reply after commit, must reach the caller.
         if (response?.result?.changes === 1) return request.value ?? response.result;
+        if (request.message.snapshot && response?.collected === true) return false;
         if (response?.busy !== true && response?.changed !== true)
           throw new Error("Missing SQLite record acknowledgement");
         const remaining = deadline - performance.now();
