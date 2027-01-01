@@ -5,6 +5,7 @@ const resourceRoot = require("../resource-root");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 const { types } = require("node:util");
 const CommonJSChecks = require("./commonjs-checks");
+const AnalysisCache = require("./analysis-cache");
 
 // Node's require(esm) drops URL queries from the entry module's identity.
 // Use virtual sibling filenames instead. No virtual files are written; the
@@ -32,10 +33,10 @@ const moduleSources = new Map();
 const canonicalGenerations = new Map();
 const unmanagedESMSources = new Map();
 const packageTypes = new Map();
-const sourceAnalyses = new Map();
 let analysisHits = 0;
 let analysisMisses = 0;
 let analysisCacheDirectory = null;
+let analysisCache;
 let wrapperChecks;
 let nextGeneration = 1;
 let compiler = null;
@@ -98,43 +99,18 @@ function moduleSyntaxIn(ast) {
 
 function analyzeSource(source) {
   const digest = contentDigest(source);
-  let analysis = sourceAnalyses.get(digest);
+  analysisCache ??= new AnalysisCache(analysisCacheDirectory);
+  let analysis = analysisCache.get(digest, source.length);
   if (analysis) {
     analysisHits++;
     return analysis;
-  }
-  const cachePath = analysisCacheDirectory && path.join(analysisCacheDirectory, digest + ".json");
-  if (cachePath) {
-    try {
-      analysis = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-      if (
-        typeof analysis.moduleSyntax === "boolean" &&
-        Number.isInteger(analysis.directiveOffset) &&
-        analysis.directiveOffset >= 0 &&
-        analysis.directiveOffset <= source.length
-      ) {
-        sourceAnalyses.set(digest, analysis);
-        analysisHits++;
-        return analysis;
-      }
-    } catch {
-      // A stale or incomplete analysis cache must not prevent loading.
-    }
   }
   analysisMisses++;
   const ast = parseSource(source);
   let directiveOffset = ast.program.directives.at(-1)?.end ?? 0;
   if (directiveOffset === 0 && ast.program.interpreter) directiveOffset = source.indexOf("\n") + 1;
   analysis = { moduleSyntax: moduleSyntaxIn(ast), directiveOffset };
-  sourceAnalyses.set(digest, analysis);
-  if (cachePath) {
-    try {
-      fs.mkdirSync(analysisCacheDirectory, { recursive: true });
-      fs.writeFileSync(cachePath, JSON.stringify(analysis));
-    } catch {
-      // Read-only profiles still load modules; they simply re-analyze them.
-    }
-  }
+  analysisCache.add(digest, analysis);
   return analysis;
 }
 
@@ -670,12 +646,18 @@ exports.setResourcePath = function (directory) {
 };
 
 exports.setCacheDirectory = function (directory) {
-  analysisCacheDirectory = directory && path.join(directory, "module-analysis-v1");
+  const next = directory && path.join(directory, "module-analysis-v1");
+  if (next !== analysisCacheDirectory) {
+    analysisCache?.save();
+    analysisCache = null;
+    analysisCacheDirectory = next;
+  }
   wrapperChecks = null;
 };
 
 exports.saveStartupChecks = function () {
   wrapperChecks?.save();
+  analysisCache?.save();
 };
 
 exports.getCacheStats = function () {

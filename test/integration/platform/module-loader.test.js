@@ -845,6 +845,71 @@ describe("native package module loading", () => {
     });
   });
 
+  it("loads a static graph without synchronous writes for each file and checks the original diagnostics", async (t) => {
+    const CompileCache = require("../../../src/platform/loader/compile-cache");
+    const previous = CompileCache.getCacheDirectory();
+    const cache = globalThis.createTempDirectory("module-cache");
+    t.after(() => CompileCache.setCacheDirectory(previous));
+    CompileCache.setCacheDirectory(cache);
+    write("package.json", '{"name":"static-entry"}');
+    const marker = require("node:crypto").randomUUID();
+    write("value.mjs", 'export const original = "' + marker + '";');
+    const code =
+      '\uFEFF\n import { original } from "./value.mjs";\n' +
+      "export default { original, path: import.meta.filename, read: typeof import.meta.require };";
+    const main = write("main.js", code);
+    const broken = write(
+      "broken.js",
+      'import path from "node:path";\nexport const message = path.sep;\nexport const failed = ;',
+    );
+    const comment = write(
+      "commented.js",
+      '// import is not a declaration\n/* quote */ "use strict";\nimport "./broken.js";',
+    );
+    const invalid = write("invalid.mjs", "export const ok = true;\nexport const problem = ;");
+    const saved = t.mock.method(fs, "writeFileSync");
+    const load = () => {
+      saved.mock.resetCalls();
+      const entry = requireModule(main);
+      const writes = saved.mock.calls.filter(({ arguments: [target] }) =>
+        String(target).startsWith(cache),
+      );
+      assert.equal(writes.length, 0);
+      assert.equal(entry.path, main);
+      assert.equal(entry.read, "function");
+      return entry;
+    };
+    const first = load();
+    assert.equal(first.original, marker);
+    assert.ok(
+      (await import(pathToFileURL(main).href)).default === first,
+      "native import reuses the loaded export",
+    );
+    assert.ok(
+      ModuleLoader.getSourceMap(main).map.sourcesContent.join("\n").includes("import { original }"),
+    );
+    assert.throws(
+      () => require(broken),
+      (error) => error.name === "SyntaxError" && error.loc?.line === 3 && error.loc?.column === 22,
+    );
+    assert.throws(
+      () => require(comment),
+      (error) =>
+        error.code === "BABEL_PARSER_SYNTAX_ERROR" &&
+        error.loc?.line === 3 &&
+        error.loc?.column === 22,
+    );
+    await assert.rejects(
+      import(pathToFileURL(invalid).href),
+      (error) => error.code === "BABEL_PARSER_SYNTAX_ERROR" && error.loc?.line === 2,
+    );
+    write("value.mjs", 'export const original = "updated";');
+    ModuleLoader.invalidatePackage(directory);
+    const second = load();
+    assert.equal(first.original, marker);
+    assert.equal(second.original, "updated");
+  });
+
   it("loads untyped CommonJS without an analysis file and preserves its identity and diagnostics", async () => {
     write("package.json", '{"name":"native-commonjs"}');
     const marker = require("node:crypto").randomUUID();
