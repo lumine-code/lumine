@@ -169,6 +169,18 @@ class DefaultHistoryProvider {
     if (this.undoStack.length > this.maxUndoEntries) {
       this.undoStack.splice(0, this.undoStack.length - this.maxUndoEntries);
     }
+    // This runs only after the outer transaction releases its rollback
+    // checkpoint. A caller may still need the text and marker changes
+    // from an explicit checkpoint, including one created on a prior edit.
+    if (
+      this.buffer.checkpointHistoryOnly &&
+      this.undoStack.length &&
+      !(this.undoStack[0] instanceof Checkpoint)
+    ) {
+      const first = this.undoStack.findIndex((entry) => entry instanceof Checkpoint);
+      if (first === -1) this.undoStack.length = 0;
+      else this.undoStack.splice(0, first);
+    }
   }
 
   applyGroupingInterval(groupingInterval) {

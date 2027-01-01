@@ -4,6 +4,118 @@ const DefaultHistoryProvider = require("../../../src/buffer/history/history-prov
 const { createBuffer, assertChangesEqual } = require("../../helpers/text-buffer");
 
 describe("TextBuffer", () => {
+  describe("with checkpointHistoryOnly", () => {
+    it("releases ordinary edits but still publishes completed changes and rolls back an aborted transaction", (t) => {
+      const doc = createBuffer(t, { text: "first\n", checkpointHistoryOnly: true });
+      const updates = [];
+      doc.onDidChangeText(({ changes }) => updates.push(changes.map((change) => change.newText)));
+      doc.setTextViaDiff("second\n");
+      doc.transact(() => {
+        doc.append("ignored");
+        doc.transact(() => doc.append("\nignored"));
+        doc.abortTransaction();
+      });
+      assert.equal(doc.getText(), "second\n");
+      assert.equal(updates.length, 1);
+      assert.ok(updates[0].length);
+      assert.deepEqual(doc.getHistory().undoStack, []);
+      assert.equal(doc.undo(), false);
+      assert.equal(doc.redo(), false);
+      const plain = createBuffer(t, "a");
+      plain.append("b");
+      assert.ok(plain.undo());
+      assert.equal(plain.getText(), "a");
+    });
+
+    it("honors checkpoints across refreshes and restores their marker state", (t) => {
+      const doc = createBuffer(t, { text: "start\nbase\nend\n", checkpointHistoryOnly: true });
+      const layer = doc.addMarkerLayer({ maintainHistory: true });
+      doc.setTextViaDiff("start\nolder\nend\n");
+      const marker = layer.markRange(
+        [
+          [1, 0],
+          [1, 5],
+        ],
+        { invalidate: "inside" },
+      );
+      const c1 = doc.createCheckpoint();
+      doc.setTextViaDiff("start\nfresh\nend\n");
+      assert.equal(marker.isValid(), false);
+      const c2 = doc.createCheckpoint();
+      doc.append("tail");
+      const changes = doc.getChangesSinceCheckpoint(c1);
+      assert.ok(changes.length >= 1);
+      assert.ok(changes.every(({ oldRange }) => oldRange.start.row > 0));
+      assert.equal(doc.getChangesSinceCheckpoint(c2).at(-1).newText, "tail");
+      assert.ok(doc.revertToCheckpoint(c2));
+      assert.equal(doc.getText(), "start\nfresh\nend\n");
+      assert.ok(doc.revertToCheckpoint(c1));
+      assert.deepEqual(marker.getRange().serialize(), [
+        [1, 0],
+        [1, 5],
+      ]);
+      assert.ok(marker.isValid());
+      assert.equal(doc.getText(), "start\nolder\nend\n");
+      doc.append("next");
+      assert.deepEqual(doc.getHistory().undoStack, []);
+    });
+
+    it("retains a checkpoint requested by a change observer and resumes dropping entries when cleared", (t) => {
+      const doc = createBuffer(t, { checkpointHistoryOnly: true });
+      let id;
+      doc.onDidChangeText(() => {
+        id ??= doc.createCheckpoint();
+      });
+      doc.append("a");
+      doc.append("b");
+      doc.append("c");
+      assert.equal(doc.getChangesSinceCheckpoint(id)[0].newText, "bc");
+      assert.ok(doc.groupChangesSinceCheckpoint(id));
+      assert.ok(doc.undo());
+      assert.equal(doc.getText(), "a");
+      assert.ok(doc.redo());
+      assert.equal(doc.getText(), "abc");
+      doc.clearUndoStack();
+      doc.append("d");
+      assert.deepEqual(doc.getHistory().undoStack, []);
+    });
+
+    it("discards orphaned changes when the limit expires an older checkpoint", (t) => {
+      const doc = createBuffer(t, { checkpointHistoryOnly: true, maxUndoEntries: 3 });
+      const first = doc.createCheckpoint();
+      doc.append("a");
+      const next = doc.createCheckpoint();
+      doc.append("b");
+      assert.equal(doc.revertToCheckpoint(first), false);
+      assert.equal(doc.getChangesSinceCheckpoint(next)[0].newText, "b");
+      assert.equal(doc.getHistory().undoStack.length, 2);
+      doc.append("c");
+      doc.append("d");
+      assert.equal(doc.getHistory().undoStack.length, 0);
+      assert.equal(doc.getText(), "abcd");
+      const none = createBuffer(t, { maxUndoEntries: 0 });
+      const id = none.createCheckpoint();
+      none.append("no undo");
+      assert.equal(none.revertToCheckpoint(id), false);
+      assert.deepEqual(none.getHistory().undoStack, []);
+    });
+
+    it("restores the policy and the checkpoint across a session without changing ordinary snapshots", async (t) => {
+      const doc = createBuffer(t, { text: "a", checkpointHistoryOnly: true });
+      doc.append("b");
+      const checkpoint = doc.createCheckpoint();
+      doc.append("c");
+      const state = JSON.parse(JSON.stringify(doc.serialize()));
+      const copy = await doc.constructor.deserialize(state);
+      t.after(() => copy.destroy());
+      assert.ok(copy.revertToCheckpoint(checkpoint));
+      assert.equal(copy.getText(), "ab");
+      copy.append("d");
+      assert.deepEqual(copy.getHistory().undoStack, []);
+      assert.ok(!Object.hasOwn(createBuffer(t, "test").serialize(), "checkpointHistoryOnly"));
+    });
+  });
+
   let buffer;
   for (const format of ["snapshot", "session"]) {
     it(`keeps both history stacks intact when a ${format} contains an invalid redo entry`, (t) => {

@@ -159,7 +159,10 @@ class TextBuffer {
    * @param {String} [params.filePath] - The initial backing path; the constructor does not load its contents.
    * @param {String} [params.encoding=utf8] - The initial character encoding.
    * @param {String|null} [params.preferredLineEnding=null] - Preferred line ending for inserted text, or null to derive it from the buffer.
-   * @param {Number} [params.maxUndoEntries] - Maximum undo history size; defaults to the buffer limit.
+   * @param {Number} [params.maxUndoEntries] - Maximum undo history size, defaulting to the buffer limit.
+   * @param {Boolean} [params.checkpointHistoryOnly=false] - Keep undo entries only from the oldest
+   *   active checkpoint. Useful for read-only projections that report changes without keeping each
+   *   refresh. The undo limit still applies to checkpoints and the changes they track.
    */
   constructor(params) {
     if (params == null) params = {};
@@ -185,6 +188,7 @@ class TextBuffer {
       this.stoppedChangingDelay,
     );
     this.maxUndoEntries = params.maxUndoEntries ?? this.defaultMaxUndoEntries;
+    this.checkpointHistoryOnly = params.checkpointHistoryOnly === true;
     this.setHistoryProvider(new DefaultHistoryProvider(this));
     this.languageMode = new NullLanguageMode({ buffer: this });
     this.nextMarkerLayerId = 0;
@@ -540,6 +544,7 @@ class TextBuffer {
       preferredLineEnding: this.preferredLineEnding,
       nextMarkerId: this.nextMarkerId,
     };
+    if (this.checkpointHistoryOnly) result.checkpointHistoryOnly = true;
     const saveConfirmation = this.getSaveConfirmation();
     if (saveConfirmation) result.saveConfirmation = saveConfirmation;
     result.lossyRead = this.lossyRead && { ...this.lossyRead };
