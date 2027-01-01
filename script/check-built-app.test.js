@@ -741,6 +741,8 @@ test("rejects missing parser, query, snippets, and package main files", async (t
     "resources/app-icons/lumine-raw.svg",
     "src/app/renderer/initialize-window.js",
     "src/syntax/worker/bootstrap.js",
+    "src/project/search/directory-process-worker.js",
+    "src/project/search/file-index-worker.js",
     "src/tools/math/worker.js",
     "dist/mathjax/engine.mjs",
     "dist/mathjax/shared.mjs",

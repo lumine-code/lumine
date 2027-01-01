@@ -92,19 +92,28 @@ async function checkEditor({ archive, home, document, row }) {
 async function checkSearch({ file, marker }) {
   const assert = require("node:assert/strict");
   const path = require("node:path");
-  const hits = [];
-  const errors = [];
   // The default workspace searcher invokes the packaged ripgrep. This file
   // only exists on disk, so the open editor cannot supply a matching buffer.
-  await lumine.workspace.scan(new RegExp(marker), (result, error) => {
-    if (error) errors.push(error);
-    if (!result) return;
-    for (const match of result.matches) {
-      hits.push([path.relative(file, result.filePath), match.matchText]);
-    }
-  });
-  assert.deepEqual(errors, [], "project search reported errors");
-  assert.deepEqual(hits, [["", marker]], "unexpected project search matches");
+  async function search() {
+    const hits = [];
+    const errors = [];
+    await lumine.workspace.scan(new RegExp(marker), (result, error) => {
+      if (error) errors.push(error);
+      if (!result) return;
+      for (const match of result.matches) {
+        hits.push([path.relative(file, result.filePath), match.matchText]);
+      }
+    });
+    assert.deepEqual(errors, [], "project search reported errors");
+    assert.deepEqual(hits, [["", marker]], "unexpected project search matches");
+  }
+  // Overlap two scans to exercise the worker path in the packaged Windows
+  // renderer. File discovery has its own entry point in the archive.
+  await Promise.all([search(), search(), lumine.project.refreshFilePaths()]);
+  assert.ok(
+    lumine.project.getFilePaths().some((name) => path.relative(file, name) === ""),
+    "the packaged index missed the search fixture",
+  );
 }
 
 async function waitForPort(profile, signal) {

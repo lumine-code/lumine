@@ -1,4 +1,4 @@
-const { spawn, fork } = require("child_process");
+const { launch } = require("./directory-process");
 const { lstat, stat } = require("node:fs/promises");
 const path = require("path");
 const { AlwaysIgnoredNames, merge, toRipgrepGlobArgs } = require("../directories/ignored-names");
@@ -90,22 +90,14 @@ module.exports = class RipgrepFileCrawler {
   startListing(directoryPath, options) {
     const ignoredNames = merge(options.ignoredNames, AlwaysIgnoredNames);
     if (options.linkScan) {
-      const child = fork(require.resolve("./file-index-worker"), [], {
+      return launch("index", {
         cwd: directoryPath,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ATTACH_CONSOLE: "1" },
-        execArgv: [],
-        silent: true,
-        windowsHide: true,
+        index: {
+          ignoredNames,
+          excludeVcsIgnoredPaths: options.excludeVcsIgnoredPaths,
+          scopes: options.linkScan.scopes,
+        },
       });
-      child.once("spawn", () => {
-        if (!child.killed && child.connected)
-          child.send({
-            ignoredNames,
-            excludeVcsIgnoredPaths: options.excludeVcsIgnoredPaths,
-            scopes: options.linkScan.scopes,
-          });
-      });
-      return child;
     }
 
     this.rgPath ??= require("./ripgrep").rgPath;
@@ -135,7 +127,7 @@ module.exports = class RipgrepFileCrawler {
     }
 
     args.push(...toRipgrepGlobArgs(ignoredNames, { exclude: true }));
-    return spawn(this.rgPath, args, { cwd: directoryPath, windowsHide: true });
+    return launch("index", { path: this.rgPath, args, cwd: directoryPath });
   }
 
   crawlDirectory(directoryPath, options, emittedPaths) {

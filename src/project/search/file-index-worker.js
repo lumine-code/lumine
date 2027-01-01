@@ -1,6 +1,6 @@
 "use strict";
 
-// Run in a short-lived Node child. Directory entries already contain their
+// Run outside the editor's event loop. Directory entries already contain their
 // type, so collecting link hints never needs a second walk or a stat per file.
 const fs = require("node:fs/promises");
 const { once } = require("node:events");
@@ -30,13 +30,12 @@ async function readOptional(file) {
   }
 }
 
-async function globalExcludeFile() {
-  const home = os.homedir();
-  const config = path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "git");
+async function globalExcludeFile({ root, home, xdg }) {
+  const config = path.resolve(root, xdg || path.join(home, ".config"), "git");
   for (const file of [path.join(home, ".gitconfig"), path.join(config, "config")]) {
     const text = await readOptional(file);
     const value = /^\s*excludesfile\s*=\s*(.+)$/im.exec(text)?.[1].trim().replace(/^"|"$/g, "");
-    if (value) return value.replace(/^~(?=[/\\])/, home);
+    if (value) return path.resolve(root, value.replace(/^~(?=[/\\])/, home));
   }
   return path.join(config, "ignore");
 }
@@ -84,7 +83,7 @@ function matchers(text) {
 
 // Higher-priority ignore sources win even over lower-priority rules in a
 // deeper directory. Within each family test the nearest directory first.
-async function extendRules(parent, directory, entries, vcs, project) {
+async function extendRules(parent, directory, entries, vcs, context, project) {
   const files = [".rgignore", ".ignore", ".gitignore"];
   const present = entries && new Map();
   if (entries) {
@@ -99,7 +98,7 @@ async function extendRules(parent, directory, entries, vcs, project) {
   const inRepo = Boolean(git || parent.inRepo);
   const rules = [];
   if (git) {
-    files.push(await repositoryExcludeFile(marker, git), await globalExcludeFile());
+    files.push(await repositoryExcludeFile(marker, git), await globalExcludeFile(context));
   }
   for (const [priority, name] of files.entries()) {
     if (!name || (priority >= 2 && !inRepo)) continue;
@@ -188,8 +187,23 @@ async function scopedEntries(directory, scope) {
   return entries;
 }
 
-async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
-  const root = process.cwd();
+function write(value) {
+  if (!process.stdout.write(value)) return once(process.stdout, "drain");
+}
+
+// Each root owns its own ignore context. A worker can walk independent
+// directories concurrently without ever changing the process cwd.
+async function walk(
+  { ignoredNames, excludeVcsIgnoredPaths, scopes },
+  {
+    root = process.cwd(),
+    output = write,
+    signal,
+    home = os.homedir(),
+    xdg = process.env.XDG_CONFIG_HOME,
+  } = {},
+) {
+  const context = { root, home, xdg };
   const vcs = excludeVcsIgnoredPaths !== false;
   const { rules: core, caseInsensitive } = compile(ignoredNames);
   const key = caseInsensitive ? (file) => file.toLowerCase() : (file) => file;
@@ -199,8 +213,10 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
     if (dir === path.dirname(dir)) break;
   }
   let inherited = { inRepo: false, rules: [] };
-  for (const dir of parents.reverse())
-    inherited = await extendRules(inherited, dir, null, vcs, root);
+  for (const dir of parents.reverse()) {
+    signal?.throwIfAborted();
+    inherited = await extendRules(inherited, dir, null, vcs, context, root);
+  }
 
   const queue = [
     {
@@ -216,26 +232,35 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
   let needsPolicyCheck = false;
   const emit = (kind, relative) => {
     buffer += kind + relative + "\0";
-    if (buffer.length < 32768) return false;
-    const ready = process.stdout.write(buffer);
+    if (buffer.length < 32768) return;
+    const text = buffer;
     buffer = "";
-    return !ready;
+    return output(text);
   };
   async function visit(item) {
+    signal?.throwIfAborted();
     const { directory, prefix, scope } = item;
     const entries = scope?.size
       ? await scopedEntries(directory, scope)
       : await fs.readdir(directory, { withFileTypes: true });
-    const policy = await extendRules(item.inherited, directory, scope?.size ? null : entries, vcs);
+    const policy = await extendRules(
+      item.inherited,
+      directory,
+      scope?.size ? null : entries,
+      vcs,
+      context,
+    );
     // Git's check-ignore cannot answer non-VCS rules or brace alternatives.
     // Ask the index to use literal scoped checks for subsequent additions.
     if (!needsPolicyCheck && policy.rules.some((rule) => rule.priority < 2 || rule.match)) {
       needsPolicyCheck = true;
-      if (emit("i", "")) await once(process.stdout, "drain");
+      const pending = emit("i", "");
+      if (pending) await pending;
     }
     const rules = directoryRules(policy, directory);
     for (const entry of entries) {
       const { name } = entry;
+      signal?.throwIfAborted();
       const relative = prefix + name;
       if (core.some(({ anchored, regex }) => regex.test(anchored ? posix(relative) : name)))
         continue;
@@ -262,7 +287,8 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
             ].includes(error.code)
           )
             throw error;
-          if (publish && emit("m", relative)) await once(process.stdout, "drain");
+          const pending = publish && emit("m", relative);
+          if (pending) await pending;
           continue;
         }
       }
@@ -274,7 +300,8 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
           let ancestor = item;
           while (ancestor && key(ancestor.real) !== key(real)) ancestor = ancestor.parent;
           if (ancestor) continue;
-          if (publish && emit("d", relative)) await once(process.stdout, "drain");
+          const pending = publish && emit("d", relative);
+          if (pending) await pending;
         }
         queue.push({
           directory: file,
@@ -284,22 +311,32 @@ async function walk({ ignoredNames, excludeVcsIgnoredPaths, scopes }) {
           real,
           parent: item,
         });
-      } else if (publish && info.isFile() && emit(linked ? "l" : "f", relative)) {
-        await once(process.stdout, "drain");
+      } else if (publish && info.isFile()) {
+        const pending = emit(linked ? "l" : "f", relative);
+        if (pending) await pending;
       }
     }
   }
   while (queue.length) {
     const batch = queue.splice(-parallelism);
-    await Promise.all(batch.map(visit));
+    const work = batch.map(visit);
+    try {
+      await Promise.all(work);
+    } catch (error) {
+      await Promise.allSettled(work);
+      throw error;
+    }
   }
-  if (buffer) process.stdout.write(buffer);
+  if (buffer) await output(buffer);
 }
 
-process.once("message", (options) => {
-  process.disconnect();
-  walk(options).catch((error) => {
-    console.error(error.message);
-    process.exitCode = 2;
+module.exports = walk;
+
+if (require.main === module)
+  process.once("message", (options) => {
+    process.disconnect();
+    walk(options).catch((error) => {
+      console.error(error.message);
+      process.exitCode = 2;
+    });
   });
-});

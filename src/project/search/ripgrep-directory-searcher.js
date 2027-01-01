@@ -1,4 +1,4 @@
-const { spawn } = require("child_process");
+const { launch } = require("./directory-process");
 const { stat, lstat } = require("fs/promises");
 const path = require("path");
 const { toRipgrepGlobArgs } = require("../directories/ignored-names");
@@ -317,10 +317,7 @@ module.exports = class RipgrepDirectorySearcher {
     const target = relativeDirectory ? `.${path.sep}${relativeDirectory}${path.sep}` : ".";
     args.push("--", target);
 
-    return spawn(this.rgPath, args, {
-      cwd: directoryPath,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    return launch("search", { path: this.rgPath, args, cwd: directoryPath });
   }
 
   searchInDirectory(directory, regexp, options, numPathsFound) {
