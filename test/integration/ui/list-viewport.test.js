@@ -494,6 +494,22 @@ describe("List geometry and viewport", () => {
     assert.equal(mounts, first, "no spare rows mounted in a nested resize delivery");
     assert.equal(list.end, first);
     assert.equal(port.scrollHeight, first * 24 + (600 - first) * 26);
+    // A forced reconciliation still runs afterRender and can pin a distant
+    // row. It must not extend an unchanged group at either edge.
+    const windows = [];
+    list.afterRender = (indices) => windows.push(Array.from(indices));
+    list.update(true);
+    assert.equal(mounts, first, "a refresh extended a measured group");
+    assert.equal(windows[0].length, first);
+    assert.ok(list.ensure(180).isConnected);
+    assert.deepEqual(windows[1], windows[0].concat(180));
+    list.update(true);
+    assert.deepEqual(windows[2], windows[0]);
+    assert.equal(list.elementAt(180), undefined);
+    assert.equal(mounts, first + 1);
+    port.style.height = "600px";
+    list.update(true);
+    assert.ok(list.end > first, "a larger viewport receives its full margin");
     port.scrollTop = port.scrollHeight;
     list.update();
     await waitForFrames(() => list.geometry.size(599) === 24);

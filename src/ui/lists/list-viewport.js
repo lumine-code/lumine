@@ -307,6 +307,10 @@ module.exports = class ListViewport {
     if (!force && count <= this.threshold && this.start === 0 && this.end === count) return;
     box ??= this.#readPort();
     if (!box.height && !force) return;
+    // Refreshing pins or groups at the same offset must preserve a measured
+    // window too. An explicit target, new data or changed geometry still
+    // uses the caller's refill policy.
+    const retained = force && target === undefined && this.retainedWindow;
     if (target === undefined) target = box.top;
     const size = box.height || this.lastHeight || 480;
     const { origin } = box;
@@ -332,10 +336,16 @@ module.exports = class ListViewport {
       minimum,
     );
     const covered =
-      (!force || retainRange) &&
+      (!force ||
+        retainRange ||
+        (retained &&
+          retained.top === top &&
+          retained.size === size &&
+          retained.margin === margin)) &&
       (this.start === 0 || geometry.offset(this.start + reserve) <= top) &&
       (this.end === count || geometry.offset(this.end - reserve) >= top + size);
     if (!force && covered) return;
+    this.retainedWindow = covered ? { top, size, margin } : null;
     this.updating = true;
     try {
       // Rebind data and reconcile pinned rows without introducing new,
