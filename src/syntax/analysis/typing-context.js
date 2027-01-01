@@ -110,11 +110,34 @@ function coversContext(snapshot, row, followingRows = 0) {
   return !rows || (row >= rows[0] && row + followingRows <= rows[1]);
 }
 
+// Grammar paths can point through packages-dev junctions. Keep only the
+// resolved name, so reloading a module still obtains its current exports.
+// Every call checks registration and runs the policy on the actual edit.
+const policyResolutions = new WeakMap();
+
+function loadPolicy(policies, name, file) {
+  let known = policyResolutions.get(policies);
+  const match = known?.get(name);
+  if (match?.file === file) {
+    const cached = require.cache[match.resolved];
+    if (cached?.loaded) return cached.exports;
+  }
+  const resolved = require.resolve(file);
+  const exported = require(resolved);
+  if (!known) {
+    known = new Map();
+    policyResolutions.set(policies, known);
+  }
+  known.set(name, { file, resolved });
+  return exported;
+}
+
 function policyAccepts(registry, owner, name, edit, method) {
-  const file = registry.grammarForScopeName(owner)?.contentEditPolicies?.get(name);
+  const policies = registry.grammarForScopeName(owner)?.contentEditPolicies;
+  const file = policies?.get(name);
   if (!file) return false;
   try {
-    const exported = require(file);
+    const exported = loadPolicy(policies, name, file);
     const policy = method ? exported[method] : exported;
     if (typeof policy !== "function") return false;
     const accepted = policy(edit);

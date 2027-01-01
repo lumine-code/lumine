@@ -872,3 +872,46 @@ test("static queries validate policy identifiers without treating them as execut
     assert.throws(() => compileInjectionQuery(query), /must name a content edit policy/);
   }
 });
+
+test("a policy reached through an alias resolves once while edits, registration and exports stay live", (t) => {
+  const localPolicies = new Map([["words", policyFile.slice(0, -3)]]);
+  const settings = { grammarForScopeName: () => ({ contentEditPolicies: localPolicies }) };
+  const context = snapshot();
+  const permitsWord = () =>
+    permits(context, settings, new Range([2, 10], [2, 10]), "a", "    value=");
+  const previous = require.cache[policyFile];
+  const initial = require(policyFile);
+  const loaded = require.cache[policyFile];
+  t.after(() => {
+    loaded.exports = initial;
+    if (previous) require.cache[policyFile] = previous;
+    else delete require.cache[policyFile];
+  });
+  const reader = require.cache[require.resolve("../../../src/syntax/analysis/typing-context")];
+  const loads = t.mock.method(reader, "require");
+  let calls = 0;
+  loaded.exports = (edit) => {
+    calls++;
+    return initial(edit);
+  };
+  for (let i = 0; i < 128; i++) assert.equal(permitsWord(), true);
+  assert.equal(calls, 128);
+  assert.equal(loads.mock.callCount(), 1);
+
+  loaded.exports = () => false;
+  assert.equal(permitsWord(), false);
+  loaded.exports = () => {
+    throw new Error("retired");
+  };
+  assert.equal(permitsWord(), false);
+  delete require.cache[policyFile];
+  assert.equal(permitsWord(), true);
+  assert.equal(loads.mock.callCount(), 2);
+  assert.ok(require.cache[policyFile] !== loaded, "reloaded policy");
+  localPolicies.set("words", policyFile + ".missing");
+  assert.equal(permitsWord(), false);
+  localPolicies.delete("words");
+  assert.equal(permitsWord(), false);
+  localPolicies.set("words", policyFile);
+  assert.equal(permitsWord(), true);
+});
