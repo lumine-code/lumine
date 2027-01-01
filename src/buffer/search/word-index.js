@@ -62,7 +62,11 @@ class WordIndex {
       this.extra = extra;
     }
     const generation = this.generation;
-    const cached = this.blocks.slice().sort((a, b) => a.start - b.start);
+    const lower = fold(query);
+    // A compact block covers only extensions of its original folded query.
+    const cached = this.blocks
+      .filter((block) => !block.prefix || lower.startsWith(block.prefix))
+      .sort((a, b) => a.start - b.start);
     const plan = [];
     let row = start,
       cursor = 0;
@@ -84,7 +88,6 @@ class WordIndex {
     const ascii = new RegExp("[a-zA-Z0-9" + escaped + "]+", "g");
     const unicode = new RegExp("[\\p{L}\\p{N}" + escaped + "]+", "gu");
     const words = new Map();
-    const lower = fold(query);
     const eligibility = new Map();
     let matchingSteps = 0;
     for (const item of plan) {
@@ -117,7 +120,6 @@ class WordIndex {
             if (options.signal?.aborted) return [];
           }
         }
-        if (generation === this.generation && !options.signal?.aborted) this.retain(block);
       }
       // Block words and relative positions are immutable. Extending a folded
       // query cannot make a previously rejected subsequence match. Keep one
@@ -125,6 +127,7 @@ class WordIndex {
       const previous = block.matches;
       const reusable = previous && lower.startsWith(previous.query);
       const unchanged = reusable && lower === previous.query;
+      let matchedOccurrences = 0;
       const matches = unchanged ? previous.words : [];
       for (const [word, positions] of reusable ? previous.words : block.words) {
         if ((++matchingSteps & 63) === 0 && performance.now() >= deadline) {
@@ -148,7 +151,10 @@ class WordIndex {
           if (eligibility.size < 4096) eligibility.set(word, accepted);
         }
         if (!accepted) continue;
-        if (lower && !unchanged) matches.push([word, positions]);
+        if (lower && !unchanged) {
+          matches.push([word, positions]);
+          matchedOccurrences += positions.length / 2;
+        }
         const first = lowerBound(positions, item.start - block.start, 0);
         const last = lowerBound(positions, item.end - block.start, 0);
         if (first === last) continue;
@@ -185,13 +191,18 @@ class WordIndex {
       }
       // Never publish a partial filter. Range clipping and locality belong to
       // the query result, not this whole-block candidate cache.
-      if (lower && !unchanged) block.matches = { query: lower, words: matches };
+      if (lower && !unchanged)
+        block.matches = { query: lower, words: matches, occurrences: matchedOccurrences };
+      if (!item.block && generation === this.generation && !options.signal?.aborted)
+        this.retain(block);
     }
     return rankWords(words, query, maxCount, { ...options, compact: true });
   }
 
   retain(block) {
-    if (block.units > MAX_UNITS || block.occurrences > MAX_OCCURRENCES) return;
+    if (block.units > MAX_UNITS) return;
+    block = fitOccurrenceBudget(block, MAX_OCCURRENCES);
+    if (!block) return;
     // Another request may have populated this same region while we yielded.
     this.blocks = this.blocks.filter(
       (other) => other.end <= block.start || other.start >= block.end,
@@ -201,19 +212,35 @@ class WordIndex {
       occurrences = 0;
     let keep = this.blocks.length;
     while (keep > 0) {
-      const candidate = this.blocks[keep - 1];
-      if (
-        this.blocks.length - keep >= MAX_BLOCKS ||
-        units + candidate.units > MAX_UNITS ||
-        occurrences + candidate.occurrences > MAX_OCCURRENCES
-      )
-        break;
+      const current = this.blocks[keep - 1];
+      if (this.blocks.length - keep >= MAX_BLOCKS || units + current.units > MAX_UNITS) break;
+      const candidate = fitOccurrenceBudget(current, MAX_OCCURRENCES - occurrences);
+      if (!candidate) break;
+      if (candidate !== current) this.blocks[keep - 1] = candidate;
       units += candidate.units;
       occurrences += candidate.occurrences;
       keep--;
     }
     if (keep) this.blocks.splice(0, keep);
   }
+}
+
+// A completed filter can outlive the full index. Keep all occurrences
+// of the qualifying words, including those outside the requested range.
+// In-flight queries may still need the original, unfiltered block.
+function fitOccurrenceBudget(block, remaining) {
+  if (block.occurrences <= remaining) return block;
+  const { start, end, units, matches } = block;
+  if (!matches || matches.occurrences > remaining) return;
+  return {
+    start,
+    end,
+    units,
+    prefix: matches.query,
+    words: matches.words,
+    occurrences: matches.occurrences,
+    matches,
+  };
 }
 
 function lowerBound(positions, row, column) {

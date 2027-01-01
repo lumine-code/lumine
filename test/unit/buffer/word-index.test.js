@@ -243,3 +243,113 @@ test("cache bounds survive browsing and long lines fall back to streaming scans"
   const [indexed, scan] = pair("candidate ".repeat(220000));
   await equivalent(indexed, scan);
 });
+
+test("extends a completed query through dense blocks without reading their rejected words again", async (t) => {
+  const rows = 1200;
+  const repeated = "zero ".repeat(120);
+  const text = Array.from(
+    { length: rows },
+    (_, i) => repeated + (i % 67 === 0 ? "atomRange atomMore" : "other") + "\r\n",
+  ).join("");
+  const input = new TextStore(text),
+    scan = new TextStore(text, { wordIndex: false });
+  const snapshot = input.getTextSnapshot(),
+    index = new WordIndex();
+  const lines = t.mock.fn((...args) => snapshot.lines(...args));
+  const check = async (query, start = 0, end = rows, extra = "_") => {
+    const position = { row: 101, column: 4 };
+    const result = await index.find({ lines }, start, end, query, extra, 20, { position });
+    const options = {
+      position,
+      maxCount: 20,
+      extraWordCharacters: extra,
+      range: { start: { row: start, column: 0 }, end: { row: end, column: 0 } },
+    };
+    assert.deepEqual(result, await scan.findWordCandidates(query, options));
+  };
+  await check("AT");
+  const calls = lines.mock.callCount();
+  assert.ok(calls > 0);
+  await check("atom", 10, 799);
+  await check("atoR", 0, 795);
+  await check("atomMore");
+  assert.equal(lines.mock.callCount(), calls, "re-read dense blocks on a refinement");
+  assert.ok(index.blocks.length <= 64);
+  assert.ok(index.blocks.reduce((n, b) => n + b.occurrences, 0) <= 100000);
+  await check("zero");
+  assert.ok(lines.mock.callCount() > calls, "a different prefix requires the complete words");
+  await check("at", 0, rows, "_z");
+  await check("");
+});
+
+test("reuses a complete miss on a long row until the row is edited", async (t) => {
+  const text = "stage ".repeat(110000) + "\npost\n";
+  const indexed = new TextStore(text),
+    scan = new TextStore(text, { wordIndex: false });
+  const index = new WordIndex();
+  const lines = t.mock.fn((...args) => indexed.getTextSnapshot().lines(...args));
+  const find = (query) => index.find({ lines }, 0, 2, query, "_", 20, {});
+  assert.deepEqual(await find("uni"), []);
+  const calls = lines.mock.callCount();
+  assert.deepEqual(await find("unit"), []);
+  assert.equal(lines.mock.callCount(), calls, "the complete miss should still cover this prefix");
+  for (const store of [indexed, scan])
+    store.setTextInRange({ start: { row: 0, column: 0 }, end: { row: 0, column: 0 } }, "unit ");
+  index.invalidate(0, 0, 0);
+  assert.deepEqual(
+    await find("unit"),
+    await scan.findWordCandidates("unit", { extraWordCharacters: "_", maxCount: 20 }),
+  );
+});
+
+test("keeps overlapping refinements independent when a compact block is reloaded", async () => {
+  const data = ("alpha beta gamma " + "a ".repeat(218) + "\n").repeat(720);
+  const [indexed, scan] = pair(data);
+  await equivalent(indexed, scan, "al");
+  await Promise.all(
+    ["alph", "b", "alpha", "ga", "a", "alp", "g", "z"].map((query) =>
+      equivalent(indexed, scan, query),
+    ),
+  );
+  for (const store of [indexed, scan])
+    store.setTextInRange(
+      { start: { row: 100, column: 2 }, end: { row: 100, column: 6 } },
+      "one\nasset\n",
+    );
+  for (const word of ["al", "asset", "g", "a", ""]) await equivalent(indexed, scan, word);
+});
+
+test("retains complete positions across a narrower query and a change of search origin", async () => {
+  const source = ("unitTest unitCase " + "0 ".repeat(820) + "\n").repeat(128);
+  const [indexed, scan] = pair(source);
+  await equivalent(indexed, scan, "un", { maxCount: 1, position: { row: 114, column: 3 } });
+  await equivalent(indexed, scan, "unitte", {
+    range: { start: { row: 30, column: 0 }, end: { row: 35, column: 0 } },
+    position: { row: 33, column: 4 },
+  });
+  await equivalent(indexed, scan, "UnitTest", { position: { row: 106, column: 1 } });
+  await equivalent(indexed, scan, "unitCase", { position: { row: 2, column: 3 } });
+  await equivalent(indexed, scan, "0");
+});
+
+test("never publishes a compact result when the source changes while being read", async () => {
+  const source = "a ".repeat(104000) + "\n";
+  const index = new WordIndex();
+  const controller = new AbortController();
+  const snapshot = new TextStore(source).getTextSnapshot();
+  const delayed = {
+    lines(start, end) {
+      index.invalidate(0, 0, 1);
+      controller.abort();
+      return snapshot.lines(start, end);
+    },
+  };
+  assert.deepEqual(
+    await index.find(delayed, 0, 1, "xyz", "_", 20, { signal: controller.signal }),
+    [],
+  );
+  assert.equal(index.blocks.length, 0);
+  const next = new TextStore("xyz " + source);
+  const result = await index.find(next.getTextSnapshot(), 0, 1, "xyz", "_", 20, {});
+  assert.equal(result[0].word, "xyz");
+});
