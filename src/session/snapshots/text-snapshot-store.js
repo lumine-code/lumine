@@ -110,7 +110,7 @@ class TextSnapshotStore {
     return operation;
   }
 
-  async prepareSnapshot(state, promoteRepeatedStrings) {
+  acquireWriteLease() {
     this.assertOpen();
     const lease = crypto.randomUUID();
     // Lease insertion and generation sampling cannot race the collector:
@@ -129,6 +129,12 @@ class TextSnapshotStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    return lease;
+  }
+
+  async prepareSnapshot(state, promoteRepeatedStrings) {
+    this.assertOpen();
+    let lease;
     const release = () => this.releaseLease(lease);
     const roots = new Set();
     let writer;
@@ -159,6 +165,9 @@ class TextSnapshotStore {
       await yieldTurn();
     };
     const writeText = async (tree) => {
+      // Plain state and empty trees have no nodes for the collector.
+      // Take the lease before consulting any cached node identities.
+      if (tree.length) lease ??= this.acquireWriteLease();
       const iterator = tree.snapshotNodes(this.known);
       let next;
       while (!(next = iterator.next()).done) {
@@ -256,12 +265,12 @@ class TextSnapshotStore {
       return {
         value,
         roots,
+        lease,
         release,
-        publishRepeatedStrings: repeatedStrings
-          ? () => {
-              this.repeatedStringSources = repeatedStrings;
-            }
-          : undefined,
+        committed: () => {
+          this.leases.delete(lease);
+          if (repeatedStrings) this.repeatedStringSources = repeatedStrings;
+        },
       };
     } catch (error) {
       // A failed batch must never leave cached identities claiming durability.
@@ -274,11 +283,14 @@ class TextSnapshotStore {
     }
   }
 
-  publishReferences(owner, key, roots) {
+  publishReferences(owner, key, { roots, lease }) {
     owner = owner.replace(/^"|"$/g, "");
     removeReferences(this.db, owner, key);
     const insert = this.db.prepare(`INSERT INTO ${ROOT_TABLE} VALUES (?, ?, ?)`);
     for (const hash of roots) insert.run(owner, key, hash);
+    // The roots replace the lease in the same transaction. Keep the
+    // local entry until COMMIT succeeds so a rollback can still release it.
+    if (lease) this.db.prepare(`DELETE FROM ${LEASE_TABLE} WHERE id = ?`).run(lease);
   }
 
   createReader() {

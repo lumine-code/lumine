@@ -47,22 +47,25 @@ function cloneSessionSnapshot(state) {
 
 // Stored records may have been produced by an older serializer. Always
 // recognize binary values, including escaped property names and whitespace.
-function parseSessionRecord(encoded) {
-  return restoreValues(JSON.parse(encoded));
+function parseSessionRecord(encoded, record) {
+  return restoreValues(JSON.parse(encoded), undefined, undefined, record);
 }
 
-function restoreValues(value, token, texts) {
+function restoreValues(value, token, texts, record) {
   if (!value || typeof value !== "object") return value;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const child = value[i];
-      if (child && typeof child === "object") value[i] = restoreValues(child, token, texts);
+      if (child && typeof child === "object") value[i] = restoreValues(child, token, texts, record);
     }
   } else {
     if (texts && Object.hasOwn(value, token)) return texts[value[token]];
+    if (record && value.type === "LumineTextSnapshot" && value.hash != null)
+      record.hasTextSnapshots = true;
     for (const key of Object.keys(value)) {
       const child = value[key];
-      if (child && typeof child === "object") value[key] = restoreValues(child, token, texts);
+      if (child && typeof child === "object")
+        value[key] = restoreValues(child, token, texts, record);
     }
     if (value.type === "Buffer") return Buffer.from(value.data);
   }

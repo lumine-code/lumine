@@ -54,6 +54,8 @@ Deletion runs in small transactions. Freed SQLite pages are reused by later save
 
 Text nodes remain reachable while any saved session references them. The maintenance child removes unreferenced nodes only when no live snapshot writer or reader holds a lease. Leases left by an exited process are reclaimable; a live or inaccessible process is conservatively protected, without a time-based expiry that could lose data during suspension or slow I/O. A collection generation invalidates in-memory persistence caches before another save, so a root still held by an editor can be written again after its old durable references were retired.
 
+Reading a missing key, plain state or an empty text snapshot requires no write to the lease table. The reader identifies references while decoding the stored record. For external text it acquires a lease before loading any nodes, then reads the record again if a collection could have intervened. A writer acquires its lease before consulting cached node identities. Publishing the roots and removing that lease share one transaction. If the transaction rolls back, cleanup releases the restored lease separately.
+
 ## Package storage
 
 Package preferences and histories use the lifecycle context's `context.globalState` and `context.workspaceState` stores. Both are loaded before synchronous `initialize(context)` and `activate(context)` run. Core scopes keys to the owning package; global values are shared across the profile, while project values are shared by windows with the same project roots. Empty projects use the restored window identity. See [Package storage](package-storage.md) for the API and concurrency contract.

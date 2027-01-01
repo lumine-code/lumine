@@ -731,3 +731,152 @@ test("oversized explicit text reads reject before traversing or joining chunks",
   }
   assert.equal(tree.slice(0, 10), "0123456789");
 });
+
+test("reads ordinary values without a write lock in both APIs", async (t) => {
+  const { store, directory } = fixture(t);
+  const old = JSON.stringify({
+    value: { items: [{ value: "LumineTextSnapshot" }, null], data: Buffer.from([1, 4]) },
+  });
+  store.db.prepare("INSERT INTO Snapshots1 VALUES (?,?)").run("ordinary", old);
+  const expected = { items: [{ value: "LumineTextSnapshot" }, null], data: Buffer.from([1, 4]) };
+  const concurrent = new DatabaseSync(path.join(directory, "session-store.db"));
+  store.db.exec("PRAGMA busy_timeout = 1");
+  try {
+    concurrent.exec("BEGIN IMMEDIATE");
+    assert.equal(await store.load("missing"), null);
+    assert.deepEqual(await store.load("ordinary"), expected);
+    assert.deepEqual(store.loadSync("ordinary"), expected);
+    assert.equal(store.loadSync("missing"), null);
+  } finally {
+    concurrent.close();
+  }
+});
+
+test("takes no snapshot leases for plain saves, index entries or empty trees", async (t) => {
+  const { store, directory } = fixture(t);
+  const index = new SQL("Index", 1, { storagePath: directory });
+  try {
+    store.db.exec(
+      "CREATE TRIGGER forbid_lease BEFORE INSERT ON TextSnapshotWriters1 BEGIN SELECT RAISE(FAIL,'unnecessary lease'); END",
+    );
+    await store.save("plain", { count: 2, text: "small" });
+    await store.saveWithIndex("empty", { tree: new PieceTree() }, index, "status");
+    assert.deepEqual(store.loadSync("plain"), { count: 2, text: "small" });
+    assert.equal((await store.load("empty")).tree.length, 0);
+    assert.equal(await index.load("status"), "empty");
+    assert.equal(store.textSnapshots.leases.size, 0);
+    await assert.rejects(
+      store.save("large", { tree: new PieceTree("document") }),
+      /unnecessary lease/,
+    );
+  } finally {
+    index.close();
+  }
+});
+
+for (const sync of [false, true])
+  test(
+    "recognizes escaped snapshot descriptors and recovers after collection during " +
+      (sync ? "a synchronous" : "an asynchronous") +
+      " read",
+    async (t) => {
+      const { store, directory } = fixture(t);
+      await store.save("value", { nodes: [new PieceTree("old text")] });
+      const escaped = store.db
+        .prepare("SELECT value FROM Snapshots1 WHERE key = 'value'")
+        .get()
+        .value.replace('"type"', '"\\u0074ype"')
+        .replace("LumineTextSnapshot", "Lum\\u0069neTextSnapshot");
+      store.db.prepare("UPDATE Snapshots1 SET value = ? WHERE key = 'value'").run(escaped);
+      assert.match(escaped, /\\u0074ype/);
+      const concurrent = new DatabaseSync(path.join(directory, "session-store.db"));
+      try {
+        const original = store.textSnapshots.retainRead.bind(store.textSnapshots);
+        let held = false;
+        t.mock.method(store.textSnapshots, "retainRead", () => {
+          assert.equal(held, false);
+          held = true;
+          concurrent
+            .prepare("UPDATE Snapshots1 SET value=? WHERE key='value'")
+            .run(JSON.stringify({ value: { nodes: ["fresh"] } }));
+          concurrent.exec("DELETE FROM TextSnapshotRoots1 WHERE key='value'");
+          assert.ok(pruneUnreferencedText(concurrent).removedTextNodes > 0);
+          return original();
+        });
+        const data = sync ? store.loadSync("value") : await store.load("value");
+        assert.equal(held, true);
+        assert.deepEqual(data, { nodes: ["fresh"] });
+        assert.equal(store.textSnapshots.leases.size, 0);
+      } finally {
+        concurrent.close();
+      }
+    },
+  );
+
+test("keeps nodes alive until a yielding read is complete and releases them on error", async (t) => {
+  const { store, directory } = fixture(t);
+  const text = "line\r\n😀\ud800".repeat(90000);
+  await store.save("current", { value: new PieceTree(text) });
+  const other = new SQL("Snapshots", 1, { storagePath: directory });
+  try {
+    const pending = store.load("current");
+    assert.equal(store.textSnapshots.leases.size, 1);
+    await other.delete("current");
+    assert.equal(pruneUnreferencedText(other.db).removedTextNodes, 0);
+    assert.equal((await pending).value.toString(), text);
+    assert.equal(store.textSnapshots.leases.size, 0);
+    assert.ok(pruneUnreferencedText(other.db).removedTextNodes > 0);
+    const broken = {
+      value: { type: "LumineTextSnapshot", version: 1, length: 3, lines: 1, hash: "9".repeat(64) },
+    };
+    other.db.prepare("INSERT INTO Snapshots1 VALUES (?,?)").run("bad", JSON.stringify(broken));
+    await assert.rejects(store.load("bad"), /Missing text snapshot node/);
+    assert.throws(() => store.loadSync("bad"), /Missing text snapshot node/);
+    assert.equal(other.db.prepare("SELECT count(*) AS n FROM TextSnapshotWriters1").get().n, 0);
+  } finally {
+    other.close();
+  }
+});
+
+test("retires the lease with the roots and cleans up after failed publication", async (t) => {
+  const { store, directory } = fixture(t);
+  const index = new SQL("Index", 1, { storagePath: directory });
+  const active = () => store.db.prepare("SELECT count(*) AS n FROM TextSnapshotWriters1").get().n;
+  try {
+    const exec = store.db.exec.bind(store.db);
+    let published = false,
+      fail = false;
+    t.mock.method(store.db, "exec", (sql) => {
+      if (sql === "COMMIT" && published) {
+        published = false;
+        assert.equal(active(), 0);
+        if (fail) throw new Error("commit rejected");
+      }
+      return exec(sql);
+    });
+    const beforeCommit = () => {
+      assert.equal(active(), 1);
+      published = true;
+    };
+    await store.save("state", { text: new PieceTree("original") }, { beforeCommit });
+    await store.saveWithIndex("state", { text: new PieceTree("new") }, index, "session", {
+      beforeCommit,
+    });
+    assert.equal(active(), 0);
+    fail = true;
+    await assert.rejects(
+      store.saveWithIndex("other", { text: new PieceTree("orphan") }, index, "session", {
+        beforeCommit,
+      }),
+      /commit rejected/,
+    );
+    assert.equal(active(), 0);
+    assert.equal(store.textSnapshots.leases.size, 0);
+    assert.equal(index.loadSync("session"), "state");
+    assert.equal(store.loadSync("state").text.toString(), "new");
+    assert.equal(await store.load("other"), null);
+    assert.ok(pruneUnreferencedText(store.db).removedTextNodes > 0);
+  } finally {
+    index.close();
+  }
+});

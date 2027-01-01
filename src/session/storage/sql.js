@@ -83,13 +83,13 @@ module.exports = class SQLStateStore {
           key,
           JSON.stringify({ value: prepared.value, storedAt: new Date().toString() }),
         );
-        this.textSnapshots.publishReferences(this.tableName, key, prepared.roots);
+        this.textSnapshots.publishReferences(this.tableName, key, prepared);
         this.db.exec("COMMIT");
       } catch (error) {
         this.db.exec("ROLLBACK");
         throw error;
       }
-      prepared.publishRepeatedStrings?.();
+      prepared.committed();
       return result;
     } finally {
       prepared.release();
@@ -112,7 +112,7 @@ module.exports = class SQLStateStore {
         key,
         JSON.stringify({ value: prepared.value, storedAt }),
       );
-      this.textSnapshots.publishReferences(this.tableName, key, prepared.roots);
+      this.textSnapshots.publishReferences(this.tableName, key, prepared);
       exec(
         this.db,
         `REPLACE INTO ${indexStore.tableName} VALUES (?, ?)`,
@@ -121,7 +121,7 @@ module.exports = class SQLStateStore {
       );
       this.db.exec("COMMIT");
       transaction = false;
-      prepared.publishRepeatedStrings?.();
+      prepared.committed();
       return true;
     } catch (error) {
       try {
@@ -135,30 +135,52 @@ module.exports = class SQLStateStore {
     }
   }
 
-  async load(key) {
-    if (!this.db) return null;
+  // Package preferences, navigation state and empty lookups do not need a
+  // write lock. While decoding, notice real snapshot descriptors including
+  // those in older JSON with escaped property names. If another window
+  // collected nodes before we acquired the lease, read the current value
+  // again with the lease held.
+  readForRestore(key) {
+    const record = {};
+    const generation = this.textSnapshots.generation;
+    const value = this.readValue(key, record);
+    if (!record.hasTextSnapshots) return { value };
     const release = this.textSnapshots.retainRead();
     try {
-      return await this.textSnapshots.restore(this.readValue(key));
-    } finally {
+      return {
+        value: generation === this.textSnapshots.readGeneration() ? value : this.readValue(key),
+        release,
+      };
+    } catch (error) {
       release();
+      throw error;
+    }
+  }
+
+  async load(key) {
+    if (!this.db) return null;
+    const { value, release } = this.readForRestore(key);
+    try {
+      return await this.textSnapshots.restore(value);
+    } finally {
+      release?.();
     }
   }
 
   loadSync(key) {
     if (!this.db) return null;
-    const release = this.textSnapshots.retainRead();
+    const { value, release } = this.readForRestore(key);
     try {
-      return this.textSnapshots.restoreSync(this.readValue(key));
+      return this.textSnapshots.restoreSync(value);
     } finally {
-      release();
+      release?.();
     }
   }
 
-  readValue(key) {
+  readValue(key, record) {
     const result = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
     if (!result) return null;
-    const parsed = parseSessionRecord(result.value);
+    const parsed = parseSessionRecord(result.value, record);
     return parsed?.value;
   }
 
