@@ -1,4 +1,5 @@
 const { Emitter } = require("@lumine-code/event-kit");
+const classTokens = require("../../ui/class-tokens");
 
 /**
  * @public
@@ -60,7 +61,7 @@ module.exports = class Panel {
     if (!this.element) {
       this.element = document.createElement("lumine-panel");
       this.syncElementVisibility();
-      if (this.className) this.element.classList.add(...this.className.split(" "));
+      if (this.className) this.element.classList.add(...classTokens(this.className));
       this.element.appendChild(this.viewRegistry.getView(this.item));
     }
     return this.element;

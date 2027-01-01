@@ -4,6 +4,7 @@ const EventKit = require("@lumine-code/event-kit");
 const tooltipComponentsByElement = new WeakMap();
 const suppressedTitles = new WeakMap();
 const listen = require("./delegated-listener");
+const classTokens = require("./class-tokens");
 
 // This tooltip class is derived from Bootstrap 3, but modified to not require
 // jQuery, which is an expensive dependency we want to eliminate.
@@ -495,7 +496,7 @@ Tooltip.prototype.setContent = function () {
   const tip = this.getTooltipElement();
 
   if (this.options.class) {
-    tip.classList.add(this.options.class);
+    tip.classList.add(...classTokens(this.options.class));
   }
 
   const inner = tip.querySelector(".tooltip-inner");

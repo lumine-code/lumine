@@ -14,6 +14,18 @@ describe("PanelContainer", () => {
     container = new PanelContainer({ viewRegistry: lumine.views });
   });
 
+  it("mounts a panel with separators and repeated classes before attaching its item", (t) => {
+    const item = document.createElement("div");
+    const className = "  tool-window  narrow\ttop-align\ntool-window   ";
+    const panel = new Panel({ item, className }, lumine.views);
+    t.after(() => panel.destroy());
+    container.addPanel(panel);
+    const element = panel.getElement();
+    assert.ok(element.matches(".tool-window.narrow.top-align"));
+    assert.equal(panel.getClassName(), className);
+    assert.ok(element.contains(item));
+  });
+
   it("presents panels registered before its lazy DOM is created", () => {
     const item = document.createElement("div");
     const panel = new Panel({ item }, lumine.views);

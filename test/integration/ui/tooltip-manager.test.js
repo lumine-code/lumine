@@ -638,6 +638,20 @@ describe("TooltipManager", () => {
     });
 
     describe("when the trigger is 'manual'", () => {
+      it("keeps the normal tooltip class alongside several supplied classes", (t) => {
+        const disposable = manager.add(element, {
+          title: "Title",
+          trigger: "manual",
+          class: "  compact\tcustom-title\ncompact ",
+        });
+        t.after(() => disposable.dispose());
+        const tip = document.querySelector(".tooltip.compact.custom-title");
+        assert.ok(tip);
+        assert.equal(tip.textContent, "Title");
+        disposable.dispose();
+        assert.equal(tip.isConnected, false);
+      });
+
       it("creates a tooltip immediately and hides it on click", () => {
         const disposable = manager.add(element, {
           title: "Title",

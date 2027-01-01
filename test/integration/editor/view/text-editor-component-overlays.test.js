@@ -245,6 +245,40 @@ describe("TextEditorComponent", () => {
       return { component, element, editor, item, decoration, overlay };
     }
 
+    it("applies whitespace-separated overlay classes without erasing a package class", () => {
+      const { component, item, overlay, decoration } = mountOverlay();
+      const wrapper = overlay.element;
+      wrapper.classList.add("outside");
+      const apply = (className) => {
+        decoration.setProperties({ type: "overlay", item, class: className });
+        component.updateSync();
+        assert.ok(item.parentElement === wrapper, "the placement wrapper must stay mounted");
+        return Array.from(wrapper.classList).sort();
+      };
+      assert.deepEqual(apply("  first\tsecond\nfirst  "), ["first", "outside", "second"]);
+      assert.deepEqual(apply("second third"), ["outside", "second", "third"]);
+      assert.deepEqual(apply(""), ["outside"]);
+      assert.deepEqual(apply("a\u00a0b"), ["a\u00a0b", "outside"]);
+      assert.deepEqual(apply(undefined), ["outside"]);
+    });
+
+    it("mounts an overlay with more than one class on its first render", () => {
+      const { component, editor } = buildComponent({
+        width: 200,
+        height: 300,
+        updatedSynchronously: true,
+      });
+      const item = buildOverlayItem();
+      editor.decorateMarker(editor.markScreenPosition([4, 5]), {
+        type: "overlay",
+        item,
+        class: "one two",
+      });
+      component.updateSync();
+      assert.equal(item.parentElement.localName, "lumine-overlay");
+      assert.ok(item.parentElement.matches(".one.two"));
+    });
+
     it("leaves a stationary overlay untouched across editor updates", (t) => {
       const { component, item, overlay } = mountOverlay();
       component.updateSync();

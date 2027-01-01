@@ -1,8 +1,10 @@
+const classNames = require("../../../ui/class-tokens");
+
 module.exports = class OverlayComponent {
   constructor(props) {
     this.props = props;
     this.element = props.element.ownerDocument.createElement("lumine-overlay");
-    if (this.props.className != null) this.element.classList.add(this.props.className);
+    if (props.className) this.element.className = props.className;
     this.element.appendChild(this.props.element);
     this.element.style.position = "fixed";
     // No z-index here: `lumine-overlay` carries one in core-ui, and an inline
@@ -77,9 +79,12 @@ module.exports = class OverlayComponent {
       this.element.style.top = this.props.pixelTop + "px";
     if (this.props.pixelLeft != null && this.props.pixelLeft !== oldProps.pixelLeft)
       this.element.style.left = this.props.pixelLeft + "px";
-    if (newProps.className !== oldProps.className) {
-      if (oldProps.className != null) this.element.classList.remove(oldProps.className);
-      if (newProps.className != null) this.element.classList.add(newProps.className);
+    if (this.props.className !== oldProps.className) {
+      const classes = this.element.classList;
+      const previous = classNames(oldProps.className);
+      const next = classNames(this.props.className);
+      if (previous.length) classes.remove(...previous);
+      if (next.length) classes.add(...next);
     }
     this.applyAnchor(oldProps);
 

@@ -582,6 +582,27 @@ describe("TextEditorComponent", () => {
       }
     });
 
+    it("flashes multiple classes only once per token and clears them together", async () => {
+      const { component, element, editor } = buildComponent({
+        height: 200,
+        updatedSynchronously: true,
+      });
+      const marker = editor.markScreenRange([
+        [2, 4],
+        [3, 4],
+      ]);
+      const decoration = editor.decorateMarker(marker, { type: "highlight", class: "kept" });
+      decoration.flash("  first\tsecond\nfirst ", 40);
+      component.updateSync();
+      const highlight = element.querySelector(".highlight.kept");
+      assert.ok(highlight?.matches(".first.second"));
+      await conditionPromise(() => !highlight.matches(".first,.second"));
+      assert.ok(highlight.matches(".highlight.kept"));
+      decoration.flash("  ", 40);
+      component.updateSync();
+      assert.ok(highlight.matches(".highlight.kept"));
+    });
+
     it("can flash highlight decorations", async () => {
       const { component, element, editor } = buildComponent({
         rowsPerTile: 3,

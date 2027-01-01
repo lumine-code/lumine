@@ -1,3 +1,5 @@
+const classTokens = require("../../../ui/class-tokens");
+
 module.exports = class HighlightsComponent {
   constructor(props) {
     this.props = {};
@@ -187,6 +189,10 @@ class HighlightComponent {
 
   performFlash() {
     const { flashClass, flashDuration } = this.props;
+    for (const token of new Set(classTokens(flashClass))) this.flashToken(token, flashDuration);
+  }
+
+  flashToken(flashClass, flashDuration) {
     if (!this.flashStatesByClassName) this.flashStatesByClassName = new Map();
 
     const restart = this.element.classList.contains(flashClass);
