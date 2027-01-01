@@ -315,14 +315,21 @@ module.exports = class TextEditorComponent {
       // fresh ownership supersedes the model change currently being applied.
       if (this.props.model !== previousProps.model || this.blockDecorationOwner) return;
       this.takeOverScroll();
-      this.pendingScrollLeftColumn = null;
       updateCycle.cancelOffscreenSyntax(this);
       updateCycle.cancelScheduledRender(this);
       this.preparingOffscreenLines = false;
       previousProps.model.component = null;
       previousProps.model.setVisible(false);
+      if (this.props.model !== previousProps.model || this.blockDecorationOwner) return;
       props.model.component = this;
       this.props = props;
+      // A replacement model starts a new coordinate space, even if the
+      // element stays visible and will not receive another didShow.
+      this.scrollTop = this.scrollLeft = 0;
+      this.scrollTopPending = this.scrollLeftPending = true;
+      this.derivedDimensionsCache = {};
+      this.pendingScrollTopRow = props.model.initialScrollTopRow;
+      this.pendingScrollLeftColumn = props.model.initialScrollLeftColumn;
       this.pendingScrollAnchorState = props.model.takeInitialScrollAnchor();
       this.preservedScrollTop = 0;
       this.bindBlockDecorationLifetime();
@@ -333,6 +340,13 @@ module.exports = class TextEditorComponent {
       // listener can bind a new model while the element is still in the DOM.
       if (!this.attached && this.element.isConnected && !this.props.model.isDestroyed()) {
         this.didAttach();
+      }
+      if (this.props.model !== props.model) return;
+      if (this.visible && (this.pendingScrollTopRow > 0 || this.pendingScrollLeftColumn > 0)) {
+        this.updateSync();
+        if (this.props.model !== props.model) return;
+        this.flushPendingLogicalScrollPosition();
+        if (this.props.model !== props.model) return;
       }
       this.element.emitter.emit("did-change-model", previousProps.model);
     } else {

@@ -59,6 +59,7 @@ module.exports = {
   },
 
   flushPendingLogicalScrollPosition(view) {
+    const { model } = view.props;
     let changedScrollTop = false;
     if (view.pendingScrollAnchor) {
       // May decline (and stay pending) while the container has no real height;
@@ -73,17 +74,22 @@ module.exports = {
         changedScrollTop = view.restoreScrollAnchor(view.pendingScrollAnchorState.snapshot());
       }
     } else if (view.pendingScrollTopRow > 0) {
-      changedScrollTop = view.setScrollTopRow(view.pendingScrollTopRow, false);
+      const row = view.pendingScrollTopRow;
       view.pendingScrollTopRow = null;
+      changedScrollTop = view.setScrollTopRow(row, false);
     }
 
+    // The row callback may have selected a different document with its
+    // own initial position, or explicitly revealed a newer column.
+    if (view.props.model !== model || model.isDestroyed()) return;
     let changedScrollLeft = false;
     if (view.pendingScrollLeftColumn > 0) {
-      changedScrollLeft = view.setScrollLeftColumn(view.pendingScrollLeftColumn, false);
+      const column = view.pendingScrollLeftColumn;
       view.pendingScrollLeftColumn = null;
+      changedScrollLeft = view.setScrollLeftColumn(column, false);
     }
 
-    if (changedScrollTop || changedScrollLeft) {
+    if (view.props.model === model && (changedScrollTop || changedScrollLeft)) {
       view.updateSync();
     }
   },

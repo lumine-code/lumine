@@ -424,7 +424,10 @@ class TextEditorElement extends HTMLElement {
 
   setScrollLeft(scrollLeft) {
     const component = this.getComponent();
-    if (scrollLeft != null && !Number.isNaN(scrollLeft)) component.nativeScroll?.overrideAxis(true);
+    if (scrollLeft != null && !Number.isNaN(scrollLeft)) {
+      component.pendingScrollLeftColumn = null;
+      component.nativeScroll?.overrideAxis(true);
+    }
     component.setScrollLeft(scrollLeft);
     component.scheduleUpdate();
   }
@@ -436,7 +439,10 @@ class TextEditorElement extends HTMLElement {
   setScrollRight(scrollRight) {
     const component = this.getComponent();
     const request = scrollRight !== undefined && !Number.isNaN(scrollRight);
-    if (request) component.nativeScroll?.overrideAxis(true);
+    if (request) {
+      component.pendingScrollLeftColumn = null;
+      component.nativeScroll?.overrideAxis(true);
+    }
     const changed = component.setScrollRight(scrollRight);
     if (changed || (request && component.nativeScroll)) component.scheduleUpdate();
     return changed;
