@@ -206,9 +206,49 @@ function didMouseDownOnContent(view, event) {
       break;
   }
 
-  const extend = (event) => {
+  // A provider can insert a width-changing inline hint after the last
+  // scroll. Track just the row under an extended single-click selection.
+  // A plain click, gutter drag and word/line selections keep their own rules.
+  let hit;
+  const stillSelected = () =>
+    hit.selection === model.getLastSelection() &&
+    hit.revision === model.getBuffer().getTextRevision() &&
+    hit.tail.isEqual(hit.selection.getTailBufferPosition()) &&
+    hit.position.isEqual(hit.selection.getHeadScreenPosition());
+  const hitChanged = () => {
+    if (!hit) return false;
+    const line = view.lineComponentForRow(hit.position.row);
+    return (
+      line &&
+      (line.props.screenLine !== hit.screenLine ||
+        line.props.textDecorations !== hit.decorations ||
+        line.element.getAttribute("style") !== hit.style) &&
+      stillSelected()
+    );
+  };
+  const extend = (event, recheck = false) => {
+    const owner = view.stopDragging;
+    const previous = hit?.position;
     const position = view.screenPositionForMouseEvent(event);
-    if (!ownsSelection(view, model, dragWindow)) return;
+    if (!ownsSelection(view, model, dragWindow) || view.stopDragging !== owner) return;
+    // A hit test may have synchronously published another selection.
+    if (recheck && (previous !== hit.position || !stillSelected())) return;
+    if (detail === 1) {
+      if (!hit) {
+        const selection = model.getLastSelection();
+        hit = {
+          selection,
+          tail: selection.getTailBufferPosition(),
+          revision: model.getBuffer().getTextRevision(),
+        };
+      }
+      const line = view.lineComponentForRow(position.row);
+      hit.position = position;
+      hit.screenLine = line?.props.screenLine;
+      hit.decorations = line?.props.textDecorations;
+      hit.style = line?.element.getAttribute("style");
+      if (recheck && previous.isEqual(position)) return;
+    }
     model.selectToScreenPosition(position, {
       suppressSelectionMerge: true,
       autoscroll: false,
@@ -219,6 +259,7 @@ function didMouseDownOnContent(view, event) {
     dragWindow,
     initialEvent: event,
     extend,
+    hitChanged: detail === 1 ? hitChanged : null,
     didDrag: (event, moved = true, elapsed) =>
       dragSelection(view, event, moved, extend, false, elapsed),
     didStopDragging: (pending) => {
@@ -319,6 +360,7 @@ function handleMouseDragUntilMouseUp(
   {
     initialEvent,
     extend,
+    hitChanged,
     didDrag,
     didStopDragging,
     model = view.props.model,
@@ -399,6 +441,32 @@ function handleMouseDragUntilMouseUp(
   };
   const vertical = view.element.onDidChangeScrollTop?.(didScroll);
   const horizontal = view.element.onDidChangeScrollLeft?.(didScroll);
+  let recheck;
+  const layout =
+    hitChanged &&
+    view.element.onDidLayoutVisibleLines(() => {
+      if (
+        view.stopDragging !== stop ||
+        !pointer ||
+        processed !== pointer ||
+        !current() ||
+        !hitChanged()
+      )
+        return;
+      // Leave the render pass before hit testing. An intervening motion
+      // or a newer selection takes precedence over this geometry update.
+      recheck ??= new AnimationFrame();
+      recheck.schedule(dragWindow, () => {
+        if (
+          view.stopDragging === stop &&
+          processed === pointer &&
+          current() &&
+          hitChanged() &&
+          view.isVisible()
+        )
+          extend(pointer, true);
+      });
+    });
 
   const stop = (event) => {
     if (view.stopDragging !== stop) return;
@@ -445,6 +513,8 @@ function handleMouseDragUntilMouseUp(
     frame.dispose();
     vertical?.dispose();
     horizontal?.dispose();
+    layout?.dispose();
+    recheck?.dispose();
     dragWindow.removeEventListener("mousemove", didMouseMove);
     dragWindow.removeEventListener("mouseup", stop, { capture: true });
     dragWindow.removeEventListener("blur", stop);
@@ -452,6 +522,10 @@ function handleMouseDragUntilMouseUp(
       // Mouseup can precede the frame for the final move or scroll. Apply that
       // endpoint without advancing autoscroll or replaying a cancelled drag.
       const pending = applyEndpoint && processed !== pointer && current() && view.isVisible();
+      if (!pending && released && current() && hitChanged?.() && view.isVisible()) {
+        extend(pointer, true);
+        if (view.stopDragging || !current()) return;
+      }
       didStopDragging(pending ? pointer : undefined);
     }
     // A normally timed release keeps its ordinary momentum. A delayed

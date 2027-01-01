@@ -769,6 +769,185 @@ describe("Native document scrolling", () => {
     }
   });
 
+  for (const timing of ["layout", "release"]) {
+    it(
+      "rechecks a held selection at " + timing + " when an inline label arrives after scrollend",
+      async (t) => {
+        const { editor, view, port, element } = mount(t, { wheelScrollMultiplier: 1 });
+        editor.setText(("0123456789".repeat(12) + "\n").repeat(400));
+        element.setUpdatedSynchronously(false);
+        const style = document.createElement("style");
+        style.textContent =
+          ".late-selection-label::before { content: 'new inline label'; display: inline-block; width: 110px; }";
+        document.head.append(style);
+        t.after(() => style.remove());
+        view.updateSync();
+        const bounds = view.refs.contentViewport.getBoundingClientRect();
+        const at = {
+          clientX: Math.floor(bounds.left + 125),
+          clientY: Math.floor(bounds.top + 110),
+        };
+        const anchor = view.screenPositionForMouseEvent(at);
+        view.didMouseDownOnContent({ ...at, button: 0, buttons: 1, detail: 1 });
+        t.after(() => view.stopDragging?.());
+        port.scrollTo({ top: 500, behavior: "instant" });
+        await waitForFrames(
+          () => view.getScrollTop() === 500 && !view.nativeScroll.active,
+          "settle before adding a label",
+        );
+        await frame();
+        const previous = editor.getCursorScreenPosition();
+        const row = previous.row;
+        const marker = editor.markScreenRange([
+          [row, 4],
+          [row, 5],
+        ]);
+        editor.decorateMarker(marker, { type: "text", class: "late-selection-label" });
+        view.updateSync();
+        const wanted = view.screenPositionForMouseEvent(at);
+        assert.equal(wanted.row, row);
+        assert(wanted.column < previous.column);
+        if (timing === "layout") {
+          await frame();
+          await frame();
+          assert.deepEqual(editor.getCursorScreenPosition(), wanted);
+          marker.destroy();
+          view.updateSync();
+          await frame();
+          await frame();
+          assert.deepEqual(editor.getCursorScreenPosition(), previous);
+        }
+        window.dispatchEvent(new MouseEvent("mouseup", at));
+        await frame();
+        assert.deepEqual(editor.getCursorScreenPosition(), timing === "layout" ? previous : wanted);
+        assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+        assert.equal(view.getScrollTop(), 500);
+        assert.equal(view.stopDragging, null);
+      },
+    );
+  }
+
+  for (const direction of [-1, 1]) {
+    it(
+      "uses the settled glyphs when releasing a stationary pointer after a " +
+        (direction > 0 ? "downward" : "reverse") +
+        " wheel move",
+      async (t) => {
+        const { editor, view, element, port } = mount(t, { wheelScrollMultiplier: 1 });
+        editor.setText(("0123456789".repeat(12) + "\n").repeat(400));
+        element.setScrollTop(2000);
+        element.setUpdatedSynchronously(false);
+        view.updateSync();
+        const bounds = view.refs.contentViewport.getBoundingClientRect();
+        const at = {
+          clientX: Math.floor(bounds.left + 125),
+          clientY: Math.floor(bounds.top + 110),
+        };
+        const anchor = view.screenPositionForMouseEvent(at);
+        view.didMouseDownOnContent({ ...at, button: 0, buttons: 1, detail: 1 });
+        t.after(() => view.stopDragging?.());
+        const target = 2000 + direction * 520;
+        port.scrollTo({ top: target, behavior: "instant" });
+        await waitForFrames(
+          () => view.getScrollTop() === target && !view.nativeScroll.active,
+          "settle the stationary drag",
+        );
+        await frame();
+        const prior = editor.getCursorScreenPosition();
+        assert.equal(prior.row, anchor.row + direction * 26);
+        const line = view.lineComponentForRow(prior.row).element;
+        // A late style or syntax change can alter widths after the last
+        // scroll and before mouseup, without a final pointer move.
+        line.style.letterSpacing = "6px";
+        const wanted = view.screenPositionForMouseEvent(at);
+        assert.equal(wanted.row, prior.row);
+        assert.ok(wanted.column < prior.column, "the line relaid out under the stationary pointer");
+        window.dispatchEvent(new MouseEvent("mouseup", at));
+        assert.deepEqual(editor.getLastSelection().getHeadScreenPosition(), wanted);
+        assert.deepEqual(editor.getLastSelection().getTailScreenPosition(), anchor);
+        assert.equal(editor.getLastSelection().isReversed(), direction < 0);
+        assert.equal(view.getScrollTop(), target);
+      },
+    );
+  }
+
+  it("does not apply the same endpoint again when its last hit is still current", async (t) => {
+    const { editor, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const bounds = view.refs.contentViewport.getBoundingClientRect();
+    const at = { clientX: Math.floor(bounds.left + 15), clientY: Math.floor(bounds.top + 110) };
+    view.didMouseDownOnContent({ ...at, button: 0, buttons: 1, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    port.scrollTo({ top: 500, behavior: "instant" });
+    await waitForFrames(
+      () => view.getScrollTop() === 500 && !view.nativeScroll.active,
+      "finish the wheel before release",
+    );
+    await frame();
+    const previous = editor.getSelectedBufferRange();
+    assert(!previous.isEmpty());
+    const apply = t.mock.method(editor, "selectToScreenPosition");
+    window.dispatchEvent(new MouseEvent("mouseup", at));
+    assert.deepEqual(editor.getSelectedBufferRange(), previous);
+    assert.equal(apply.mock.callCount(), 0);
+  });
+
+  it("preserves a newer selection made after a wheel drag came to rest", async (t) => {
+    const { editor, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const bounds = view.refs.contentViewport.getBoundingClientRect();
+    const at = { clientX: Math.floor(bounds.left + 40), clientY: Math.floor(bounds.top + 110) };
+    view.didMouseDownOnContent({ ...at, button: 0, buttons: 1, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    port.scrollTo({ top: 500, behavior: "instant" });
+    await waitForFrames(
+      () => view.getScrollTop() === 500 && !view.nativeScroll.active,
+      "finish scrolling",
+    );
+    await frame();
+    const row = editor.getCursorScreenPosition().row;
+    const line = view.lineComponentForRow(row).element;
+    editor.setSelectedScreenRange(
+      [
+        [row - 1, 1],
+        [row + 1, 3],
+      ],
+      { reversed: true, autoscroll: false },
+    );
+    const previous = editor.getSelectedBufferRange();
+    line.style.letterSpacing = "6px";
+    window.dispatchEvent(new MouseEvent("mouseup", at));
+    assert.deepEqual(editor.getSelectedBufferRange(), previous);
+    assert.equal(editor.getLastSelection().isReversed(), true);
+  });
+
+  it("preserves a selection replaced synchronously by the final layout read", async (t) => {
+    const { editor, view, port } = mount(t, { wheelScrollMultiplier: 1 });
+    const bounds = view.refs.contentViewport.getBoundingClientRect();
+    const at = { clientX: Math.floor(bounds.left + 42), clientY: Math.floor(bounds.top + 110) };
+    view.didMouseDownOnContent({ ...at, button: 0, buttons: 1, detail: 1 });
+    t.after(() => view.stopDragging?.());
+    port.scrollTo({ top: 500, behavior: "instant" });
+    await waitForFrames(() => view.getScrollTop() === 500 && !view.nativeScroll.active);
+    await frame();
+    const row = editor.getCursorScreenPosition().row;
+    view.lineComponentForRow(row).element.style.letterSpacing = "6px";
+    const expected = [
+      [row - 2, 1],
+      [row - 1, 2],
+    ];
+    const measure = view.screenPositionForMouseEvent;
+    const hit = t.mock.method(view, "screenPositionForMouseEvent", function (event) {
+      const position = measure.call(this, event);
+      editor.setSelectedScreenRange(expected, { reversed: true, autoscroll: false });
+      return position;
+    });
+    window.dispatchEvent(new MouseEvent("mouseup", at));
+    await frame();
+    assert.equal(hit.mock.callCount(), 1);
+    assert.deepEqual(editor.getSelectedScreenRange().serialize(), expected);
+    assert.equal(editor.getLastSelection().isReversed(), true);
+    assert.equal(view.stopDragging, null);
+  });
+
   it("tracks a held pointer across native scrolls on both axes and stops on release", async (t) => {
     const { editor, element, view, port } = mount(t, { wheelScrollMultiplier: 1 });
     editor.setText(("0123456789".repeat(16) + "\n").repeat(400));
