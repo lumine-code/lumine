@@ -5,6 +5,159 @@ const { useEditorComponents, assertPixels } = require("../../../helpers/editor-c
 describe("grouped single-row highlights", () => {
   const { buildComponent } = useEditorComponents();
 
+  it("keeps a group through a moving selection and repaints a moved or retired member", (t) => {
+    const { editor, element, component } = buildComponent({
+      text: "a😀 one שלום two\nsecond line\nmore",
+      width: 450,
+      height: 150,
+    });
+    const layer = editor.addMarkerLayer();
+    const marker = layer.markBufferRange([
+      [0, 1],
+      [0, 10],
+    ]);
+    layer.markBufferRange([
+      [0, 12],
+      [0, 15],
+    ]);
+    editor.decorateMarkerLayer(layer, {
+      type: "highlight",
+      class: "matched",
+      groupHighlights: true,
+    });
+    editor.setSelectedBufferRange([
+      [1, 0],
+      [1, 1],
+    ]);
+    component.updateSync();
+    const path = element.querySelector("svg.matched path");
+    const original = path.getAttribute("d");
+    const groups = t.mock.method(component.highlightsComponent, "updateGroups");
+    editor.setSelectedBufferRange([
+      [1, 0],
+      [1, 6],
+    ]);
+    component.updateSync();
+    assert.equal(editor.getSelectedText(), "second");
+    assert.equal(groups.mock.callCount(), 0);
+    assert.equal(path.getAttribute("d"), original);
+    marker.setBufferRange([
+      [0, 3],
+      [0, 6],
+    ]);
+    component.updateSync();
+    const moved = path.getAttribute("d");
+    assert.notEqual(moved, original);
+    marker.destroy();
+    component.updateSync();
+    assert.notEqual(path.getAttribute("d"), moved);
+    layer.destroy();
+    component.updateSync();
+    assert.equal(path.isConnected, false);
+  });
+
+  it("measures coincident ranges once per pass and refreshes after a style change", (t) => {
+    const { editor, element, component } = buildComponent({
+      text: "abc xyz אבג def ghi\nMore words on the next line.",
+      width: 520,
+      height: 160,
+    });
+    const marks = [];
+    for (let i = 0; i < 48; i++) {
+      const marker = editor.markBufferRange(
+        [
+          [0, 1],
+          [0, 9],
+        ],
+        { reversed: i % 2 === 1 },
+      );
+      editor.decorateMarker(marker, {
+        type: "highlight",
+        class: "echo-" + i,
+        groupHighlights: i % 3 === 0,
+      });
+      marks.push(marker);
+    }
+    component.updateSync();
+    const line = component.lineComponentForRow(0).element;
+    const regions = () =>
+      component.decorationsToRender.highlights.filter((item) =>
+        item.className?.startsWith("echo-"),
+      );
+    const rangePrototype = element.ownerDocument.defaultView.Range.prototype;
+    const measure = t.mock.method(rangePrototype, "getClientRects");
+    const read = () => {
+      measure.mock.resetCalls();
+      component.updateSync();
+      const entries = regions();
+      assert.equal(entries.length, 48);
+      for (const entry of entries) assert.deepEqual(entry.startRects, entries[0].startRects);
+      const calls = measure.mock.calls.filter((call) => line.contains(call.this.startContainer));
+      assert.ok(
+        calls.length > 0 && calls.length < 5,
+        "one set of runs per line, got " + calls.length,
+      );
+      return entries[0].startRects;
+    };
+    const first = read();
+    line.style.letterSpacing = "3px";
+    const second = read();
+    assert.notDeepEqual(first, second);
+    marks[17].setBufferRange([
+      [0, 2],
+      [0, 4],
+    ]);
+    component.updateSync();
+    const changed = regions().find((item) => item.className === "echo-17");
+    assert.notDeepEqual(changed.startRects, second);
+    assert.equal(element.querySelectorAll("div.echo-17.highlight").length, 1);
+    editor.insertText("z");
+    component.updateSync();
+    assert.equal(regions().length, 48);
+  });
+
+  it("leaves stable horizontal runs alone without skipping class changes, movement or flashes", (t) => {
+    const { editor, element, component } = buildComponent({
+      text: "a😀 one שלום two\nsecond line\nmore",
+      width: 450,
+      height: 150,
+    });
+    const marker = editor.markBufferRange([
+      [0, 1],
+      [0, 10],
+    ]);
+    const mark = editor.decorateMarker(marker, { type: "highlight", class: "marked" });
+    component.updateSync();
+    const layer = component.highlightsComponent;
+    const item = Array.from(layer.highlightComponentsByKey.values()).find(
+      (candidate) => candidate.props.className === "marked",
+    );
+    assert.ok(item);
+    const visits = t.mock.method(item, "update");
+    const original = element.querySelector("div.marked.highlight");
+    component.updateSync();
+    component.updateSync();
+    assert.equal(visits.mock.callCount(), 0, "stable measurements need no new region props");
+    mark.flash("lit", 10000);
+    component.updateSync();
+    assert.ok(original.classList.contains("lit"));
+    component.updateSync();
+    assert.ok(original.classList.contains("lit"));
+    marker.setBufferRange([
+      [0, 1],
+      [1, 2],
+    ]);
+    component.updateSync();
+    assert.ok(!original.classList.contains("lit"));
+    assert.ok(original.children.length >= 2);
+    mark.setProperties({ type: "highlight", class: "new-mark" });
+    component.updateSync();
+    assert.ok(original.classList.contains("new-mark"));
+    marker.destroy();
+    component.updateSync();
+    assert.equal(original.isConnected, false);
+  });
+
   it("uses the same measured rectangles as individual regions and retires obsolete classes", () => {
     const { editor, element, component } = buildComponent({
       text: "a😀 one שלום two\nsecond line\nmore",

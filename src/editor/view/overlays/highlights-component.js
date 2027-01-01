@@ -28,6 +28,7 @@ module.exports = class HighlightsComponent {
 
   update(newProps) {
     if (this.shouldUpdate(newProps)) {
+      const sameGroups = this.groups?.size && this.matchGroups(newProps);
       this.props = newProps;
       const { height, width, lineHeight, highlightDecorations } = this.props;
 
@@ -49,6 +50,7 @@ module.exports = class HighlightsComponent {
             // Rectangles come from the same DOM ranges as regular highlights,
             // including separate runs of bidirectional text. Paint the union
             // of each class once, behind interactive selections.
+            if (sameGroups) continue;
             paths ??= new Map();
             let path = paths.get(className) ?? "";
             const top = highlightDecoration.startPixelTop - (newProps.renderOriginTop || 0);
@@ -58,12 +60,24 @@ module.exports = class HighlightsComponent {
             paths.set(className, path);
             continue;
           }
+          const renderOriginTop = newProps.renderOriginTop || 0;
+          let highlightComponent = this.highlightComponentsByKey.get(highlightDecoration.key);
+          const previous = highlightComponent?.props;
+          if (
+            previous &&
+            !highlightDecoration.groupHighlights &&
+            previous.lineHeight === lineHeight &&
+            previous.renderOriginTop === renderOriginTop &&
+            sameHighlight(previous, highlightDecoration)
+          ) {
+            visibleHighlightDecorations.add(highlightDecoration.key);
+            continue;
+          }
           const highlightProps = Object.assign(
-            { lineHeight, renderOriginTop: newProps.renderOriginTop || 0 },
-            highlightDecorations[i],
+            { lineHeight, renderOriginTop },
+            highlightDecoration,
           );
 
-          let highlightComponent = this.highlightComponentsByKey.get(highlightDecoration.key);
           if (highlightComponent) {
             highlightComponent.update(highlightProps);
           } else {
@@ -77,14 +91,40 @@ module.exports = class HighlightsComponent {
         }
       }
 
-      if (paths || this.groups?.size) this.updateGroups(paths);
+      if (!sameGroups && (paths || this.groups?.size)) this.updateGroups(paths);
       this.highlightComponentsByKey.forEach((highlightComponent, key) => {
         if (!visibleHighlightDecorations.has(key)) {
           highlightComponent.destroy();
           this.highlightComponentsByKey.delete(key);
         }
       });
+    } else if (newProps.hasInitialMeasurements) {
+      // Geometry can survive a remount. Keep references to this pass,
+      // so an unchanged mark cannot pin an old line or its DOM.
+      this.props = newProps;
     }
+  }
+
+  // A moving selection often shares a list with thousands of static
+  // matches. Check these before constructing the same path string again.
+  matchGroups(next) {
+    const previous = this.props;
+    const before = previous.highlightDecorations;
+    const after = next.highlightDecorations;
+    if (
+      !before ||
+      !after ||
+      before.length !== after.length ||
+      previous.lineHeight !== next.lineHeight ||
+      previous.renderOriginTop !== next.renderOriginTop
+    )
+      return false;
+    for (let i = 0; i < after.length; i++) {
+      if (!before[i].groupHighlights && !after[i].groupHighlights) continue;
+      if (this.highlightComponentsByKey.has(after[i].key) || !sameHighlight(before[i], after[i]))
+        return false;
+    }
+    return true;
   }
 
   updateGroups(paths) {
@@ -137,19 +177,29 @@ module.exports = class HighlightsComponent {
       for (let i = 0, length = oldProps.highlightDecorations.length; i < length; i++) {
         const oldHighlight = oldProps.highlightDecorations[i];
         const newHighlight = newProps.highlightDecorations[i];
-        if (oldHighlight.key !== newHighlight.key) return true;
-        if (oldHighlight.className !== newHighlight.className) return true;
-        if (oldHighlight.groupHighlights !== newHighlight.groupHighlights) return true;
-        if (newHighlight.flashRequested) return true;
-        if (oldHighlight.startRects !== newHighlight.startRects) return true;
-        if (oldHighlight.endRects !== newHighlight.endRects) return true;
-        if (oldHighlight.startPixelTop !== newHighlight.startPixelTop) return true;
-        if (oldHighlight.endPixelTop !== newHighlight.endPixelTop) return true;
-        if (!oldHighlight.screenRange.isEqual(newHighlight.screenRange)) return true;
+        if (!sameHighlight(oldHighlight, newHighlight)) return true;
+        if (newHighlight.groupHighlights && this.highlightComponentsByKey.has(newHighlight.key))
+          return true;
       }
     }
   }
 };
+
+// Fresh DOM rectangles can describe the same horizontal runs. Compare
+// the values used by both the regions and their grouped SVG path.
+function sameHighlight(previous, next) {
+  return (
+    previous.key === next.key &&
+    previous.className === next.className &&
+    previous.groupHighlights === next.groupHighlights &&
+    !next.flashRequested &&
+    previous.startPixelTop === next.startPixelTop &&
+    previous.endPixelTop === next.endPixelTop &&
+    previous.screenRange.isEqual(next.screenRange) &&
+    sameHorizontalRects(previous.startRects, next.startRects) &&
+    sameHorizontalRects(previous.endRects, next.endRects)
+  );
+}
 
 class HighlightComponent {
   constructor(props) {

@@ -88,7 +88,7 @@ module.exports = {
       }
     }
     if (view.decorationsToMeasure.highlights.length === 0) return;
-    let originRect;
+    let originRect, lastMeasured;
     const lineHeight = view.getLineHeight();
     const relativeRect = (rect) => rectRelativeToOrigin(rect, originRect);
     for (let i = 0; i < view.decorationsToMeasure.highlights.length; i++) {
@@ -146,6 +146,17 @@ module.exports = {
           continue;
         }
       }
+      // Several marks may cover the same characters, especially after
+      // clipping at viewport edges or folds. Share only a fresh DOM read
+      // from this pass, never a previous frame or a cached scroll result.
+      if (lastMeasured && lastMeasured.screenRange.isEqual(highlight.screenRange)) {
+        highlight.startRects = lastMeasured.startRects;
+        highlight.endRects = lastMeasured.endRects;
+        highlight.startPixelTop = lastMeasured.startPixelTop;
+        highlight.endPixelTop = lastMeasured.endPixelTop;
+        view.decorationsToRender.highlights.push(highlight);
+        continue;
+      }
       originRect ??= view.refs.lineTiles.getBoundingClientRect();
       const { textNodes: startTextNodes } = startComponent;
       const { textNodes: endTextNodes } = endComponent;
@@ -183,6 +194,7 @@ module.exports = {
         : view.pixelPositionAfterBlocksForRow(end.row);
       highlight.endPixelTop = endTop + lineHeight;
       highlight.endRects = endClientRects ? endClientRects.map(relativeRect) : null;
+      lastMeasured = highlight;
 
       view.decorationsToRender.highlights.push(highlight);
     }
