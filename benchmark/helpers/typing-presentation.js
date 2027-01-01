@@ -3,6 +3,50 @@
 const prefix = "lumine-typing-layout-";
 const marks = { layout: prefix, start: "lumine-typing-start" };
 
+// The driver's dispatch and renderer callbacks use the same host's
+// monotonic clock. Keep each verified prefix distinct even when a single
+// layout catches up with several input events.
+function dispatchSamples(sent, arrivals, layouts) {
+  if (!sent.length || sent.length !== arrivals.length)
+    throw new Error("Unmatched input dispatches");
+  const round = (n) => Math.round(n * 100) / 100;
+  const elapsed = (end, start) => {
+    if (!Number.isFinite(end) || !Number.isFinite(start) || end < start)
+      throw new Error("Invalid input clock order");
+    return round(end - start);
+  };
+  const dispatchToLayoutMs = [];
+  const layoutPrefixes = [];
+  for (let i = 1; i < sent.length; i++) {
+    if (sent[i] < sent[i - 1] || arrivals[i] < arrivals[i - 1])
+      throw new Error("Unordered input events");
+  }
+  let previous = -Infinity;
+  for (const [prefixLength, timestamp] of layouts) {
+    if (
+      !Number.isInteger(prefixLength) ||
+      prefixLength <= dispatchToLayoutMs.length ||
+      prefixLength > sent.length ||
+      timestamp < previous
+    )
+      throw new Error("Invalid sequence of visible prefixes");
+    previous = timestamp;
+    layoutPrefixes.push(prefixLength);
+    while (dispatchToLayoutMs.length < prefixLength) {
+      const i = dispatchToLayoutMs.length;
+      if (arrivals[i] > timestamp) throw new Error("Layout preceded input");
+      dispatchToLayoutMs.push(elapsed(timestamp, sent[i]));
+    }
+  }
+  if (dispatchToLayoutMs.length !== sent.length) throw new Error("Missing final typing layout");
+  return {
+    dispatchStartMs: sent.map((t) => elapsed(t, sent[0])),
+    dispatchToInputMs: arrivals.map((t, i) => elapsed(t, sent[i])),
+    dispatchToLayoutMs,
+    layoutPrefixes,
+  };
+}
+
 // Serialized into the editor window to use the original unrounded samples.
 function firstTypingWindow(frames, inputs, latency, cadence) {
   const first = inputs[0];
@@ -148,6 +192,7 @@ async function traceTyping(client, run) {
 }
 
 module.exports = {
+  dispatchSamples,
   presentationSamples,
   traceTyping,
   prefix,

@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const {
+  dispatchSamples,
   presentationSamples,
   firstTypingWindow,
   firstRenderingWork,
@@ -10,6 +11,57 @@ const {
   prefix,
   traceTyping,
 } = require("../benchmark/helpers/typing-presentation");
+
+test("typing samples separate queued input from layouts that verify several prefixes", () => {
+  const result = dispatchSamples(
+    [3000, 3010, 3020, 3030],
+    [3001.25, 3034.75, 3036.5, 3040],
+    [
+      [1, 3006.125],
+      [3, 3039.25],
+      [4, 3044.5],
+    ],
+  );
+  assert.deepEqual(result, {
+    dispatchStartMs: [0, 10, 20, 30],
+    dispatchToInputMs: [1.25, 24.75, 16.5, 10],
+    dispatchToLayoutMs: [6.13, 29.25, 19.25, 14.5],
+    layoutPrefixes: [1, 3, 4],
+  });
+});
+
+test("typing samples reject unmatched, incomplete and inconsistent observations", () => {
+  assert.throws(() => dispatchSamples([1], [], []), /Unmatched/);
+  assert.throws(() => dispatchSamples([2], [1], [[1, 4]]), /clock order/);
+  assert.throws(() => dispatchSamples([2], [3], [[1, 2]]), /preceded input/);
+  assert.throws(() => dispatchSamples([1, 2], [3, 4], [[1, 8]]), /Missing final/);
+  assert.throws(
+    () =>
+      dispatchSamples(
+        [1, 2],
+        [3, 4],
+        [
+          [1, 8],
+          [1, 9],
+        ],
+      ),
+    /visible prefixes/,
+  );
+  assert.throws(
+    () =>
+      dispatchSamples(
+        [1, 2],
+        [3, 4],
+        [
+          [1, 8],
+          [2, 7],
+        ],
+      ),
+    /visible prefixes/,
+  );
+  assert.throws(() => dispatchSamples([3, 2], [4, 5], [[2, 8]]), /Unordered/);
+  assert.throws(() => dispatchSamples([1], [2], [[1, Infinity]]), /clock order/);
+});
 
 const begin = (ts, id) => ({ name: "AnimationFrame", ph: "b", ts, args: { id } });
 const end = (ts) => ({ name: "AnimationFrame", ph: "e", ts });

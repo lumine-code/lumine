@@ -7,7 +7,12 @@ const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { parseArgs } = require("node:util");
 const { connect } = require("../script/drive");
-const { traceTyping, marks, firstTypingWindow } = require("./helpers/typing-presentation");
+const {
+  traceTyping,
+  marks,
+  firstTypingWindow,
+  dispatchSamples,
+} = require("./helpers/typing-presentation");
 
 const pulses = 36;
 const word = "xyz".repeat(pulses / 3);
@@ -226,7 +231,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     return { targets, expected: lines.join("\n") };
   }
 
-  function onTypingLayout(inputs, latency, activity, { row, column, end }) {
+  function onTypingLayout(inputs, latency, activity, { row, column, end }, delivery) {
     const original = editor.lineTextForBufferRow(row);
     return element.onDidLayoutVisibleLines(() => {
       const pos = editor.getCursorBufferPosition();
@@ -247,6 +252,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
       )
         return;
       const shown = now();
+      delivery?.layouts.push([n, Number(process.hrtime.bigint()) / 1e6]);
       if (mark) performance.mark(mark.layout + n);
       activity();
       while (latency.length < n) latency.push(shown - inputs[latency.length]);
@@ -445,6 +451,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     if (suggestions) await showSuggestions();
     const unchanged = editor.captureSelectionState();
     const checkpoint = op === "typing" ? editor.createCheckpoint() : null;
+    const delivery = op === "typing" && includeSamples ? { arrivals: [], layouts: [] } : undefined;
     const inputs = [],
       latency = [],
       frames = [];
@@ -513,6 +520,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
         if (type === "textInput") {
           if (mark && !inputs.length) performance.mark(mark.start);
           inputs.push(last);
+          delivery?.arrivals.push(Number(process.hrtime.bigint()) / 1e6);
           if (popup && element.classList.contains("autocomplete-active")) inputsWithSuggestions++;
         }
       },
@@ -544,7 +552,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
     if (replacement) subscriptions.push(replacement.subscription);
     if (op === "typing") {
       const target = batch?.targets.at(-1) ?? { row, column, end: column };
-      subscriptions.push(onTypingLayout(inputs, latency, activity, target));
+      subscriptions.push(onTypingLayout(inputs, latency, activity, target, delivery));
     }
     const observe = (t) => {
       frames.push(t);
@@ -644,6 +652,7 @@ function install(home, typed, popup, includeSamples, mark, firstWindow) {
       return {
         op,
         ...handoff,
+        delivery,
         first60Ms,
         elapsedMs: round(last - first),
         deltaPx: round(delta),
@@ -734,7 +743,7 @@ function keyFor(text) {
   return { key: text, code, windowsVirtualKeyCode, modifiers };
 }
 
-async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs) {
+async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs, sent) {
   const key = (type, options) => client.send("Input.dispatchKeyEvent", { type, ...options });
   if (op === "down" || op === "up") {
     const down = op === "down";
@@ -777,6 +786,7 @@ async function play(client, op, { x, y, height, edge }, typed, typingIntervalMs)
         await delay(i * (op === "typing" ? typingIntervalMs : spacingMs));
         if (op === "typing") {
           const text = typed[i];
+          sent?.push(Number(process.hrtime.bigint()) / 1e6);
           if (typed === identifier) return client.send("Input.insertText", { text });
           const letter = keyFor(text);
           return Promise.all([key("keyDown", { ...letter, text }), key("keyUp", letter)]);
@@ -854,11 +864,18 @@ async function exercise(client, home, rows, extension, options, visit) {
           target = await call("suggestionAnchor", target.top, direction);
         }
       }
+      const sent = options.includeSamples && op === "typing" ? [] : null;
       const measure = async () => {
-        const { x, y } = await play(client, op, point, typed, typingIntervalMs);
+        const { x, y } = await play(client, op, point, typed, typingIntervalMs, sent);
         return call("finish", x, y);
       };
       const result = presentation ? await traceTyping(client, measure) : await measure();
+      if (sent) {
+        const { arrivals, layouts } = result.delivery;
+        delete result.delivery;
+        Object.assign(result.samples, dispatchSamples(sent, arrivals, layouts));
+        result.verifiedLayouts = layouts.length;
+      }
       if (op === "typing") result.typingIntervalMs = typingIntervalMs;
       if (visit) {
         const [firstInputMs, secondInputMs] = result.samples.inputToLayoutMs;
@@ -989,9 +1006,10 @@ async function main() {
     typingIntervalMs,
     typingOnly: Boolean(firstInput || values["typing-only"]),
     presentation: values.presentation,
+    includeSamples: values.samples || Boolean(firstInput),
   };
   const popup = values.suggestions ? (values["without-popup"] ? "closed" : "open") : undefined;
-  const includeSamples = values.samples || Boolean(firstInput);
+  const { includeSamples } = options;
   const extensions = dragReplace
     ? [dragReplace, ...["js", "ipy", "py"].filter((key) => key !== dragReplace)]
     : values.dense
@@ -1002,6 +1020,15 @@ async function main() {
   if (values.sofistik && dragReplace !== "dat") extensions.push("dat");
   const client = await connect({ port, requireLoadedPage: true });
   try {
+    // Validate the clock domain before comparing a driver send with a
+    // renderer callback. Do not silently align clocks by subtracting IPC.
+    if (includeSamples && !dragReplace) {
+      const before = Number(process.hrtime.bigint()) / 1e6;
+      const remote = await client.evaluate("Number(process.hrtime.bigint()) / 1e6");
+      const after = Number(process.hrtime.bigint()) / 1e6;
+      if (!Number.isFinite(remote) || remote < before || remote > after)
+        throw new Error("Typing benchmark requires a shared monotonic clock");
+    }
     await client.evaluate(
       `(${install})(${JSON.stringify(home)}, ${JSON.stringify(typed)}, ${JSON.stringify(popup)}, ${includeSamples}, ${JSON.stringify(values.presentation ? marks : null)}, ${firstTypingWindow})`,
     );
