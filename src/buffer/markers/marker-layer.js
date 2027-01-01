@@ -58,6 +58,7 @@ class MarkerLayer {
       persistent = false,
       role,
       trackRanges,
+      trackRangesFromChangesOnly = false,
     } = {},
   ) {
     this.delegate = delegate;
@@ -82,7 +83,7 @@ class MarkerLayer {
     this.emitter = new Emitter();
     this.index = new MarkerIndex();
     this.markersById = new Map();
-    this.setRangeTracker(trackRanges);
+    this.setRangeTracker(trackRanges, { changesOnly: trackRangesFromChangesOnly });
     this.markersWithChangeListeners = new Set();
     this.markersWithDestroyListeners = new Set();
     this.displayMarkerLayers = new Set();
@@ -105,6 +106,7 @@ class MarkerLayer {
       persistent: this.persistent,
       role: this.role,
       trackRanges: this.trackRanges,
+      trackRangesFromChangesOnly: !!this.trackRanges && this.changeOnlyTracker === this.trackRanges,
     });
     for (let marker of this.markersById.values()) {
       let snapshot = marker.getSnapshot(null);
@@ -132,6 +134,7 @@ class MarkerLayer {
     // An owning display layer calls back into destroy().
     this.destroyed = true;
     this.trackRanges = null;
+    this.changeOnlyTracker = null;
     completeCleanup(
       [
         () => this.delegate.markerLayerDestroyed(this),
@@ -392,13 +395,17 @@ class MarkerLayer {
    * it after deserialization. Untouched markers continue to use the marker index.
    *
    * @param {Function|null} [callback] - A range tracker, or `null` to disable it.
+   * @param {Object} [options] - Options for this callback registration.
+   * @param {Boolean} [options.changesOnly=false] - Set to `true` only if the tracker uses the supplied ranges and change alone. Independent edits may then update the buffer in a batch. The tracker still receives each touching splice in order, even when the buffer already contains later edits. Specify this option again when replacing the callback.
    */
-  setRangeTracker(callback) {
+  setRangeTracker(callback, options) {
     if (this.destroyed) throw new Error("Cannot track ranges on a destroyed marker layer");
     if (callback != null && typeof callback !== "function") {
       throw new TypeError("A marker range tracker must be a function or null");
     }
+    const changesOnly = options?.changesOnly === true;
     this.trackRanges = callback ?? null;
+    this.changeOnlyTracker = changesOnly ? this.trackRanges : null;
   }
 
   /**

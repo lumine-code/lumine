@@ -1764,7 +1764,8 @@ class TextBuffer {
    *
    * Dense batches share unchanged text and update display geometry once.
    * Widely spaced edits in large documents retain local display updates.
-   * Custom range trackers retain intermediate-text callbacks.
+   * Custom range trackers can inspect intermediate text unless they
+   * explicitly opt into tracking from the supplied changes alone.
    * @param {Array<Object>} edits - Objects with a buffer `range` and replacement `text` (string or immutable text snapshot).
    * @param {Object} [options] - Batch options.
    * @param {Number} [options.expectedRevision] - Required current revision for an asynchronous plan.
@@ -2345,6 +2346,7 @@ class TextBuffer {
    * @param {Boolean} [options.persistent] - A `Boolean` indicating whether or not this marker layer should be serialized and deserialized along with the rest of the buffer. Defaults to `false`. If `true`, the marker layer's id will be maintained across the serialization boundary, allowing you to retrieve it via {@link #getMarkerLayer}.
    * @param {String} [options.role] - A `String` indicating role of this marker layer
    * @param {Function} [options.trackRanges] - A synchronous `(ranges, change)` callback overriding the ranges of markers touched by an edit. `ranges` is a sorted array of `{id, range}` entries in pre-edit buffer coordinates; each `range` is a {@link Range}. `change` contains `oldRange`, `newRange` and `newText`. Return an array of `{id, range}` entries in post-edit coordinates, using each supplied id at most once. Omitting an id or returning a null range invalidates that marker. Untouched markers follow the standard index update. The callback must not edit the buffer or markers; exceptions and invalid results are reported and invalidate the touched markers without cancelling the text edit. The callback is retained by layer copies but is not serialized; see {@link MarkerLayer#setRangeTracker} to replace or remove it.
+   * @param {Boolean} [options.trackRangesFromChangesOnly=false] - Set to `true` if `trackRanges` depends only on its arguments. The callback still receives each touching edit in order. The buffer may already contain later edits. See {@link MarkerLayer#setRangeTracker}.
    * @returns {MarkerLayer}
    */
   addMarkerLayer(options) {

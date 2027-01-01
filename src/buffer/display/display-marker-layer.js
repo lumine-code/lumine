@@ -118,9 +118,11 @@ class DisplayMarkerLayer {
    * {@link MarkerLayer#setRangeTracker} for the callback contract.
    *
    * @param {Function|null} [callback] - A range tracker, or `null` to disable it.
+   * @param {Object} [options] - Options for this callback registration.
+   * @param {Boolean} [options.changesOnly=false] - Set to `true` for a tracker that depends only on the supplied ranges and change. See {@link MarkerLayer#setRangeTracker} for the batching behavior.
    */
-  setRangeTracker(callback) {
-    this.bufferMarkerLayer.setRangeTracker(callback);
+  setRangeTracker(callback, options) {
+    this.bufferMarkerLayer.setRangeTracker(callback, options);
   }
 
   /**

@@ -135,6 +135,27 @@ function planIndependentEdits(owner, edits, validated, reverseDiff) {
   return { source, changes, canonicalChanges, storageEdits, firstIndex, endIndex, offset };
 }
 
+// Disjoint, short edits on separate rows preserve every other row's
+// coordinates. Keep large payloads and shared rows on the ordinary path
+// when a custom tracker needs to inspect a splice.
+function isColumnOfEdits(edits) {
+  let previousRow = -1;
+  for (const { range, text } of edits) {
+    if (
+      !Number.isInteger(range.start?.row) ||
+      range.start.row <= previousRow ||
+      range.start.row !== range.end?.row ||
+      range.end.column - range.start.column > MAX_EDIT_COMPARISON_STRING_UNITS ||
+      typeof text !== "string" ||
+      text.length > MAX_EDIT_COMPARISON_STRING_UNITS ||
+      /[\r\n]/.test(text)
+    )
+      return false;
+    previousRow = range.start.row;
+  }
+  return true;
+}
+
 function tryApplyIndependentEdits(
   owner,
   edits,
@@ -154,6 +175,7 @@ function tryApplyIndependentEdits(
   const preserveOrder = reverseDiff || orderedSplices;
   const forward = !preserveOrder && (validated || origin === "undo" || origin === "redo");
   let needsBatchMode = Boolean(preserveOrder);
+  let columnEdits;
   const requiresIntermediateText = (range) => {
     if (preserveOrder && owner.transactionPositions?.size) return true;
     for (const layer of Object.values(owner.markerLayers)) {
@@ -165,7 +187,15 @@ function tryApplyIndependentEdits(
       if (!forward || owner.transactionPositions?.size) return true;
       const start = range?.start ?? Range.fromObject(edits[0].range).start;
       const end = range?.end ?? Range.fromObject(edits.at(-1).range).end;
-      if (layer.index.boundsIntersect(start, end)) return true;
+      if (layer.index.boundsIntersect(start, end)) {
+        // These trackers receive every ordered splice. No callbacks that
+        // depend on intermediate buffer states or marker destruction can
+        // participate in this path.
+        if (layer.destroyInvalidatedMarkers || layer.changeOnlyTracker !== layer.trackRanges)
+          return true;
+        columnEdits ??= isColumnOfEdits(edits);
+        if (!columnEdits) return true;
+      }
       needsBatchMode = true;
     }
     return false;
@@ -183,7 +213,11 @@ function tryApplyIndependentEdits(
   const published = orderedSplices ? orderedSplices(plan) : changes;
   const batchLanguageMode =
     typeof owner.languageMode.bufferDidChangeBatch === "function" &&
-    owner.languageMode.canBatchTextChanges?.(published.length, Boolean(orderedSplices))
+    owner.languageMode.canBatchTextChanges?.(
+      published.length,
+      Boolean(orderedSplices),
+      selectionEdit === true && forward && (columnEdits ?? isColumnOfEdits(edits)),
+    )
       ? owner.languageMode
       : null;
   const scalarMode =

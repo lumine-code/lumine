@@ -27,6 +27,8 @@ const STREAMED_BUILTINS = new Set([
   "suggestedIndentForPastedRanges",
 ]);
 const rangeFromData = (range) => range && Range.fromObject(range);
+let typingHelpers;
+const getTypingContext = () => (typingHelpers ??= require("../analysis/typing-context"));
 
 class TreeSitterWorkerLanguageMode extends NullLanguageMode {
   constructor({ buffer, grammar, service, onDeferredStart = null }) {
@@ -277,7 +279,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       this.typingContextRevision != null &&
       this.typingIndentationEpoch === this.getSyntaxRequestEpoch()
     ) {
-      const context = require("../analysis/typing-context");
+      const context = getTypingContext();
       const advance = batch ? context.advanceBatch : context.advance;
       this.typingContext = advance(
         this.typingContext,
@@ -445,10 +447,11 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     return continuous.length ? continuous : fallback;
   }
 
-  // An ordered operation supplies the same individual splices as the cursor
-  // path. The renderer can batch its dirty ranges even for short commands.
-  canBatchTextChanges(count, ordered = false) {
-    return count >= (ordered ? 8 : 128);
+  // Ordered operations and independent cursor rows preserve the complete
+  // edit journal. Batch their dirty ranges even for smaller commands.
+  canBatchTextChanges(count, ordered = false, columnOfCursors = false) {
+    if (ordered) return count >= 8;
+    return count >= (columnOfCursors ? 64 : 128);
   }
 
   applyPresentationMap(coordinateMap) {
@@ -562,7 +565,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (this.typingContext && this.typingContextRevision === this.buffer.getTextRevision()) {
       if (
         !sameRow &&
-        require("../analysis/typing-context").permitsLineJoin(
+        getTypingContext().permitsLineJoin(
           this.typingContext,
           this.service.grammars,
           range,
@@ -575,7 +578,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
       if (
         sameRow &&
         last - first <= 4096 &&
-        require("../analysis/typing-context").permits(
+        getTypingContext().permits(
           this.typingContext,
           this.service.grammars,
           range,
@@ -592,7 +595,7 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     if (this.typingIndentationEpoch !== this.getSyntaxRequestEpoch()) return true;
     const snapshot =
       this.typingContextRevision === this.buffer.getTextRevision() ? this.typingContext : null;
-    return !require("../analysis/typing-context").permitsBatch(
+    return !getTypingContext().permitsBatch(
       snapshot,
       this.service.grammars,
       ranges,
