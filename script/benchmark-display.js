@@ -4,6 +4,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { execFileSync } = require("child_process");
 const { spawnRenderer } = require("./test-renderer");
+const createBenchmarkHome = require("./benchmark-display-home");
 
 const ROOT = path.resolve(__dirname, "..");
 const WORKSPACE = path.dirname(ROOT);
@@ -69,10 +70,14 @@ function freeze() {
 async function run(source, label, index) {
   const output = path.join(runDirectory, `${label}-${index}.json`);
   fs.rmSync(output, { force: true });
-  const log = fs.createWriteStream(path.join(runDirectory, `${label}-${index}.log`));
   const electron = require("electron");
-  const home = path.join(runDirectory, "homes", `${label}-${index}`);
-  fs.mkdirSync(home, { recursive: true });
+  const home = createBenchmarkHome({
+    directory: runDirectory,
+    source,
+    workspace: WORKSPACE,
+    extraNames: (process.env.LUMINE_TEST_PACKAGES || "").split(/\s+/).filter(Boolean),
+  });
+  const log = fs.createWriteStream(path.join(runDirectory, `${label}-${index}.log`));
   const env = { ...process.env };
   delete env.CI;
   delete env.ELECTRON_RUN_AS_NODE;

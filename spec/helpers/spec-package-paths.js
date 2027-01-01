@@ -20,6 +20,7 @@ module.exports = function resolveSpecPackagePaths({
   testPaths,
   userHome,
   resourcePath,
+  peerDirectory,
   extraNames = [],
 }) {
   const packagePath = FindParentDir.sync(testPaths[0], "package.json");
@@ -28,6 +29,7 @@ module.exports = function resolveSpecPackagePaths({
   if (!Array.isArray(declaredNames))
     throw new TypeError("specPackages must be an array of package names");
   const names = new Set([...declaredNames, ...extraNames]);
+  const peers = peerDirectory ?? (packagePath && path.dirname(packagePath));
   const packages = new Map();
   for (const name of names) {
     if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(name))
@@ -35,7 +37,7 @@ module.exports = function resolveSpecPackagePaths({
     const candidates = [
       ...(manifest?.name === name ? [packagePath] : []),
       path.join(userHome, "packages", name),
-      ...(packagePath ? [path.join(path.dirname(packagePath), name)] : []),
+      ...(peers ? [path.join(peers, name)] : []),
       resolveBundledPackageDir(resourcePath, name),
     ];
     const directory = candidates.find((candidate) => isPackage(candidate, name));

@@ -129,7 +129,9 @@ With 10000 items, median time to rebuild recent-item history fell from 5.45 to 0
 
 ## Display performance benchmarks
 
-The editor repository provides `npm run benchmark:display` for display mapping, decoration queries, long-line edits and scrolling. Freeze the baseline before changing production code; the runner copies existing tracked and untracked editor source into the output directory without a native text addon. Use the same directory for the subsequent comparison:
+The editor repository provides `npm run benchmark:display` for display mapping, decoration queries, long-line edits and scrolling. Freeze the baseline before changing production code. The runner copies tracked and untracked editor sources into the output directory. Use that same directory for the comparison.
+
+Each renderer gets a fresh profile with the test packages declared by its own revision. The runner resolves siblings from the workspace containing the benchmark launcher, even when the baseline lives in a separate directory. Keep that workspace and installed dependencies fixed across both phases. Check that the older revision's test packages remain available.
 
 ```sh
 npm run benchmark:display -- --phase baseline --profile quick --output <temporary-directory>/display-legacy/my-run
