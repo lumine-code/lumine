@@ -3,6 +3,22 @@ const assert = require("node:assert/strict");
 const NodePool = require("../../../../src/editor/view/rendering/node-pool");
 
 describe("NodePool styles", () => {
+  it("removes stale labels, tooltips and input attributes when a row is recycled", () => {
+    const pool = new NodePool();
+    const old = pool.getElement("SPAN", "old");
+    old.title = "Old symbol";
+    old.id = "old-location";
+    old.tabIndex = 0;
+    old.setAttribute("aria-label", "first line");
+    old.dataset.screenRow = 4;
+    old.setAttribute("contenteditable", "true");
+    pool.release(old);
+    const next = pool.getElement("SPAN", "next");
+    assert.ok(old === next, "fixture must exercise the reuse path");
+    assert.deepEqual(next.getAttributeNames(), ["class"]);
+    assert.equal(next.className, "next");
+  });
+
   it("resets arbitrary inline styles and custom properties before reusing a node", () => {
     const pool = new NodePool();
     const node = pool.getElement("DIV", "old", { width: "40px", "--token-color": "red" });

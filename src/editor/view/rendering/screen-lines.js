@@ -266,15 +266,48 @@ module.exports = {
   },
 
   queryExtraScreenLinesToRender(view) {
+    // Wrapping a dense line can alternate the width measurement between
+    // the edited line and one distant line. Keep that one DOM measurement
+    // while typing in place. Its decoration and width are still read afresh.
+    const previous = view.widthProbe;
+    view.widthProbe = null;
     view.extraRenderedScreenLines.clear();
     view.extraLineDecorations.clear();
+    if (!previous && !view.linesToMeasure.size) return;
+    const start = view.getRenderedStartRow();
+    const end = view.getRenderedEndRow();
+    const editing = view.focused && !view.cursorsBlinking && !view.nativeScroll?.active;
+    const include = (row, line) => {
+      view.extraRenderedScreenLines.set(row, line);
+      const decorations = view.queryExtraLineDecorations(row);
+      if (decorations) view.extraLineDecorations.set(row, decorations);
+    };
     view.linesToMeasure.forEach((screenLine, row) => {
-      if (row < view.getRenderedStartRow() || row >= view.getRenderedEndRow()) {
-        view.extraRenderedScreenLines.set(row, screenLine);
-        const decorations = view.queryExtraLineDecorations(row);
-        if (decorations) view.extraLineDecorations.set(row, decorations);
+      if (row < start || row >= end) {
+        if (
+          editing &&
+          screenLine === view.longestLineToMeasure &&
+          screenLine.tags.length >= 64 &&
+          screenLine.tags.length <= 1024 &&
+          screenLine.lineText.length <= 1024 &&
+          screenLine.startScreenColumn == null
+        )
+          view.widthProbe = { row, line: screenLine, start };
+        include(row, screenLine);
       }
     });
+    if (
+      editing &&
+      previous &&
+      !view.widthProbe &&
+      previous.start === start &&
+      !view.extraRenderedScreenLines.has(previous.row) &&
+      (previous.row < start || previous.row >= end) &&
+      view.props.model.displayLayer.cachedScreenLines.get(previous.row) === previous.line
+    ) {
+      view.widthProbe = previous;
+      include(previous.row, previous.line);
+    }
   },
 
   queryExtraLineDecorations(view, row) {

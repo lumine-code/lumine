@@ -3,6 +3,65 @@ const assert = require("node:assert/strict");
 const TextEditorComponent = require("../../../../src/editor/view/text-editor-component");
 
 describe("longest-line measurement lifetime", () => {
+  it("keeps only an unchanged offscreen width probe while typing in one viewport", (t) => {
+    const line = { id: 1, tags: Array(80).fill(1), lineText: "x".repeat(80) };
+    const layer = { cachedScreenLines: new Map([[20, line]]) };
+    const view = Object.assign(Object.create(TextEditorComponent.prototype), {
+      focused: true,
+      cursorsBlinking: false,
+      props: { model: { displayLayer: layer } },
+      extraRenderedScreenLines: new Map(),
+      extraLineDecorations: new Map(),
+      linesToMeasure: new Map([[20, line]]),
+      longestLineToMeasure: line,
+      getRenderedStartRow: () => 500,
+      getRenderedEndRow: () => 620,
+      queryExtraLineDecorations: t.mock.fn(() => ({ lineDecoration: "first" })),
+    });
+    const mount = () => {
+      view.linesToMeasure.set(20, line);
+      view.longestLineToMeasure = line;
+      view.queryExtraScreenLinesToRender();
+      assert.ok(view.extraRenderedScreenLines.get(20) === line);
+      view.linesToMeasure.clear();
+      view.longestLineToMeasure = null;
+    };
+    mount();
+    view.queryExtraLineDecorations.mock.mockImplementation(() => ({ lineDecoration: "later" }));
+    view.queryExtraScreenLinesToRender();
+    assert.ok(view.extraRenderedScreenLines.get(20) === line, "lost reusable width probe");
+    assert.equal(view.extraLineDecorations.get(20)?.lineDecoration, "later");
+    for (const option of ["blur", "blink", "wheel", "visible", "move", "reset", "replacement"]) {
+      mount();
+      if (option === "blur") view.focused = false;
+      if (option === "blink") view.cursorsBlinking = true;
+      if (option === "wheel") view.nativeScroll = { active: true };
+      if (option === "move") view.getRenderedStartRow = () => 512;
+      if (option === "visible") view.getRenderedStartRow = () => 15;
+      if (option === "reset") layer.cachedScreenLines.clear();
+      if (option === "replacement") layer.cachedScreenLines.set(20, { ...line, id: 9 });
+      view.queryExtraScreenLinesToRender();
+      assert.equal(view.extraRenderedScreenLines.size, 0, option);
+      assert.equal(view.extraLineDecorations.size, 0, option);
+      view.focused = true;
+      view.nativeScroll = null;
+      view.cursorsBlinking = false;
+      view.getRenderedStartRow = () => 500;
+      layer.cachedScreenLines.set(20, line);
+    }
+    mount();
+    const other = { ...line, id: 2 };
+    layer.cachedScreenLines.set(30, other);
+    view.linesToMeasure.set(30, other);
+    view.longestLineToMeasure = other;
+    view.queryExtraScreenLinesToRender();
+    assert.deepEqual([...view.extraRenderedScreenLines.keys()], [30]);
+    view.linesToMeasure.clear();
+    view.longestLineToMeasure = null;
+    view.queryExtraScreenLinesToRender();
+    assert.deepEqual([...view.extraRenderedScreenLines.keys()], [30]);
+  });
+
   function componentFor(line) {
     const component = Object.create(TextEditorComponent.prototype);
     component.longestLineToMeasure = line;

@@ -204,6 +204,81 @@ describe("LineComponent token markup", () => {
     assert.equal(line.retarget(fresh.props), false);
   });
 
+  it("keeps an unchanged, owned token under a stationary pointer when the line is published again", (t) => {
+    const line = build("abcd efgh"),
+      original = line.textNodes.slice();
+    const token = original[0].parentElement;
+    const hover = t.mock.fn();
+    token.addEventListener("example", hover);
+    t.mock.method(line.element, "matches", (selector) => selector.includes(":hover"));
+    const next = { ...line.props.screenLine, id: ++id, tags: [...line.props.screenLine.tags] };
+    assert.ok(line.retarget({ screenLine: next }));
+    assert.ok(line.props.screenLine === next);
+    assert.ok(line.textNodes.every((n, i) => n === original[i]));
+    line.textNodes[0].parentElement.dispatchEvent(new Event("example"));
+    assert.equal(hover.mock.callCount(), 1);
+    assert.equal(
+      line.retarget({ screenLine: { ...next, id: ++id, lineText: "abcd efgh0" } }),
+      false,
+    );
+    assert.equal(line.retarget({ screenLine: { ...next, id: ++id }, screenRow: 2 }), false);
+    assert.equal(
+      line.retarget({ screenLine: { ...next, id: ++id, startScreenColumn: 13 } }),
+      false,
+    );
+    assert.equal(
+      line.retarget({ screenLine: { ...next, id: ++id, tags: [-1, -3, 3, -4, 2, -5, 4, -6, -2] } }),
+      false,
+    );
+    assert.equal(
+      line.retarget({
+        screenLine: { ...next, id: ++id },
+        textDecorations: [{ column: 1, className: "warning" }],
+      }),
+      false,
+    );
+    assert.equal(
+      line.retarget({ screenLine: { ...next, id: ++id }, lineDecoration: "other" }),
+      false,
+    );
+    original[1].data = "changed outside the editor";
+    assert.equal(line.retarget({ screenLine: { ...next, id: ++id } }), false);
+    assert.equal(original[1].data, "changed outside the editor");
+  });
+
+  it("rejects even identical markup while a pointer is pressed", (t) => {
+    const line = build("abcd efgh");
+    t.mock.method(line.element, "matches", (selector) => selector.includes(":active"));
+    assert.equal(line.retarget({ screenLine: { ...line.props.screenLine, id: ++id } }), false);
+  });
+
+  for (const selector of [":hover", ":active", ":focus-within"]) {
+    it("keeps a " + selector + " line out of the pool on replacement", (t) => {
+      for (const tags of [undefined, [9]]) {
+        const line = build("abcd efgh", tags);
+        const shell = line.element;
+        globalThis.attachToDOM(shell);
+        const listener = t.mock.fn();
+        const token = shell.firstElementChild;
+        token.addEventListener("example", listener);
+        shell.addEventListener("example", listener);
+        t.mock.method(shell, "matches", (s) => s.includes(selector));
+        line.destroy();
+        const replacement = new LineComponent({
+          ...line.props,
+          screenLine: { ...line.props.screenLine, id: ++id, lineText: "wxyz 1234" },
+        });
+        components.push(replacement);
+        assert.ok(replacement.element !== shell, "reused a pointed line");
+        assert.ok(replacement.element.firstElementChild !== token, "reused a pointed token");
+        replacement.element.firstElementChild.dispatchEvent(
+          new Event("example", { bubbles: true }),
+        );
+        assert.equal(listener.mock.callCount(), 0);
+      }
+    });
+  }
+
   it("retires hovered token nodes instead of moving DOM-bound interactions to unrelated text", (testContext) => {
     const line = build("abcd efgh"),
       fresh = build("wxyz 1234");

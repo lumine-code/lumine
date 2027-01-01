@@ -36,7 +36,11 @@ module.exports = class NodePool {
         // unstyled syntax span fail the next owned-markup check.
         element.removeAttribute("style");
       }
-      for (const key in element.dataset) delete element.dataset[key];
+      // A package can annotate a token or a gutter row with a tooltip,
+      // a label or a focus target. None belongs to its next owner.
+      for (const name of element.getAttributeNames()) {
+        if (name !== "class" && name !== "style") element.removeAttribute(name);
+      }
       while (element.firstChild) element.firstChild.remove();
       return element;
     } else {

@@ -253,7 +253,12 @@ module.exports = class LineComponent {
     // been acquired by another line during reconciliation.
     if (!this.ownsElement()) return;
     elementOwners.delete(this.element);
+    // A package can bind listeners to a pointed line. Never pass those
+    // interactions to a different token or row through the node pool.
+    const pointed =
+      this.element.isConnected && this.element.matches(":hover, :active, :focus-within");
     this.element.remove();
+    if (pointed) return;
     // HTML-built descendants were never borrowed from the pool. Retain only
     // the line shell, rather than accumulating unused token nodes there.
     if (this.unpooledContents) this.element.replaceChildren();
@@ -412,7 +417,6 @@ module.exports = class LineComponent {
       !this.unpooledContents ||
       !this.contentPlan ||
       this.element.contains(this.element.ownerDocument.activeElement) ||
-      this.element.matches(":hover, :active") ||
       props.screenLine.tags.length < 8 ||
       props.screenLine.lineText.includes("\0") ||
       !this.canPlanDecorations(props.textDecorations) ||
@@ -432,6 +436,27 @@ module.exports = class LineComponent {
       );
     const markers =
       this.shapingBoundaries && new Set(this.shapingBoundaries.map(({ marker }) => marker));
+    if (this.element.matches(":hover, :active")) {
+      // Editing a wrapped line can republish an untouched fragment under
+      // the mouse. Keep the pointed nodes only if their targets, scopes
+      // and text boundaries stay identical. Never recycle a pressed target.
+      const previous = this.props;
+      if (
+        props === previous ||
+        this.element.matches(":active") ||
+        !sameShape ||
+        props.displayLayer !== previous.displayLayer ||
+        props.screenRow !== previous.screenRow ||
+        props.screenLine.startScreenColumn !== previous.screenLine.startScreenColumn ||
+        props.screenLine.softWrapIndent !== previous.screenLine.softWrapIndent ||
+        props.screenLine.lineText !== previous.screenLine.lineText ||
+        props.lineDecoration !== previous.lineDecoration ||
+        !textDecorationsEqual(previous.textDecorations, props.textDecorations) ||
+        plan.some((part, i) => part.kind === "text" && part.value !== this.contentPlan[i].value)
+      )
+        return false;
+    }
+
     const nodes = sameShape || this.cachedTextNodes != null ? [] : null;
     const wrappers = !sameShape && props.screenLine === this.props.screenLine ? new Set() : null;
     const mayRewrap =
