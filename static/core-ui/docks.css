@@ -119,6 +119,12 @@ lumine-dock {
 .lumine-dock-mask {
   position: relative;
   background-color: var(--tool-panel-background-color);
+  /* A list directly over the mask can paint the same opaque color to
+     support independent scrolling and subpixel text. Leave translucent
+     masks visible through the list so the two layers do not add up. */
+  --dock-scroll-background-color: rgb(
+    from var(--tool-panel-background-color) r g b / round(down, alpha, 1)
+  );
   /* Only the lists and tab strip should scroll. A reveal in an oversized
      child must not move the entire dock inside its mask. */
   overflow: clip;

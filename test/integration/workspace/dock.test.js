@@ -7,6 +7,37 @@ const { waitForFrames } = require("../../../spec/helpers/async-spec-helpers");
 const getNextUpdatePromise = () => new Promise((resolve) => lumine.views.readDocument(resolve));
 
 describe("Dock", () => {
+  it("offers a matching scroll background only inside opaque dock masks", () => {
+    const panel = document.createElement("div");
+    panel.className = "lumine-dock-mask";
+    const port = document.createElement("div");
+    port.style.backgroundColor = "var(--dock-scroll-background-color, transparent)";
+    // The mask supplies its actual background even when a nested component
+    // sets a different tool panel color for its own children.
+    port.style.setProperty("--tool-panel-background-color", "red");
+    panel.append(port);
+    attachToDOM(panel);
+    const property = "--tool-panel-background-color";
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    for (const [color, expected] of [
+      ["#f3f5f7", [243, 245, 247, 255]],
+      ["rgb(21 22 23)", [21, 22, 23, 255]],
+      ["rgb(20 30 40 / 70%)", [0, 0, 0, 0]],
+      ["transparent", [0, 0, 0, 0]],
+    ]) {
+      panel.style.setProperty(property, color);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = getComputedStyle(port).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      assert.deepEqual([...context.getImageData(0, 0, 1, 1).data], expected, color);
+    }
+    panel.style.setProperty(property, "blue");
+    port.remove();
+    attachToDOM(port);
+    assert.ok(!panel.contains(port));
+    assert.equal(getComputedStyle(port).backgroundColor, "rgba(0, 0, 0, 0)");
+  });
+
   it("reserves loading space and fades in only after 200 ms", () => {
     const status = lumine.views.createDockLoadingView({ message: "Loading…" });
     const spinner = document.createElement("span");

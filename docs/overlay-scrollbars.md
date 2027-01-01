@@ -18,6 +18,8 @@ In every layout, when both axes are visible, the vertical track spans the full h
 
 ## DOM surfaces
 
+For a list directly over the dock background, set `background-color: var(--dock-scroll-background-color, transparent)` on its scrollport. Chromium can then scroll the contents independently and preserve subpixel text on opaque themes. The dock mask resolves the color once. Translucent masks supply a transparent value so their opacity is applied only once. If a parent paints a distinct surface or an image behind the list, keep that surface visible instead.
+
 Core discovers common containers with `overflow: auto` or `overflow: scroll` when layout subtrees mount, including scrollable tables and dialog forms. Set `data-scrollbar="auto"` on other elements such as a custom element or a block-level span to include them in discovery. Geometry updates are batched through the document read/write scheduler. Ordinary scroll events update thumb transforms without rescanning layout or redrawing markers. Direct-child resize observations and subtree changes invalidate content extents.
 
 Editor overlay decorations participate in discovery as inline surfaces. A popup can use ordinary scrollable containers for its list, documentation and code blocks. Core tracks late content and removes the controls when the popup leaves the document. The adjacent editor rendering container, including text, gutters and block decorations, is excluded from discovery. Register additional scrollports inside block decorations explicitly.
