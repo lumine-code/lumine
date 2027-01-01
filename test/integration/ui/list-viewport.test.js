@@ -517,6 +517,168 @@ describe("List geometry and viewport", () => {
     assert.ok(Math.abs(bottom - port.getBoundingClientRect().bottom) <= 1);
   });
 
+  it("keeps enough spare rows when a local editor grows inside a measured list", async (t) => {
+    const port = document.createElement("div"),
+      body = document.createElement("div");
+    port.style.cssText = "width:320px;height:520px;overflow:auto";
+    port.append(body);
+    attachToDOM(port);
+    let mounts = 0;
+    const list = new ListViewport(port, body, {
+      estimate: 26,
+      margin: 12,
+      mount(item) {
+        mounts++;
+        const row = document.createElement("div");
+        row.style.height = "24px";
+        row.textContent = item;
+        return row;
+      },
+    });
+    t.after(() => list.dispose());
+    list.setItems(Array.from({ length: 600 }, (_, i) => i));
+    const first = list.end;
+    await waitForFrames(function measuredInitialWindow() {
+      return list.geometry.size(first - 1) === 24;
+    });
+    assert.equal(mounts, first);
+    list.elementAt(5).style.height = "30px";
+    await waitForFrames(function measuredEditor() {
+      return list.geometry.size(5) === 30;
+    });
+    assert.equal(mounts, first, "an input mounted more spare rows during resize delivery");
+    assert.equal(port.scrollHeight, first * 24 + 6 + (600 - first) * 26);
+    assert.ok(list.elementAt(5).isConnected);
+    const before = list.elementAt(10).getBoundingClientRect().top;
+    port.scrollTop = 280;
+    list.update();
+    await waitForFrames(function reachedUnmeasuredRows() {
+      return list.end > first;
+    });
+    assert.ok(Math.abs(list.elementAt(10).getBoundingClientRect().top - before + 280) <= 1);
+  });
+
+  it("stops scroll and resize deliveries while a covered list keeps its layout", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:260px;overflow:auto";
+    attachToDOM(port);
+    let mounted = 0;
+    const list = new ListViewport(port, port, {
+      estimate: 26,
+      mount(item) {
+        mounted++;
+        const row = document.createElement("div");
+        row.textContent = item;
+        row.style.height = "26px";
+        return { element: row, rebind() {} };
+      },
+    });
+    t.after(() => list.dispose());
+    const items = Array.from({ length: 1000 }, (_, i) => i);
+    list.setItems(items);
+    assert.ok(port.clientHeight > 0 && list.elementAt(0));
+    const count = mounted,
+      row = list.elementAt(0);
+    list.pauseObservation();
+    list.pauseObservation();
+    row.style.height = "50px";
+    port.scrollTop = 6000;
+    port.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.equal(mounted, count);
+    assert.ok(list.elementAt(0) === row);
+    assert.equal(list.geometry.size(0), 26);
+    port.scrollTop = 0;
+    list.setItems(items);
+    await waitForFrames(() => list.geometry.size(0) === 50);
+    assert.ok(list.elementAt(0) === row);
+    port.scrollTop = port.scrollHeight;
+    port.dispatchEvent(new Event("scroll"));
+    await waitForFrames(() => list.elementAt(999)?.isConnected);
+    list.pauseObservation();
+    list.dispose();
+    port.dispatchEvent(new Event("scroll"));
+    assert.equal(list.mounted.size, 0);
+  });
+
+  it("ignores an earlier resize delivery after resuming in the same window", (t) => {
+    const callbacks = [];
+    const Original = window.ResizeObserver;
+    t.mock.method(window, "ResizeObserver", function (callback) {
+      callbacks.push(callback);
+      return new Original(callback);
+    });
+    const { list, items } = longList(t);
+    const old = callbacks.at(-1);
+    const row = list.elementAt(1000);
+    list.pauseObservation();
+    list.setItems(items);
+    const current = callbacks.at(-1);
+    assert.ok(old && current && old !== current);
+    const entry = (height) => [{ target: row, borderBoxSize: [{ blockSize: height }] }];
+    current(entry(27));
+    old(entry(160));
+    assert.equal(list.geometry.size(1000), 27);
+    assert.ok(list.elementAt(1000) === row);
+  });
+
+  it("keeps an active editor and the viewport still across a reorder behind the first row", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:330px;height:220px;overflow:auto";
+    attachToDOM(port);
+    const list = new ListViewport(port, port, {
+      estimate: 25,
+      threshold: 120,
+      mount(item) {
+        const row = document.createElement("div");
+        row.style.cssText = "height:25px;width:960px";
+        const field = document.createElement("input");
+        field.style.marginLeft = "645px";
+        field.value = "item " + item;
+        row.append(field);
+        return { element: row, rebind() {} };
+      },
+    });
+    t.after(() => list.dispose());
+    const keys = Array.from({ length: 110 }, (_, i) => i);
+    list.setItems(keys);
+    assert.ok(port.clientHeight > 0 && port.scrollHeight > port.clientHeight * 5);
+    const field = list.elementAt(80).firstElementChild;
+    const blur = t.mock.fn();
+    field.addEventListener("blur", blur);
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(1, 4, "backward");
+    port.scrollLeft = 150;
+    assert.equal(port.scrollLeft, 150);
+    assert.equal(port.scrollTop, 0);
+    const next = keys.slice();
+    next.splice(50, 0, ...next.splice(80, 1));
+    const move = t.mock.method(port, "moveBefore");
+    list.setItems(next);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.ok(field === document.activeElement && list.elementAt(50).contains(field));
+    assert.equal(move.mock.callCount(), 1);
+    assert.equal(blur.mock.callCount(), 0);
+    assert.deepEqual(
+      [field.selectionStart, field.selectionEnd, field.selectionDirection],
+      [1, 4, "backward"],
+    );
+    assert.equal(port.scrollTop, 0);
+    assert.equal(port.scrollLeft, 150);
+
+    port.scrollTop = 153;
+    const last = next.slice();
+    last.splice(21, 0, ...last.splice(50, 1));
+    list.setItems(last);
+    await new Promise(requestAnimationFrame);
+    assert.equal(port.scrollTop, 153);
+    assert.equal(port.scrollLeft, 150);
+    assert.ok(field === document.activeElement && list.elementAt(21).contains(field));
+    assert.equal(blur.mock.callCount(), 0);
+  });
+
   it("releases a large overestimate of the visible row count after the first measurement", async (t) => {
     const port = document.createElement("div");
     port.style.cssText = "width:320px;height:300px;overflow:auto";

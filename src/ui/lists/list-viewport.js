@@ -2,6 +2,25 @@
 
 const ListGeometry = require("./list-geometry");
 const DOMWheelScroll = require("../scroll/dom-wheel-scroll");
+const { moveWithSelection } = require("../layout-resize");
+
+// An atomic move keeps focus, but Chromium can also scroll the focused
+// field back into view. Capture offsets only for the one row that owns it.
+// Rotating the intervening siblings would turn a single move into many.
+function moveRow(parent, row, before) {
+  const active = row.getRootNode().activeElement;
+  if (!row.contains(active)) return parent.moveBefore(row, before);
+  const offsets = [];
+  for (let box = active; box; box = box.parentElement ?? box.getRootNode().host)
+    offsets.push([box, box.scrollLeft, box.scrollTop]);
+  moveWithSelection(parent, row, before);
+  if (!active.isConnected || row.getRootNode().activeElement !== active || !row.contains(active))
+    return;
+  for (const [box, left, top] of offsets) {
+    if (box.scrollLeft !== left) box.scrollLeft = left;
+    if (box.scrollTop !== top) box.scrollTop = top;
+  }
+}
 
 // A view owns its data, commands and row content. This controller owns only
 // the children of a dedicated list body. mount() returns an element or a
@@ -78,12 +97,14 @@ module.exports = class ListViewport {
     port.style.overflowAnchor = "none";
     this.listeners = new AbortController();
     const { signal } = this.listeners;
-    this.refresh = () => this.update();
+    this.refresh = () => {
+      if (!this.paused) this.update();
+    };
     port.addEventListener("scroll", this.refresh, { passive: true, signal });
     port.addEventListener(
       "dragstart",
       (e) => {
-        this.dragged = this.rowFor(e.target);
+        if (!this.paused) this.dragged = this.rowFor(e.target);
       },
       { capture: true, signal },
     );
@@ -97,30 +118,44 @@ module.exports = class ListViewport {
     this.observe();
   }
 
+  // A covered dock item can still have a real layout. Ignore late scroll
+  // and resize deliveries without losing its row window. The next explicit
+  // update or setItems call observes the retained elements again.
+  pauseObservation() {
+    this.observer?.disconnect();
+    this.observer = null;
+    this.owner = null;
+    this.dragged = null;
+    this.paused = true;
+  }
+
   observe() {
+    if (this.disposed) return;
+    this.paused = false;
     const owner = this.port.ownerDocument.defaultView;
     if (!owner || this.owner === owner) return;
     this.owner = owner;
     this.observer?.disconnect();
-    this.observer = new owner.ResizeObserver((entries) => {
-      if (this.disposed || this.owner !== owner) return;
+    const observer = new owner.ResizeObserver((entries) => {
+      if (this.disposed || this.observer !== observer) return;
       const box = this.#readPort();
       if (!box.height) return;
       const anchor = box.top > 0 ? this.geometry.anchor(box.top - box.origin) : null;
       let changed = false;
-      let grew = false;
+      let growth = 0;
       for (const entry of entries) {
         const index = this.byElement.get(entry.target);
         if (index == null || this.mounted.get(index)?.element !== entry.target) continue;
         const height = entry.borderBoxSize[0].blockSize;
-        grew ||= height > this.geometry.size(index);
+        growth += Math.max(0, height - this.geometry.size(index));
         changed = this.geometry.measure(index, height) || changed;
       }
-      // Shorter rows can spend some of the margin. Mounting more spare rows
-      // inside this delivery resizes the body again before its own observer
-      // can run. Still refill an uncovered viewport and trim oversized runs.
-      this.#applyMeasurements(changed, box, anchor, !grew);
+      // Shorter rows and small local increases can use part of the margin.
+      // Mounting extra rows during this delivery can resize the body again
+      // before its own observer runs. Refill a depleted margin immediately.
+      this.#applyMeasurements(changed, box, anchor, growth <= this.estimate);
     });
+    this.observer = observer;
     this.observer.observe(this.port);
     for (const { element } of this.mounted.values())
       this.observer.observe(element, { box: "border-box" });
@@ -420,7 +455,7 @@ module.exports = class ListViewport {
         if (batch) flush();
         if (el === before) before = before.nextElementSibling;
         else if (el.parentElement === this.body && el.isConnected && this.body.moveBefore)
-          this.body.moveBefore(el, before);
+          moveRow(this.body, el, before);
         else this.body.insertBefore(el, before);
       };
       const gap = (to) => {
