@@ -1,7 +1,7 @@
 "use strict";
 
 const { wholeLineMoves } = require("../../tree-sitter/input/pending-move");
-const { canInlineIndentation } = require("../protocol");
+const { canInlineIndentation, SNAPSHOT_PACKET_UNITS } = require("../protocol");
 
 // A held key can move the same rows back through a temporarily broken
 // statement. Reuse an answer only for the entire requested block. Earlier
@@ -9,6 +9,7 @@ const { canInlineIndentation } = require("../protocol");
 // Retain at most one short sequence per worker, with no parser handles.
 const MAX_DRAFTS = 8;
 const MAX_UNITS = 2 * 1024 * 1024;
+const MAX_ANNOTATIONS = 32;
 const RETENTION_MS = 1500;
 
 function identify(host, session, candidate, data) {
@@ -18,7 +19,7 @@ function identify(host, session, candidate, data) {
   if (
     session.parent ||
     !data.inline ||
-    !mode?.isLargeBuffer() ||
+    !mode ||
     session.rootRanges ||
     mode.rootLanguageLayer?.rootRangesRestricted ||
     mode.hasExternalInjectionContent ||
@@ -44,6 +45,14 @@ function identify(host, session, candidate, data) {
     return;
   const text = candidate.buffer.getTextSnapshot();
   if (text.length > MAX_UNITS) return;
+  // Ordinary small drafts can supply a prepared tree for the live edit.
+  // For a block in a combined language, repeating both parses can instead
+  // stall the next move while the parent is still updating the child.
+  if (
+    !mode.isLargeBuffer() &&
+    (text.length < SNAPSHOT_PACKET_UNITS || ranges[0][0] === ranges[0][1] || !combinedOwner(mode))
+  )
+    return;
   return {
     text,
     row: ranges[0][0],
@@ -54,6 +63,47 @@ function identify(host, session, candidate, data) {
     epoch: mode.getSyntaxRequestEpoch(),
     generation: mode.grammar.queryLoadGeneration,
   };
+}
+
+// An embedded block can have one owner assembled from several static
+// ranges. Keep callbacks and changing nested languages on the discovery
+// path. The live document may also contain non-indenting annotations.
+function combinedOwner(mode) {
+  const root = mode.rootLanguageLayer;
+  if (
+    !root ||
+    root.childLayerMarkers.size !== 1 ||
+    Object.keys(root.grammar.injectionPointsByType).length
+  )
+    return;
+  const layer = root.childLayerMarkers.values().next().value.languageLayer;
+  if (
+    !layer?.marker?.combinedInjectionGroup ||
+    layer.destroyed ||
+    typeof layer.injectionPoint?.content === "function" ||
+    layer.grammarGeneration !== layer.grammar.queryLoadGeneration ||
+    Object.keys(layer.grammar.injectionPointsByType).length ||
+    layer.childLayerMarkers.size > MAX_ANNOTATIONS
+  )
+    return;
+  for (const { languageLayer } of layer.childLayerMarkers) {
+    if (
+      !languageLayer ||
+      languageLayer.destroyed ||
+      mode.grammarCanAffectIndentation(languageLayer.grammar)
+    )
+      return;
+  }
+  return layer.grammar;
+}
+
+function sameOwner(session, entry) {
+  if (!entry.owner) return true;
+  return (
+    entry.owner.queryLoadGeneration === entry.ownerGeneration &&
+    combinedOwner(session.mode) === entry.owner &&
+    entry.source.equals(session.buffer.getTextSnapshot())
+  );
 }
 
 function recall(host, session, key) {
@@ -68,7 +118,8 @@ function recall(host, session, key) {
       entry.version === key.version &&
       entry.epoch === key.epoch &&
       entry.generation === key.generation &&
-      entry.text.equals(key.text),
+      entry.text.equals(key.text) &&
+      sameOwner(session, entry),
   );
 }
 
@@ -91,7 +142,7 @@ function remember(host, session, key, draft, result) {
     draft.hasExternalInjectionContent ||
     draft.publicationPending ||
     draft.lastTransactionParseError ||
-    draft.rootLanguageLayer?.childLayerMarkers.size !== 0 ||
+    !draft.rootLanguageLayer ||
     draft.rootLanguageLayer.rootRangesRestricted ||
     draft.grammar !== session.mode.grammar ||
     key.generation !== draft.grammar.queryLoadGeneration ||
@@ -99,6 +150,17 @@ function remember(host, session, key, draft, result) {
     key.epoch !== session.mode.getSyntaxRequestEpoch()
   )
     return;
+  // For a combined language check both complete snapshots so different
+  // source documents reaching the same draft cannot borrow ownership.
+  let embedded;
+  if (draft.rootLanguageLayer.childLayerMarkers.size) {
+    if (key.count < 2) return;
+    const owner = combinedOwner(draft);
+    if (!owner || owner !== combinedOwner(session.mode)) return;
+    const source = session.buffer.getTextSnapshot();
+    if (source.length > MAX_UNITS) return;
+    embedded = { owner, ownerGeneration: owner.queryLoadGeneration, source };
+  } else if (!session.mode.isLargeBuffer()) return;
   // The transport can mutate its result. Retain only the validated values
   // within the existing inline row budget, never the caller's row arrays.
   const answers = [];
@@ -112,7 +174,7 @@ function remember(host, session, key, draft, result) {
   }
   const previous = host.lineMoveIndent;
   const entries = previous?.session === session ? previous.entries : [];
-  entries.unshift({ ...key, answers });
+  entries.unshift({ ...key, ...embedded, answers });
   if (entries.length > MAX_DRAFTS) entries.pop();
   clearTimeout(previous?.timeout);
   const timeout = setTimeout(forget, RETENTION_MS, host, session);

@@ -240,3 +240,95 @@ for (const options of [{ large: false }, { ipy: true }]) {
     },
   );
 }
+
+for (const newline of ["\n", "\r\n"]) {
+  test(
+    "reuses a reversed block with one static combined Python owner and " +
+      (newline.length === 1 ? "LF" : "CRLF"),
+    async (t) => {
+      const { host, buffer, session, loads, prepare, transfer, edit } = await scenario(t, {
+        newline,
+        ipy: true,
+        large: false,
+        body: [
+          "if ok:",
+          "    x = 1",
+          "    last = 2",
+          "    y = 3",
+          "    z = 4",
+          "done()",
+          "# " + "a".repeat(78000),
+        ],
+      });
+      const moved = transfer(3, 1, 2);
+      const block = () => prepare(3, 1, { changes: transfer(3, 1, 2), ranges: [[4, 5]] });
+      const original = buffer.getTextSnapshot();
+      const first = await block();
+      assert.deepEqual(first.value.levels, [
+        [4, 1],
+        [5, 1],
+      ]);
+      first.value.levels[1][1] = 77;
+      await edit(moved);
+      await edit(transfer(4, -1, 2));
+      assert.ok(original.equals(buffer.getTextSnapshot()));
+      const before = loads();
+      const result = await block();
+      assert.deepEqual(result.value.levels, [
+        [4, 1],
+        [5, 1],
+      ]);
+      assert.equal(loads(), before, "rebuilt a verified block after a reversal");
+      assert.equal(session.forks.size, 0);
+      assert.equal(host.sessions.size, 1);
+      const history = host.lineMoveIndent;
+      const entry = history.entries[0];
+      const grammar = session.mode
+        .getAllInjectionLayers()
+        .find((l) => l.grammar.scopeName === "source.python").grammar;
+      assert.ok(entry.owner === grammar);
+      const { recall } = require("../../../src/syntax/worker/host/line-move-indent");
+      const miss = (fn) => {
+        const restore = fn();
+        try {
+          assert.ok(!recall(host, session, entry), "reused a retired or ambiguous embedded owner");
+        } finally {
+          restore();
+        }
+      };
+      miss(() => {
+        grammar.queryLoadGeneration++;
+        return () => grammar.queryLoadGeneration--;
+      });
+      miss(() => {
+        grammar.injectionPointsByType.decoration = [{}];
+        return () => delete grammar.injectionPointsByType.decoration;
+      });
+      const root = session.mode.rootLanguageLayer;
+      miss(() => {
+        const other = {};
+        root.childLayerMarkers.add(other);
+        return () => root.childLayerMarkers.delete(other);
+      });
+      assert.ok(recall(host, session, entry) === entry);
+      const offset = original.lineStart(7);
+      await edit([{ startIndex: offset, oldEndIndex: offset + 1, text: "p" }]);
+      assert.ok(!recall(host, session, entry), "an embedded block requires the same source");
+      await block();
+      assert.equal(loads(), before + 1);
+    },
+  );
+}
+
+test("avoids retaining an ordinary medium single-root document", async (t) => {
+  const { loads, prepare } = await scenario(t, {
+    large: false,
+    body: ["if ok:", "    x = 1", "    y = 2", "    z = 3", "# " + "d".repeat(70000)],
+  });
+  const result = await prepare(3, 1);
+  const before = loads();
+  assert.deepEqual((await prepare(3, 1)).value, result.value);
+  assert.equal(loads(), before + 1);
+  await prepare(3, 1, { tabLength: 2 });
+  assert.equal(loads(), before + 2);
+});
