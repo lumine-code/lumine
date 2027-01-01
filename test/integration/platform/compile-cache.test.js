@@ -4,7 +4,15 @@ const fs = require("fs");
 const path = require("path");
 const babelCompiler = require("../../../src/platform/loader/babel");
 const CompileCache = require("../../../src/platform/loader/compile-cache");
+const { retrieveSourceMap } = require("source-map-support");
 const { compile } = babelCompiler;
+
+function inlineSourceMap(map) {
+  const data = typeof map === "string" ? map : JSON.stringify(map);
+  return (
+    "//# sourceMappingURL=" + "data:application/json;base64," + Buffer.from(data).toString("base64")
+  );
+}
 
 describe("CompileCache", () => {
   let lumineHome, fixtures, originalCacheDir;
@@ -41,6 +49,54 @@ describe("CompileCache", () => {
     assert.deepEqual(after[".tsx"], { hits: 1, misses: 1 });
     after[".tsx"].misses = 99;
     assert.equal(lumine.runtime.getCompileCacheStats()[".tsx"].misses, 1);
+  });
+
+  it("uses original source maps without initializing the compiler cache for plain scripts", (t) => {
+    CompileCache.setLumineHomeDirectory(lumineHome);
+    const cachePath = t.mock.method(babelCompiler, "getCachePath");
+    const dir = globalThis.createTempDirectory("plain-source-maps");
+    for (const [file, start] of [
+      ["plain.js", ""],
+      ["plain.cjs", '"use babel";'],
+    ]) {
+      const source = path.join(dir, file);
+      const map = { version: 3, names: [], sources: [file + ".original"], mappings: "AAAA" };
+      fs.writeFileSync(source, `${start}\n${inlineSourceMap(map)}\n`);
+      const actual = retrieveSourceMap(source);
+      assert.deepEqual(typeof actual.map === "string" ? JSON.parse(actual.map) : actual.map, map);
+    }
+    assert.equal(cachePath.mock.callCount(), 0);
+    assert.equal(babelCompiler.compile.mock.callCount(), 0);
+  });
+
+  it("still maps opted-in JavaScript and unmarked JSX and TypeScript through their compiled output", () => {
+    const dir = globalThis.createTempDirectory("compiled-source-maps");
+    for (const file of ["opted-in.js", "plain.jsx", "typed.ts", "typed.tsx"]) {
+      const source = path.join(dir, file);
+      const map = { version: 3, names: [], sources: [file + ".original"], mappings: "AAAA" };
+      babelCompiler.compile.mock.mockImplementation(() => inlineSourceMap(map));
+      fs.writeFileSync(
+        source,
+        file.endsWith(".js") ? '"use babel";\nconst x = 1;' : "const x = 1;",
+      );
+      CompileCache.addPathToCache(source, lumineHome);
+      assert.deepEqual(retrieveSourceMap(source)?.map, map);
+    }
+    assert.equal(babelCompiler.compile.mock.callCount(), 4);
+  });
+
+  it("reports the original failure and its callers when a script contains a malformed source map", () => {
+    const dir = globalThis.createTempDirectory("broken-source-map");
+    const source = path.join(dir, "bad-map.js");
+    fs.writeFileSync(
+      source,
+      `module.exports = () => new Error("original failure");\n${inlineSourceMap("not JSON")}\n`,
+    );
+    const error = require(source)();
+    assert.match(error.stack, /Error: original failure/);
+    assert.match(error.stack, /bad-map\.js:1:/);
+    assert.match(error.stack, /compile-cache\.test\.js/);
+    assert.ok(error.getRawStack().length > 0);
   });
 
   describe("addPathToCache(filePath, lumineHome)", () => {

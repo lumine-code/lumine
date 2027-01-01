@@ -119,7 +119,8 @@ exports.install = function (resourcesPath, nodeRequire) {
       const moduleMap = ModuleLoader.getSourceMap(filePath);
       if (moduleMap) return moduleMap;
       filePath = ModuleLoader.getSourcePath(filePath);
-      if (!cacheDirectory || !fs.isFileSync(filePath)) {
+      const compiler = COMPILERS[path.extname(filePath)];
+      if (!compiler || !cacheDirectory || !fs.isFileSync(filePath)) {
         return null;
       }
 
@@ -130,8 +131,10 @@ exports.install = function (resourcesPath, nodeRequire) {
         return null;
       }
 
-      let compiler = COMPILERS[path.extname(filePath)];
-      if (!compiler) compiler = COMPILERS[".js"];
+      // Use the same admission rule as compileSource. Looking up even one
+      // cache key initializes the compiler's entire dependency fingerprint.
+      // source-map-support can read an uncompiled script's own map directly.
+      if (!compiler.shouldCompile(sourceCode, filePath)) return null;
 
       try {
         var fileData = readCachedJavaScript(compiler.getCachePath(sourceCode, filePath));
@@ -170,7 +173,25 @@ exports.install = function (resourcesPath, nodeRequire) {
     },
   });
 
-  const prepareStackTraceWithSourceMapping = Error.prepareStackTrace;
+  const formatMappedStack = Error.prepareStackTrace;
+  function prepareStackTraceWithSourceMapping(error, frames) {
+    try {
+      return formatMappedStack(error, frames);
+    } catch {
+      // A malformed map must not replace the original exception. Preserve
+      // usable mappings on the rest of the stack and V8's raw location on
+      // any frame whose source map cannot be read.
+      const lines = [Error.prototype.toString.call(error)];
+      for (const frame of frames) {
+        try {
+          lines.push("    at " + sourceMapSupport.wrapCallSite(frame));
+        } catch {
+          lines.push("    at " + frame);
+        }
+      }
+      return lines.join("\n");
+    }
+  }
   var prepareStackTrace = prepareStackTraceWithSourceMapping;
 
   function prepareStackTraceWithRawStackAssignment(error, frames) {
