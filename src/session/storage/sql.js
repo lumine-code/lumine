@@ -2,6 +2,7 @@
 
 const path = require("path");
 const fs = require("node:fs");
+const writeTransaction = require("./write-transaction");
 const { parseSessionRecord } = require("../../buffer/serialized-text");
 const { TextSnapshotStore, removeReferences } = require("../snapshots/text-snapshot-store");
 // Electron 43 ships the synchronous Node SQLite API used by this adapter.
@@ -98,93 +99,76 @@ module.exports = class SQLStateStore {
     };
   }
 
-  async save(key, value, options = {}) {
-    if (!this.db) throw new Error("State storage is unavailable");
-    const prepared = await this.prepareRecord(value, options);
-    try {
-      if (!this.db) throw new Error("State storage is unavailable");
-      const writer =
-        options.background && !prepared.lease && !prepared.roots.size && this.backgroundWriter();
-      if (writer) {
-        const result = await writer.save(key, prepared.value, () => options.beforeCommit?.());
-        prepared.committed();
-        return result;
-      }
-      options.beforeCommit?.();
-      this.db.exec("BEGIN IMMEDIATE");
-      let result;
-      try {
-        result = exec(
-          this.db,
-          `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
-          key,
-          JSON.stringify({ value: prepared.value, storedAt: new Date().toString() }),
-        );
-        this.textSnapshots.publishReferences(this.tableName, key, prepared);
-        this.db.exec("COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        throw error;
-      }
-      prepared.committed();
-      return result;
-    } finally {
-      prepared.release();
-    }
+  save(key, value, options = {}) {
+    return this.#saveRecord(key, value, options);
   }
 
-  async saveWithIndex(key, value, indexStore, indexKey, options = {}) {
-    if (!this.db || !indexStore.db) throw new Error("State storage is unavailable");
+  saveWithIndex(key, value, indexStore, indexKey, options = {}) {
+    if (!indexStore?.db) return Promise.reject(new Error("State storage is unavailable"));
+    return this.#saveRecord(key, value, options, indexStore, indexKey);
+  }
+
+  async #saveRecord(key, value, options, indexStore, indexKey) {
+    const db = this.db;
+    const indexDb = indexStore?.db;
+    const check = () => {
+      if (!db || this.db !== db || indexStore?.db !== indexDb)
+        throw new Error("State storage is unavailable");
+    };
+    check();
     const prepared = await this.prepareRecord(value, options);
-    let transaction = false;
     try {
-      if (!this.db) throw new Error("State storage is unavailable");
+      const beforeCommit = () => {
+        check();
+        options.beforeCommit?.();
+        check();
+      };
+      check();
       const writer =
         options.background && !prepared.lease && !prepared.roots.size && this.backgroundWriter();
       if (writer) {
-        await writer.save(
+        const result = await writer.save(
           key,
           prepared.value,
-          () => {
-            options.beforeCommit?.();
-            if (!indexStore.db) throw new Error("State storage is unavailable");
-          },
-          indexStore.tableName,
+          beforeCommit,
+          indexStore?.tableName,
           indexKey,
         );
         prepared.committed();
+        return indexStore ? true : result;
+      }
+
+      beforeCommit();
+      const save = () => {
+        const storedAt = new Date().toString();
+        const result = exec(
+          db,
+          `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
+          key,
+          JSON.stringify({ value: prepared.value, storedAt }),
+        );
+        this.textSnapshots.publishReferences(this.tableName, key, prepared);
+        if (!indexStore) return result;
+        exec(
+          db,
+          `REPLACE INTO ${indexStore.tableName} VALUES (?, ?)`,
+          indexKey,
+          JSON.stringify({ value: key, storedAt }),
+        );
         return true;
-      }
-      options.beforeCommit?.();
-      this.db.exec("BEGIN IMMEDIATE");
-      transaction = true;
-      const storedAt = new Date().toString();
-      exec(
-        this.db,
-        `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
-        key,
-        JSON.stringify({ value: prepared.value, storedAt }),
+      };
+      // Keep the lease through any retry. The callback validates the
+      // current session again after yielding to input or a project change.
+      const result = writeTransaction(
+        db,
+        save,
+        options.background && beforeCommit,
+        prepared.committed,
       );
-      this.textSnapshots.publishReferences(this.tableName, key, prepared);
-      exec(
-        this.db,
-        `REPLACE INTO ${indexStore.tableName} VALUES (?, ?)`,
-        indexKey,
-        JSON.stringify({ value: key, storedAt }),
-      );
-      this.db.exec("COMMIT");
-      transaction = false;
-      prepared.committed();
-      return true;
-    } catch (error) {
-      try {
-        if (transaction) this.db.exec("ROLLBACK");
-      } catch {
-        /* Preserve the write failure. */
-      }
-      throw error;
+      return result?.then ? await result : result;
     } finally {
-      prepared.release();
+      const cleanup = prepared.release();
+      if (cleanup) await cleanup;
     }
   }
 
@@ -251,55 +235,29 @@ module.exports = class SQLStateStore {
     const writer = this.plainJSON && fixedReplacement && shouldWrite && this.backgroundWriter();
     if (writer) return writer.replace(key, updater, shouldWrite);
 
-    // Callers with an ordered queue can yield while another window owns the
-    // write lock. Once we acquire it, the read, updater and commit must stay
-    // in the same turn. Never retry a callback or a failed publication.
-    const policy = yieldOnBusy && db.prepare("PRAGMA busy_timeout");
-    let timeout = policy && policy.get().timeout;
-    if (timeout) {
-      const deadline = performance.now() + timeout;
-      let delay = 1;
-      for (;;) {
-        const busy = tryBeginUpdate(db, timeout);
-        if (!busy) break;
-        const remaining = deadline - performance.now();
-        if (remaining <= 0) throw busy;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
-        if (this.db !== db) throw new Error("State storage is unavailable");
-        // Another operation can set a different policy while we wait.
-        // Respect it without extending the original deadline.
-        timeout = policy.get().timeout;
-        if (!timeout) {
-          db.exec("BEGIN IMMEDIATE");
-          break;
+    return writeTransaction(
+      db,
+      () => {
+        const updated = updater(this.readValue(key));
+        if (updated && typeof updated.then === "function") {
+          // A rejected async updater must not escape as an unhandled rejection.
+          Promise.resolve(updated).catch(() => {});
+          throw new TypeError("State updater must be synchronous");
         }
-        delay = Math.min(delay * 2, 16);
-      }
-    } else db.exec("BEGIN IMMEDIATE");
-    try {
-      const updated = updater(this.readValue(key));
-      if (updated && typeof updated.then === "function") {
-        // A rejected async updater must not escape as an unhandled rejection.
-        Promise.resolve(updated).catch(() => {});
-        throw new TypeError("State updater must be synchronous");
-      }
-      if (!shouldWrite || shouldWrite())
-        exec(
-          db,
-          `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
-          key,
-          JSON.stringify({ value: updated, storedAt: new Date().toString() }),
-        );
-      db.exec("COMMIT");
-      return updated;
-    } catch (error) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // Preserve the original failure if the connection also became unusable.
-      }
-      throw error;
-    }
+        if (!shouldWrite || shouldWrite())
+          exec(
+            db,
+            `REPLACE INTO ${this.tableName} VALUES (?, ?)`,
+            key,
+            JSON.stringify({ value: updated, storedAt: new Date().toString() }),
+          );
+        return updated;
+      },
+      yieldOnBusy &&
+        (() => {
+          if (this.db !== db) throw new Error("State storage is unavailable");
+        }),
+    );
   }
 
   async delete(key) {
@@ -354,27 +312,6 @@ module.exports = class SQLStateStore {
     return result.itemCount;
   }
 };
-
-// An ordinary SQLite busy handler sleeps on the calling thread. Probe once
-// without that sleep and restore this connection's policy before returning
-// to the event loop, including on failure.
-function tryBeginUpdate(db, timeout) {
-  const restore = "PRAGMA busy_timeout = " + timeout;
-  db.exec("PRAGMA busy_timeout = 0");
-  try {
-    db.exec("BEGIN IMMEDIATE");
-  } catch (error) {
-    db.exec(restore);
-    if ((error.errcode & 0xff) === 5) return error; // SQLITE_BUSY
-    throw error;
-  }
-  try {
-    db.exec(restore);
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
 
 function getOne(db, sql, ...params) {
   return db.prepare(sql).get(...params);

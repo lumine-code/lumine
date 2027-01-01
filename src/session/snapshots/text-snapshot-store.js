@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const writeTransaction = require("../storage/write-transaction");
 const { PieceTree } = require("../../text/model/text-model");
 const { cloneSessionSnapshot, INLINE_TEXT_LIMIT } = require("../../buffer/serialized-text");
 
@@ -77,9 +78,22 @@ class TextSnapshotStore {
     if (this.closed) throw new Error("Text snapshot store is closed");
   }
 
-  releaseLease(lease) {
+  releaseLease(lease, background = false) {
     if (!this.leases.has(lease)) return;
-    this.db.prepare(`DELETE FROM ${LEASE_TABLE} WHERE id = ?`).run(lease);
+    const remove = () => {
+      this.db.prepare(`DELETE FROM ${LEASE_TABLE} WHERE id = ?`).run(lease);
+    };
+    if (background) {
+      // The session can change while a competing writer still owns the
+      // lock. Give input a chance to run during cleanup as well.
+      return writeTransaction(
+        this.db,
+        remove,
+        () => this.assertOpen(),
+        () => this.leases.delete(lease),
+      );
+    }
+    remove();
     this.leases.delete(lease);
   }
 
@@ -95,13 +109,13 @@ class TextSnapshotStore {
     this.repeatedStringSources.clear();
   }
 
-  prepare(state, { promoteRepeatedStrings = false } = {}) {
+  prepare(state, { promoteRepeatedStrings = false, background = false } = {}) {
     this.assertOpen();
     const snapshot = cloneSessionSnapshot(state);
     // A second save must not observe identities queued by a first save whose
     // current batch has not committed yet.
     const operation = this.preparation.then(() =>
-      this.prepareSnapshot(snapshot, promoteRepeatedStrings),
+      this.prepareSnapshot(snapshot, promoteRepeatedStrings, background),
     );
     this.preparation = operation.then(
       () => {},
@@ -110,32 +124,31 @@ class TextSnapshotStore {
     return operation;
   }
 
-  acquireWriteLease() {
+  acquireWriteLease(background) {
     this.assertOpen();
     const lease = crypto.randomUUID();
-    // Lease insertion and generation sampling cannot race the collector:
-    // both operations serialize with its BEGIN IMMEDIATE transaction.
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db.prepare(`INSERT INTO ${LEASE_TABLE} VALUES (?, ?)`).run(lease, process.pid);
-      const generation = this.readGeneration();
-      if (generation !== this.generation) {
-        this.known = new WeakMap();
-        this.generation = generation;
-      }
-      this.db.exec("COMMIT");
-      this.leases.add(lease);
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-    return lease;
+    // Insertion and generation sampling cannot race collection. Record
+    // ownership synchronously with commit, before a close can intervene.
+    return writeTransaction(
+      this.db,
+      () => {
+        this.db.prepare(`INSERT INTO ${LEASE_TABLE} VALUES (?, ?)`).run(lease, process.pid);
+        const generation = this.readGeneration();
+        if (generation !== this.generation) {
+          this.known = new WeakMap();
+          this.generation = generation;
+        }
+        return lease;
+      },
+      background && (() => this.assertOpen()),
+      () => this.leases.add(lease),
+    );
   }
 
-  async prepareSnapshot(state, promoteRepeatedStrings) {
+  async prepareSnapshot(state, promoteRepeatedStrings, background) {
     this.assertOpen();
     let lease;
-    const release = () => this.releaseLease(lease);
+    const release = () => this.releaseLease(lease, background);
     const roots = new Set();
     let writer;
     let pending = [],
@@ -151,14 +164,14 @@ class TextSnapshotStore {
       if (writer) {
         await writer.write(pending);
       } else {
-        this.db.exec("BEGIN IMMEDIATE");
-        try {
-          for (const row of pending) this.insertNode.run(...row);
-          this.db.exec("COMMIT");
-        } catch (error) {
-          this.db.exec("ROLLBACK");
-          throw error;
-        }
+        const writing = writeTransaction(
+          this.db,
+          () => {
+            for (const row of pending) this.insertNode.run(...row);
+          },
+          background && (() => this.assertOpen()),
+        );
+        if (writing) await writing;
       }
       pending = [];
       bytes = 0;
@@ -167,7 +180,11 @@ class TextSnapshotStore {
     const writeText = async (tree) => {
       // Plain state and empty trees have no nodes for the collector.
       // Take the lease before consulting any cached node identities.
-      if (tree.length) lease ??= this.acquireWriteLease();
+      if (tree.length && !lease) {
+        const result = this.acquireWriteLease(background);
+        lease = typeof result === "string" ? result : await result;
+        this.assertOpen();
+      }
       const iterator = tree.snapshotNodes(this.known);
       let next;
       while (!(next = iterator.next()).done) {
@@ -276,7 +293,8 @@ class TextSnapshotStore {
       // A failed batch must never leave cached identities claiming durability.
       this.known = new WeakMap();
       writer?.abort();
-      release();
+      const cleanup = release();
+      if (cleanup) await cleanup;
       throw error;
     } finally {
       if (writer) this.writers.delete(writer);
