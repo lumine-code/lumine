@@ -338,9 +338,8 @@ module.exports = class DOMWheelScroll {
       )
         continue;
       if (
-        node.matches?.(
-          "input:not([type=checkbox],[type=radio]), textarea, select, [contenteditable=true]",
-        ) ||
+        WheelInput.isEditingHost(node) ||
+        node.matches?.("input:not([type=checkbox],[type=radio]), textarea, select") ||
         (node.matches?.(".lumine-scrollport:not([data-scroll-wheel])") && !managedPorts.has(node))
       )
         return;

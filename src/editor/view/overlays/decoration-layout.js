@@ -4,6 +4,7 @@ const { rectRelativeToOrigin, clientRectsForTextNodes } = require("../measuremen
 const { roundToPhysicalPixelBoundary, UPDATE_MODE_SCROLL_TILES } = require("../component-helpers");
 const { updateOverlaysToRender } = require("./overlay-layout");
 const OverlayComponent = require("./overlay-component");
+const WheelInput = require("../../../ui/scroll/wheel-input");
 
 // Keep a small return path for grouped word marks. Never retain their DOM
 // nodes after a row leaves the mounted window.
@@ -35,7 +36,10 @@ module.exports = {
     for (let i = 0; i < overlay; i++) {
       const node = path[i];
       if (!node.matches) continue;
-      if (node.matches("[data-lumine-scrollable], input, textarea, select, [contenteditable=true]"))
+      if (
+        WheelInput.isEditingHost(node) ||
+        node.matches("[data-lumine-scrollable], input, textarea, select")
+      )
         return false;
       // Custom content may have no shared scrollbar or may still be awaiting
       // its first measurement. Only inspect CSS if something overflows.

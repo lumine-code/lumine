@@ -310,6 +310,27 @@ describe("DOM scrollbar navigation", () => {
       assert.equal(send(), false);
     });
 
+    it("leaves the wheel to an editable region in every supported editing mode", async () => {
+      const field = document.createElement("div");
+      const target = field.appendChild(document.createElement("span"));
+      content.append(field);
+      const send = () => {
+        const input = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100 });
+        target.dispatchEvent(input);
+        return input.defaultPrevented;
+      };
+      for (const mode of ["true", "", "plaintext-only", "PLAINtext-ONLY"]) {
+        field.setAttribute("contenteditable", mode);
+        assert.equal(target.isContentEditable, true);
+        assert.equal(send(), false, mode || "empty attribute");
+        assert.equal(binding.active, false);
+      }
+      field.contentEditable = "false";
+      assert.equal(send(), true);
+      await binding.finished;
+      assert.equal(element.scrollTop, 100);
+    });
+
     it("preserves native wheel handling on editable fields, pickers and ranges", () => {
       for (const type of ["text", "number", "color", "range", "textarea", "select"]) {
         const field = document.createElement(

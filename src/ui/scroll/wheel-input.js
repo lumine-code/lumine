@@ -27,6 +27,13 @@ function sharedStep(a, b) {
 }
 
 module.exports = class WheelInput {
+  // The reflected state normalizes empty and mixed-case attributes.
+  // Callers already walk ancestors, including the editing host itself.
+  static isEditingHost(node) {
+    const mode = node.contentEditable;
+    return mode === "true" || mode === "plaintext-only";
+  }
+
   static contain(event, axis) {
     containedAxis.set(event, axis);
   }

@@ -2508,6 +2508,13 @@ describe("Native document scrolling", () => {
     };
     pulse(content, true);
     assert.equal(element.getScrollTop(), 2000);
+    for (const mode of ["true", "", "plaintext-only", "PLAINtext-ONLY"]) {
+      item.setAttribute("contenteditable", mode);
+      assert.ok(content.isContentEditable);
+      pulse(content);
+      assert.equal(element.getScrollTop(), 2000, mode || "empty attribute");
+    }
+    item.contentEditable = "false";
     content.style.height = "200px";
     pulse(content);
     assert.equal(element.getScrollTop(), 2000);
