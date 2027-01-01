@@ -70,6 +70,50 @@ describe("core button focus styles", () => {
     }
   });
 
+  it("uses the current variant palette for selected buttons, badges and disabled controls", () => {
+    fixture.style.cssText = "position:fixed;left:-2000px;top:20px";
+    const field = document.createElement("fieldset");
+    const control = document.createElement("button");
+    const badge = document.createElement("span");
+    const expected = document.createElement("span");
+    badge.className = "badge";
+    control.append("Action", badge);
+    field.append(control, expected);
+    root.appendChild(field);
+    const variants = ["success", "info", "warning", "error", "primary"];
+    for (const [index, variant] of variants.entries()) {
+      const fill =
+        variant === "primary" ? "--accent-background-color" : "--background-color-" + variant;
+      const ink =
+        variant === "primary" ? "--accent-foreground-color" : "--text-color-on-" + variant;
+      const background = "rgb(80, 110, " + (150 + index) + ")";
+      const foreground = "rgb(240, 240, " + (220 + index) + ")";
+      field.style.setProperty(fill, background);
+      field.style.setProperty(ink, foreground);
+      control.className = "btn btn-" + variant;
+      assert.equal(getComputedStyle(control).backgroundColor, background);
+      assert.equal(getComputedStyle(control).color, foreground);
+      assert.equal(getComputedStyle(badge).backgroundColor, foreground);
+      assert.equal(getComputedStyle(badge).color, background);
+      control.classList.add("selected");
+      expected.style.backgroundColor = "hsl(from var(" + fill + ") h s calc(l - 10))";
+      assert.equal(
+        getComputedStyle(control).backgroundColor,
+        getComputedStyle(expected).backgroundColor,
+      );
+      assert.equal(getComputedStyle(control).color, foreground);
+      control.className = "btn btn-" + variant + " disabled";
+      const input = document.createElement("input");
+      field.appendChild(input);
+      input.focus();
+      control.focus();
+      assert.ok(control.matches(":focus-visible"));
+      assert.equal(getComputedStyle(control).backgroundColor, background);
+      input.remove();
+      control.blur();
+    }
+  });
+
   it("shares primary action paint with accent controls while preserving their shape", () => {
     const button = document.createElement("button");
     button.className = "btn btn-primary";

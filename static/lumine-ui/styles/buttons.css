@@ -71,244 +71,107 @@
   }
 }
 
-/* Button variants
-   --------------------------------------------------
-   (.button-variant() inlined for each modifier below) */
-
-/* Primary is the accent button — the one action a surface wants clicked. It is
-   painted from `--accent-background-color` rather than the info colour so that a theme
-   setting an accent moves this button with it; the base value of that variable
-   is the info colour, so a theme that sets neither is unchanged. Other controls
-   opt into the same paint with `accent-control` while keeping their own shape. */
+/* Keep a button class in each state selector. Nested &:hover rules
+   otherwise make Blink test unrelated elements, including editor tokens.
+   Accent controls use primary colors without adopting button dimensions. */
 .btn-primary,
 .accent-control {
-  color: var(--accent-foreground-color);
-  background-color: var(--accent-background-color);
-
-  &:focus-visible {
-    color: var(--accent-foreground-color);
-    background-color: hsl(from var(--accent-background-color) h s calc(l - 10));
-  }
-  &:hover {
-    color: var(--accent-foreground-color);
-    background-color: hsl(from var(--accent-background-color) h s calc(l - 10));
-  }
-  &:active,
-  &.active {
-    color: var(--accent-foreground-color);
-    background-color: hsl(from var(--accent-background-color) h s calc(l - 10));
-
-    &:hover,
-    &:focus-visible {
-      color: var(--accent-foreground-color);
-      background-color: hsl(from var(--accent-background-color) h s calc(l - 17));
-    }
-  }
-  &.selected,
-  &.selected:hover {
-    /* we want the selected button to behave like the :hover button; it's on top of the other buttons. */
-    z-index: 1;
-    color: var(--accent-foreground-color);
-    background-color: hsl(from var(--accent-background-color) h s calc(l - 10));
-  }
-
-  &.disabled,
-  &[disabled],
-  fieldset[disabled] & {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--accent-background-color);
-    }
-  }
-
-  .badge {
-    color: var(--accent-background-color);
-    background-color: var(--accent-foreground-color);
-  }
+  --_button-background: var(--accent-background-color);
+  --_button-foreground: var(--accent-foreground-color);
 }
-
-/* Success appears as green */
 .btn-success {
-  color: var(--text-color-on-success); /* @btn-success-color */
-  background-color: var(--background-color-success); /* @btn-success-bg */
-
-  &:focus-visible {
-    color: var(--text-color-on-success);
-    background-color: hsl(from var(--background-color-success) h s calc(l - 10));
-  }
-  &:hover {
-    color: var(--text-color-on-success);
-    background-color: hsl(from var(--background-color-success) h s calc(l - 10));
-  }
-  &:active,
-  &.active {
-    color: var(--text-color-on-success);
-    background-color: hsl(from var(--background-color-success) h s calc(l - 10));
-
-    &:hover,
-    &:focus-visible {
-      color: var(--text-color-on-success);
-      background-color: hsl(from var(--background-color-success) h s calc(l - 17));
-    }
-  }
-  &.selected,
-  &.selected:hover {
-    z-index: 1;
-    color: var(--text-color-on-success);
-    background-color: hsl(from var(--background-color-success) h s calc(l - 10));
-  }
-
-  &.disabled,
-  &[disabled],
-  fieldset[disabled] & {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--background-color-success);
-    }
-  }
-
-  .badge {
-    color: var(--background-color-success);
-    background-color: var(--text-color-on-success);
-  }
+  --_button-background: var(--background-color-success);
+  --_button-foreground: var(--text-color-on-success);
 }
-
-/* Info appears as blue-green */
 .btn-info {
-  color: var(--text-color-on-info); /* @btn-info-color */
-  background-color: var(--background-color-info); /* @btn-info-bg */
-
-  &:focus-visible {
-    color: var(--text-color-on-info);
-    background-color: hsl(from var(--background-color-info) h s calc(l - 10));
-  }
-  &:hover {
-    color: var(--text-color-on-info);
-    background-color: hsl(from var(--background-color-info) h s calc(l - 10));
-  }
-  &:active,
-  &.active {
-    color: var(--text-color-on-info);
-    background-color: hsl(from var(--background-color-info) h s calc(l - 10));
-
-    &:hover,
-    &:focus-visible {
-      color: var(--text-color-on-info);
-      background-color: hsl(from var(--background-color-info) h s calc(l - 17));
-    }
-  }
-  &.selected,
-  &.selected:hover {
-    z-index: 1;
-    color: var(--text-color-on-info);
-    background-color: hsl(from var(--background-color-info) h s calc(l - 10));
-  }
-
-  &.disabled,
-  &[disabled],
-  fieldset[disabled] & {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--background-color-info);
-    }
-  }
-
-  .badge {
-    color: var(--background-color-info);
-    background-color: var(--text-color-on-info);
-  }
+  --_button-background: var(--background-color-info);
+  --_button-foreground: var(--text-color-on-info);
 }
-
-/* Warning appears as orange */
 .btn-warning {
-  color: var(--text-color-on-warning); /* @btn-warning-color */
-  background-color: var(--background-color-warning); /* @btn-warning-bg */
-
-  &:focus-visible {
-    color: var(--text-color-on-warning);
-    background-color: hsl(from var(--background-color-warning) h s calc(l - 10));
-  }
-  &:hover {
-    color: var(--text-color-on-warning);
-    background-color: hsl(from var(--background-color-warning) h s calc(l - 10));
-  }
-  &:active,
-  &.active {
-    color: var(--text-color-on-warning);
-    background-color: hsl(from var(--background-color-warning) h s calc(l - 10));
-
-    &:hover,
-    &:focus-visible {
-      color: var(--text-color-on-warning);
-      background-color: hsl(from var(--background-color-warning) h s calc(l - 17));
-    }
-  }
-  &.selected,
-  &.selected:hover {
-    z-index: 1;
-    color: var(--text-color-on-warning);
-    background-color: hsl(from var(--background-color-warning) h s calc(l - 10));
-  }
-
-  &.disabled,
-  &[disabled],
-  fieldset[disabled] & {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--background-color-warning);
-    }
-  }
-
-  .badge {
-    color: var(--background-color-warning);
-    background-color: var(--text-color-on-warning);
-  }
+  --_button-background: var(--background-color-warning);
+  --_button-foreground: var(--text-color-on-warning);
+}
+.btn-error {
+  --_button-background: var(--background-color-error);
+  --_button-foreground: var(--text-color-on-error);
 }
 
-/* Danger and error appear as red */
+.btn-primary,
+.accent-control,
+.btn-success,
+.btn-info,
+.btn-warning,
 .btn-error {
-  color: var(--text-color-on-error); /* @btn-error-color */
-  background-color: var(--background-color-error); /* @btn-error-bg */
+  color: var(--_button-foreground);
+  background-color: var(--_button-background);
+}
 
-  &:focus-visible {
-    color: var(--text-color-on-error);
-    background-color: hsl(from var(--background-color-error) h s calc(l - 10));
-  }
-  &:hover {
-    color: var(--text-color-on-error);
-    background-color: hsl(from var(--background-color-error) h s calc(l - 10));
-  }
-  &:active,
-  &.active {
-    color: var(--text-color-on-error);
-    background-color: hsl(from var(--background-color-error) h s calc(l - 10));
+.btn-primary:is(:focus-visible, :hover, :active, .active),
+.accent-control:is(:focus-visible, :hover, :active, .active),
+.btn-success:is(:focus-visible, :hover, :active, .active),
+.btn-info:is(:focus-visible, :hover, :active, .active),
+.btn-warning:is(:focus-visible, :hover, :active, .active),
+.btn-error:is(:focus-visible, :hover, :active, .active) {
+  color: var(--_button-foreground);
+  background-color: hsl(from var(--_button-background) h s calc(l - 10));
+}
 
-    &:hover,
-    &:focus-visible {
-      color: var(--text-color-on-error);
-      background-color: hsl(from var(--background-color-error) h s calc(l - 17));
-    }
-  }
-  &.selected,
-  &.selected:hover {
-    z-index: 1;
-    color: var(--text-color-on-error);
-    background-color: hsl(from var(--background-color-error) h s calc(l - 10));
-  }
+.btn-primary:is(:active, .active):is(:hover, :focus-visible),
+.accent-control:is(:active, .active):is(:hover, :focus-visible),
+.btn-success:is(:active, .active):is(:hover, :focus-visible),
+.btn-info:is(:active, .active):is(:hover, :focus-visible),
+.btn-warning:is(:active, .active):is(:hover, :focus-visible),
+.btn-error:is(:active, .active):is(:hover, :focus-visible) {
+  color: var(--_button-foreground);
+  background-color: hsl(from var(--_button-background) h s calc(l - 17));
+}
 
-  &.disabled,
-  &[disabled],
-  fieldset[disabled] & {
-    &:hover,
-    &:focus-visible {
-      background-color: var(--background-color-error);
-    }
-  }
+.btn-primary.selected,
+.btn-primary.selected:hover,
+.accent-control.selected,
+.accent-control.selected:hover,
+.btn-success.selected,
+.btn-success.selected:hover,
+.btn-info.selected,
+.btn-info.selected:hover,
+.btn-warning.selected,
+.btn-warning.selected:hover,
+.btn-error.selected,
+.btn-error.selected:hover {
+  z-index: 1;
+  color: var(--_button-foreground);
+  background-color: hsl(from var(--_button-background) h s calc(l - 10));
+}
 
-  .badge {
-    color: var(--background-color-error);
-    background-color: var(--text-color-on-error);
-  }
+.btn-primary:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible),
+.accent-control:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible),
+.btn-success:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible),
+.btn-info:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible),
+.btn-warning:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible),
+.btn-error:is(.disabled, [disabled], fieldset[disabled] *):is(:hover, :focus-visible) {
+  background-color: var(--_button-background);
+}
+
+.btn-primary .badge,
+.accent-control .badge {
+  color: var(--accent-background-color);
+  background-color: var(--accent-foreground-color);
+}
+.btn-success .badge {
+  color: var(--background-color-success);
+  background-color: var(--text-color-on-success);
+}
+.btn-info .badge {
+  color: var(--background-color-info);
+  background-color: var(--text-color-on-info);
+}
+.btn-warning .badge {
+  color: var(--background-color-warning);
+  background-color: var(--text-color-on-warning);
+}
+.btn-error .badge {
+  color: var(--background-color-error);
+  background-color: var(--text-color-on-error);
 }
 
 /* Button Sizes
