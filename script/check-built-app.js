@@ -36,6 +36,7 @@ const RUNTIME_ASSETS = [
   "src/platform/file-watch/worker-bootstrap.js",
   "src/project/search/directory-process-worker.js",
   "src/project/search/file-index-worker.js",
+  "src/session/snapshots/text-snapshot-writer-bootstrap.js",
   "src/git/host/bootstrap.js",
   "src/syntax/worker/bootstrap.js",
   "src/tools/fuzzy-search-worker.js",

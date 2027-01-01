@@ -116,6 +116,26 @@ async function checkSearch({ file, marker }) {
   );
 }
 
+// The bootstrap runs in a Node-enabled Chromium worker on Windows. The
+// packaged application must resolve its actual archive path and use a
+// separate connection to the same database as the renderer.
+async function checkSnapshots({ archive, home }) {
+  const assert = require("node:assert/strict");
+  const path = require("node:path");
+  const PieceTree = require(path.join(archive, "src/text/model/piece-tree.js"));
+  const StateStore = require(path.join(archive, "src/session/storage/state-store.js"));
+  const store = new StateStore("SmokeTest", 1);
+  store.initialize({ configDirPath: path.join(home, "smoke-test") });
+  try {
+    const text = new PieceTree("item\r\n\u0000\ud800\u03bb".repeat(90000));
+    await store.save("document", { text });
+    const record = await store.load("document");
+    assert.ok(record.text.equals(text), "packaged session text changed");
+  } finally {
+    store.close();
+  }
+}
+
 async function waitForPort(profile, signal) {
   const portFile = path.join(profile, "DevToolsActivePort");
   for (;;) {
@@ -275,6 +295,12 @@ async function smokeBuiltApp(archive, scratchRoot) {
           `(${checkSearch})(${JSON.stringify({ file: searchFile, marker: SEARCH_TEXT })})`,
         );
         console.log("  Project search found the expected match on disk");
+
+        if (process.platform === "win32") {
+          stage = "saving and restoring a large text snapshot";
+          await evaluate(`(${checkSnapshots})(${JSON.stringify({ archive, home })})`);
+          console.log("  Session storage restored a large text snapshot");
+        }
 
         stage = "requesting application quit";
         quitting = true;

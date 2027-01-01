@@ -1,35 +1,51 @@
+"use strict";
+
 // eslint-disable-next-line n/no-unsupported-features/node-builtins
 const { DatabaseSync } = require("node:sqlite");
 
-let database, insert;
-process.on("message", (message) => {
-  try {
-    if (message.type === "open") {
-      database = new DatabaseSync(message.databasePath);
-      database.exec("PRAGMA busy_timeout = 5000");
-      insert = database.prepare("INSERT OR IGNORE INTO TextSnapshotNodes1 VALUES (?, ?, ?, ?)");
-    } else if (message.type === "write") {
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        for (const row of message.rows) insert.run(...row);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    } else if (message.type === "close") {
-      database.close();
-      database = null;
-      process.send({ id: message.id }, () => process.disconnect());
-      return;
-    }
-    process.send({ id: message.id });
-  } catch (error) {
-    process.send({ id: message.id, error: error.message });
+function writer(reply) {
+  let database, insert;
+  function close() {
+    database?.close();
+    database = insert = null;
   }
-});
+  function handle(message) {
+    try {
+      if (message.type === "open") {
+        database = new DatabaseSync(message.databasePath);
+        database.exec("PRAGMA busy_timeout = 5000");
+        insert = database.prepare("INSERT OR IGNORE INTO TextSnapshotNodes1 VALUES (?, ?, ?, ?)");
+      } else if (message.type === "write") {
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          for (const row of message.rows) insert.run(...row);
+          database.exec("COMMIT");
+        } catch (error) {
+          database.exec("ROLLBACK");
+          throw error;
+        }
+      } else if (message.type === "close") close();
+      else throw new Error("Unknown text snapshot request");
+      reply({ id: message.id }, message.type === "close");
+    } catch (error) {
+      reply({ id: message.id, error: error.message });
+    }
+  }
+  return { handle, close };
+}
 
-process.on("disconnect", () => {
-  database?.close();
-  database = null;
-});
+function connect(port) {
+  const sink = writer((response) => port.postMessage(response));
+  port.onmessage = ({ data }) => sink.handle(data);
+}
+
+if (typeof process.send === "function") {
+  const sink = writer((response, finished) => {
+    if (finished) process.send(response, () => process.disconnect());
+    else process.send(response);
+  });
+  process.on("message", sink.handle);
+  process.on("disconnect", sink.close);
+}
+
+module.exports = { connect };

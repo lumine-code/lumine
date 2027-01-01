@@ -53,6 +53,51 @@ describe("StateStore", () => {
       await store.delete("text");
     });
 
+    it("round trips exact snapshot bytes and rolls back a failed worker batch without blocking on process startup", async (t) => {
+      const Writer = require("../../../src/session/snapshots/text-snapshot-writer");
+      const location = path.join(lumine.getConfigDirPath(), "snapshot-transport.db");
+      const db = new DatabaseSync(location);
+      t.after(() => db.close());
+      db.exec("CREATE TABLE TextSnapshotNodes1(key TEXT PRIMARY KEY, text BLOB, lh TEXT, rh TEXT)");
+      db.exec(
+        "CREATE TRIGGER reject_snapshot BEFORE INSERT ON TextSnapshotNodes1 WHEN NEW.key = 'broken' BEGIN SELECT RAISE(FAIL, 'test rejection'); END",
+      );
+      const first = new Writer(location);
+      t.after(() => first.abort());
+      await first.ready;
+      if (process.platform === "win32")
+        assert.ok(
+          first.thread?.worker,
+          "renderer started a synchronous process instead of a worker",
+        );
+      const data = Buffer.from("plain \u0000\r\n\ud800\u03bb", "utf16le");
+      await first.write([["one", data, null, null]]);
+      await first.write([
+        ["two", Buffer.from("another"), null, null],
+        ["link", null, "one", "two"],
+      ]);
+      await first.close();
+      const saved = db.prepare("SELECT text FROM TextSnapshotNodes1 WHERE key = 'one'").get();
+      assert.deepEqual(Buffer.from(saved.text), data);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM TextSnapshotNodes1").get().n, 3);
+      const next = new Writer(location);
+      try {
+        await next.ready;
+        await assert.rejects(
+          next.write([
+            ["new", data, null, null],
+            ["broken", data, null, null],
+          ]),
+          /test rejection/,
+        );
+      } finally {
+        next.abort();
+      }
+      assert.equal(db.prepare("SELECT count(*) AS n FROM TextSnapshotNodes1").get().n, 3);
+      db.exec("BEGIN IMMEDIATE");
+      db.exec("ROLLBACK");
+    });
+
     it("resolves with null when a non-existent key is loaded", () => {
       const store = createStore(databaseName, version);
       store.initialize({ configDirPath: lumine.getConfigDirPath() });
