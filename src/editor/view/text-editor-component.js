@@ -1501,6 +1501,8 @@ module.exports = class TextEditorComponent {
       this.intersectionObserver.disconnect();
       this.rootClassObserver.disconnect();
       this.rootClassObserver = null;
+      this.resizeVerificationScheduled = false;
+      this.resumeResizeObservation = null;
       this.resizeObserver.disconnect();
       if (this.gutterContainerResizeObserver) this.gutterContainerResizeObserver.disconnect();
       if (this.layoutResizeSubscription) {
@@ -1967,7 +1969,16 @@ module.exports = class TextEditorComponent {
           this.remeasureAllBlockDecorations = true;
         }
 
-        this.resizeObserver.disconnect();
+        const observer = this.resizeObserver;
+        observer.disconnect();
+        const resume = () => {
+          if (this.resumeResizeObservation !== resume) return;
+          this.resumeResizeObservation = null;
+          if (this.attached && this.resizeObserver === observer) this.observeResizeTargets();
+        };
+        this.resumeResizeObservation = resume;
+        // Keep the observer recoverable if a synchronous view callback fails.
+        process.nextTick(resume);
         // ResizeObserver fires after layout but before paint, so an immediate
         // update renders the new size (and applies a copy's inherited scroll
         // anchor) without flashing a stale frame — a scheduled update would
@@ -1980,10 +1991,7 @@ module.exports = class TextEditorComponent {
         // once more on the next document frame, after the whole pane layout has
         // settled. A changed size schedules one further check; an unchanged one
         // stops the chain.
-        this.scheduleResizeVerification();
-        process.nextTick(() => {
-          if (this.attached) this.observeResizeTargets();
-        });
+        if (this.attached && this.resizeObserver === observer) this.scheduleResizeVerification();
       }
     }
   }
@@ -1991,8 +1999,13 @@ module.exports = class TextEditorComponent {
   scheduleResizeVerification() {
     if (this.resizeVerificationScheduled) return;
     this.resizeVerificationScheduled = true;
+    const observer = this.resizeObserver;
     updateCycle.getScheduler().updateDocument(() => {
+      if (this.resizeObserver !== observer) return;
       this.resizeVerificationScheduled = false;
+      // A Chromium frame can precede the Node tick. Without the observer
+      // a second resize after this check would go unnoticed until later.
+      this.resumeResizeObservation?.();
       if (this.attached) this.didResize();
     });
   }
