@@ -47,19 +47,23 @@ module.exports = class WorkspaceEditorIndex {
     }
   }
 
+  // A path subscription follows the buffer until its final view leaves.
+  // Give its callback a scope independent of the first registered editor.
+  observeBuffer(buffer) {
+    const group = { editors: new Set() };
+    this.updatePath(group, buffer.getPath());
+    group.subscription = this.paths.observe(buffer, (filePath) => {
+      if (this.byBuffer.get(buffer) === group) this.updatePath(group, filePath);
+    });
+    this.byBuffer.set(buffer, group);
+    return group;
+  }
+
   register(item) {
     if (!(item instanceof TextEditor)) return;
     const buffer = item.getBuffer();
     const id = String(item.id);
-    let group = this.byBuffer.get(buffer);
-    if (!group) {
-      group = { editors: new Set() };
-      this.updatePath(group, buffer.getPath());
-      group.subscription = this.paths.observe(buffer, (filePath) => {
-        if (this.byBuffer.get(buffer) === group) this.updatePath(group, filePath);
-      });
-      this.byBuffer.set(buffer, group);
-    }
+    const group = this.byBuffer.get(buffer) ?? this.observeBuffer(buffer);
     group.editors.add(item);
     add(this.byId, id, item);
     return new Disposable(() => {

@@ -72,6 +72,39 @@ describe("Workspace editor lookup", () => {
     assert.deepEqual(all(), [second, split]);
   });
 
+  it("keeps the surviving split indexed after its first view closes and the file moves", () => {
+    const original = workspace.buildTextEditor();
+    const buffer = original.getBuffer();
+    buffer.setPath(filePath);
+    pane.addItem(original);
+    const split = original.copy();
+    pane.splitRight({ items: [split] });
+    const id = original.id;
+    buffer.retain();
+    try {
+      original.destroy();
+      const moved = filePath + ".moved";
+      buffer.setPath(moved);
+      assert.equal(workspace.getTextEditorForId(id), undefined);
+      assert.equal(workspace.getTextEditorsForPath(filePath).length, 0);
+      for (const results of [
+        workspace.getTextEditorsForPath(moved),
+        workspace.getTextEditorsForPath(moved, { exact: true }),
+        workspace.getTextEditorsForBuffer(buffer),
+      ]) {
+        assert.equal(results.length, 1);
+        assert.ok(results[0] === split, "lookup follows only the live split");
+      }
+      split.destroy();
+      assert.equal(workspace.getTextEditorsForBuffer(buffer).length, 0);
+      buffer.setPath(filePath);
+      assert.equal(workspace.getTextEditorsForPath(moved).length, 0);
+      assert.equal(workspace.getTextEditorsForPath(filePath).length, 0);
+    } finally {
+      buffer.release();
+    }
+  });
+
   it("distinguishes a lexical alias from exact spelling on each platform", () => {
     const editor = addEditor();
     const alias = path.dirname(filePath) + path.sep + "." + path.sep + path.basename(filePath);
