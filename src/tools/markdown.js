@@ -58,12 +58,12 @@ function parserKey(opts, math) {
     opts.useDefaultEmoji ||
     opts.filePath ||
     opts.rootDomain ||
-    opts.disableMode !== "none" ||
+    (opts.disableMode !== "none" && opts.disableMode !== "strict") ||
     parserFlags.some((flag) => typeof opts[flag] !== "boolean")
   ) {
     return null;
   }
-  let key = math ? 1 : 0;
+  let key = (math ? 2 : 0) + Number(opts.disableMode === "strict");
   for (const flag of parserFlags) key = key * 2 + Number(opts[flag]);
   return key;
 }
@@ -132,6 +132,9 @@ function renderMarkdown(content, givenOpts = {}) {
   return renderSource(content, givenOpts);
 }
 
+// A notebook can render hundreds of distinct fragments on one pass. Keep
+// the module lookup lazy, while sanitizing each fragment with its own options.
+let sanitizer;
 function renderSource(content, givenOpts, math) {
   const defaultOpts = {
     renderMode: "full", // Determines if we are rendering a fragment or full page.
@@ -165,7 +168,8 @@ function renderSource(content, givenOpts, math) {
   const text = opts.handleFrontMatter ? withFrontMatter(md, content, env) : content;
   const rendered = md.render(text, env);
   if (!opts.sanitize) return rendered;
-  return require("dompurify").sanitize(rendered, {
+  sanitizer ??= require("dompurify");
+  return sanitizer.sanitize(rendered, {
     ALLOW_UNKNOWN_PROTOCOLS: opts.sanitizeAllowUnknownProtocols,
     ALLOW_SELF_CLOSE_IN_ATTR: opts.sanitizeAllowSelfClose,
   });

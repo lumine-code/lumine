@@ -5,6 +5,67 @@ const path = require("path");
 const TextEditor = require("../../../src/editor/text-editor");
 
 describe("Renders Markdown", () => {
+  it("reuses strict description rules separately from ordinary Markdown", (t) => {
+    const render = t.mock.method(require("markdown-it").prototype, "render");
+    const md = lumine.tools.markdown;
+    const strict = { disableMode: "strict", useTaskCheckbox: false };
+    const source = "# heading\n\nText<br>ok\n\n- hidden\n\n![alt](image.png)";
+    const first = md.render(source, strict);
+    const second = md.render("Normal **text**<br/>here\n\n> hidden", strict);
+    const ordinary = md.render(source, { useTaskCheckbox: false });
+    const ordinaryAgain = md.render(source, { useTaskCheckbox: false });
+    const calls = render.mock.calls;
+    assert.ok(calls[0].this === calls[1].this, "reuse strict rules");
+    assert.ok(calls[2].this === calls[3].this, "reuse normal rules");
+    assert.ok(calls[0].this !== calls[2].this, "independent rule sets");
+    assert.doesNotMatch(first, /heading|hidden|image\.png/);
+    assert.match(first, /Text<br>ok/);
+    assert.match(second, /Normal <strong>text<\/strong><br>here/);
+    assert.doesNotMatch(second, /hidden/);
+    assert.match(ordinary, /<h1>heading/);
+    assert.match(ordinary, /image\.png/);
+    assert.equal(ordinaryAgain, ordinary);
+    const custom = md.render("**bold**", {
+      ...strict,
+      plugins: [
+        (parser) => {
+          parser.renderer.rules.strong_open = () => "<em>";
+          parser.renderer.rules.strong_close = () => "</em>";
+        },
+      ],
+    });
+    assert.match(custom, /<em>bold<\/em>/);
+    assert.match(md.render("**bold**", strict), /<strong>bold<\/strong>/);
+  });
+
+  it("reuses loaded Markdown tools but checks every cell with its own options", (t) => {
+    const tools = require.cache[require.resolve("../../../src/tools/tools")];
+    const markdown = lumine.tools.markdown;
+    const source = require.cache[require.resolve("../../../src/tools/markdown")];
+    assert.ok(source.exports === markdown, "public tools use this renderer");
+    const sanitizer = require("dompurify");
+    markdown.render("warm up");
+    const checks = t.mock.method(sanitizer, "sanitize");
+    const imports = [tools, source].map((owner) => t.mock.method(owner, "require"));
+    for (let i = 0; i < 20; i++) {
+      const row = "Row " + i + " <strong onclick='unsafe()'>label</strong>";
+      assert.equal(lumine.tools.markdown.mayContainMath(row), false);
+      const html = lumine.tools.markdown.render(row, { breaks: true, html: i % 2 === 0 });
+      assert.ok(html.includes("Row " + i + " "));
+      if (i % 2 === 0) {
+        assert.match(html, /<strong>label<\/strong>/);
+        assert.doesNotMatch(html, /onclick/);
+      } else {
+        assert.match(html, /&lt;strong/);
+      }
+    }
+    assert.equal(checks.mock.callCount(), 20);
+    const repeated = imports
+      .flatMap((entry) => entry.mock.calls.map((call) => call.arguments[0]))
+      .filter((id) => id === "dompurify" || id === "./markdown");
+    assert.deepEqual(repeated, []);
+  });
+
   it("reuses ordinary parsers without retaining document state or relaxing sanitization", (t) => {
     const render = t.mock.method(require("markdown-it").prototype, "render");
     const md = lumine.tools.markdown;

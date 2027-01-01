@@ -18,9 +18,10 @@ const { createQuery } = require("./completion-matcher");
 const mathOwners = new WeakMap();
 
 function createTools() {
+  let markdown;
   const tools = {
     get markdown() {
-      return require("./markdown");
+      return (markdown ??= require("./markdown"));
     },
     get math() {
       if (!mathOwners.has(tools)) mathOwners.set(tools, require("./math").createMath());
