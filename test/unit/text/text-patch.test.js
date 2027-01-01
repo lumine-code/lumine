@@ -466,3 +466,30 @@ test("row composition agrees with scalar splices across random earlier edits", (
     assert.equal(replay(source, composed), replay(start, batch));
   }
 });
+
+test("buffer splices detach their points without materializing either text fragment", (t) => {
+  const PieceTree = require("../../../src/text/model/piece-tree");
+  const patch = new Patch();
+  const oldText = new PieceTree("α\r\nxyz"),
+    newText = new PieceTree("😀\nQ");
+  patch.splice(
+    position("prefix:"),
+    oldText.positionAt(oldText.length),
+    newText.positionAt(newText.length),
+    oldText,
+    newText,
+  );
+  const flatten = t.mock.method(PieceTree.prototype, "toString");
+  const [record] = patch.getSourceChanges();
+  assert.ok(record.oldTextSource.equals(oldText));
+  assert.ok(record.newTextSource.equals(newText));
+  assert.equal(flatten.mock.callCount(), 0);
+  record.oldStart.column = 40;
+  record.newEnd.row = 91;
+  const [snapshot] = patch.getChanges();
+  assert.deepEqual(snapshot.oldStart, position("prefix:"));
+  assert.deepEqual(snapshot.newEnd, position("prefix:😀\nQ"));
+  assert.equal(flatten.mock.callCount(), 0);
+  assert.equal(snapshot.oldText, "α\r\nxyz");
+  assert.equal(snapshot.newText, "😀\nQ");
+});

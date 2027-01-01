@@ -1588,7 +1588,7 @@ class TextBuffer {
     this.assertCanEdit();
     const target = text instanceof PieceTree ? text : new PieceTree(text);
     const patch = this.buffer.diff(target);
-    const changes = patch.getChanges();
+    const changes = patch.getSourceChanges();
     if (changes.length === 0) return;
 
     // A bounded diff may replace unchanged interior lines after its deadline.
@@ -1645,7 +1645,7 @@ class TextBuffer {
       this,
       changes.map((change) => ({
         range: new Range(change.oldStart, change.oldEnd),
-        text: change.newText,
+        text: change.newTextSource.toString(),
       })),
       true,
       "edit",
@@ -2115,20 +2115,31 @@ class TextBuffer {
     const newRange = new Range(newStart, newEnd).freeze();
     return Object.freeze(
       Object.defineProperties(
-        {
-          oldRange,
-          newRange,
-          get oldText() {
-            return change.oldText;
-          },
-          get newText() {
-            return change.newText;
-          },
-          origin,
-          startIndex,
-          oldEndIndex,
-          newEndIndex,
-        },
+        presentation.hasMaterializedText
+          ? {
+              oldRange,
+              newRange,
+              oldText: change.oldText,
+              newText: change.newText,
+              origin,
+              startIndex,
+              oldEndIndex,
+              newEndIndex,
+            }
+          : {
+              oldRange,
+              newRange,
+              get oldText() {
+                return change.oldText;
+              },
+              get newText() {
+                return change.newText;
+              },
+              origin,
+              startIndex,
+              oldEndIndex,
+              newEndIndex,
+            },
         {
           oldTextSource: { value: change.oldTextSource },
           newTextSource: { value: change.newTextSource },

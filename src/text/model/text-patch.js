@@ -570,6 +570,21 @@ class Patch {
       Object.defineProperty(changes, "coordinateMap", { value: this.coordinateMap });
     return changes;
   }
+
+  // Buffer edits consume the immutable sources directly. Copy the positions
+  // to keep the tree private, without allocating four descriptors and two
+  // lazy string caches for every splice in a large diff.
+  getSourceChanges() {
+    return this.#changes.map((change) => ({
+      oldStart: point(change.oldStart),
+      oldEnd: point(change.oldEnd),
+      newStart: point(change.newStart),
+      newEnd: point(change.newEnd),
+      oldTextSource: change.oldSource,
+      newTextSource: change.newSource,
+    }));
+  }
+
   getChangeCount() {
     return this.#changes.length;
   }

@@ -321,6 +321,9 @@ function publishSplices(
       const event =
         reverseDiff || transfer || replayMap
           ? owner.changeEventForPreparedEdit(change, origin, {
+              // Only the independent diff planner has read both small strings.
+              // Replay and presentation transfers can still carry large slices.
+              hasMaterializedText: Boolean(reverseDiff && !transfer && !replayMap),
               skipPresentation: !!transfer || (!!replayMap && i !== changes.length - 1),
               coordinateMap: i === changes.length - 1 ? replayMap : undefined,
             })
