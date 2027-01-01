@@ -3,6 +3,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const Parser = require("../../../src/syntax/tree-sitter/parser");
+const { pendingMoveInput } = require("../../../src/syntax/tree-sitter/input/pending-move");
 const openDocument = require("../../helpers/syntax-worker-document");
 
 // Moving a closing brace or an else above its opening block leaves a
@@ -212,6 +213,112 @@ test("replays a pending transfer after a temporary error without forcing the vis
     gate.resolve();
   }
 });
+
+for (const newline of ["\n", "\r\n"]) {
+  test(`replays two pending comment moves and their indentation at ${newline.length === 1 ? "LF" : "CRLF"} boundaries`, async (t) => {
+    const text = ["def run():", "  # π", "  # second", "    x = 1", "    return x", ""].join(
+      newline,
+    );
+    const { host, data } = await openDocument({ text });
+    t.after(() => host.close());
+    const { mode, buffer } = host.sessions.get(data.session);
+    const layer = mode.rootLanguageLayer;
+    const clean = layer.backgroundTree;
+    const gate = Promise.withResolvers();
+    mode.synchronousUpdates = false;
+    const waiting = t.mock.method(mode, "waitForRootUpdate", () => gate.promise);
+    const acquire = mode.acquireInputParsePriority.bind(mode);
+    const demand = t.mock.method(mode, "acquireInputParsePriority", (priority) => {
+      gate.resolve();
+      return acquire(priority);
+    });
+    const parse = t.mock.method(Parser.prototype, "beginCurrent");
+    const transfer = (down) => {
+      const source = buffer.getTextSnapshot();
+      const row = down ? 1 : 2;
+      const start = source.lineStart(row);
+      const end = source.lineStart(row + 2);
+      const dest = source.lineStart(down ? 4 : 1);
+      const insert = { startIndex: dest, oldEndIndex: dest, text: source.slice(start, end) };
+      const remove = { startIndex: start, oldEndIndex: end, text: "" };
+      return down ? [insert, remove] : [remove, insert];
+    };
+    const prepare = () =>
+      host.dispatch("prepared-indent", {
+        ...data,
+        target: 7,
+        changes: transfer(true),
+        ranges: [[2, 3]],
+        inline: true,
+        tabLength: 4,
+        options: { isPastedText: false },
+      });
+    try {
+      for (const down of [true, false]) {
+        const changes = transfer(down);
+        const start =
+          buffer.getTextSnapshot().lineStart(1) + (down ? "    x = 1".length + newline.length : 0);
+        const second = start + (down ? "    # π" : "  # π").length + newline.length;
+        for (const index of [start, second]) {
+          changes.push({
+            startIndex: index,
+            oldEndIndex: index + (down ? 2 : 4),
+            text: down ? "    " : "  ",
+          });
+        }
+        await host.dispatch("edit", {
+          session: data.session,
+          beforeRevision: data.revision,
+          revision: ++data.revision,
+          changes,
+        });
+      }
+      waiting.mock.restore();
+      assert.equal(buffer.getText(), text);
+      assert.ok(layer.backgroundTree === clean, "live parsing is still waiting");
+      const pending = await prepare();
+      assert.equal(demand.mock.callCount(), 0);
+      assert.ok(
+        parse.mock.calls.some(
+          ({ arguments: [, seed] }) => seed.previous === clean && seed.edits.length === 10,
+        ),
+      );
+      assert.ok(layer.backgroundTree === clean, "the draft does not publish to the live layer");
+      // An independent column-zero edit resembles another indentation
+      // correction. It must not be joined to either move.
+      const edits = mode.document.capture(clean).edits;
+      const next = (offset = 0) =>
+        pendingMoveInput(
+          {
+            mode,
+            source: buffer.getTextSnapshot(),
+            epoch: mode.getSyntaxRequestEpoch(),
+            draftRevision: 0,
+          },
+          edits.slice(offset, offset + 2),
+        );
+      assert.ok(next());
+      assert.ok(!next(4), "continuing in the same direction waits for the current parse");
+      const whitespace = async (oldEndIndex, text) =>
+        host.dispatch("edit", {
+          session: data.session,
+          beforeRevision: data.revision,
+          revision: ++data.revision,
+          changes: [{ startIndex: 0, oldEndIndex, text }],
+        });
+      await whitespace(0, " ");
+      assert.ok(!next(), "the extra edit requires a fresh baseline");
+      await whitespace(1, "");
+      gate.resolve();
+      await host.dispatch("settle", data);
+      assert.deepEqual(pending.value, (await prepare()).value);
+      assert.equal(buffer.getText(), text);
+      assert.equal(host.sessions.size, 1);
+    } finally {
+      gate.resolve();
+    }
+  });
+}
 
 test("retains a bounded exact journal across a held key, then releases it", async (t) => {
   const { layer, buffer, apply, clean, seeds, prepare } = await setup(t, "javascript", "\n");

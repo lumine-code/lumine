@@ -31,9 +31,18 @@ function wholeLineMoves(edits) {
   return units <= 64 * 1024;
 }
 
+function movesDown([first, second]) {
+  // The buffer can publish an insertion followed by a deletion. A private
+  // draft can report the same transfer in the opposite order.
+  return first.startIndex === first.oldEndIndex
+    ? first.startIndex > second.startIndex
+    : first.startIndex < second.startIndex;
+}
+
 // When a held key overtakes the live parser, an earlier clean root and its
-// exact journal can seed a fresh private parse. Rebase normally after an
-// indentation repair, an incomplete journal or a change in language owners.
+// exact journal can seed a fresh private parse. Leading whitespace is part
+// of a transfer only in the same transaction. An independent edit, a missing
+// batch or a change in language owners must still wait for a fresh baseline.
 function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
   const root = mode.rootLanguageLayer;
   const current = root?.backgroundTree;
@@ -64,7 +73,17 @@ function pendingMoveInput({ mode, epoch, source, draftRevision }, changes) {
   }
   const live = mode.document.capture(current);
   if (live.text !== source || live.previous !== current) return null;
-  if (live.edits.length && !wholeLineMoves(live.edits)) return null;
+  if (live.edits.length && !wholeLineMoves(live.edits)) {
+    // On a reversal we can avoid waiting for a corrected block to parse
+    // twice. For continued travel keep the newer baseline: replaying a
+    // growing sequence of repairs at each step costs more than waiting.
+    if (
+      live.edits.length > MAX_MOVE_EDITS ||
+      !completeMoveBatches(mode.document, live) ||
+      movesDown(mode.document.batches.at(-1).changes) === movesDown(changes)
+    )
+      return null;
+  }
   const edits = checkpoint ? [...checkpoint.edits, ...live.edits] : live.edits;
   if (!moveJournal([...edits, ...changes])) return null;
   return {
@@ -96,7 +115,22 @@ function captureMoveInput(mode, layer) {
   };
 }
 
-// A committed move may adjust leading whitespace after the two transfers.
+// Read backwards from the current revision, matching the exact number of
+// parser edits in each transaction. Coalescing can lose these boundaries.
+function completeMoveBatches(document, { previous, revision, edits }) {
+  let end = edits.length;
+  for (let i = document.batches.length - 1; i >= 0 && end > 0; i--) {
+    const batch = document.batches[i];
+    const start = end - batch.changes.length;
+    if (batch.afterRevision !== revision || start < 0 || !moveJournal(edits.slice(start, end)))
+      return false;
+    end = start;
+    revision = batch.beforeRevision;
+  }
+  return end === 0 && revision === previous.revision;
+}
+
+// A block move can adjust leading whitespace on several rows.
 // The journal, including any adjustment, always goes to the parser verbatim.
 function moveJournal(edits) {
   if (!edits.length || edits.length > MAX_ROOT_MOVE_EDITS) return false;
@@ -105,8 +139,8 @@ function moveJournal(edits) {
     if (i + 1 === edits.length || !wholeLineMoves([edits[i], edits[i + 1]])) return false;
     units += 2 * Math.abs(edits[i].newEndIndex - edits[i].oldEndIndex);
     i += 2;
-    const next = edits[i];
-    if (
+    let next = edits[i];
+    while (
       next?.startPosition &&
       next.startPosition.row === next.oldEndPosition?.row &&
       next.startPosition.row === next.newEndPosition?.row
@@ -121,7 +155,7 @@ function moveJournal(edits) {
       )
         return false;
       units += oldEndIndex - startIndex + (newEndIndex - startIndex);
-      i++;
+      next = edits[++i];
     }
     if (units > 64 * 1024) return false;
   }
@@ -135,7 +169,8 @@ function rootMoveCheckpoint(layer, tree) {
   const { languageMode: mode, backgroundTree, grammar, moveCheckpoint: base } = layer;
   // A later keystroke at column zero can look exactly like the optional
   // adjustment. A new transfer always arrives as at least two splices.
-  const count = mode.document.batches.at(-1)?.changes.length ?? 0;
+  const last = mode.document.batches.at(-1);
+  const count = last?.changes.length ?? 0;
   if (
     count < 2 ||
     count > MAX_MOVE_EDITS ||
@@ -165,6 +200,11 @@ function rootMoveCheckpoint(layer, tree) {
   // can compact adjacent edits into a replacement and lose their boundaries.
   const journal = mode.document.capture(backgroundTree);
   if (!journal.previous || journal.revision !== tree.revision || !moveJournal(journal.edits))
+    return null;
+  if (
+    last.beforeRevision !== backgroundTree.revision &&
+    !completeMoveBatches(mode.document, journal)
+  )
     return null;
   const edits = layer.backgroundHasErrors
     ? Object.freeze([...base.edits, ...journal.edits])
