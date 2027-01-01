@@ -108,12 +108,18 @@ module.exports = class ListViewport {
       if (!box.height) return;
       const anchor = box.top > 0 ? this.geometry.anchor(box.top - box.origin) : null;
       let changed = false;
+      let grew = false;
       for (const entry of entries) {
         const index = this.byElement.get(entry.target);
-        if (index != null && this.mounted.get(index)?.element === entry.target)
-          changed = this.geometry.measure(index, entry.borderBoxSize[0].blockSize) || changed;
+        if (index == null || this.mounted.get(index)?.element !== entry.target) continue;
+        const height = entry.borderBoxSize[0].blockSize;
+        grew ||= height > this.geometry.size(index);
+        changed = this.geometry.measure(index, height) || changed;
       }
-      this.#applyMeasurements(changed, box, anchor);
+      // Shorter rows can spend some of the margin. Mounting more spare rows
+      // inside this delivery resizes the body again before its own observer
+      // can run. Still refill an uncovered viewport and trim oversized runs.
+      this.#applyMeasurements(changed, box, anchor, !grew);
     });
     this.observer.observe(this.port);
     for (const { element } of this.mounted.values())
@@ -192,7 +198,7 @@ module.exports = class ListViewport {
     this.#applyMeasurements(true, box, anchor);
   }
 
-  #applyMeasurements(changed, box, anchor) {
+  #applyMeasurements(changed, box, anchor, retainRange = false) {
     const { top, origin } = box;
     let target = changed && anchor ? origin + this.geometry.restore(anchor) : top;
     // At the last page, newly mounted short rows can shrink the native
@@ -205,7 +211,17 @@ module.exports = class ListViewport {
       top + box.height >= this.port.scrollHeight - 1
     )
       target = top;
-    this.update(changed, target, box);
+    if (changed && retainRange) {
+      // Protect at least half the normal margin for the first wheel pulse.
+      // update() checks the larger reserve of a gesture already in flight.
+      const { start, end } = this.geometry.range(
+        target - origin,
+        box.height,
+        Math.ceil(this.margin / 2),
+      );
+      retainRange = this.start <= start && end <= this.end;
+    }
+    this.update(changed, target, box, retainRange);
     if (target !== top) {
       if (!box.height) return this.#deferScroll(target);
       DOMWheelScroll.restoreAnchor(this.port, top, target);

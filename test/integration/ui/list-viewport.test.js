@@ -465,6 +465,88 @@ describe("List geometry and viewport", () => {
     assert.equal(geometry.height, top);
   });
 
+  it("keeps measured rows in the first window when a small estimate correction still covers the port", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:520px;overflow:auto";
+    const body = document.createElement("div");
+    port.append(body);
+    attachToDOM(port);
+    let mounts = 0;
+    const list = new ListViewport(port, body, {
+      estimate: 26,
+      margin: 12,
+      mount(item) {
+        mounts++;
+        const row = document.createElement("div");
+        row.style.height = "24px";
+        row.textContent = item;
+        return row;
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    list.setItems(Array.from({ length: 600 }, (_, i) => String(i)));
+    const first = list.end;
+    assert.ok(first * 24 > port.clientHeight);
+    await waitForFrames(() => list.geometry.size(first - 1) === 24);
+    assert.equal(mounts, first, "no spare rows mounted in a nested resize delivery");
+    assert.equal(list.end, first);
+    assert.equal(port.scrollHeight, first * 24 + (600 - first) * 26);
+    port.scrollTop = port.scrollHeight;
+    list.update();
+    await waitForFrames(() => list.geometry.size(599) === 24);
+    const bottom = list.elementAt(599).getBoundingClientRect().bottom;
+    assert.ok(Math.abs(bottom - port.getBoundingClientRect().bottom) <= 1);
+  });
+
+  it("releases a large overestimate of the visible row count after the first measurement", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:300px;overflow:auto";
+    attachToDOM(port);
+    const list = new ListViewport(port, port, {
+      estimate: 3,
+      mount() {
+        const row = document.createElement("div");
+        row.style.height = "60px";
+        return row;
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    list.setItems(Array.from({ length: 600 }, (_, i) => i));
+    assert.ok(list.end >= 100);
+    await waitForFrames(() => list.geometry.size(0) === 60);
+    assert.ok(list.end >= 5 && list.end <= 5 + list.margin);
+  });
+
+  it("replenishes the margin when measuring shorter rows would leave only one pixel to scroll", async (t) => {
+    const port = document.createElement("div");
+    port.style.cssText = "width:320px;height:199px;overflow:auto";
+    attachToDOM(port);
+    const list = new ListViewport(port, port, {
+      estimate: 20,
+      margin: 10,
+      mount() {
+        const row = document.createElement("div");
+        row.style.height = "10px";
+        return row;
+      },
+    });
+    t.after(() => {
+      list.dispose();
+      port.remove();
+    });
+    list.setItems(Array.from({ length: 600 }, (_, i) => i));
+    assert.equal(list.end, 20);
+    await waitForFrames(() => list.geometry.size(19) === 10);
+    assert.equal(list.end, 30);
+    assert.ok(list.elementAt(29).isConnected);
+  });
+
   it("keeps the same content anchored after rows above it resize, including during a glide", async () => {
     const port = document.createElement("div");
     port.style.cssText = "height:180px;width:280px;overflow:auto";
