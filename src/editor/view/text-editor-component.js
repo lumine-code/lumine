@@ -995,6 +995,8 @@ module.exports = class TextEditorComponent {
       const cache = this.contentCache;
       const scrollLeft = this.pixelScrollLeft();
       const scrollTop = this.pixelScrollTop();
+      if (this.nativeScroll?.clipValue && scrollLeft !== this.renderedScrollLeft)
+        this.nativeScroll.clearPaintWindow();
       const offset = this.nativeScroll?.origin ?? scrollTop;
       const transform = `translate(${(this.renderOriginLeft || 0) - scrollLeft}px, ${(this.renderOriginTop || 0) - offset}px)`;
       if (transform !== cache.transform) {

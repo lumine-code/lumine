@@ -201,6 +201,7 @@ class NativeScroll {
   }
 
   dispose(retainFrame = false) {
+    this.clearPaintWindow();
     this.linkedMotion?.dispose();
     const { port, view } = this;
     port.removeEventListener("scroll", this.onScroll);
@@ -307,6 +308,7 @@ class NativeScroll {
     this.targetTop = Math.max(0, Math.min(this.maximum, baseTop + dy));
     this.targetLeft = Math.max(0, Math.min(this.right, baseLeft + dx));
     this.fixedAxis = null;
+    if (x && this.clipValue) this.clearPaintWindow();
     this.wheelX = !!x;
     this.wheelY = !!y;
     const now = this.window.performance.now();
@@ -362,6 +364,7 @@ class NativeScroll {
     }
     this.holdWheel(options);
     this.verticalActive = false;
+    this.clearPaintWindow();
     this.stopHorizontalMotion();
     this.view.refs.verticalScrollbar?.scrollbar.follow(null);
     this.publishDirectPosition();
@@ -561,6 +564,7 @@ class NativeScroll {
   // Only fully mounted lines can pan independently. Very long lines
   // need the renderer to replace their horizontal window first.
   updateHorizontalMotion(source = this) {
+    this.clearPaintWindow();
     const { view, right, scale } = this;
     if (
       !right ||
@@ -812,6 +816,43 @@ class NativeScroll {
     return candidate;
   }
 
+  // A wide text layer can make Chromium rasterize several screens of
+  // token backgrounds for a vertical scroll. Keep layout and selection
+  // geometry intact and bound only painting, with a margin on both sides.
+  updatePaintWindow(clear = false) {
+    const { view } = this;
+    if (
+      clear ||
+      !this.verticalActive ||
+      this.horizontalMotion ||
+      this.sharedBand ||
+      !this.right ||
+      !view.visible
+    )
+      return this.clearPaintWindow();
+    const viewport = view.getScrollContainerClientWidth();
+    if (viewport <= 0 || this.right <= viewport) return this.clearPaintWindow();
+    const left = view.pixelScrollLeft() - (view.renderOriginLeft || 0);
+    const guard = Math.ceil(viewport / 4);
+    const start = Math.max(0, Math.floor(left) - guard);
+    const end = Math.max(0, Math.floor(view.getPhysicalScrollWidth() - left - viewport) - guard);
+    if (!start && !end) return this.clearPaintWindow();
+    if (this.clipValue && start === this.clipStart && end === this.clipEnd) return;
+    const style = view.refs.lineTiles.style;
+    if (style.clipPath !== (this.clipValue || "")) return;
+    this.clipStart = start;
+    this.clipEnd = end;
+    style.clipPath = "inset(0px " + end + "px 0px " + start + "px)";
+    this.clipValue = style.clipPath;
+  }
+
+  clearPaintWindow() {
+    if (!this.clipValue) return;
+    const style = this.view.refs.lineTiles.style;
+    if (style.clipPath === this.clipValue) style.clipPath = "";
+    this.clipValue = null;
+  }
+
   prepare() {
     const view = this.view;
     this.base = roundToPhysicalPixelBoundary(
@@ -919,6 +960,7 @@ class NativeScroll {
     this.syncPosition();
     if (this.horizontalMotion)
       this.updateHorizontalMotion(this.horizontalMotion.shared ? this.linkedMotion.source : this);
+    if (this.verticalActive || this.clipValue) this.updatePaintWindow();
     if (view.measuredContent) this.scheduleReserve(RESERVE_IDLE);
   }
 
@@ -1171,6 +1213,7 @@ class NativeScroll {
     if (view.nativeScroll !== this || view.props.model.isDestroyed()) return false;
     if (vertical && !this.verticalActive) {
       this.verticalActive = true;
+      this.updatePaintWindow(horizontal);
       this.updateLayers();
     }
     if (!this.active) {
@@ -1237,6 +1280,7 @@ class NativeScroll {
     if (this.shapingPending && this.view.nativeScroll === this) this.view.updateShapingBoundaries();
     this.clearRecentTiles();
     this.verticalActive = false;
+    this.clearPaintWindow();
     this.gesture = null;
     this.linkedMotion?.dispose();
     this.stopHorizontalMotion();
