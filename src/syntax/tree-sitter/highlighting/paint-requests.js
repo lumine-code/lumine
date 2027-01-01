@@ -4,6 +4,8 @@ const Point = require("../../../text/point");
 const { paintWindows, rangeKey } = require("../../painting/paint-window");
 const { PAINT_TILE_ROWS: TILE_ROWS } = require("../../worker/protocol");
 
+const BACKGROUND_QUIET_MS = 210;
+
 const primaryRequest = (request) => (request.priority ?? 1) <= 1;
 const intersectsRows = (snapshot, first, last) =>
   snapshot.start.row <= last &&
@@ -269,14 +271,46 @@ function updateCacheAllowance(mode, active = mode.service.focusedBuffer?.deref()
   } else if (mode.session) mode.schedule();
 }
 
+function canWarm(request) {
+  if (!request.background || !request.ranges.length || !primaryRequest(request)) return false;
+  const owner = request.owner.deref();
+  return owner && !owner.destroyed;
+}
+
+// Each optional tile still sends its scopes to the renderer. Leave the
+// visible rows, retries and directional scroll lead on the regular stream,
+// but wait for an input pause before filling distant gaps. Never reserve a
+// range here: the active split and the text revision can change meanwhile.
+function waitForQuiet(mode) {
+  const elapsed = performance.now() - (mode.service?.lastInteraction ?? -Infinity);
+  if (elapsed < 0 || elapsed >= BACKGROUND_QUIET_MS) return false;
+  if (mode.warmupTimer == null) {
+    const resume = () => {
+      mode.warmupTimer = null;
+      if (!mode.canRefresh() || mode.warmupPaused || ![...mode.requests].some(canWarm)) return;
+      if (!waitForQuiet(mode)) mode.schedule();
+    };
+    mode.warmupTimer = setTimeout(
+      () => {
+        // schedule() coalesces with an active paint. That paint might be
+        // awaiting its final metadata and never ask for another tile.
+        if (mode.refreshPromise) {
+          void mode.refreshPromise.then(resume, () => {
+            mode.warmupTimer = null;
+          });
+        } else resume();
+      },
+      Math.ceil(BACKGROUND_QUIET_MS - elapsed),
+    );
+  }
+  return true;
+}
+
 function backgroundRange(mode, stamp) {
   if (mode.warmupPaused) return;
   // Spend spare worker time on nearby unvisited text, retaining it within
   // the existing event allowance. Keep headroom for new visible windows.
-  const requests = [...mode.requests]
-    .filter((request) => request.background && request.ranges.length && request.owner.deref())
-    .filter(primaryRequest)
-    .sort((a, b) => a.priority - b.priority);
+  const requests = [...mode.requests].filter(canWarm).sort((a, b) => a.priority - b.priority);
   const request = requests[0];
   if (!request || request.ranges.length !== 1) return;
   const center = request.ranges[0][0];
@@ -289,7 +323,7 @@ function backgroundRange(mode, stamp) {
       Math.max(b[0].row - center, center - b[1].row, 0),
   );
   const gap = gaps[0];
-  if (!gap) return;
+  if (!gap || waitForQuiet(mode)) return;
   if (
     mode.cache.snapshots.length >= mode.cache.maxSnapshots * 0.75 ||
     mode.cache.snapshots.reduce((sum, item) => sum + item.events.length, 0) >=

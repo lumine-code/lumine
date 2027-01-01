@@ -899,6 +899,8 @@ class TreeSitterWorkerLanguageMode extends NullLanguageMode {
     this.destroyed = true;
     clearTimeout(this.timer);
     this.timer = null;
+    clearTimeout(this.warmupTimer);
+    this.warmupTimer = null;
     this.onDeferredStart = null;
     completeCleanup(
       [

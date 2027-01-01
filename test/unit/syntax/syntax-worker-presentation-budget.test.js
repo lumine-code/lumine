@@ -275,6 +275,94 @@ test("byte-budget eviction stops the two-prefetch-tile ping-pong below old event
   }
 });
 
+test("keeps the scroll lead and both visible editors ahead of idle-only cache fills", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  const state = fixture({ maxBytes: 100000 });
+  t.after(() => state.dispose());
+  const { mode, service, delivered, request } = state;
+  const wake = t.mock.method(mode, "schedule");
+  service.noteInteraction = Service.prototype.noteInteraction;
+  const advance = (ms) => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
+  const main = request([[384, 410]], { background: true, prefetch: true });
+  request([[800, 810]]);
+  await mode.refresh();
+  assert.deepEqual(delivered.slice(0, 2), [
+    [800, 810],
+    [384, 410],
+  ]);
+  assert.ok(
+    delivered.some(([first]) => first === 512),
+    "prefetch ahead of the visible rows",
+  );
+  assert.ok(
+    delivered.every(([first]) => first >= 256),
+    "no distant fills yet",
+  );
+  assert.equal(mode.getHighlightingStatus().state, "ready");
+  const timer = mode.warmupTimer;
+  assert.ok(timer != null);
+
+  advance(160);
+  request([[128, 150]], { background: true }, main);
+  const before = delivered.length;
+  await mode.refresh();
+  assert.deepEqual(delivered.slice(before), [[128, 150]]);
+  assert.ok(mode.warmupTimer === timer, "the newer viewport shares the pending wake-up");
+  advance(80);
+  assert.equal(wake.mock.callCount(), 0);
+  advance(160);
+  assert.equal(wake.mock.callCount(), 1);
+  await mode.refresh();
+  assert.ok(
+    delivered.some(([first]) => first === 0),
+    "idle fill follows the latest viewport",
+  );
+  assert.equal(mode.warmupTimer, null);
+});
+
+test("an idle wake-up waits for the active paint and ignores lost owners and teardown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  for (const action of ["resume", "hide", "destroy", "fail"]) {
+    const state = fixture({ maxBytes: 100000 });
+    const { mode, service, request } = state;
+    const wake = t.mock.method(mode, "schedule");
+    const pending = Promise.withResolvers();
+    service.release = () => {};
+    try {
+      service.lastInteraction = now;
+      const owner = request([[256, 257]], { background: true });
+      await mode.refresh();
+      assert.deepEqual(state.delivered, [[256, 257]]);
+      mode.refreshPromise = pending.promise;
+      now += 300;
+      t.mock.timers.tick(300);
+      assert.equal(wake.mock.callCount(), 0);
+      if (action === "hide") request([], {}, owner);
+      if (action === "destroy") mode.destroy();
+      mode.refreshPromise = null;
+      if (action === "fail") {
+        pending.reject(new Error("worker unavailable"));
+        await assert.rejects(pending.promise, /worker unavailable/);
+      } else {
+        pending.resolve();
+        await pending.promise;
+      }
+      assert.equal(mode.warmupTimer, null);
+      assert.equal(wake.mock.callCount(), action === "resume" ? 1 : 0, action);
+    } finally {
+      pending.resolve();
+      state.dispose();
+    }
+  }
+});
+
 test("background warming stops after eviction even when retained bytes remain below 75 percent", async () => {
   const state = fixture({ events: ([first, last]) => (first === last ? 1 : 4) });
   try {
