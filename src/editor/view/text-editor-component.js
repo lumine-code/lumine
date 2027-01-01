@@ -1751,6 +1751,14 @@ module.exports = class TextEditorComponent {
 
   didMouseWheel(event, blocking = true) {
     if (event.defaultPrevented || (!event.deltaX && !event.deltaY)) return;
+    if (
+      event.isTrusted &&
+      event.timeStamp < this.selectionReleaseTime &&
+      this.selectionReleaseOrigin === this.window?.performance.timeOrigin
+    ) {
+      if (blocking && event.cancelable !== false) event.preventDefault();
+      return;
+    }
     const { nativeScroll } = this;
     // A cancellable blocking pulse has not moved the port yet. Consume any
     // earlier native offset before a modified or competing gesture takes over.

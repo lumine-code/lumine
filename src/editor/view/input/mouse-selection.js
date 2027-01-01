@@ -335,7 +335,9 @@ function handleMouseDragUntilMouseUp(
   let pointer, processed;
   let previousFrame;
   let wheelUntil = -Infinity;
-  const noteWheel = () => {
+  let wheelTime;
+  const noteWheel = (event) => {
+    if (event?.isTrusted) wheelTime = event.timeStamp;
     wheelUntil = dragWindow.performance.now() + WHEEL_QUIET_MS;
     previousFrame = undefined;
   };
@@ -419,6 +421,22 @@ function handleMouseDragUntilMouseUp(
       )
         pointer = event;
     }
+    // In a busy renderer a trusted mouseup can overtake older wheel
+    // events. They must not move this view underneath the committed
+    // selection, or take it back from an edit made immediately afterwards.
+    const committed = extend && released && event.isTrusted && current();
+    if (committed) {
+      view.selectionReleaseTime = event.timeStamp;
+      view.selectionReleaseOrigin = dragWindow.performance.timeOrigin;
+    }
+    const stalled =
+      committed &&
+      wheelTime != null &&
+      (event.timeStamp - wheelTime > WHEEL_QUIET_MS ||
+        dragWindow.performance.now() - event.timeStamp > WHEEL_QUIET_MS);
+    const intent = view.scrollIntentVersion;
+    const native = stalled && view.nativeScroll;
+    const glide = stalled && view.scrollAnimator?.animation;
     view.stopDragging = null;
     if (extend) {
       view.extendSelectionOnScroll = null;
@@ -436,6 +454,16 @@ function handleMouseDragUntilMouseUp(
       const pending = applyEndpoint && processed !== pointer && current() && view.isVisible();
       didStopDragging(pending ? pointer : undefined);
     }
+    // A normally timed release keeps its ordinary momentum. A delayed
+    // release ends the old motion at the position used for hit testing.
+    if (!stalled || !current() || view.stopDragging || view.scrollIntentVersion !== intent) return;
+    if (native && view.nativeScroll === native) {
+      native.interruptWheel({ passive: true });
+      if (view.nativeScroll === native) native.onEnd();
+      if (!current() || view.stopDragging || view.scrollIntentVersion !== intent) return;
+    }
+    if (glide && !glide.stepVertical && view.scrollAnimator.animation === glide)
+      view.scrollAnimator.cancel();
   };
 
   view.stopDragging = stop;

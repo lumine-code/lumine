@@ -348,7 +348,7 @@ class NativeScroll {
     } else this.interruptWheel();
   }
 
-  interruptWheel() {
+  interruptWheel(options) {
     this.linkedMotion?.takeOver(this);
     if (!this.hasNativeInput()) return;
     this.nativeDeadline = null;
@@ -360,7 +360,7 @@ class NativeScroll {
       this.tailDeadline = this.window.performance.now() + GESTURE_GAP;
       return;
     }
-    this.holdWheel();
+    this.holdWheel(options);
     this.verticalActive = false;
     this.stopHorizontalMotion();
     this.view.refs.verticalScrollbar?.scrollbar.follow(null);
