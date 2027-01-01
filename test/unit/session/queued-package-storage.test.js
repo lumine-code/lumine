@@ -10,6 +10,7 @@ const { setImmediate: nextTurn } = require("node:timers/promises");
 const { DatabaseSync } = require("node:sqlite");
 const { HistoryManager } = require("../../../src/workspace/history-manager");
 const PackageStorage = require("../../../src/packages/package-storage");
+const StateStore = require("../../../src/session/storage/state-store");
 
 async function create(t) {
   const base = fs.realpathSync.native(os.tmpdir());
@@ -40,8 +41,54 @@ async function create(t) {
       .prepare('UPDATE "package-storage1" SET value = ? WHERE key = ?')
       .run(JSON.stringify(record), "global");
   }
-  return { storage, state, events, db, other, updates, timeout, stage };
+  return { storage, state, events, db, other, updates, timeout, stage, directory };
 }
+
+for (const value of [
+  { type: "Buffer", data: [1, 2, 255] },
+  { type: "LumineTextSnapshot", hash: "literal", length: 1 },
+  { type: "Buffer", description: "ordinary JSON" },
+]) {
+  test("round-trips literal package objects shaped like " + JSON.stringify(value), async (t) => {
+    const { storage, state } = await create(t);
+    const workspace = storage.forPackage("fixture").workspaceState;
+    const payload = { literal: [value] };
+    await state.update("literal", payload);
+    await workspace.update("literal", payload);
+    await state.mutate("counter", () => 1);
+    assert.deepEqual(state.get("literal"), payload);
+    await storage.switchProject(["other"]);
+    await storage.switchProject([]);
+    assert.deepEqual(workspace.get("literal"), payload);
+    await storage.reset();
+    assert.deepEqual(storage.forPackage("fixture").globalState.get("literal"), payload);
+    await storage.initialize({ configDirPath: storage.stateStore.configDirPath });
+    assert.deepEqual(storage.forPackage("fixture").globalState.get("literal"), payload);
+  });
+}
+
+test("keeps direct and indexed JSON saves literal and detached across the first await", async (t) => {
+  const index = new StateStore("json-index", 1);
+  t.after(() => index.close());
+  const { storage, directory } = await create(t);
+  index.initialize({ configDirPath: directory });
+  const store = storage.stateStore;
+  const value = { type: "Buffer", data: [1, 2], note: "x".repeat(1024 * 1024) };
+  const first = store.save("one", value);
+  const second = store.saveWithIndex("two", value, index, "recent");
+  value.data.push(3);
+  await Promise.all([first, second]);
+  const expected = { ...value, data: [1, 2] };
+  assert.equal(await index.load("recent"), "two");
+  for (const key of ["one", "two"]) {
+    const current = await store.load(key);
+    assert.deepEqual(current.data, expected.data);
+    assert.ok(current.note === expected.note);
+    const restored = store.loadSync(key);
+    assert.ok(restored.note === expected.note);
+    assert.deepEqual(restored.data, expected.data);
+  }
+});
 
 test("yields for a concurrent package writer and applies each queued mutation exactly once", async (t) => {
   const { state, db, other, stage, timeout } = await create(t);

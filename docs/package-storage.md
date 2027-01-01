@@ -42,6 +42,8 @@ module.exports = {
 };
 ```
 
+Package values keep their literal JSON shape across project changes and restarts. A field named `type` with the value `"Buffer"` or `"LumineTextSnapshot"` has no special meaning in package storage.
+
 ## Coalescing frequent position updates
 
 For positions that change with every keystroke, call `workspaceState.update("position", point, { coalesce: true })`. Each call captures the scope and a detached value immediately. Consecutive replacements of the same key in the same package and scope share one promise. A timer starts with the first update and releases the latest value after 200 ms. Further updates in the group do not restart the timer. The wait holds no database lock.

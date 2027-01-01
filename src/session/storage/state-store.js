@@ -3,9 +3,10 @@ const path = require("path");
 const SQL = require("./sql");
 
 module.exports = class StateStore {
-  constructor(databaseName, version) {
+  constructor(databaseName, version, { plainJSON = false } = {}) {
     this.databaseName = databaseName;
     this.version = version;
+    this.plainJSON = plainJSON;
   }
 
   initialize({ configDirPath }) {
@@ -77,6 +78,7 @@ module.exports = class StateStore {
     }
     this.sql ??= new SQL(this.databaseName, this.version, {
       storagePath: path.join(this.configDirPath, "storage"),
+      plainJSON: this.plainJSON,
     });
     return this.sql;
   }

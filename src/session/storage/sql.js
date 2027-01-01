@@ -9,9 +9,10 @@ const { TextSnapshotStore, removeReferences } = require("../snapshots/text-snaps
 const { DatabaseSync } = require("node:sqlite");
 
 module.exports = class SQLStateStore {
-  constructor(databaseName, version, { storagePath }) {
+  constructor(databaseName, version, { storagePath, plainJSON = false }) {
     const table = `${databaseName}${version}`;
     this.tableName = `"${table}"`;
+    this.plainJSON = plainJSON;
 
     const dbPath = path.join(storagePath, "session-store.db");
     let db, textSnapshots;
@@ -68,9 +69,21 @@ module.exports = class SQLStateStore {
     return true;
   }
 
+  prepareRecord(value, options) {
+    if (!this.plainJSON) return this.textSnapshots.prepare(value, options);
+    // Keep the JSON representation detached across the await in both save
+    // paths. No part of a package value can become a session reference.
+    return {
+      value: JSON.parse(JSON.stringify(value)),
+      roots: [],
+      committed() {},
+      release() {},
+    };
+  }
+
   async save(key, value, options = {}) {
     if (!this.db) throw new Error("State storage is unavailable");
-    const prepared = await this.textSnapshots.prepare(value, options);
+    const prepared = await this.prepareRecord(value, options);
     try {
       if (!this.db) throw new Error("State storage is unavailable");
       options.beforeCommit?.();
@@ -98,7 +111,7 @@ module.exports = class SQLStateStore {
 
   async saveWithIndex(key, value, indexStore, indexKey, options = {}) {
     if (!this.db || !indexStore.db) throw new Error("State storage is unavailable");
-    const prepared = await this.textSnapshots.prepare(value, options);
+    const prepared = await this.prepareRecord(value, options);
     let transaction = false;
     try {
       if (!this.db) throw new Error("State storage is unavailable");
@@ -159,6 +172,7 @@ module.exports = class SQLStateStore {
 
   async load(key) {
     if (!this.db) return null;
+    if (this.plainJSON) return this.readValue(key);
     const { value, release } = this.readForRestore(key);
     try {
       return await this.textSnapshots.restore(value);
@@ -169,6 +183,7 @@ module.exports = class SQLStateStore {
 
   loadSync(key) {
     if (!this.db) return null;
+    if (this.plainJSON) return this.readValue(key);
     const { value, release } = this.readForRestore(key);
     try {
       return this.textSnapshots.restoreSync(value);
@@ -180,7 +195,11 @@ module.exports = class SQLStateStore {
   readValue(key, record) {
     const result = getOne(this.db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
     if (!result) return null;
-    const parsed = parseSessionRecord(result.value, record);
+    // Packages own their JSON keys, including objects with the same type
+    // field as a binary value or an editor text snapshot.
+    const parsed = this.plainJSON
+      ? JSON.parse(result.value)
+      : parseSessionRecord(result.value, record);
     return parsed?.value;
   }
 
@@ -215,9 +234,7 @@ module.exports = class SQLStateStore {
       }
     } else db.exec("BEGIN IMMEDIATE");
     try {
-      const row = getOne(db, `SELECT value FROM ${this.tableName} WHERE key = ?`, key);
-      const current = row ? parseSessionRecord(row.value)?.value : null;
-      const updated = updater(current);
+      const updated = updater(this.readValue(key));
       if (updated && typeof updated.then === "function") {
         // A rejected async updater must not escape as an unhandled rejection.
         Promise.resolve(updated).catch(() => {});

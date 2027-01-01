@@ -58,7 +58,7 @@ module.exports = class PackageStorage {
       this.stateStore?.close();
       this.stateStore = null;
       if (enabled) {
-        const store = new StateStore("package-storage", 1);
+        const store = new StateStore("package-storage", 1, { plainJSON: true });
         store.initialize({ configDirPath });
         await store.connect();
         if (!store.isConnected()) throw new Error("Package storage is unavailable");
