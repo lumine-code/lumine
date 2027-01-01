@@ -266,14 +266,18 @@ class NativeScroll {
   // Chromium can deliver more scroll offsets after an instant write or
   // a scrollend. Keep the port in sync with the current renderer-owned
   // position until the previous native gesture has actually gone quiet.
-  holdWheel() {
+  holdWheel({ passive = false } = {}) {
     this.tailDeadline = null;
     this.fixedAxis = null;
     if (this.wheelTimer == null) {
       this.port.style.overflow = "hidden";
-      this.wheel.dispose();
-      this.wheel = null;
-      this.view.element.addEventListener("wheel", this.view.didMouseWheel, { passive: false });
+      // A stale compositor offset needs a different motion source for
+      // this burst, but can keep its passive binding and owner.
+      if (!passive) {
+        this.wheel.dispose();
+        this.wheel = null;
+        this.view.element.addEventListener("wheel", this.view.didMouseWheel, { passive: false });
+      }
     } else this.window.clearTimeout(this.wheelTimer);
     const timer = this.window.setTimeout(() => {
       if (this.wheelTimer !== timer || this.view.nativeScroll !== this) return;
@@ -282,7 +286,11 @@ class NativeScroll {
       if (this.wheelTimer !== timer || this.view.nativeScroll !== this) return;
       this.wheelTimer = null;
       this.port.style.overflow = "auto";
-      this.bindWheel();
+      if (!this.wheel) this.bindWheel();
+      // Restoring overflow can deliver one more compositor frame,
+      // particularly if the timer ran during a long layout. A new
+      // wheel event clears this guard immediately in rememberWheel.
+      else this.tailDeadline = this.window.performance.now() + GESTURE_GAP;
     }, GESTURE_GAP);
     this.wheelTimer = timer;
   }
@@ -301,7 +309,10 @@ class NativeScroll {
     this.fixedAxis = null;
     this.wheelX = !!x;
     this.wheelY = !!y;
-    this.nativeDeadline = this.window.performance.now() + RESERVE_IDLE;
+    const now = this.window.performance.now();
+    if (y && this.writtenY) this.writtenY.armed = now - this.writtenY.time <= GESTURE_GAP;
+    if (x && this.writtenX) this.writtenX.armed = now - this.writtenX.time <= GESTURE_GAP;
+    this.nativeDeadline = now + RESERVE_IDLE;
   }
 
   hasNativeInput() {
@@ -387,7 +398,7 @@ class NativeScroll {
     });
     if (y) this.nativeTop = port.scrollTop;
     if (x) this.nativeLeft = port.scrollLeft;
-    if (!axis) this.holdWheel();
+    if (!axis && this.tailDeadline == null) this.holdWheel();
   }
 
   // An individual input larger than a screen is already a jump. Chromium
@@ -411,7 +422,8 @@ class NativeScroll {
       !continuing &&
       !event.deltaMode &&
       (Math.abs(y) > this.height || (x && Math.abs(x) > this.view.getClientContainerWidth()));
-    if (first && !modified && !jump && this.wheel.claim()) {
+    if (!modified && !jump && this.wheel?.claim()) {
+      if (!first) return "recover";
       this.rememberWheel(x, y, continuing);
       return "native";
     }
@@ -962,6 +974,8 @@ class NativeScroll {
   // physical pixel. At fractional scale it may differ from CSS rounding.
   writePosition(y, x) {
     const { view, port } = this;
+    const previousTop = this.nativeTop,
+      previousLeft = this.nativeLeft;
     port.scrollTo({
       top: y && this.maximum ? (view.getScrollTop() * this.rangeY) / this.maximum : undefined,
       left: x && this.right ? (view.getScrollLeft() * this.rangeX) / this.right : undefined,
@@ -971,6 +985,65 @@ class NativeScroll {
     // on the other.
     if (y) this.nativeTop = port.scrollTop;
     if (x) this.nativeLeft = port.scrollLeft;
+    if (y && previousTop !== this.nativeTop)
+      this.writtenY = this.rememberWrite(previousTop, this.writtenY);
+    if (x && previousLeft !== this.nativeLeft)
+      this.writtenX = this.rememberWrite(previousLeft, this.writtenX);
+  }
+
+  rememberWrite(previous, earlier) {
+    if (previous == null || this.active || this.wheelTimer != null) return;
+    const time = this.window.performance.now();
+    // Closing a dock or replacing a document can issue two writes in
+    // the same layout. Blink may still be animating from the first one.
+    const secondary =
+      earlier && !earlier.armed && time - earlier.time <= GESTURE_GAP ? earlier.previous : null;
+    return { previous, secondary, time };
+  }
+
+  // Accept a legitimate reversal through a previous position. A stale
+  // detent follows its old trajectory outside the entire requested step.
+  staleStep(value, write, current, range, maximum, target) {
+    if (!write?.armed || target == null || !maximum) return false;
+    const distance = (target * range) / maximum - current;
+    const tolerance = 1 / this.scale;
+    const covers = (start) =>
+      value >= start + Math.min(0, distance) - tolerance &&
+      value <= start + Math.max(0, distance) + tolerance;
+    if (covers(current)) return false;
+    return (
+      covers(Math.min(range, write.previous)) ||
+      (write.secondary != null && covers(Math.min(range, write.secondary)))
+    );
+  }
+
+  restartWheel() {
+    const { view } = this;
+    const intent = view.scrollIntentVersion;
+    const x = this.wheelX && this.targetLeft != null && view.getScrollLeft() === this.left;
+    const y = this.wheelY && this.targetTop != null && view.getScrollTop() === this.top;
+    const top = view.getScrollTop(),
+      left = view.getScrollLeft();
+    const dy = y ? (this.targetTop - top) / this.gain : 0;
+    let dx = x ? (this.targetLeft - left) / this.gain : 0;
+    this.writtenY = this.writtenX = null;
+    this.nativeDeadline = null;
+    this.holdWheel({ passive: true });
+    this.correctWheelTail();
+    this.onEnd();
+    if (
+      view.nativeScroll !== this ||
+      view.scrollIntentVersion !== intent ||
+      view.props.model.isDestroyed()
+    )
+      return false;
+    if (x && (this.left == null || view.getScrollLeft() !== left)) dx = 0;
+    const direct = view.wheelInput.isDirect(
+      { deltaX: dx, deltaY: dy, timeStamp: this.lastWheelTime },
+      this.window,
+    );
+    view.applyWheelScroll(dx, dy, this.lastWheelTime, direct);
+    return view.nativeScroll === this;
   }
 
   guardingWheelTail() {
@@ -1004,6 +1077,30 @@ class NativeScroll {
     const horizontal =
       fixed !== "x" && x !== this.nativeLeft && this.rangeX > 0 && view.getScrollLeft() === left;
     if (!vertical && !horizontal) return;
+    if (
+      ((vertical &&
+        this.wheelY &&
+        this.staleStep(
+          y,
+          this.writtenY,
+          this.nativeTop,
+          this.rangeY,
+          this.maximum,
+          this.targetTop,
+        )) ||
+        (horizontal &&
+          this.wheelX &&
+          this.staleStep(
+            x,
+            this.writtenX,
+            this.nativeLeft,
+            this.rangeX,
+            this.right,
+            this.targetLeft,
+          ))) &&
+      this.hasNativeInput()
+    )
+      return { restart: true };
     // The port still has its last painted range. An edit may already
     // have changed the logical extent while its new track is pending.
     return {
@@ -1026,6 +1123,9 @@ class NativeScroll {
     }
     const pending = this.pendingPosition();
     if (!pending) return;
+    if (pending.restart) return this.restartWheel();
+    if (pending.top != null) this.writtenY = null;
+    if (pending.left != null) this.writtenX = null;
     if (this.linkedMotion?.target === this) this.linkedMotion.takeOver(this, null, pending);
     const link = this.view.element.scrollLink;
     return link ? link.applyNative(this, pending) : this.applyPending(pending);

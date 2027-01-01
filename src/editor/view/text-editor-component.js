@@ -1791,14 +1791,7 @@ module.exports = class TextEditorComponent {
     if (!this.visible) this.didShow();
     const { x, y, distanceScale, direct } = this.normalizedWheelDeltas(event);
     if (
-      this.applyWheelScroll(
-        x,
-        y,
-        event.timeStamp,
-        direct || mode === "direct",
-        distanceScale,
-        mode === "jump",
-      )
+      this.applyWheelScroll(x, y, event.timeStamp, direct || mode === "direct", distanceScale, mode)
     ) {
       idleDisposals.didInteract();
       if (blocking && event.cancelable !== false) event.preventDefault();
@@ -1837,7 +1830,8 @@ module.exports = class TextEditorComponent {
   // Applies the configured wheel multiplier to pixel deltas, animating when
   // smooth scrolling is enabled. Returns whether the scroll was accepted, so wheel
   // events can chain to outer scroll containers when the editor is at an edge.
-  applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1, jump = false) {
+  applyWheelScroll(x, y, timestamp, direct = false, distanceScale = 1, mode) {
+    const jump = mode === "jump";
     // A linked glide already has a frame queued. A second animator would
     // lose its first delta when that earlier frame synchronizes the pair.
     if (!jump && !x && y && this.nativeScroll && !this.scrollAnimator.isAnimating()) {
@@ -1858,6 +1852,7 @@ module.exports = class TextEditorComponent {
     }
     return this.applyScrollDelta(dx, dy, {
       smooth,
+      keepTarget: mode === "recover",
       duration: smooth
         ? WheelInput.durationFor(model.getWheelScrollDuration(), x, y, distanceScale)
         : undefined,

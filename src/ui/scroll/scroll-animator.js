@@ -148,6 +148,7 @@ class ScrollAnimator {
     duration,
     momentum = false,
     direct = momentum,
+    keepTarget = false,
     reset = false,
     timestamp,
     distanceScale = 1,
@@ -155,7 +156,16 @@ class ScrollAnimator {
     const time = this.prepareRequest(timestamp, reset);
     if (time === null) return false;
     if (direct) return this.requestDirectScroll(x, y, time);
-    return this.requestScroll(x, y, duration, time, false, distanceScale);
+    // A resumed native sequence still includes the whole detent, even
+    // if later pulses reverse before it has finished.
+    return this.requestScroll(
+      x,
+      y,
+      duration,
+      time,
+      keepTarget ? "resume" : "relative",
+      distanceScale,
+    );
   }
 
   scrollTo({ top, left, duration, reset = false, timestamp } = {}) {
@@ -163,7 +173,7 @@ class ScrollAnimator {
     if (time === null) return false;
     const x = left != null ? left - this.targetScrollLeft : 0;
     const y = top != null ? top - this.targetScrollTop : 0;
-    return this.requestScroll(x, y, duration, time, true);
+    return this.requestScroll(x, y, duration, time, "absolute");
   }
 
   // Return null to settle at the last accepted position. A frame's optional
@@ -237,13 +247,14 @@ class ScrollAnimator {
     this.advance(0);
   }
 
-  requestScroll(x, y, duration, timestamp, absolute = false, distanceScale = 1) {
+  requestScroll(x, y, duration, timestamp, mode, distanceScale = 1) {
     if (!this.animation && !this.canScrollBy(x, y)) return false;
     const previousTargetX = this.targetScrollLeft;
     const previousTargetY = this.targetScrollTop;
     const previousVelocityX = this.velocityX;
     const previousVelocityY = this.velocityY;
-    const retimeBoth = absolute && duration != null;
+    const absolute = mode !== "relative";
+    const retimeBoth = mode === "absolute" && duration != null;
     const scale = Number.isFinite(distanceScale) && distanceScale > 0 ? distanceScale : 1;
     let timingDistanceX = remainingTimingDistance(this.pendingX(), this.curveX);
     let timingDistanceY = remainingTimingDistance(this.pendingY(), this.curveY);
@@ -306,7 +317,14 @@ class ScrollAnimator {
         this.duration,
       );
     }
-    if (this.pendingX() === 0 && this.pendingY() === 0) return false;
+    if (this.pendingX() === 0 && this.pendingY() === 0) {
+      // The opposite pulse may have cancelled all outstanding motion
+      // before the next frame. It still belongs to this editor.
+      return (
+        mode === "resume" &&
+        (this.targetScrollLeft !== previousTargetX || this.targetScrollTop !== previousTargetY)
+      );
+    }
     this.start(timestamp);
     return true;
   }

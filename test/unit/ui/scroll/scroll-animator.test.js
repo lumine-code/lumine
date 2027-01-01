@@ -69,6 +69,30 @@ for (const [first, second, duration, other] of [
   });
 }
 
+test("a recovered detent on a different axis does not retime the interrupted gesture", () => {
+  const current = viewport();
+  const reference = viewport();
+  for (const { animator } of [current, reference])
+    animator.scrollBy({ y: 120, duration: 120, timestamp: 0 });
+  current.animator.scrollBy({ x: 24, duration: 40, timestamp: 8, keepTarget: true });
+  current.frame(48);
+  reference.frame(48);
+  assert.equal(current.position.x, 24);
+  assert.equal(current.position.y, reference.position.y);
+  current.frame(120);
+  assert.equal(current.position.y, 120);
+});
+
+test("consumes recovered pulses that cancel before the first frame", () => {
+  const { animator, position, frame } = viewport();
+  position.y = 100;
+  assert.ok(animator.scrollBy({ y: 60, duration: 120, timestamp: 0 }));
+  assert.ok(animator.scrollBy({ y: -60, duration: 120, timestamp: 0, keepTarget: true }));
+  frame(8);
+  assert.equal(position.y, 100);
+  assert.equal(animator.isAnimating(), false);
+});
+
 test("a range shrink uses the shrinking axis's duration after a shorter wheel pulse", () => {
   const current = viewport();
   const reference = viewport();
