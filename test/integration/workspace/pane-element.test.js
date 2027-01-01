@@ -62,6 +62,18 @@ describe("PaneElement", function () {
       assert.equal(watermarkStyle().content, '""');
       assert.equal(watermarkStyle().backgroundColor, "rgb(1, 2, 3)");
       assert.ok(watermarkStyle().webkitMaskImage.includes("lumine-raw.svg"));
+      assert.ok(watermarkStyle().maskImage.includes("lumine-raw.png"));
+      assert.equal(watermarkStyle().maskSize, "contain");
+      assert.equal(watermarkStyle().maskRepeat, "no-repeat");
+      const urls = [...watermarkStyle().maskImage.matchAll(/url\("([^"]+)"\)/g)];
+      assert.equal(urls.length, 2);
+      for (const [, url] of urls) {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        assert.equal(image.naturalWidth, url.endsWith(".png") ? 1024 : 128);
+        assert.equal(image.naturalHeight, image.naturalWidth);
+      }
 
       const item = copyableElement("div");
       pane.addItem(item);
@@ -233,6 +245,39 @@ describe("PaneElement", function () {
         const transform = new DOMMatrixReadOnly(watermarkStyle().transform);
         assert.ok(Math.abs(parseFloat(watermarkStyle().top) - viewportHeight / 2) < 0.5 * 10 ** -1);
         assert.ok(Math.abs(transform.m42 - (offset - markHeight - 24)) < 0.5 * 10 ** -1);
+      }
+    });
+
+    it("centres a six-pixel indicator over the mark at default and custom offsets", function () {
+      const styles = document.createElement("style");
+      styles.textContent =
+        "lumine-pane > .item-views:empty::before, lumine-pane > .item-views:empty::after { transition: none !important; }";
+      globalThis.attachToDOM(styles);
+      const indicator = () => getComputedStyle(paneElement.itemViews, "::before");
+      const centre = (style) => {
+        const transform = new DOMMatrixReadOnly(style.transform);
+        return [
+          parseFloat(style.left) + transform.m41 + parseFloat(style.width) / 2,
+          parseFloat(style.top) + transform.m42 + parseFloat(style.height) / 2,
+        ];
+      };
+      assert.equal(indicator().width, "6px");
+      assert.equal(indicator().height, "6px");
+      assert.equal(indicator().borderRadius, "50%");
+      for (const tips of [false, true]) {
+        if (tips) paneElement.appendChild(document.createElement("background-tips"));
+        for (const height of [300.375, 900.625]) {
+          containerElement.style.height = height + "px";
+          for (const offset of ["", "30px", "20%", "min(8rem, 25%)"]) {
+            paneElement.style.setProperty("--empty-pane-content-offset", offset);
+            const [x, y] = centre(indicator());
+            const [markX, markY] = centre(watermarkStyle());
+            assert.ok(
+              Math.abs(x - markX) < 0.05 && Math.abs(y - markY) < 0.05,
+              "indicator moved off centre",
+            );
+          }
+        }
       }
     });
 

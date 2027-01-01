@@ -175,18 +175,26 @@ lumine-pane-container {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: min(18rem, 45%);
-    height: min(18rem, 40%);
     pointer-events: none;
     transform: translate(-50%, -50%);
   }
 
   lumine-pane.empty-pane-logo-visible:not(lumine-dock lumine-pane) > .item-views:empty::after {
     content: "";
+    width: min(18rem, 45%);
+    height: min(18rem, 40%);
     background-color: var(--text-color-faded);
     opacity: 0.5;
-    -webkit-mask: url("../resources/app-icons/lumine-raw.svg") center / contain no-repeat;
-    mask: url("../resources/app-icons/lumine-raw.svg") center / contain no-repeat;
+    /* Avoid compiling the vector path on the first frame of an empty pane.
+       Both masks are generated from the same artwork. Keep the vector
+       version for zoom levels beyond the 1024 px raster. */
+    mask-image: image-set(
+      url("../resources/app-icons/lumine-raw.png") 4x,
+      url("../resources/app-icons/lumine-raw.svg") 5x
+    );
+    mask-position: center;
+    mask-size: contain;
+    mask-repeat: no-repeat;
   }
 
   /* Keep the status dot at the logo's centre as it moves above tips.
@@ -196,12 +204,14 @@ lumine-pane-container {
        survivor of a split and background tips start the logo's transition. */
     content: "";
     visibility: hidden;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
   }
 
   lumine-pane.active:not(lumine-dock lumine-pane) > .item-views:empty::before {
     visibility: visible;
     z-index: 1;
-    clip-path: circle(3px at center);
     background-color: color-mix(in srgb, var(--pane-active-indicator-color) 75%, var(--text-color));
   }
 
@@ -220,10 +230,14 @@ lumine-pane-container {
     transition:
       top 0.3s ease-in-out,
       transform 0.3s ease-in-out;
-    transform: translate(
-      -50%,
-      calc(-100% - var(--ui-spacing) - var(--ui-spacing) - var(--ui-spacing))
-    );
+    transform: translate(-50%, calc(-100% - 3 * var(--ui-spacing)));
+  }
+
+  /* The dot has its own small paint box. Offset its centre by half the
+     logo height when the tips anchor the mark by its bottom edge. */
+  lumine-pane:not(lumine-dock lumine-pane) > .item-views:empty:has(~ background-tips)::before {
+    top: calc(50% + var(--empty-pane-content-offset) - min(9rem, 20%));
+    transform: translate(-50%, calc(-50% - 3 * var(--ui-spacing)));
   }
 
   /* Move the default composition anchor through the compositor. Container
@@ -240,7 +254,7 @@ lumine-pane-container {
       transition: transform 0.3s ease-in-out;
       transform: translate(
         -50%,
-        calc(-100% - var(--ui-spacing) - var(--ui-spacing) - var(--ui-spacing) + min(8rem, 18cqh))
+        calc(-50% - min(9rem, 20cqh) - 3 * var(--ui-spacing) + min(8rem, 18cqh))
       );
     }
   }
@@ -250,8 +264,6 @@ lumine-pane-container {
     > .item-views:empty::before {
     top: var(--ui-spacing);
     left: var(--ui-spacing);
-    width: 6px;
-    height: 6px;
     transform: none;
     transition: none;
   }

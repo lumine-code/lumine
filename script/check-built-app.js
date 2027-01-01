@@ -51,6 +51,7 @@ const RUNTIME_ASSETS = [
   "resources/app-icons/lumine.svg",
   "resources/app-icons/lumine-safe.svg",
   "resources/app-icons/lumine-dev.svg",
+  "resources/app-icons/lumine-raw.png",
   "resources/app-icons/lumine-raw.svg",
 ];
 

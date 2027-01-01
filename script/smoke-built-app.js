@@ -39,10 +39,12 @@ async function checkEditor({ archive, home, document, row }) {
   assert.equal(window.isDevMode(), false, "expected normal mode");
   assert.equal(globalThis.location.href, "lumine-app://editor/static/index.html");
   assert.equal(globalThis.crossOriginIsolated, true, "editor document is not isolated");
-  const icon = new globalThis.Image();
-  icon.src = "../resources/app-icons/lumine.png";
-  await icon.decode();
-  assert.ok(icon.naturalWidth > 0, "missing packaged application icon");
+  for (const asset of ["lumine.png", "lumine-raw.png", "lumine-raw.svg"]) {
+    const icon = new globalThis.Image();
+    icon.src = "../resources/app-icons/" + asset;
+    await icon.decode();
+    assert.ok(icon.naturalWidth > 0, "missing packaged application icon " + asset);
+  }
   assert.equal(
     path.relative(path.dirname(archive), process.resourcesPath),
     "",

@@ -737,6 +737,8 @@ test("rejects missing parser, query, snippets, and package main files", async (t
     "src/app/main/lumine-protocol-handler.js",
     "src/app/media-url.js",
     "resources/app-icons/lumine.svg",
+    "resources/app-icons/lumine-raw.png",
+    "resources/app-icons/lumine-raw.svg",
     "src/app/renderer/initialize-window.js",
     "src/syntax/worker/bootstrap.js",
     "src/tools/math/worker.js",
