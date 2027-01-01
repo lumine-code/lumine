@@ -321,4 +321,65 @@ describe("TextBuffer.setTextViaDiff batches", () => {
     assert.equal(marker.isValid(), true);
     assert.equal(buffer.undo(), false);
   });
+
+  it("keeps unchanged columns and the edit journal when fields grow across many rows", (t) => {
+    const count = 1200;
+    const before = document(count, 9);
+    const after = document(count, 10);
+    const buffer = createBuffer(t, before);
+    const anchor = buffer.markRange(
+      [
+        [360, 0],
+        [360, 4],
+      ],
+      { invalidate: "touch" },
+    );
+    const suffix = buffer.markRange(
+      [
+        [360, 9],
+        [360, 10],
+      ],
+      { exclusive: true, invalidate: "overlap" },
+    );
+    const applied = [],
+      delivered = [];
+    buffer.onDidApplyChanges((event) => applied.push(event));
+    buffer.onDidChange((event) => delivered.push(event));
+    buffer.setTextViaDiff(TextBuffer.createTextSnapshot(after));
+    assert.ok(buffer.getText() === after);
+    assert.ok(anchor.isValid() && suffix.isValid());
+    assert.equal(buffer.getTextInRange(anchor.getRange()), "row-");
+    assert.equal(buffer.getTextInRange(suffix.getRange()), ";");
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0].changes.length, count);
+    assert.equal(delivered.length, 1);
+    assert.ok(buffer.undo());
+    assert.ok(buffer.getText() === before);
+    assert.ok(anchor.isValid() && suffix.isValid());
+    assert.equal(buffer.getTextInRange(suffix.getRange()), ";");
+    assert.ok(buffer.redo());
+    assert.ok(buffer.getText() === after);
+    assert.ok(anchor.isValid() && suffix.isValid());
+    assert.equal(buffer.getTextInRange(suffix.getRange()), ";");
+    // Inspect held events only after the history has advanced.
+    assert.equal(delivered[0].changes.length, count);
+    let offset = 0;
+    for (let i = 0; i < count; i++) {
+      const splice = applied[0].changes[count - 1 - i],
+        change = delivered[0].changes[i];
+      assert.deepEqual(change.oldRange, splice.oldRange);
+      assert.deepEqual(change.newRange, splice.newRange);
+      assert.equal(splice.oldRange.start.row, 2 * i);
+      assert.equal(splice.oldText, "9");
+      assert.equal(splice.newText, "10");
+      offset = before.indexOf("=9;", offset) + 1;
+      assert.equal(splice.startIndex, offset);
+      assert.equal(splice.oldEndIndex, splice.startIndex + 1);
+      assert.equal(splice.newEndIndex, splice.startIndex + 2);
+      assert.ok(Object.isFrozen(splice));
+      assert.equal(Object.keys(splice).includes("oldTextSource"), false);
+      assert.equal(splice.oldTextSource.toString(), "9");
+      assert.equal(splice.newTextSource.toString(), "10");
+    }
+  });
 });

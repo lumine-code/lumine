@@ -324,6 +324,7 @@ function alignedLinePatch(before, after, offset, oldValue, newValue) {
   const oldLines = new Set(previous);
   const newLines = new Set(current);
   const changes = [];
+  const initial = before.positionAt(offset);
   let oldOffset = offset;
   let newOffset = offset;
   for (let i = 0; i < previous.length;) {
@@ -333,6 +334,7 @@ function alignedLinePatch(before, after, offset, oldValue, newValue) {
       i++;
       continue;
     }
+    const startRow = i;
     const oldStart = oldOffset;
     const newStart = newOffset;
     do {
@@ -341,11 +343,15 @@ function alignedLinePatch(before, after, offset, oldValue, newValue) {
       newOffset += current[i].length;
       i++;
     } while (i < previous.length && previous[i] !== current[i]);
+    // Only the two trimmed edges can be partial lines. Every interior token
+    // starts after one LF in each snapshot, even when the lengths differ.
+    const start = startRow === 0 ? initial : { row: initial.row + startRow, column: 0 };
+    const end = i === previous.length ? null : { row: initial.row + i, column: 0 };
     changes.push({
-      oldStart: before.positionAt(oldStart),
-      oldEnd: before.positionAt(oldOffset),
-      newStart: after.positionAt(newStart),
-      newEnd: after.positionAt(newOffset),
+      oldStart: start,
+      oldEnd: end ?? before.positionAt(oldOffset),
+      newStart: start,
+      newEnd: end ?? after.positionAt(newOffset),
       oldText: oldValue.slice(oldStart - offset, oldOffset - offset),
       newText: newValue.slice(newStart - offset, newOffset - offset),
     });
@@ -360,51 +366,63 @@ function alignedLinePatch(before, after, offset, oldValue, newValue) {
 // of a neutral character must then match its counterpart. Require such
 // anchors around each run so repeated text cannot move a marker boundary.
 function alignedSubstitutions(before, offset, left, right) {
-  if (left.length !== right.length || left.length < 1024) return null;
+  if (Math.min(left.length, right.length) < 1024) return null;
   const removed = new Set();
   const inserted = new Set();
   const spans = [];
-  let changedRow = false;
-  for (let i = 0; i < left.length;) {
-    if (left[i] === right[i]) {
-      if (left[i] === "\n") changedRow = false;
+  let i = 0,
+    j = 0;
+  while (i < left.length || j < right.length) {
+    if (left[i] === right[j]) {
       i++;
+      j++;
       continue;
     }
-    if (changedRow || spans.length >= 4096) return null;
-    changedRow = true;
-    const start = i;
-    do {
-      const a = left[i],
-        b = right[i];
-      // Preserve code point boundaries and leave line ending edits to diff.
-      if (
-        /[\r\n\uD800-\uDFFF]/.test(a) ||
-        /[\r\n\uD800-\uDFFF]/.test(b) ||
-        inserted.has(a) ||
-        removed.has(b)
-      )
-        return null;
-      removed.add(a);
-      inserted.add(b);
-      i++;
-    } while (i < left.length && left[i] !== right[i]);
-    spans.push({ start, end: i });
+    if (spans.length >= 4096) return null;
+    // Keep at most one differing field per row. Its length can change, so
+    // find the common suffix of this row before continuing at the next LF.
+    const oldLF = left.indexOf("\n", i);
+    const newLF = right.indexOf("\n", j);
+    if (oldLF < 0 !== newLF < 0) return null;
+    let end = oldLF < 0 ? left.length : oldLF;
+    let nextEnd = newLF < 0 ? right.length : newLF;
+    while (end > i && nextEnd > j && left[end - 1] === right[nextEnd - 1]) {
+      end--;
+      nextEnd--;
+    }
+    // Reject edits inside a code point, including an insertion that splits
+    // a pair or a deletion that brings two unpaired surrogates together.
+    if (/[\uD800-\uDBFF]/.test(left[i - 1]) || /[\uDC00-\uDFFF]/.test(left[end])) return null;
+    for (let k = i; k < end; k++) {
+      const c = left[k];
+      if (/[\r\uD800-\uDFFF]/.test(c) || inserted.has(c)) return null;
+      removed.add(c);
+    }
+    for (let k = j; k < nextEnd; k++) {
+      const c = right[k];
+      if (/[\r\uD800-\uDFFF]/.test(c) || removed.has(c)) return null;
+      inserted.add(c);
+    }
+    spans.push({ start: i, end, next: j, nextEnd });
+    if (oldLF < 0) break;
+    i = oldLF + 1;
+    j = newLF + 1;
   }
   if (spans.length < 64) return null;
   const neutral = (c) => !removed.has(c) && !inserted.has(c);
   for (const { start, end } of spans)
     if (!neutral(left[start - 1]) || !neutral(left[end])) return null;
-  const changes = spans.map(({ start, end }) => {
+  const changes = spans.map(({ start, end, next, nextEnd }) => {
     const oldStart = before.positionAt(offset + start);
-    const oldEnd = before.positionAt(offset + end);
+    // All preceding rows are aligned and this row's prefix agrees.
+    const { row, column } = oldStart;
     return {
       oldStart,
-      oldEnd,
+      oldEnd: { row, column: column + (end - start) },
       newStart: oldStart,
-      newEnd: oldEnd,
+      newEnd: { row, column: column + (nextEnd - next) },
       oldText: left.slice(start, end),
-      newText: right.slice(start, end),
+      newText: right.slice(next, nextEnd),
     };
   });
   return Patch.fromIndependentChanges(changes, { discardIdentityChanges: true });
@@ -492,8 +510,10 @@ function diff(before, after) {
     const oldValue = oldMiddle.toString(),
       newValue = newMiddle.toString();
     if (oldMiddle.length + newMiddle.length < 262144) {
-      const substitutions = alignedSubstitutions(before, start, oldValue, newValue);
-      if (substitutions) return substitutions;
+      if (oldMiddle.lineCount >= 64 && oldMiddle.lineCount === newMiddle.lineCount) {
+        const substitutions = alignedSubstitutions(before, start, oldValue, newValue);
+        if (substitutions) return substitutions;
+      }
       parts = diffChars(oldValue, newValue, { timeout: 100 });
     } else if (
       oldMiddle.lineCount >= 512 &&

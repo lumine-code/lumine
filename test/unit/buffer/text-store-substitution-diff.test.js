@@ -83,6 +83,18 @@ test("aligned substitutions use the same boundaries as a character comparison", 
       ["zero9", "zero9", "same"],
     ],
     [["雪"], ["海"]],
+    [["xx"], ["longer"]],
+    [[""], ["one"]],
+    [["nine"], [""]],
+    [
+      ["x", "xyz", ""],
+      ["abc", "", "ββ"],
+    ],
+    [
+      ["aaa", "x"],
+      ["b", "ccb"],
+    ],
+    [["9"], ["10"]],
   ])
     compareWithCharacterDiff(fixture(a, 99), fixture(b, 99));
   assert.equal(splices.mock.callCount(), 0);
@@ -99,7 +111,9 @@ test("ambiguous neighbours, swaps and surrogate edits keep the character compari
     ],
     [["axc"], ["bxd"]],
     [["🦊"], ["🐝"]],
-    [["xx"], ["longer"]],
+    [["xx"], ["xxxy"]],
+    [["\ud83c\udf12"], ["\ud83c#\udf12"]],
+    [["\ud83c#\udf12"], ["\ud83c\udf12"]],
   ]) {
     const before = splices.mock.callCount();
     compareWithCharacterDiff(fixture(a), fixture(b));
