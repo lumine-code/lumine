@@ -50,6 +50,35 @@ describe("spec package dependencies", () => {
     assert.equal(resolve().packages.get("peer"), installed);
   });
 
+  it("finds peers beside a link to this checkout while preferring its own siblings", () => {
+    const workspace = path.join(root, "workspace");
+    resourcePath = path.join(workspace, "editor");
+    const peer = makePackage(path.join(workspace, "peer"), "peer");
+    const link = path.join(workspace, "subject");
+    fs.symlinkSync(subject, link, process.platform === "win32" ? "junction" : "dir");
+    try {
+      assert.equal(resolve().packages.get("peer"), peer);
+      const local = makePackage(path.join(root, "peer"), "peer");
+      assert.equal(resolve().packages.get("peer"), local);
+    } finally {
+      fs.unlinkSync(link);
+    }
+  });
+
+  it("ignores an editor workspace link to another checkout with the same name", () => {
+    const workspace = path.join(root, "workspace");
+    resourcePath = path.join(workspace, "editor");
+    makePackage(path.join(workspace, "peer"), "peer");
+    const other = makePackage(path.join(root, "other"), "subject");
+    const link = path.join(workspace, "subject");
+    fs.symlinkSync(other, link, process.platform === "win32" ? "junction" : "dir");
+    try {
+      assert.throws(() => resolve(), /Unable to resolve spec package 'peer'/);
+    } finally {
+      fs.unlinkSync(link);
+    }
+  });
+
   it("keeps the spec window's provisioned packages through per-spec temporary cleanup", async () => {
     const { lumineHome, specPackages } = require("../../../../spec/helpers/build-environment");
     const packageNames = [...specPackages.packages.keys()];
