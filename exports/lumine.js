@@ -80,6 +80,7 @@ if (process.platform === "win32") {
 // only be exported when not running as a child node process
 if (process.type === "renderer") {
   lumineExport.AnimationFrame = require("../src/ui/animation-frame");
+  lumineExport.ZoomMotion = require("../src/ui/zoom-motion");
   lumineExport.ListGeometry = require("../src/ui/lists/list-geometry");
   lumineExport.ListViewport = require("../src/ui/lists/list-viewport");
   lumineExport.EditorViewport = require("../src/editor/view/editor-viewport");

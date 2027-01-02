@@ -158,6 +158,14 @@ The editor tracks the original key press through keymap resolution and the input
 
 Use the reveal methods below when a particular location needs to be visible. Holding an arrow key moves the cursor and can scroll the view at a margin. Wheel input and arrow navigation both have timing independent of the scroll commands.
 
+## Zooming a document around the pointer
+
+Image Editor and PDF View use `ZoomMotion` from `require("lumine")` in the renderer. Multiply the pending target scale by `ZoomMotion.factor(event.deltaY, event.deltaMode)`. A factor of one leaves the current mode unchanged. Clamp the new target to the range supported by the view.
+
+Start each segment with `new ZoomMotion({ from, to, now, previous })`. Use the last displayed scale for `from`, the target for `to`, the owner window's `performance.now()` for `now` and the unfinished motion for `previous`. Discard the motion after completion or cancellation. The optional absolute `deadline` preserves the finish time when only the anchor changes.
+
+Use the frame timestamp with `motion.sample(time)`. Draw at the returned `scale` and interpolate the two offsets with `progress` to hold a document point under the cursor. When both scales are equal, `progress` interpolates a pan. The caller owns frame scheduling, cancellation and reduced motion. For an expensive document, preview the transform until `done` and commit the exact scale once. When reduced motion is enabled, commit immediately.
+
 ## Revealing positions
 
 The text editor's `scrollToBufferPosition`, `scrollToScreenPosition`, `scrollToScreenRange`, and `scrollToCursorPosition` methods accept one `mode` option:
