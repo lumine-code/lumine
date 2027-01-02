@@ -15,6 +15,10 @@ module.exports = class ZoomMotion {
    * @public
    * @status extended
    *
+   * Convert a wheel pulse to a zoom factor. Negative deltas zoom in, and
+   * positive deltas zoom out. A pixel delta of 100 or more in either
+   * direction counts as one full step.
+   *
    * @param {Number} deltaY - Vertical wheel delta.
    * @param {Number} [deltaMode] - WheelEvent units (pixels by default).
    * @returns {Number} Multiplier for one pulse, including fractional pixel input.
@@ -34,6 +38,9 @@ module.exports = class ZoomMotion {
   /**
    * @public
    * @status extended
+   *
+   * Start a zoom from the displayed scale. Pass the previous segment to
+   * preserve its last frame and carry speed into a new target in the same direction.
    *
    * @param {Object} options - Positive displayed and target scales, the input
    *   timestamp and an optional unfinished segment. An absolute deadline can
@@ -57,6 +64,9 @@ module.exports = class ZoomMotion {
   /**
    * @public
    * @status extended
+   *
+   * Advance the zoom to a frame timestamp. Earlier timestamps keep the
+   * current frame, and the final frame lands exactly on the target scale.
    *
    * @param {Number} now - Frame timestamp.
    * @returns {Object} The displayed scale, linear progress between the two
