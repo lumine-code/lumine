@@ -1,8 +1,8 @@
 # Built-in icons
 
-Each built-in icon has one name. Use the same API for all three sets. For example, `search` draws a font glyph, `find` draws an SVG magnifier and `type-array` draws a symbol icon. Open **Styleguide → Icons** to filter each set, preview an icon and copy its code.
+Use the same API for all three icon sets. Pass `set: "svg"`, `set: "octicons"` or `set: "symbols"` when you need a specific drawing. Open **Styleguide → Icons** to filter each set. Click the icon or its label to copy just its name.
 
-`lumine.icons.getNames()` returns a new alphabetical list. Pass `"svg"`, `"octicons"` or `"symbols"` to list one set. Check names supplied by adapters with `lumine.icons.has(name)`. Names are case-sensitive. Both `create` and `getData` throw a `TypeError` for unknown names.
+`lumine.icons.getNames()` returns a new alphabetical list of distinct names. Some names occur in multiple sets. Without an explicit set, a font glyph takes precedence over an SVG with the same name. Pass `"svg"`, `"octicons"` or `"symbols"` to list one set. Check names supplied by adapters with `lumine.icons.has(name, { set })`. Names are case-sensitive. Both `create` and `getData` throw a `TypeError` for unknown names.
 
 ## DOM
 
@@ -11,7 +11,12 @@ Each built-in icon has one name. Use the same API for all three sets. For exampl
 ```js
 button.type = "button";
 button.setAttribute("aria-label", "Reload preview");
-button.replaceChildren(lumine.icons.create("reload", { document: button.ownerDocument }));
+button.replaceChildren(
+  lumine.icons.create("reload", { set: "svg", document: button.ownerDocument }),
+);
+
+const searchGlyph = lumine.icons.create("search", { set: "octicons" });
+const searchDrawing = lumine.icons.create("search", { set: "svg" });
 ```
 
 Each icon is decorative (`aria-hidden="true"`). Label the control and keep its state on the control, for example with `aria-pressed`. Set the control's color for hover, selection and disabled states. Font glyphs follow `--ui-icon-size` and `--ui-icon-spacing`. SVGs use a 16 × 16 viewBox, no fill and rounded strokes in `currentColor`. The stroke width is 1.25 units, or 2 for the dots in `more`. Keep the native size for sharp edges on the pixel grid.
@@ -25,37 +30,48 @@ const etch = require("@lumine-code/etch");
 etch.setScheduler(lumine.views);
 const { dom } = etch;
 
-function icon(name) {
-  const { tag, attributes, d } = lumine.icons.getData(name);
+function icon(name, set) {
+  const { tag, attributes, d } = lumine.icons.getData(name, { set });
   return dom(tag, { attributes }, d ? dom.path({ d }) : null);
 }
 ```
 
-## Live bindings
+## Existing controls and lists
 
-Use `lumine.icons.applyTo` for file paths, pane items, symbol kinds and semantic names. The default name provider knows the same built-in names. [Icon providers](services/icons.provider.md) and `defineNames` can override the result, including for SVGs. A package can also supply its own CSS glyph. The static catalog remains unchanged.
+For a control whose styling depends on a `::before` glyph, add the base `icon` class and one token from `classNameFor(name, { set })`. Keep the returned token to remove or replace it when the state changes. Core registers a mask for a requested SVG once and makes it available in every editor window. Custom CSS glyph names also work here.
 
 ```js
-const binding = lumine.icons.applyTo(element, { name: "find" });
+button.classList.add("btn", "icon", lumine.icons.classNameFor("gear"));
+button.textContent = "Settings";
+```
+
+In a select list, pass a bare name such as `{ primary: "Search", icon: "search", iconSet: "svg" }` from `renderItem`. An array still accepts custom CSS classes.
+
+## Live bindings
+
+Use `lumine.icons.applyTo` for file paths, pane items, symbol kinds and semantic names. The default name provider knows the same built-in names. [Icon providers](services/icons.provider.md) and `defineNames` can override the result, including for SVGs. A package can also supply its own CSS glyph. Pass `{ name: "search", set: "svg" }` to pin a built-in drawing independently of providers. The static catalog remains unchanged.
+
+```js
+const binding = lumine.icons.applyTo(element, { name: "search", set: "svg" });
 // When the view is destroyed:
 binding.dispose();
 ```
 
 ## SVG names
 
-| Purpose        | Names                                                                                                                                  |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Navigation     | `first`, `previous`, `next`, `last`, `left`, `right`, `up`, `down`, `to-top`, `to-bottom`                                              |
-| Actions        | `minus`, `add`, `undo`, `redo`, `reload`, `trash`, `clear`, `clear-all`, `more`                                                        |
-| Execution      | `run`, `run-next`, `run-all`, `playback-stop`, `power`, `console`, `source-code`                                                       |
-| Windows        | `window`, `maximize`, `restore`, `fullscreen`, `split-pane`, `pane`, `columns-2`, `columns-3`, `columns-4`, `grid-2`, `grid-3`         |
-| Docks          | `dock-left`, `dock-left-open`, `dock-right`, `dock-right-open`, `dock-bottom`, `dock-bottom-open`                                      |
-| Search         | `find`, `regex`, `pcre2`, `match-case`, `selection`, `whole-word`, `context-before`, `context-after`, `visibility`, `filter`           |
-| Editing        | `wrap`, `wrap-off`, `insert-above`, `insert-below`, `list-plus`, `list-minus`, `sort-ascending`, `sort-descending`                     |
-| Collaboration  | `branch`, `padlock`, `unlock`, `user-plus`                                                                                             |
-| Messages       | `information`, `lightbulb`, `important`, `warning`, `caution`, `debug`                                                                 |
-| Data and tools | `contrast`, `cube`, `chart`, `table`, `document`, `ruler-plus`, `storage`, `database-export`, `signpost`, `sliders`, `print`, `export` |
+| Purpose        | Names                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Navigation     | `first`, `previous`, `next`, `last`, `arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `move-up`, `move-down`                         |
+| Actions        | `minus`, `plus`, `undo`, `redo`, `reload`, `trash`, `clear`, `clear-all`, `more`                                                           |
+| Execution      | `run`, `run-next`, `run-all`, `stop`, `power`, `terminal`, `code`                                                                          |
+| Windows        | `window`, `maximize`, `restore`, `fullscreen`, `split`, `pane`, `columns-2`, `columns-3`, `columns-4`, `grid-2`, `grid-3`                  |
+| Docks          | `dock-left`, `dock-left-open`, `dock-right`, `dock-right-open`, `dock-bottom`, `dock-bottom-open`                                          |
+| Search         | `search`, `regex`, `pcre2`, `match-case`, `selection`, `whole-word`, `context-before`, `context-after`, `eye`, `filter`                    |
+| Editing        | `wrap`, `wrap-off`, `insert-above`, `insert-below`, `list-plus`, `list-minus`, `sort-ascending`, `sort-descending`                         |
+| Collaboration  | `git-branch`, `lock`, `unlock`, `user-plus`                                                                                                |
+| Messages       | `info`, `lightbulb`, `important`, `warning`, `caution`, `bug`                                                                              |
+| Data and tools | `contrast`, `cube`, `chart`, `table`, `file-text`, `ruler-plus`, `database`, `database-export`, `milestone`, `settings`, `print`, `export` |
 
-Use `columns-2` alongside the other square pane layouts. The `split-pane` icon uses the wider proportions of `window`.
+Use `columns-2` alongside the other square pane layouts. The `split` icon uses the wider proportions of `window`.
 
-Use `up` and `down` for a plain direction. The `to-top` and `to-bottom` arrows point to a boundary, as in the search wrap indicator.
+Use `arrow-up` and `arrow-down` for a plain direction. The `move-up` and `move-down` arrows point to a boundary, as in the search wrap indicator.

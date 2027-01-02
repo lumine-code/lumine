@@ -1,4 +1,5 @@
 const path = require("path");
+const { validateSet } = require("./icon-catalog");
 
 // What an icon is being asked for. Always an object: a bare string would leave
 // `iconFor("markdown")` ambiguous between a file path and a semantic name, and
@@ -35,8 +36,11 @@ function normalizeTarget(target) {
   else if (filePath != null) type = "path";
   else type = "none";
 
+  const set = type === "name" ? target.set : undefined;
+  if (set !== undefined) validateSet(set);
   return Object.freeze({
     type,
+    set,
     path: type === "path" ? filePath : null,
     name: type === "name" ? name : null,
     kind: type === "kind" ? kind : null,
@@ -86,7 +90,7 @@ function cacheKeyFor(normalized, { context = true } = {}) {
     case "path":
       return `p\0${scope}\0${normalized.path}\0${hintSignature(normalized.hints)}`;
     case "name":
-      return `n\0${scope}\0${normalized.name}`;
+      return `n${normalized.set ?? ""}\0${scope}\0${normalized.name}`;
     case "kind":
       return `k\0${scope}\0${normalized.kind}`;
     default:

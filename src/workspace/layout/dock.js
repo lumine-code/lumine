@@ -1,6 +1,7 @@
 const etch = require("@lumine-code/etch");
 const { CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
 const AnimationFrame = require("../../ui/animation-frame");
+const { fontClass } = require("../../ui/icons/icon-catalog");
 const PaneContainer = require("../panes/pane-container");
 const { beginLayoutDrag, onDidLoseLayoutFocus } = require("./layout-drag");
 const { isItemAllowedInLocation } = require("../panes/pane-item-locations");
@@ -1260,7 +1261,7 @@ class DockToggleButton {
         },
         $.span({
           ref: "iconElement",
-          className: `icon ${getIconName(this.props.location, this.props.dockIsVisible)}`,
+          className: `icon ${fontClass(getIconName(this.props.location, this.props.dockIsVisible))}`,
         }),
       ),
     );
@@ -1344,11 +1345,11 @@ function getPreferredSize(item, location) {
 function getIconName(location, visible) {
   switch (location) {
     case "right":
-      return visible ? "icon-chevron-right" : "icon-chevron-left";
+      return visible ? "chevron-right" : "chevron-left";
     case "bottom":
-      return visible ? "icon-chevron-down" : "icon-chevron-up";
+      return visible ? "chevron-down" : "chevron-up";
     case "left":
-      return visible ? "icon-chevron-left" : "icon-chevron-right";
+      return visible ? "chevron-left" : "chevron-right";
     default:
       throw new Error(`Invalid location: ${location}`);
   }

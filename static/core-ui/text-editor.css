@@ -91,7 +91,7 @@ lumine-text-editor {
 
       /* .octicon(chevron-right, 0.8em) */
       &::before {
-        font-family: "Octicons Regular";
+        font-family: var(--icon-glyph-font);
         font-weight: normal;
         font-style: normal;
         display: inline-block;
@@ -101,7 +101,7 @@ lumine-text-editor {
         font-size: 0.8em;
         width: 0.8em;
         height: 0.8em;
-        content: "\f078"; /* chevron-right */
+        content: var(--icon-glyph-chevron-right); /* chevron-right */
       }
 
       visibility: visible;
@@ -131,7 +131,7 @@ lumine-text-editor {
 
       /* .octicon(chevron-down, 0.8em) */
       &::before {
-        font-family: "Octicons Regular";
+        font-family: var(--icon-glyph-font);
         font-weight: normal;
         font-style: normal;
         display: inline-block;
@@ -141,7 +141,7 @@ lumine-text-editor {
         font-size: 0.8em;
         width: 0.8em;
         height: 0.8em;
-        content: "\f0a3"; /* chevron-down */
+        content: var(--icon-glyph-chevron-down); /* chevron-down */
       }
 
       display: inline-block;
@@ -232,7 +232,7 @@ lumine-text-editor {
 
     &::after {
       /* .icon(0.8em, inline) */
-      font-family: "Octicons Regular";
+      font-family: var(--icon-glyph-font);
       font-weight: normal;
       font-style: normal;
       display: inline;
@@ -243,7 +243,7 @@ lumine-text-editor {
       width: 0.8em;
       height: 0.8em;
 
-      content: "\f09a"; /* ellipsis */
+      content: var(--icon-glyph-ellipsis); /* ellipsis */
       padding-left: 0.2em;
     }
   }

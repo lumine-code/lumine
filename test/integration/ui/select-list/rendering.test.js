@@ -139,6 +139,25 @@ describe("rendering and filtering", () => {
     assert.equal(li.querySelector(".secondary-line").textContent, "detail");
   });
 
+  it("accepts bare font and SVG names alongside explicit custom class lists", () => {
+    fixture.create({
+      items: ["gear", "search", "type-array", "custom"],
+      renderItem: (name) => ({
+        primary: name,
+        icon: name === "custom" ? ["custom-glyph", "custom-size"] : name,
+        iconSet: name === "search" ? "svg" : undefined,
+      }),
+    });
+    fixture.addHost().show();
+    for (const name of ["gear", "search", "type-array"]) {
+      const set = name === "search" ? "svg" : undefined;
+      const row = fixture.find(`.primary-line.${lumine.icons.classNameFor(name, { set })}`);
+      assert.equal(row.textContent, name);
+      assert.ok(row.classList.contains("icon"));
+    }
+    assert.ok(fixture.find(".primary-line.icon.custom-glyph.custom-size"));
+  });
+
   it("aligns a descriptor's secondary line with primary text after an icon", () => {
     fixture.create({
       items: ["item"],

@@ -1,5 +1,6 @@
 const path = require("path");
 const { Icon } = require("./icon-descriptor");
+const { fontClass } = require("./icon-catalog");
 
 // The built-in file-type provider — the lowest-priority link in the chain and
 // the only one that is always present. It answers for every path, so no
@@ -71,22 +72,22 @@ function directoryClass({ symlink, submodule, repositoryRoot }) {
   // Order matters and matches what tree-view computed locally before the
   // registry owned it: a symlinked directory reads as a symlink first, then a
   // repository root, then a submodule.
-  if (symlink) return "icon-file-symlink-directory";
-  if (repositoryRoot) return "icon-repo";
-  if (submodule) return "icon-file-submodule";
-  return "icon-file-directory";
+  if (symlink) return fontClass("file-symlink-directory");
+  if (repositoryRoot) return fontClass("repo");
+  if (submodule) return fontClass("file-submodule");
+  return fontClass("file-directory");
 }
 
 function fileClass(filePath) {
   const extension = path.extname(filePath);
-  if (isReadmePath(extension, filePath)) return "icon-book";
+  if (isReadmePath(extension, filePath)) return fontClass("book");
 
   const lowercased = extension.toLowerCase();
-  if (COMPRESSED_EXTENSIONS.has(lowercased)) return "icon-file-zip";
-  if (IMAGE_EXTENSIONS.has(lowercased)) return "icon-file-media";
-  if (lowercased === ".pdf") return "icon-file-pdf";
-  if (BINARY_EXTENSIONS.has(lowercased)) return "icon-file-binary";
-  return "icon-file-text";
+  if (COMPRESSED_EXTENSIONS.has(lowercased)) return fontClass("file-zip");
+  if (IMAGE_EXTENSIONS.has(lowercased)) return fontClass("file-media");
+  if (lowercased === ".pdf") return fontClass("file-pdf");
+  if (BINARY_EXTENSIONS.has(lowercased)) return fontClass("file-binary");
+  return fontClass("file-text");
 }
 
 module.exports = function createPathProvider() {
@@ -110,7 +111,7 @@ module.exports = function createPathProvider() {
           }),
         ]);
       }
-      if (symlink) return Icon.classes(["icon-file-symlink-file"]);
+      if (symlink) return Icon.classes([fontClass("file-symlink-file")]);
       return Icon.classes([fileClass(filePath)]);
     },
   };

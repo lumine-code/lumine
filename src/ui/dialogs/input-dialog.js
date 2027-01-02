@@ -1,6 +1,7 @@
 "use strict";
 
 const { Disposable, CompositeDisposable, Emitter } = require("@lumine-code/event-kit");
+const { fontClass } = require("../icons/icon-catalog");
 const etch = require("@lumine-code/etch");
 const DialogActions = require("./dialog-actions");
 const DialogActionCommands = require("./dialog-action-commands");
@@ -1357,7 +1358,7 @@ class InputDialog {
         : $.button(
             {
               ref: "itemActionsIndicator",
-              className: `item-actions-indicator${pending ? " is-pending" : ""}${filterProgress ? "" : " icon icon-ellipsis"}`,
+              className: `item-actions-indicator${pending ? " is-pending" : ""}${filterProgress ? "" : " icon " + fontClass("ellipsis")}`,
               type: "button",
               tabIndex: -1,
               hidden: !this.itemActionsAvailable && !filtering,

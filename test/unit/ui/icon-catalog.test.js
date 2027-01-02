@@ -16,7 +16,7 @@ test("font lookups leave the outline catalog unloaded and static drawings bypass
   assert.equal(require.cache[catalog], undefined);
   assert.equal(icons.has("plus"), true);
   assert.equal(icons.has("icon-plus"), false);
-  const plus = icons.getData("add");
+  const plus = icons.getData("plus", { set: "svg" });
   assert.equal(provider.mock.callCount(), 1);
   assert.equal(plus.d, "M3 8h10M8 3v10");
   assert.ok(Object.isFrozen(plus));
@@ -24,13 +24,20 @@ test("font lookups leave the outline catalog unloaded and static drawings bypass
   assert.equal(plus.attributes["stroke-width"], "1.25");
   assert.equal(icons.getData("more").attributes["stroke-width"], "2");
   icons.clear();
-  assert.equal(icons.getData("add"), plus);
+  assert.equal(icons.getData("plus", { set: "svg" }), plus);
 });
 
 test("the built-in catalog accepts only exact names", (t) => {
   const icons = new IconRegistry();
   t.after(() => icons.destroy());
   assert.throws(() => icons.getNames("unknown"), TypeError);
+  assert.throws(() => icons.getData("plus", { set: "unknown" }), TypeError);
+  assert.throws(() => icons.getData("plus", { set: "symbols" }), TypeError);
+  assert.equal(icons.has("type-array", { set: "octicons" }), false);
+  assert.equal(icons.has("type-array", { set: "symbols" }), true);
+  assert.equal(icons.has("plus", { set: "svg" }), true);
+  assert.equal(icons.has("plus", { set: "octicons" }), true);
+  assert.throws(() => icons.classNameFor("gear", { set: "svg" }), TypeError);
   for (const name of ["", "PLUS", "__proto__", "constructor", null, ["plus"], { path: "M0 0" }]) {
     assert.equal(icons.has(name), false);
     assert.throws(() => icons.getData(name), TypeError);
@@ -38,7 +45,7 @@ test("the built-in catalog accepts only exact names", (t) => {
   }
 });
 
-test("the three galleries partition the built-in names and cover every bundled font class", (t) => {
+test("the three galleries share names and cover every bundled font class", (t) => {
   const icons = new IconRegistry();
   t.after(() => icons.destroy());
   const glyphs = [...icons.getNames("octicons"), ...icons.getNames("symbols")];
@@ -46,7 +53,7 @@ test("the three galleries partition the built-in names and cover every bundled f
   const classes = new Set(Array.from(css.matchAll(/\.icon-([\w-]+)::before/g), (m) => m[1]));
   assert.deepEqual(glyphs.sort(), [...classes].sort());
   const all = icons.getNames();
-  assert.deepEqual(all, [...glyphs, ...icons.getNames("svg")].sort());
+  assert.deepEqual(all, [...new Set([...glyphs, ...icons.getNames("svg")])].sort());
   assert.equal(new Set(all).size, all.length);
   for (const name of all) {
     const data = icons.getData(name);
@@ -66,6 +73,33 @@ test("the three galleries partition the built-in names and cover every bundled f
   }
 });
 
+test("every shared name resolves independently of lookup order, overrides and cache invalidation", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  const shared = icons.getNames("svg").filter((name) => icons.has(name, { set: "octicons" }));
+  assert.ok(shared.includes("search") && shared.includes("plus"));
+  for (const name of shared) {
+    const font = { name, set: "octicons" };
+    const svg = { name, set: "svg" };
+    assert.equal(icons.iconFor(svg).render, "svg");
+    assert.equal(icons.iconFor(font).render, "classes");
+    assert.equal(icons.iconFor({ name }).render, "classes");
+    assert.equal(icons.getData(name).tag, "span");
+    assert.equal(icons.getData(name, { set: "svg" }).tag, "svg");
+    const first = icons.iconFor(svg);
+    icons.invalidate({ names: [name] });
+    assert.equal(icons.iconFor({ name }).render, "classes");
+    assert.notEqual(icons.iconFor(svg), first);
+    assert.equal(icons.iconFor(svg).render, "svg");
+  }
+  const override = icons.defineNames({ search: null });
+  assert.equal(icons.iconFor({ name: "search" }).render, "none");
+  assert.equal(icons.iconFor({ name: "search", set: "octicons" }).render, "classes");
+  assert.equal(icons.iconFor({ name: "search", set: "svg" }).render, "svg");
+  assert.equal(icons.iconFor({ name: "search", set: "symbols" }).render, "none");
+  override.dispose();
+});
+
 test("the public SVG list matches the guide and can be filtered without changing the catalog", (t) => {
   const icons = new IconRegistry();
   t.after(() => icons.destroy());
@@ -78,7 +112,7 @@ test("the public SVG list matches the guide and can be filtered without changing
   const list = icons.getNames("svg");
   assert.deepEqual(list, names.sort());
   assert.equal(new Set(list).size, list.length);
-  for (const name of list) assert.ok(icons.has(name), name);
+  for (const name of list) assert.ok(icons.has(name, { set: "svg" }), name);
   list.pop();
   assert.deepEqual(icons.getNames("svg"), names);
 });

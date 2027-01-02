@@ -405,6 +405,7 @@ class Environment {
      */
     this.icons = new IconRegistry({
       config: this.config,
+      styleManager: this.styles,
       themeManager: this.themes,
       grammarRegistry: this.grammars,
       packageManager: this.packages,

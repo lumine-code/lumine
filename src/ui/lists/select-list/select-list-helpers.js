@@ -116,13 +116,14 @@ function createTrailingBlock(trailing) {
  * @param {Object} options - Configuration options
  * @param {string|Node} options.primary - Primary line content (text or DOM node)
  * @param {string|Node} [options.secondary] - Secondary line content (optional)
- * @param {string[]} [options.icon] - Icon class names to add to primary line
+ * @param {string|string[]} [options.icon] - Icon name or an array of custom CSS classes for the primary line
+ * @param {string} [options.iconSet] - Optional built-in set for a named icon
  * @param {string|string[]} [options.className] - Extra class names for the item
  * @param {Node|Array} [options.trailing] - Right-hand content for the primary line
  * @returns {HTMLLIElement} The created list item element
  * @private
  */
-function createTwoLineItem({ primary, secondary, icon, className, trailing }) {
+function createTwoLineItem({ primary, secondary, icon, iconSet, className, trailing }) {
   const li = document.createElement("li");
   const hasSecondary = secondary !== undefined && secondary !== null;
   if (hasSecondary) {
@@ -136,7 +137,9 @@ function createTwoLineItem({ primary, secondary, icon, className, trailing }) {
   const priLine = document.createElement("div");
   priLine.classList.add("primary-line");
   if (icon && icon.length > 0) {
-    priLine.classList.add("icon", ...icon);
+    if (typeof icon === "string")
+      priLine.classList.add("icon", lumine.icons.classNameFor(icon, { set: iconSet }));
+    else priLine.classList.add("icon", ...icon);
   }
 
   const wrapper = document.createElement("span");

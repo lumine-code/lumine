@@ -410,8 +410,16 @@ function compactPrefixes(prefixes) {
  * An instance of this class is always available as the `lumine.icons` global.
  */
 module.exports = class IconRegistry {
-  constructor({ config, themeManager, grammarRegistry, packageManager, cacheSizes } = {}) {
+  constructor({
+    config,
+    styleManager,
+    themeManager,
+    grammarRegistry,
+    packageManager,
+    cacheSizes,
+  } = {}) {
     this.config = config;
+    this.styles = styleManager;
     this.themes = themeManager;
     this.grammars = grammarRegistry;
     this.packageManager = packageManager;
@@ -511,6 +519,7 @@ module.exports = class IconRegistry {
   // chain. Called when the window is reset.
   clear() {
     this.cancelRepositoryInvalidation();
+    this.clearIconMasks();
     for (const registration of this.registrations ?? []) registration.subscription?.dispose();
     for (const set of this.applications?.values() ?? []) {
       for (const ref of Array.from(set)) ref.deref()?.dispose();
@@ -647,6 +656,7 @@ module.exports = class IconRegistry {
    * @param {Object} target - Specify a path, semantic name, kind, or pane item. A name takes precedence over kind, then path.
    * @param {String} [target.path] - Filesystem path.
    * @param {String} [target.name] - Semantic icon name.
+   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "symbols" independently of providers.
    * @param {String} [target.kind] - Symbol kind name.
    * @param {Object} [target.item] - Pane item supplying getIconName(), getPath() or getURI().
    * @param {String} [target.context] - Caller context, used by providers declaring usesContext.
@@ -825,6 +835,9 @@ module.exports = class IconRegistry {
 
   resolveUncached(normalized) {
     for (const registration of this.registrations) {
+      // An explicit built-in set pins the drawing. Only unqualified names
+      // participate in provider and user overrides.
+      if (normalized.set !== undefined && !registration.core) continue;
       if (registration.handles && !registration.handles.has(normalized.type)) continue;
 
       let descriptor;
@@ -854,7 +867,7 @@ module.exports = class IconRegistry {
    * List built-in icon names for a gallery or picker.
    *
    * @param {String} [set] - Restrict the list to "svg", "octicons" or "symbols".
-   * @returns {Array<String>} A new array of names in alphabetical order.
+   * @returns {Array<String>} A new array of distinct names in alphabetical order.
    */
   getNames(set) {
     return catalog.getNames(set);
@@ -867,10 +880,55 @@ module.exports = class IconRegistry {
    * Check a name supplied by an adapter before creating its control icon.
    *
    * @param {String} name - Candidate icon name.
+   * @param {Object} [options] - Catalog options.
+   * @param {String} [options.set] - "svg", "octicons" or "symbols".
    * @returns {Boolean} Whether the built-in catalog contains this exact name.
    */
-  has(name) {
-    return catalog.has(name);
+  has(name, { set } = {}) {
+    return catalog.lookup(name, set) !== undefined;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Get a single glyph class for a control that paints its icon on
+   * `::before`. Keep the base `icon` class on the control. SVG masks are
+   * registered once, on demand, for current and future editor windows.
+   *
+   * @param {String} name - Built-in icon name or a custom CSS glyph name.
+   * @param {Object} [options] - Catalog options.
+   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
+   * @returns {String} One class token suitable for classList.
+   */
+  classNameFor(name, { set } = {}) {
+    if (typeof name !== "string" || !name || /[\t\n\f\r ]/.test(name))
+      throw new TypeError("Expected a single icon name.");
+    const outline = set === undefined ? catalog.lookup(name) : catalog.getData(name, set);
+    if (outline?.tag !== "svg") return catalog.fontClass(name);
+    const token = `icon-svg-${name}`;
+    if (!this.maskNames?.has(name) && this.styles && !this.destroyed) {
+      this.maskSheet ??= this.styles.addDynamicStyleSheet("lumine-icon-masks");
+      const svg = `<svg xmlns="${SVG_NAMESPACE}" viewBox="${outline.attributes.viewBox}">${catalog.pathMarkup(outline)}</svg>`;
+      this.maskSheet.insertRule(
+        `:where(.${token})::before {
+          content: "";
+          display: inline-block;
+          width: var(--ui-icon-size, 16px);
+          height: var(--ui-icon-size, 16px);
+          background-color: currentColor;
+          mask: url("data:image/svg+xml,${encodeURIComponent(svg)}") center / contain no-repeat;
+        }`,
+      );
+      (this.maskNames ??= new Set()).add(name);
+    }
+    return token;
+  }
+
+  clearIconMasks() {
+    this.maskSheet?.dispose();
+    this.maskSheet = null;
+    this.maskNames = null;
   }
 
   /**
@@ -882,11 +940,12 @@ module.exports = class IconRegistry {
    *
    * @param {String} name - Built-in name such as `reload`, `plus` or `type-array`.
    * @param {Object} [options] - Rendering options.
+   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
    * @param {Document} [options.document] - The control's owner document. Defaults to the current document.
    * @returns {Element} A fresh, detached SVG or font icon.
    */
-  create(name, { document = globalThis.document } = {}) {
-    const { tag, attributes, d } = catalog.getData(name);
+  create(name, { document = globalThis.document, set } = {}) {
+    const { tag, attributes, d } = catalog.getData(name, set);
     const element =
       tag === "svg" ? document.createElementNS(SVG_NAMESPACE, tag) : document.createElement(tag);
     for (const key of Object.keys(attributes)) element.setAttribute(key, attributes[key]);
@@ -906,10 +965,12 @@ module.exports = class IconRegistry {
    * Unknown names throw a TypeError.
    *
    * @param {String} name - Built-in icon name.
+   * @param {Object} [options] - Catalog options.
+   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
    * @returns {Object} Read-only `tag`, `attributes` and path data `d` (null for a font glyph).
    */
-  getData(name) {
-    return catalog.getData(name);
+  getData(name, { set } = {}) {
+    return catalog.getData(name, set);
   }
 
   /**
@@ -937,6 +998,7 @@ module.exports = class IconRegistry {
    *   provider above the built-in answers.
    * @param {String} [target.path] - Filesystem path.
    * @param {String} [target.name] - Semantic icon name.
+   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "symbols" independently of providers.
    * @param {String} [target.kind] - Symbol kind name.
    * @param {Object} [target.item] - Pane item supplying getIconName(), getPath() or getURI().
    * @param {String} [target.context] - Caller context, used by providers declaring usesContext.
@@ -1393,6 +1455,7 @@ module.exports = class IconRegistry {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearIconMasks();
     this.cancelRepositoryInvalidation();
     for (const set of Array.from(this.applications.values())) {
       for (const ref of Array.from(set)) ref.deref()?.dispose();

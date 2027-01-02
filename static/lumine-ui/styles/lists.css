@@ -382,7 +382,7 @@ button.list-group-item {
        for. (.octicon(chevron-down, @disclosure-arrow-size) inlined) */
     .list-nested-item > .list-item {
       &::before {
-        font-family: "Octicons Regular";
+        font-family: var(--icon-glyph-font);
         font-weight: normal;
         font-style: normal;
         display: inline-block;
@@ -395,13 +395,13 @@ button.list-group-item {
         text-align: center;
         vertical-align: text-bottom;
         margin-right: var(--ui-icon-spacing);
-        content: "\f0a3"; /* @chevron-down */
+        content: var(--icon-glyph-chevron-down); /* @chevron-down */
       }
     }
     /* (.octicon(chevron-right, @disclosure-arrow-size) inlined) */
     .list-nested-item.collapsed > .list-item {
       &::before {
-        content: "\f078"; /* @chevron-right */
+        content: var(--icon-glyph-chevron-right); /* @chevron-right */
         translate: 1px 0;
       }
     }

@@ -1,3 +1,21 @@
+/* Native CSS states, including virtualized gutters, share these glyphs with the class rules. */
+:root {
+  --icon-glyph-font: "Octicons Regular";
+  --icon-glyph-bookmark: "\f07b";
+  --icon-glyph-no-newline: "\f09c";
+  --icon-glyph-primitive-dot: "\f052";
+  --icon-glyph-plus: "\f05d";
+  --icon-glyph-dash: "\f0ca";
+  --icon-glyph-check: "\f03a";
+  --icon-glyph-x: "\f081";
+  --icon-glyph-octoface: "\f008";
+  --icon-glyph-chevron-down: "\f0a3";
+  --icon-glyph-chevron-right: "\f078";
+  --icon-glyph-file-text: "\f011";
+  --icon-glyph-italic: "\f0e4";
+  --icon-glyph-ellipsis: "\f09a";
+}
+
 /* The bundled fonts share a family. Preserve their order for overlapping glyphs. */
 @font-face {
   font-family: "Octicons Regular";
@@ -383,7 +401,7 @@
   content: "\f007";
 }
 .icon-bookmark::before {
-  content: "\f07b";
+  content: var(--icon-glyph-bookmark);
 }
 .icon-briefcase::before {
   content: "\f0d3";
@@ -401,19 +419,19 @@
   content: "\f068";
 }
 .icon-check::before {
-  content: "\f03a";
+  content: var(--icon-glyph-check);
 }
 .icon-checklist::before {
   content: "\f076";
 }
 .icon-chevron-down::before {
-  content: "\f0a3";
+  content: var(--icon-glyph-chevron-down);
 }
 .icon-chevron-left::before {
   content: "\f0a4";
 }
 .icon-chevron-right::before {
-  content: "\f078";
+  content: var(--icon-glyph-chevron-right);
 }
 .icon-chevron-up::before {
   content: "\f0a2";
@@ -455,7 +473,7 @@
   content: "\f045";
 }
 .icon-dash::before {
-  content: "\f0ca";
+  content: var(--icon-glyph-dash);
 }
 .icon-dashboard::before {
   content: "\f07d";
@@ -500,7 +518,7 @@
   content: "\f101";
 }
 .icon-ellipsis::before {
-  content: "\f09a";
+  content: var(--icon-glyph-ellipsis);
 }
 .icon-eye::before {
   content: "\f04e";
@@ -515,7 +533,7 @@
   content: "\f102";
 }
 .icon-file-add::before {
-  content: "\f05d";
+  content: var(--icon-glyph-plus);
 }
 .icon-file-binary::before {
   content: "\f094";
@@ -527,7 +545,7 @@
   content: "\f016";
 }
 .icon-file-directory-create::before {
-  content: "\f05d";
+  content: var(--icon-glyph-plus);
 }
 .icon-file-media::before {
   content: "\f012";
@@ -545,7 +563,7 @@
   content: "\f0b0";
 }
 .icon-file-text::before {
-  content: "\f011";
+  content: var(--icon-glyph-file-text);
 }
 .icon-file-zip::before {
   content: "\f013";
@@ -569,7 +587,7 @@
   content: "\f002";
 }
 .icon-gist-new::before {
-  content: "\f05d";
+  content: var(--icon-glyph-plus);
 }
 .icon-gist-private::before {
   content: "\f06a";
@@ -647,7 +665,7 @@
   content: "\f027";
 }
 .icon-italic::before {
-  content: "\f0e4";
+  content: var(--icon-glyph-italic);
 }
 .icon-jersey::before {
   content: "\f019";
@@ -761,10 +779,10 @@
   content: "\f080";
 }
 .icon-no-newline::before {
-  content: "\f09c";
+  content: var(--icon-glyph-no-newline);
 }
 .icon-octoface::before {
-  content: "\f008";
+  content: var(--icon-glyph-octoface);
 }
 .icon-organization::before {
   content: "\f037";
@@ -806,7 +824,7 @@
   content: "\f0d4";
 }
 .icon-plus::before {
-  content: "\f05d";
+  content: var(--icon-glyph-plus);
 }
 .icon-plus-small::before {
   content: "\f104";
@@ -815,7 +833,7 @@
   content: "\f0af";
 }
 .icon-primitive-dot::before {
-  content: "\f052";
+  content: var(--icon-glyph-primitive-dot);
 }
 .icon-primitive-square::before {
   content: "\f053";
@@ -836,7 +854,7 @@
   content: "\f030";
 }
 .icon-remove-close::before {
-  content: "\f081";
+  content: var(--icon-glyph-x);
 }
 .icon-reply::before {
   content: "\f105";
@@ -848,7 +866,7 @@
   content: "\f04c";
 }
 .icon-repo-create::before {
-  content: "\f05d";
+  content: var(--icon-glyph-plus);
 }
 .icon-repo-delete::before {
   content: "\f001";
@@ -998,7 +1016,7 @@
   content: "\f0e0";
 }
 .icon-x::before {
-  content: "\f081";
+  content: var(--icon-glyph-x);
 }
 .icon-zap::before {
   content: "\26A1";

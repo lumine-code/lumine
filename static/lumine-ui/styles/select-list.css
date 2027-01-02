@@ -187,7 +187,7 @@
       }
 
       > li:is(.active, .auto-selected)::before {
-        font-family: "Octicons Regular";
+        font-family: var(--icon-glyph-font);
         font-weight: normal;
         font-style: normal;
         display: inline-block;
@@ -197,12 +197,12 @@
       }
 
       > li.active::before {
-        content: "\f03a"; /* @check octicon */
+        content: var(--icon-glyph-check); /* @check octicon */
         color: var(--text-color-success);
       }
 
       > li.auto-selected::before {
-        content: "\f0e4"; /* @italic octicon */
+        content: var(--icon-glyph-italic); /* @italic octicon */
         color: var(--text-color-info);
       }
     }
