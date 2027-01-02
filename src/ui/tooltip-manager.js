@@ -135,6 +135,7 @@ module.exports = class TooltipManager {
     this.keymapManager = keymapManager;
     this.viewRegistry = viewRegistry;
     this.tooltips = new Map();
+    this.temporary = new Map();
     this.suspensions = new Map();
     this.tooltipCancellationEvents = ["click", "contextmenu", "auxclick"];
     this.boundPointerAction = (event) => this.cancelTooltipsForPointerAction(event);
@@ -146,6 +147,7 @@ module.exports = class TooltipManager {
   attachWindow(window) {
     if (this.windows.has(window)) return new Disposable();
     const hide = () => {
+      this.temporary.get(window.document)?.dispose();
       for (const [target, tooltips] of this.tooltips)
         if (target.ownerDocument === window.document)
           for (const tooltip of tooltips) tooltip.cancel();
@@ -169,6 +171,7 @@ module.exports = class TooltipManager {
 
   /** @private Suppress tooltips in a document until the menu closes. */
   suspend(document = globalThis.document) {
+    this.temporary.get(document)?.dispose();
     let suspensions = this.suspensions.get(document);
     if (!suspensions) {
       suspensions = new Set();
@@ -218,6 +221,46 @@ module.exports = class TooltipManager {
     }
 
     return this.addTooltip(target, this.getTooltipOptions(options));
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Show brief plain-text feedback next to a control after an action.
+   * A new message replaces the previous one in the same window.
+   *
+   * @param {HTMLElement} target - Control that triggered the action.
+   * @param {String} message - Feedback such as "Copied".
+   * @param {Object} [options] - Presentation options.
+   * @param {String} [options.class] - Extra classes for the tooltip.
+   * @param {Number} [options.duration=1500] - Time in milliseconds before dismissal.
+   * @returns {Disposable} Dismiss the message early when the view is removed.
+   */
+  showTemporary(target, message, { class: className, duration = 1500 } = {}) {
+    const document = target.ownerDocument;
+    const owner = document.defaultView;
+    this.temporary.get(document)?.dispose();
+    if (!owner || this.suspensions.has(document)) return new Disposable();
+    for (const registration of this.tooltips.get(target) ?? []) registration.cancel();
+    // A native title has priority over a title option. A text node in an
+    // item gives feedback its own content and preserves the original title.
+    const item = document.createElement("span");
+    item.textContent = message;
+    const tip = this.add(target, { item, trigger: "manual", class: className });
+    const events = new owner.AbortController();
+    const dismiss = () => feedback.dispose();
+    const feedback = new Disposable(() => {
+      owner.clearTimeout(timer);
+      events.abort();
+      this.temporary.delete(document);
+      tip.dispose();
+    });
+    this.temporary.set(document, feedback);
+    const timer = owner.setTimeout(dismiss, duration);
+    document.addEventListener("focusin", dismiss, { signal: events.signal });
+    document.addEventListener("input", dismiss, { signal: events.signal });
+    return feedback;
   }
 
   /**
@@ -352,6 +395,7 @@ module.exports = class TooltipManager {
   }
 
   cancelTooltipsForPointerAction(event) {
+    this.temporary.get(event.target?.ownerDocument)?.dispose();
     for (const [target, tooltips] of this.tooltips) {
       if (target.ownerDocument !== event.target?.ownerDocument) continue;
       for (const { tooltip } of tooltips) {
@@ -370,6 +414,7 @@ module.exports = class TooltipManager {
   }
 
   destroy() {
+    for (const feedback of this.temporary.values()) feedback.dispose();
     for (const disposable of this.windows.values()) disposable.dispose();
     for (const tooltips of this.tooltips.values()) {
       for (const tooltip of tooltips) {

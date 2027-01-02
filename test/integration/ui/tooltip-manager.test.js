@@ -32,6 +32,41 @@ describe("TooltipManager", () => {
     manager.destroy();
   });
 
+  it("replaces temporary feedback without rewriting a control or its native title", () => {
+    element.title = "Copy the setting name";
+    element.textContent = "Copy";
+    const first = manager.showTemporary(element, "Copied");
+    const feedback = () => document.querySelectorAll(".tooltip");
+    assert.equal(feedback().length, 1);
+    assert.equal(feedback()[0].textContent, "Copied");
+    assert.equal(element.textContent, "Copy");
+    specClock.tick(1000);
+    manager.showTemporary(element, "<copied>");
+    first.dispose();
+    specClock.tick(500);
+    assert.equal(feedback().length, 1);
+    assert.equal(feedback()[0].textContent, "<copied>");
+    specClock.tick(1000);
+    assert.equal(feedback().length, 0);
+    assert.equal(manager.findTooltips(element).length, 0);
+    assert.equal(element.title, "Copy the setting name");
+  });
+
+  it("retires temporary messages on a new action, input and window teardown", () => {
+    const next = createElement("button");
+    manager.showTemporary(element, "First");
+    manager.showTemporary(next, "Second");
+    assert.equal(manager.findTooltips(element).length, 0);
+    assert.equal(manager.findTooltips(next).length, 1);
+    next.dispatchEvent(new Event("input", { bubbles: true }));
+    assert.equal(manager.findTooltips(next).length, 0);
+    manager.showTemporary(next, "Third");
+    manager.destroy();
+    specClock.tick(2000);
+    assert.equal(document.querySelector(".tooltip"), null);
+    assert.equal(manager.findTooltips(next).length, 0);
+  });
+
   it("does not construct unused hover tooltips and handles the first enter exactly once", (t) => {
     const init = t.mock.method(Tooltip.prototype, "init");
     const enter = t.mock.method(Tooltip.prototype, "enter");

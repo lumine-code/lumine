@@ -102,6 +102,8 @@ Address [package resources](package-resources.md) with `lumine://<package-name>/
 
 Use the [built-in icons](icons.md) for controls. Call `lumine.icons.create("reload", { document: button.ownerDocument })` for a DOM node or `lumine.icons.getData("reload")` for Etch. List the available names with `lumine.icons.getNames()`. Put the accessible name on the button.
 
+After copying a value, call `lumine.tooltips.showTemporary(button, "Copied")`. This displays plain text for 1.5 seconds and replaces any earlier confirmation in the same window. Dispose the returned handle if the control or its view goes away sooner.
+
 ## Bootstrap and lazy work
 
 `activate(context)` is synchronous. Its context contains `signal`, `cause`, `hooks`, `services`, `subscriptions`, and package-scoped `globalState` and `workspaceState`; `initialize(context)` receives the same storage handles before activation. Register public commands, openers, hooks, and services before activation returns; command handlers and openers can call package-owned `ensure` functions to load heavy modules on first use. A service consumer is passive and never activates its provider, so a provider should publish a lightweight facade whose methods can load the expensive implementation asynchronously.
