@@ -33,6 +33,8 @@ For file paths, pane items, symbol kinds or semantic names supplied by a package
 
 ## Catalog
 
+Open **Styleguide → Icons → SVG icons** to filter the current catalog and copy an example. Call `lumine.icons.getSvgNames()` for an alphabetical list in a package. Each call returns a fresh array.
+
 | Purpose        | Names                                                                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Navigation     | `first`, `previous`, `next`, `last`, `arrow-left`, `arrow-right`, `arrow-up`, `arrow-down`, `move-up`, `move-down`                         |

@@ -854,6 +854,18 @@ module.exports = class IconRegistry {
    * @public
    * @status extended
    *
+   * List the built-in SVG names for a gallery or picker.
+   *
+   * @returns {Array<String>} A new array of names in alphabetical order.
+   */
+  getSvgNames() {
+    return Array.from(svgCatalog().keys()).sort();
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
    * Check a name supplied by an adapter before creating its control icon.
    *
    * @param {String} name - Candidate SVG name.

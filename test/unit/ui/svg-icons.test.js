@@ -37,13 +37,19 @@ test("the SVG catalog accepts only exact names", (t) => {
   }
 });
 
-test("the public SVG table lists every built-in name exactly once", () => {
-  const catalog = require("../../../src/ui/icons/svg-icons");
+test("the public SVG list matches the guide and can be filtered without changing the catalog", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
   const guide = fs.readFileSync(path.join(__dirname, "../../../docs/svg-icons.md"), "utf8");
   const rows = guide
     .split("## Catalog")[1]
     .split("\n")
     .filter((line) => line.startsWith("|"));
   const names = rows.flatMap((row) => Array.from(row.matchAll(/`([^`]+)`/g), (match) => match[1]));
-  assert.deepEqual(names.sort(), [...catalog.keys()].sort());
+  const list = icons.getSvgNames();
+  assert.deepEqual(list, names.sort());
+  assert.equal(new Set(list).size, list.length);
+  for (const name of list) assert.ok(icons.hasSvg(name), name);
+  list.pop();
+  assert.deepEqual(icons.getSvgNames(), names);
 });
