@@ -1,22 +1,30 @@
 const { Icon } = require("./icon-descriptor");
+const { outlineFor } = require("./icon-catalog");
 
-// The two closed icon vocabularies: semantic names and kinds.
+// The two core icon vocabularies: semantic names and kinds.
 //
 // A *name* is what a pane item returns from `getIconName()` and what
-// `lumine.notifications.add*({icon})` takes — a bare octicon name the consumer
-// used to prefix with `icon-` by hand.
+// `lumine.notifications.add*({icon})` takes. All built-in sets share one namespace.
 //
 // A *kind* is an LSP SymbolKind or something like one. Its table is the one
 // that used to be duplicated between the symbol and symbol-tree-sitter packages;
 // a kind with no entry falls back to a single-letter badge so an unrecognized
 // symbol still reads as something.
 
-// Deliberately not a hard-coded list of the 242 octicon names: that would
-// duplicate the generated `static/icons/octicons.css` and rot against it. Any
-// name resolves, and a typo shows as a missing glyph rather than an error.
 function resolveName(name, overrides) {
   const override = overrides.get(name);
   if (override !== undefined) return override === null ? Icon.none() : Icon.classes(override);
+  const outline = outlineFor(name);
+  if (outline) {
+    // Keep the presentation on the path. The provider SVG wrapper supplies
+    // currentColor as a default fill for other providers' artwork.
+    const { attributes, d } = outline;
+    return Icon.svg(
+      `<path d="${d}" fill="${attributes.fill}" stroke="${attributes.stroke}" stroke-width="${attributes["stroke-width"]}" stroke-linecap="${attributes["stroke-linecap"]}" stroke-linejoin="${attributes["stroke-linejoin"]}"/>`,
+      { viewBox: attributes.viewBox },
+    );
+  }
+  // Preserve CSS-defined icons supplied outside the built-in sets.
   return Icon.classes([`icon-${name}`]);
 }
 

@@ -5,13 +5,9 @@ const { normalizeTarget, cacheKeyFor, defaultDataName } = require("./icon-target
 const { Icon, NONE } = require("./icon-descriptor");
 const createPathProvider = require("./icon-path-provider");
 const { createNameProvider, createKindProvider } = require("./icon-vocabulary");
+const catalog = require("./icon-catalog");
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-let svgIcons;
-
-function svgCatalog() {
-  return (svgIcons ??= require("./svg-icons"));
-}
 
 // One application per element, so a second `applyTo` on the same element
 // replaces the first instead of layering on top of it.
@@ -275,6 +271,7 @@ class Application {
       case "svg": {
         const svg = this.element.ownerDocument.createElementNS(SVG_NAMESPACE, "svg");
         svg.setAttribute("class", "icon-glyph");
+        if (descriptor.providerId === "core-name") svg.setAttribute("aria-hidden", "true");
         if (descriptor.viewBox) svg.setAttribute("viewBox", descriptor.viewBox);
         svg.innerHTML = descriptor.svg;
         this.appendChild(svg);
@@ -401,7 +398,7 @@ function compactPrefixes(prefixes) {
  * @status essential
  *
  * Resolves file types, semantic names from `getIconName()` and LSP symbol
- * kinds through icon providers. Controls can also request built-in SVGs
+ * kinds through icon providers. Controls can also request built-in icons
  * directly, independently of providers.
  *
  * Providers form a priority chain. Each is asked in turn, and returning `null`
@@ -854,12 +851,13 @@ module.exports = class IconRegistry {
    * @public
    * @status extended
    *
-   * List the built-in SVG names for a gallery or picker.
+   * List built-in icon names for a gallery or picker.
    *
+   * @param {String} [set] - Restrict the list to "svg", "octicons" or "symbols".
    * @returns {Array<String>} A new array of names in alphabetical order.
    */
-  getSvgNames() {
-    return Array.from(svgCatalog().keys()).sort();
+  getNames(set) {
+    return catalog.getNames(set);
   }
 
   /**
@@ -868,33 +866,36 @@ module.exports = class IconRegistry {
    *
    * Check a name supplied by an adapter before creating its control icon.
    *
-   * @param {String} name - Candidate SVG name.
+   * @param {String} name - Candidate icon name.
    * @returns {Boolean} Whether the built-in catalog contains this exact name.
    */
-  hasSvg(name) {
-    return svgCatalog().has(name);
+  has(name) {
+    return catalog.has(name);
   }
 
   /**
    * @public
    * @status essential
    *
-   * Create a decorative outline icon for a control. Give the control itself
+   * Create a decorative icon for a control. Give the control itself
    * an accessible name. These built-in icons are independent of providers.
    *
-   * @param {String} name - Built-in SVG name, such as `reload` or `plus`.
+   * @param {String} name - Built-in name such as `reload`, `plus` or `type-array`.
    * @param {Object} [options] - Rendering options.
    * @param {Document} [options.document] - The control's owner document. Defaults to the current document.
-   * @returns {SVGSVGElement} A fresh, detached SVG element.
+   * @returns {Element} A fresh, detached SVG or font icon.
    */
-  createSvg(name, { document = globalThis.document } = {}) {
-    const { attributes, d } = this.getSvgData(name);
-    const svg = document.createElementNS(SVG_NAMESPACE, "svg");
-    for (const key of Object.keys(attributes)) svg.setAttribute(key, attributes[key]);
-    const path = document.createElementNS(SVG_NAMESPACE, "path");
-    path.setAttribute("d", d);
-    svg.append(path);
-    return svg;
+  create(name, { document = globalThis.document } = {}) {
+    const { tag, attributes, d } = catalog.getData(name);
+    const element =
+      tag === "svg" ? document.createElementNS(SVG_NAMESPACE, tag) : document.createElement(tag);
+    for (const key of Object.keys(attributes)) element.setAttribute(key, attributes[key]);
+    if (d) {
+      const path = document.createElementNS(SVG_NAMESPACE, "path");
+      path.setAttribute("d", d);
+      element.append(path);
+    }
+    return element;
   }
 
   /**
@@ -904,16 +905,11 @@ module.exports = class IconRegistry {
    * Read the same built-in icon for a declarative renderer such as Etch.
    * Unknown names throw a TypeError.
    *
-   * @param {String} name - Built-in SVG name.
-   * @returns {Object} Read-only SVG `attributes` and the single path's `d` string.
+   * @param {String} name - Built-in icon name.
+   * @returns {Object} Read-only `tag`, `attributes` and path data `d` (null for a font glyph).
    */
-  getSvgData(name) {
-    const data = svgCatalog().get(name);
-    if (!data) {
-      if (typeof name !== "string") throw new TypeError("Expected a built-in SVG icon name.");
-      throw new TypeError(`Unknown SVG icon name "${name}".`);
-    }
-    return data;
+  getData(name) {
+    return catalog.getData(name);
   }
 
   /**

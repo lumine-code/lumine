@@ -183,7 +183,7 @@ Rows and application controls use the default arrow cursor, including sortable h
 
 The editor gives font glyphs and provider icons a square box of `--ui-icon-size`, aligned with `vertical-align: text-bottom`. This keeps glyphs in tree rows, tabs, lists and the status bar aligned across fonts.
 
-[Built-in SVG controls](svg-icons.md) use a 16 × 16 viewBox and inherit `currentColor`. Theme the control's color for each state. The component sizes the icon within its hit area. A global `fill` or `stroke-width` rule on SVGs can obscure the outlines and affect graphics in documents.
+[Built-in SVG controls](icons.md) use a 16 × 16 viewBox and inherit `currentColor`. Theme the control's color for each state. The component sizes the icon within its hit area. A global `fill` or `stroke-width` rule on SVGs can obscure the outlines and affect graphics in documents.
 
 A theme styles icons by **color and margin only**. Row metrics stay yours — set `line-height` on the row, the tab, the list item — and the icons follow. What a theme must never do is re-declare box geometry (`line-height`, `vertical-align`, `width`, `height`, `font-size`, `top`, `translate`) on an `.icon` `::before`: that pulls one surface out of the shared frame and re-splits icon alignment per surface. The bundled themes are checked mechanically (`npm run check:icons` in the editor repository fails on any such declaration).
 

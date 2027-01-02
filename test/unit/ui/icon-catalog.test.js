@@ -1,0 +1,84 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const IconRegistry = require("../../../src/ui/icons/icon-registry");
+
+test("font lookups leave the outline catalog unloaded and static drawings bypass providers", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  const catalog = require.resolve("../../../src/ui/icons/svg-icons");
+  const provider = t.mock.fn(() => null);
+  icons.addProvider({ iconFor: provider });
+  assert.deepEqual(icons.iconFor({ name: "plus" }).classes, ["icon-plus"]);
+  assert.equal(require.cache[catalog], undefined);
+  assert.equal(icons.has("plus"), true);
+  assert.equal(icons.has("icon-plus"), false);
+  const plus = icons.getData("add");
+  assert.equal(provider.mock.callCount(), 1);
+  assert.equal(plus.d, "M3 8h10M8 3v10");
+  assert.ok(Object.isFrozen(plus));
+  assert.ok(Object.isFrozen(plus.attributes));
+  assert.equal(plus.attributes["stroke-width"], "1.25");
+  assert.equal(icons.getData("more").attributes["stroke-width"], "2");
+  icons.clear();
+  assert.equal(icons.getData("add"), plus);
+});
+
+test("the built-in catalog accepts only exact names", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  assert.throws(() => icons.getNames("unknown"), TypeError);
+  for (const name of ["", "PLUS", "__proto__", "constructor", null, ["plus"], { path: "M0 0" }]) {
+    assert.equal(icons.has(name), false);
+    assert.throws(() => icons.getData(name), TypeError);
+    assert.throws(() => icons.create(name), /icon name/);
+  }
+});
+
+test("the three galleries partition the built-in names and cover every bundled font class", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  const glyphs = [...icons.getNames("octicons"), ...icons.getNames("symbols")];
+  const css = fs.readFileSync(path.join(__dirname, "../../../static/icons/octicons.css"), "utf8");
+  const classes = new Set(Array.from(css.matchAll(/\.icon-([\w-]+)::before/g), (m) => m[1]));
+  assert.deepEqual(glyphs.sort(), [...classes].sort());
+  const all = icons.getNames();
+  assert.deepEqual(all, [...glyphs, ...icons.getNames("svg")].sort());
+  assert.equal(new Set(all).size, all.length);
+  for (const name of all) {
+    const data = icons.getData(name);
+    const descriptor = icons.iconFor({ name });
+    assert.ok(Object.isFrozen(data) && Object.isFrozen(data.attributes));
+    assert.equal(data.attributes["aria-hidden"], "true", name);
+    if (classes.has(name)) {
+      assert.equal(data.tag, "span");
+      assert.equal(data.attributes.class, `icon icon-${name}`);
+      assert.equal(data.d, null);
+      assert.deepEqual(descriptor.classes, [`icon-${name}`]);
+    } else {
+      assert.equal(data.tag, "svg", name);
+      assert.equal(descriptor.render, "svg", name);
+      assert.ok(descriptor.svg.includes(data.d), name);
+    }
+  }
+});
+
+test("the public SVG list matches the guide and can be filtered without changing the catalog", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  const guide = fs.readFileSync(path.join(__dirname, "../../../docs/icons.md"), "utf8");
+  const rows = guide
+    .split("## SVG names")[1]
+    .split("\n")
+    .filter((line) => line.startsWith("|"));
+  const names = rows.flatMap((row) => Array.from(row.matchAll(/`([^`]+)`/g), (match) => match[1]));
+  const list = icons.getNames("svg");
+  assert.deepEqual(list, names.sort());
+  assert.equal(new Set(list).size, list.length);
+  for (const name of list) assert.ok(icons.has(name), name);
+  list.pop();
+  assert.deepEqual(icons.getNames("svg"), names);
+});

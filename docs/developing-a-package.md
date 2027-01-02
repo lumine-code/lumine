@@ -100,7 +100,7 @@ A lifecycle spec that unloads a package reacquires its constructors and services
 
 Address [package resources](package-resources.md) with `lumine://<package-name>/<relative-path>`. Use `lumine.application.getMediaURL(absolutePath)` for local images and media in the editor. Save the original path when serializing your view. Browser URLs belong to a renderer generation. Node modules and language servers continue to use normal filesystem paths and file URLs.
 
-Use the [built-in SVG icons](svg-icons.md) for controls. Call `lumine.icons.createSvg("reload", { document: button.ownerDocument })` for a DOM node or `lumine.icons.getSvgData("reload")` for Etch. Put the accessible name on the button.
+Use the [built-in icons](icons.md) for controls. Call `lumine.icons.create("reload", { document: button.ownerDocument })` for a DOM node or `lumine.icons.getData("reload")` for Etch. List the available names with `lumine.icons.getNames()`. Put the accessible name on the button.
 
 ## Bootstrap and lazy work
 

@@ -42,8 +42,8 @@ describe("IconRegistry", () => {
 
   it("creates independent outline icons in the requested document", () => {
     const other = document.implementation.createHTMLDocument();
-    const first = lumine.icons.createSvg("more", { document: other });
-    const second = lumine.icons.createSvg("more");
+    const first = lumine.icons.create("more", { document: other });
+    const second = lumine.icons.create("more");
     assert.ok(first.ownerDocument === other, "The SVG belongs to the supplied document");
     assert.ok(first.firstElementChild.ownerDocument === other, "The path belongs to that document");
     assert.ok(second.ownerDocument === document, "The SVG defaults to the current document");
@@ -57,10 +57,54 @@ describe("IconRegistry", () => {
     assert.equal(second.parentNode, null);
   });
 
+  it("creates font, symbol and SVG icons in the supplied document using a single API", () => {
+    const other = document.implementation.createHTMLDocument();
+    for (const name of ["search", "find", "type-array"]) {
+      const icon = registry.create(name, { document: other });
+      assert.ok(icon.ownerDocument === other, name);
+      assert.equal(icon.getAttribute("aria-hidden"), "true");
+      if (name === "find") assert.ok(icon.querySelector("path"));
+      else assert.ok(icon.matches(`span.icon.icon-${name}`));
+    }
+  });
+
+  it("switches live names between sets and restores an SVG after provider changes", () => {
+    const node = element();
+    const events = new Emitter();
+    let name = "plus";
+    const item = { getIconName: () => name, onDidChangeIcon: (fn) => events.on("icon", fn) };
+    const lease = registry.applyTo(node, { item });
+    assert.ok(node.classList.contains("icon-plus"));
+    name = "add";
+    events.emit("icon");
+    const svg = node.querySelector("svg.icon-glyph");
+    assert.equal(svg.getAttribute("aria-hidden"), "true");
+    assert.equal(svg.querySelector("path").getAttribute("d"), registry.getData("add").d);
+    assert.equal(getComputedStyle(svg.querySelector("path")).fill, "none");
+    assert.equal(node.classList.contains("icon-plus"), false);
+    const override = registry.defineNames({ add: "icon-plus" });
+    assert.ok(node.classList.contains("icon-plus"));
+    assert.equal(node.childElementCount, 0);
+    assert.equal(registry.create("add").localName, "svg");
+    override.dispose();
+    assert.equal(node.querySelectorAll("svg").length, 1);
+    const external = registry.addProvider(provider(() => Icon.none()));
+    assert.equal(node.childElementCount, 0);
+    external.dispose();
+    assert.equal(node.querySelectorAll("svg").length, 1);
+    name = "type-array";
+    events.emit("icon");
+    assert.ok(node.classList.contains("icon-type-array"));
+    assert.equal(node.childElementCount, 0);
+    lease.dispose();
+    events.dispose();
+    assert.equal(node.classList.length, 0);
+  });
+
   it("draws every catalog path inside its viewBox using the inherited control color", () => {
     const catalog = require("../../../src/ui/icons/svg-icons");
     container.style.color = "rgb(12, 34, 56)";
-    for (const name of catalog.keys()) container.append(registry.createSvg(name));
+    for (const name of catalog.keys()) container.append(registry.create(name));
     for (const [index, [name, data]] of [...catalog].entries()) {
       const svg = container.children[index];
       assert.equal(svg.getAttribute("viewBox"), "0 0 16 16", name);

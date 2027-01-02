@@ -9,7 +9,7 @@ Answers what icon a thing should have. The thing may be a file path, a semantic 
 | Consumed by | core, in `src/ui/icons/icon-registry.js` |
 | Owner       | the editor itself                        |
 
-`IconRegistry` consults providers for `lumine.icons.iconFor()` and `lumine.icons.applyTo()`. Providers can share responsibility for different targets. Controls that request [built-in SVG icons](../svg-icons.md) directly keep the same drawing across providers.
+`IconRegistry` consults providers for `lumine.icons.iconFor()` and `lumine.icons.applyTo()`. Providers can share responsibility for different targets. The default name provider supports [all built-in icons](../icons.md). Direct calls to `lumine.icons.create()` and `lumine.icons.getData()` always use the built-in catalog.
 
 ## Registration
 
@@ -153,7 +153,7 @@ const contract =
 
 ## Teardown
 
-Disposing the registration removes the provider, disposes its `onDidChange` subscription and invalidates cached provider answers. Core resolves live `applyTo` bindings again and repaints changed icons. Static bindings (`live: false`) and built-in SVG controls keep their current drawings. Release any resources the provider allocated, such as a stylesheet or worker, on deactivation.
+Disposing the registration removes the provider, disposes its `onDidChange` subscription and invalidates cached provider answers. Core resolves live `applyTo` bindings again and repaints changed icons. Static bindings (`live: false`) and controls created with `lumine.icons.create()` keep their current drawings. Release any resources the provider allocated, such as a stylesheet or worker, on deactivation.
 
 ## Versioning
 
