@@ -1,5 +1,9 @@
 // Each control uses a single path on the same 16 x 16 grid.
-const pane = "M2 3h12v10H2Z";
+const windowFrame = "M2 3h12v10H2Z";
+// Square layout diagrams share a 14px outline at a one-pixel stroke.
+const pane = "M2.5 1.5h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z";
+const twoColumns = pane + "M8 1.5v13";
+const threeColumns = pane + "M5.5 1.5v13M10.5 1.5v13";
 const paths = {
   // Navigation and actions
   first: "M7 4 3 8l4 4M13 4 9 8l4 4",
@@ -28,22 +32,23 @@ const paths = {
   "clear-all": "M2 4h12M2 8h5M2 12h4M9 8l5 5M14 8l-5 5",
 
   // Windows and layout
-  window: pane + "M2 6.5h12",
+  window: windowFrame + "M2 6.5h12",
+  split: windowFrame + "M8 3v10",
   maximize: "M3 3h10v10H3Z",
   restore: "M3 5.5h7.5V13H3ZM5.5 5.5V3H13v7.5h-2.5",
   fullscreen: "M5.5 2.5h-3v3m8-3h3v3m0 5v3h-3m-5 0h-3v-3",
   pane,
-  split: pane + "M8 3v10",
-  "columns-3": pane + "M6 3v10M10 3v10",
-  "columns-4": pane + "M5 3v10M8 3v10M11 3v10",
-  "grid-2": pane + "M8 3v10M2 8h12",
-  "grid-3": pane + "M6 3v10M10 3v10M2 6.25h12M2 9.75h12",
-  "dock-left": pane + "M6 3v10",
-  "dock-left-open": pane + "M6 3v10M3 3v10M4 3v10M5 3v10",
-  "dock-right": pane + "M10 3v10",
-  "dock-right-open": pane + "M10 3v10M11 3v10M12 3v10M13 3v10",
-  "dock-bottom": pane + "M2 9.5h12",
-  "dock-bottom-open": pane + "M2 9.5h12M2 10.5h12M2 11.5h12M2 12.5h12",
+  "columns-2": twoColumns,
+  "columns-3": threeColumns,
+  "columns-4": twoColumns + "M4.5 1.5v13M11.5 1.5v13",
+  "grid-2": twoColumns + "M1.5 8h13",
+  "grid-3": threeColumns + "M1.5 5.5h13M1.5 10.5h13",
+  "dock-left": pane + "M5.5 1.5v13",
+  "dock-left-open": pane + "M5.5 1.5v13M2.5 1.5v13M3.5 1.5v13M4.5 1.5v13",
+  "dock-right": pane + "M10.5 1.5v13",
+  "dock-right-open": pane + "M10.5 1.5v13M11.5 1.5v13M12.5 1.5v13M13.5 1.5v13",
+  "dock-bottom": pane + "M1.5 10.5h13",
+  "dock-bottom-open": pane + "M1.5 10.5h13M1.5 11.5h13M1.5 12.5h13M1.5 13.5h13",
 
   // Search and editing
   search: "M11 6.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM10 10l4 4",
