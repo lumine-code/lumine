@@ -1,8 +1,8 @@
 # Built-in icons
 
-Use the same API for all three icon sets. Pass `set: "svg"`, `set: "octicons"` or `set: "symbols"` when you need a specific drawing. Open **Styleguide → Icons** to filter each set. Click the icon or its label to copy just its name.
+Use the same API for all three icon sets. Pass `set: "svg"`, `set: "octicons"` or `set: "atomicons"` when you need a specific drawing. Open **Styleguide → Icons** to filter each set. Click the icon or its label to copy just its name.
 
-`lumine.icons.getNames()` returns a new alphabetical list of distinct names. Some names occur in multiple sets. Without an explicit set, a font glyph takes precedence over an SVG with the same name. Pass `"svg"`, `"octicons"` or `"symbols"` to list one set. Check names supplied by adapters with `lumine.icons.has(name, { set })`. Names are case-sensitive. Both `create` and `getData` throw a `TypeError` for unknown names.
+`lumine.icons.getNames()` returns a new alphabetical list of distinct names. Some names occur in multiple sets. Without an explicit set, a font glyph takes precedence over an SVG with the same name. Pass `"svg"`, `"octicons"` or `"atomicons"` to list one set. Check names supplied by adapters with `lumine.icons.has(name, { set })`. Names are case-sensitive. Both `create` and `getData` throw a `TypeError` for unknown names.
 
 ## DOM
 
@@ -17,6 +17,7 @@ button.replaceChildren(
 
 const searchGlyph = lumine.icons.create("search", { set: "octicons" });
 const searchDrawing = lumine.icons.create("search", { set: "svg" });
+const functionGlyph = lumine.icons.create("type-function", { set: "atomicons" });
 ```
 
 Each icon is decorative (`aria-hidden="true"`). Label the control and keep its state on the control, for example with `aria-pressed`. Set the control's color for hover, selection and disabled states. Font glyphs follow `--ui-icon-size` and `--ui-icon-spacing`. SVGs use a 16 × 16 viewBox, no fill and rounded strokes in `currentColor`. The stroke width is 1.25 units, or 2 for the dots in `more`. Keep the native size for sharp edges on the pixel grid.

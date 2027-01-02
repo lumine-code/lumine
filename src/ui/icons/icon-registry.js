@@ -656,7 +656,7 @@ module.exports = class IconRegistry {
    * @param {Object} target - Specify a path, semantic name, kind, or pane item. A name takes precedence over kind, then path.
    * @param {String} [target.path] - Filesystem path.
    * @param {String} [target.name] - Semantic icon name.
-   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "symbols" independently of providers.
+   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "atomicons" independently of providers.
    * @param {String} [target.kind] - Symbol kind name.
    * @param {Object} [target.item] - Pane item supplying getIconName(), getPath() or getURI().
    * @param {String} [target.context] - Caller context, used by providers declaring usesContext.
@@ -866,7 +866,7 @@ module.exports = class IconRegistry {
    *
    * List built-in icon names for a gallery or picker.
    *
-   * @param {String} [set] - Restrict the list to "svg", "octicons" or "symbols".
+   * @param {String} [set] - Restrict the list to "svg", "octicons" or "atomicons".
    * @returns {Array<String>} A new array of distinct names in alphabetical order.
    */
   getNames(set) {
@@ -881,7 +881,7 @@ module.exports = class IconRegistry {
    *
    * @param {String} name - Candidate icon name.
    * @param {Object} [options] - Catalog options.
-   * @param {String} [options.set] - "svg", "octicons" or "symbols".
+   * @param {String} [options.set] - "svg", "octicons" or "atomicons".
    * @returns {Boolean} Whether the built-in catalog contains this exact name.
    */
   has(name, { set } = {}) {
@@ -898,7 +898,7 @@ module.exports = class IconRegistry {
    *
    * @param {String} name - Built-in icon name or a custom CSS glyph name.
    * @param {Object} [options] - Catalog options.
-   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
+   * @param {String} [options.set] - "svg", "octicons" or "atomicons". Omit to prefer fonts.
    * @returns {String} One class token suitable for classList.
    */
   classNameFor(name, { set } = {}) {
@@ -940,7 +940,7 @@ module.exports = class IconRegistry {
    *
    * @param {String} name - Built-in name such as `reload`, `plus` or `type-array`.
    * @param {Object} [options] - Rendering options.
-   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
+   * @param {String} [options.set] - "svg", "octicons" or "atomicons". Omit to prefer fonts.
    * @param {Document} [options.document] - The control's owner document. Defaults to the current document.
    * @returns {Element} A fresh, detached SVG or font icon.
    */
@@ -966,7 +966,7 @@ module.exports = class IconRegistry {
    *
    * @param {String} name - Built-in icon name.
    * @param {Object} [options] - Catalog options.
-   * @param {String} [options.set] - "svg", "octicons" or "symbols". Omit to prefer fonts.
+   * @param {String} [options.set] - "svg", "octicons" or "atomicons". Omit to prefer fonts.
    * @returns {Object} Read-only `tag`, `attributes` and path data `d` (null for a font glyph).
    */
   getData(name, { set } = {}) {
@@ -998,7 +998,7 @@ module.exports = class IconRegistry {
    *   provider above the built-in answers.
    * @param {String} [target.path] - Filesystem path.
    * @param {String} [target.name] - Semantic icon name.
-   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "symbols" independently of providers.
+   * @param {String} [target.set] - Pin the name to "svg", "octicons" or "atomicons" independently of providers.
    * @param {String} [target.kind] - Symbol kind name.
    * @param {Object} [target.item] - Pane item supplying getIconName(), getPath() or getURI().
    * @param {String} [target.context] - Caller context, used by providers declaring usesContext.

@@ -32,9 +32,9 @@ test("the built-in catalog accepts only exact names", (t) => {
   t.after(() => icons.destroy());
   assert.throws(() => icons.getNames("unknown"), TypeError);
   assert.throws(() => icons.getData("plus", { set: "unknown" }), TypeError);
-  assert.throws(() => icons.getData("plus", { set: "symbols" }), TypeError);
+  assert.throws(() => icons.getData("plus", { set: "atomicons" }), TypeError);
   assert.equal(icons.has("type-array", { set: "octicons" }), false);
-  assert.equal(icons.has("type-array", { set: "symbols" }), true);
+  assert.equal(icons.has("type-array", { set: "atomicons" }), true);
   assert.equal(icons.has("plus", { set: "svg" }), true);
   assert.equal(icons.has("plus", { set: "octicons" }), true);
   assert.throws(() => icons.classNameFor("gear", { set: "svg" }), TypeError);
@@ -45,10 +45,30 @@ test("the built-in catalog accepts only exact names", (t) => {
   }
 });
 
+test("Atomicons keep their type names across static and provider lookups", (t) => {
+  const icons = new IconRegistry();
+  t.after(() => icons.destroy());
+  const set = "atomicons";
+  const names = icons.getNames(set);
+  assert.deepEqual(
+    names,
+    icons.getNames().filter((name) => name.startsWith("type-")),
+  );
+  assert.ok(names.includes("type-function"));
+  for (const name of names) {
+    assert.ok(icons.has(name, { set }));
+    assert.equal(icons.has(name, { set: "octicons" }), false);
+    assert.equal(icons.getData(name, { set }), icons.getData(name));
+    assert.equal(icons.classNameFor(name, { set }), `icon-${name}`);
+    assert.deepEqual(icons.iconFor({ name, set }).classes, [`icon-${name}`]);
+  }
+  assert.throws(() => icons.getNames("symbols"), /atomicons/);
+});
+
 test("the three galleries share names and cover every bundled font class", (t) => {
   const icons = new IconRegistry();
   t.after(() => icons.destroy());
-  const glyphs = [...icons.getNames("octicons"), ...icons.getNames("symbols")];
+  const glyphs = [...icons.getNames("octicons"), ...icons.getNames("atomicons")];
   const css = fs.readFileSync(path.join(__dirname, "../../../static/icons/octicons.css"), "utf8");
   const classes = new Set(Array.from(css.matchAll(/\.icon-([\w-]+)::before/g), (m) => m[1]));
   assert.deepEqual(glyphs.sort(), [...classes].sort());
@@ -96,7 +116,7 @@ test("every shared name resolves independently of lookup order, overrides and ca
   assert.equal(icons.iconFor({ name: "search" }).render, "none");
   assert.equal(icons.iconFor({ name: "search", set: "octicons" }).render, "classes");
   assert.equal(icons.iconFor({ name: "search", set: "svg" }).render, "svg");
-  assert.equal(icons.iconFor({ name: "search", set: "symbols" }).render, "none");
+  assert.equal(icons.iconFor({ name: "search", set: "atomicons" }).render, "none");
   override.dispose();
 });
 

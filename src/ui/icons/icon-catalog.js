@@ -11,25 +11,20 @@ function svgIcons() {
   return (outlines ??= require("./svg-icons"));
 }
 
+function fontSet(name) {
+  return name.startsWith("type-") ? "atomicons" : "octicons";
+}
+
 function getNames(set) {
-  switch (set) {
-    case undefined:
-      return [...new Set([...fontNames(), ...svgIcons().keys()])].sort();
-    case "svg":
-      return [...svgIcons().keys()].sort();
-    case "octicons":
-    case "symbols":
-      return [...fontNames()]
-        .filter((name) => name.startsWith("type-") === (set === "symbols"))
-        .sort();
-    default:
-      throw new TypeError("Expected the svg, octicons or symbols icon set.");
-  }
+  validateSet(set);
+  if (set === undefined) return [...new Set([...fontNames(), ...svgIcons().keys()])].sort();
+  if (set === "svg") return [...svgIcons().keys()].sort();
+  return [...fontNames()].filter((name) => fontSet(name) === set).sort();
 }
 
 function validateSet(set) {
-  if (set !== undefined && set !== "svg" && set !== "octicons" && set !== "symbols") {
-    throw new TypeError("Expected the svg, octicons or symbols icon set.");
+  if (set !== undefined && set !== "svg" && set !== "octicons" && set !== "atomicons") {
+    throw new TypeError("Expected the svg, octicons or atomicons icon set.");
   }
 }
 
@@ -49,7 +44,7 @@ function lookup(name, set) {
   if (!fontNames().has(name)) {
     return set === undefined ? svgIcons().get(name) : undefined;
   }
-  if (set !== undefined && name.startsWith("type-") !== (set === "symbols")) return undefined;
+  if (set !== undefined && fontSet(name) !== set) return undefined;
   let data = glyphs.get(name);
   if (!data) {
     const attributes = Object.freeze({ class: `icon ${fontClass(name)}`, "aria-hidden": "true" });

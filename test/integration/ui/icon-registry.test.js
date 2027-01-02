@@ -90,12 +90,12 @@ describe("IconRegistry", () => {
     assert.equal(second.parentNode, null);
   });
 
-  it("creates font, symbol and SVG icons in the supplied document using a single API", () => {
+  it("creates Octicons, Atomicons and SVG icons in the supplied document using a single API", () => {
     const other = document.implementation.createHTMLDocument();
     for (const [name, set] of [
       ["search", "octicons"],
       ["search", "svg"],
-      ["type-array", "symbols"],
+      ["type-array", "atomicons"],
     ]) {
       const icon = registry.create(name, { document: other, set });
       assert.ok(icon.ownerDocument === other, name);
