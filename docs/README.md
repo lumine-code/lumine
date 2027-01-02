@@ -13,6 +13,7 @@ Build the installer with `npm run full`, close Lumine, then run `npm run install
 ## Packages and workspace
 
 - [Developing a package](developing-a-package.md): manifests, lifecycle, lazy work, views and live development.
+- [Built-in SVG icons](svg-icons.md) lists the available drawings and shows how to use them in DOM and Etch controls.
 - [Application and context menu groups](application-and-context-menu-groups.md): named groups, command order, separators and surface-specific layouts.
 - [Services](services.md): provider and consumer registration, ownership and versioning.
 - [Pane items](pane-items.md): identity, moving, copying, presentation windows and resource lifetime.

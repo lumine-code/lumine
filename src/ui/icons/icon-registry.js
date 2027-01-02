@@ -7,6 +7,11 @@ const createPathProvider = require("./icon-path-provider");
 const { createNameProvider, createKindProvider } = require("./icon-vocabulary");
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+let svgIcons;
+
+function svgCatalog() {
+  return (svgIcons ??= require("./svg-icons"));
+}
 
 // One application per element, so a second `applyTo` on the same element
 // replaces the first instead of layering on top of it.
@@ -395,9 +400,9 @@ function compactPrefixes(prefixes) {
  * @public
  * @status essential
  *
- * The single source of every icon the editor renders — file-type
- * icons, the semantic names pane items return from `getIconName()`, and LSP
- * symbol kinds.
+ * Resolves file types, semantic names from `getIconName()` and LSP symbol
+ * kinds through icon providers. Controls can also request built-in SVGs
+ * directly, independently of providers.
  *
  * Providers form a priority chain. Each is asked in turn, and returning `null`
  * means "not mine, ask the next one"; core's octicon mapping is the always
@@ -847,6 +852,60 @@ module.exports = class IconRegistry {
 
   /**
    * @public
+   * @status extended
+   *
+   * Check a name supplied by an adapter before creating its control icon.
+   *
+   * @param {String} name - Candidate SVG name.
+   * @returns {Boolean} Whether the built-in catalog contains this exact name.
+   */
+  hasSvg(name) {
+    return svgCatalog().has(name);
+  }
+
+  /**
+   * @public
+   * @status essential
+   *
+   * Create a decorative outline icon for a control. Give the control itself
+   * an accessible name. These built-in icons are independent of providers.
+   *
+   * @param {String} name - Built-in SVG name, such as `reload` or `plus`.
+   * @param {Object} [options] - Rendering options.
+   * @param {Document} [options.document] - The control's owner document. Defaults to the current document.
+   * @returns {SVGSVGElement} A fresh, detached SVG element.
+   */
+  createSvg(name, { document = globalThis.document } = {}) {
+    const { attributes, d } = this.getSvgData(name);
+    const svg = document.createElementNS(SVG_NAMESPACE, "svg");
+    for (const key of Object.keys(attributes)) svg.setAttribute(key, attributes[key]);
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+    return svg;
+  }
+
+  /**
+   * @public
+   * @status extended
+   *
+   * Read the same built-in icon for a declarative renderer such as Etch.
+   * Unknown names throw a TypeError.
+   *
+   * @param {String} name - Built-in SVG name.
+   * @returns {Object} Read-only SVG `attributes` and the single path's `d` string.
+   */
+  getSvgData(name) {
+    const data = svgCatalog().get(name);
+    if (!data) {
+      if (typeof name !== "string") throw new TypeError("Expected a built-in SVG icon name.");
+      throw new TypeError(`Unknown SVG icon name "${name}".`);
+    }
+    return data;
+  }
+
+  /**
+   * @public
    * @status essential
    *
    * Render `target`'s icon into `element` and keep it current.
@@ -1037,13 +1096,13 @@ module.exports = class IconRegistry {
    * @public
    * @status extended
    *
-   * Drop cached answers and repaint what they were rendered into.
+   * Drop cached provider answers and refresh the affected live bindings.
    *
    * `scope` is undefined or null for everything, or an object narrowing it to
    * `{types}`, `{paths}`, `{pathPrefixes}`, `{names}`, or `{kinds}`. Narrowing
    * matters: a provider that resolves one file extension asynchronously should
    * repaint the rows showing that extension, not every row in the tree.
-   * @param {Object|null} [scope] - Omit, pass null, or pass an empty object to invalidate every icon.
+   * @param {Object|null} [scope] - Omit, pass null, or pass an empty object to invalidate all provider answers.
    * @param {Array<String>} [scope.types] - Target types: path, name, or kind.
    * @param {Array<String>} [scope.paths] - Exact filesystem paths.
    * @param {Array<String>} [scope.pathPrefixes] - Filesystem prefixes and their descendants.

@@ -40,6 +40,49 @@ describe("IconRegistry", () => {
     assert.deepEqual(PublicIcon.classes(["a"]).classes, ["a"]);
   });
 
+  it("creates independent outline icons in the requested document", () => {
+    const other = document.implementation.createHTMLDocument();
+    const first = lumine.icons.createSvg("more", { document: other });
+    const second = lumine.icons.createSvg("more");
+    assert.ok(first.ownerDocument === other, "The SVG belongs to the supplied document");
+    assert.ok(first.firstElementChild.ownerDocument === other, "The path belongs to that document");
+    assert.ok(second.ownerDocument === document, "The SVG defaults to the current document");
+    assert.equal(first.namespaceURI, "http://www.w3.org/2000/svg");
+    assert.equal(first.firstElementChild.namespaceURI, first.namespaceURI);
+    assert.equal(first.getAttribute("stroke-width"), "2");
+    first.firstElementChild.setAttribute("d", "M0 0");
+    first.classList.add("custom-icon");
+    assert.equal(second.firstElementChild.getAttribute("d"), "M3 8h.25M8 8h.25M13 8h.25");
+    assert.equal(second.hasAttribute("class"), false);
+    assert.equal(second.parentNode, null);
+  });
+
+  it("draws every catalog path inside its viewBox using the inherited control color", () => {
+    const catalog = require("../../../src/ui/icons/svg-icons");
+    container.style.color = "rgb(12, 34, 56)";
+    for (const name of catalog.keys()) container.append(registry.createSvg(name));
+    for (const [index, [name, data]] of [...catalog].entries()) {
+      const svg = container.children[index];
+      assert.equal(svg.getAttribute("viewBox"), "0 0 16 16", name);
+      assert.equal(svg.getAttribute("aria-hidden"), "true", name);
+      assert.equal(svg.childElementCount, 1, name);
+      const path = svg.querySelector("path");
+      assert.equal(path.getAttribute("d"), data.d, name);
+      assert.ok(CSS.supports("d", `path("${data.d}")`), name);
+      const style = getComputedStyle(path);
+      assert.equal(style.stroke, container.style.color, name);
+      assert.equal(style.strokeWidth, name === "more" ? "2px" : "1.25px", name);
+      assert.equal(style.strokeLinecap, "round", name);
+      assert.equal(style.strokeLinejoin, "round", name);
+      assert.equal(style.fill, "none", name);
+      const { x, y, width, height } = path.getBBox();
+      const margin = parseFloat(style.strokeWidth) / 2;
+      assert.ok(path.getTotalLength() > 0, name);
+      assert.ok(x >= margin && y >= margin, name);
+      assert.ok(x + width <= 16 - margin && y + height <= 16 - margin, name);
+    }
+  });
+
   describe("the provider chain", () => {
     it("asks the next provider when one returns null", () => {
       registry.addProvider(provider(() => null, { id: "quiet" }));

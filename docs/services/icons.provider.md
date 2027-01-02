@@ -9,7 +9,7 @@ Answers what icon a thing should have. The thing may be a file path, a semantic 
 | Consumed by | core, in `src/ui/icons/icon-registry.js` |
 | Owner       | the editor itself                        |
 
-This is core's own icon extension point, consumed by `IconRegistry` and used by every view that shows an icon. It replaces the package-to-package `icons.class` and `icons.element` services, which answered only for file paths, only with CSS classes, and could not compose: whoever won the element service took every icon, so two icon packages could not divide the work between them.
+`IconRegistry` consults providers for `lumine.icons.iconFor()` and `lumine.icons.applyTo()`. Providers can share responsibility for different targets. Controls that request [built-in SVG icons](../svg-icons.md) directly keep the same drawing across providers.
 
 ## Registration
 
@@ -144,7 +144,7 @@ Resetting the window clears every package-supplied provider and re-subscribes, s
 
 The icon cache is shared across windows. For generated glyphs, call `lumine.styles.addDynamicStyleSheet("my-icons")` once and append each font or glyph with `sheet.insertRule(css)`. Core applies the rules to every open window and replays them when a window opens, even if a cached descriptor skips `iconFor`. Call `sheet.clear()` before rebuilding the set and `sheet.dispose()` on deactivation. A style inserted directly into `document.head` reaches only that document.
 
-**Ship ink, not geometry.** The editor owns every icon's box — a `--ui-icon-size` square, `line-height` equal to its height, `vertical-align: text-bottom` — declared once in the base stylesheet and advertised as `--icon-contract: box` on the document root. A provider that inserts its own glyph rules should emit only ink: `font-family`, `content`, color, a `font-size` (ideally as a ratio of `--ui-icon-size` so a resized icon column scales the glyph), and at most a small `translate` nudge. Probe the token to keep one package working on editors from before the contract, where self-contained geometry is still needed:
+The editor gives provider icons a `--ui-icon-size` square aligned with `vertical-align: text-bottom`. The base stylesheet advertises this contract as `--icon-contract: box` on the document root. A provider can set `font-family`, `content`, color, a `font-size` relative to `--ui-icon-size` and a small `translate` adjustment. Probe the token if your package also supports older editors that require providers to supply their own geometry.
 
 ```js
 const contract =
@@ -153,7 +153,7 @@ const contract =
 
 ## Teardown
 
-Core returns a `Disposable` that removes the provider, disposes your `onDidChange` subscription, and clears every cache — not just the answers that came from you, since removing a link changes what the chain returns for targets you never answered. Every icon on screen is then repainted. A provider needs no `dispose` of its own; anything else it allocated — a stylesheet, a worker — it removes on deactivate.
+Disposing the registration removes the provider, disposes its `onDidChange` subscription and invalidates cached provider answers. Core resolves live `applyTo` bindings again and repaints changed icons. Static bindings (`live: false`) and built-in SVG controls keep their current drawings. Release any resources the provider allocated, such as a stylesheet or worker, on deactivation.
 
 ## Versioning
 
